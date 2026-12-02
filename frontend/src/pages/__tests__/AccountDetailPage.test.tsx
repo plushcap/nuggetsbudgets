@@ -17,8 +17,23 @@ vi.mock('../../components/accounts/ConnectBankOffer', () => ({
   ),
 }));
 
-// The chart needs a laid-out DOM; the figures around it are what is checked.
-vi.mock('@nivo/line', () => ({ ResponsiveLine: () => null }));
+// The chart needs a laid-out DOM: it draws nothing here, and what it was given is kept.
+const line = vi.hoisted(() => ({ props: null as null | Record<string, unknown> }));
+/** What the page gives the chart, as far as these tests read it. */
+type ChartProps = {
+  data: { data: { x: string; y: number }[] }[];
+  colors: string[];
+  yScale: { min: number; max: number };
+  defs: { colors: { color: string }[] }[];
+};
+/** The colours of the wash under the line. */
+const washColors = (props: ChartProps) => props.defs.flatMap((def) => def.colors.map((stop) => stop.color));
+vi.mock('@nivo/line', () => ({
+  ResponsiveLine: (props: Record<string, unknown>) => {
+    line.props = props;
+    return null;
+  },
+}));
 vi.mock('react-hot-toast', () => {
   const toast = Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() });
   return { default: toast, toast };
@@ -122,7 +137,10 @@ const TRANSACTIONS_TAB = '?tab=transactions';
 const band = async () => within(await screen.findByRole('group', { name: /against the bank$/ }));
 const openMenu = async () => userEvent.click(await screen.findByRole('button', { name: 'More account actions' }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  line.props = null;
+});
 
 describe('AccountDetailPage', () => {
   it("sets Nuggets' balance beside the bank's, and says in words how they differ", async () => {
@@ -181,6 +199,85 @@ describe('AccountDetailPage', () => {
     expect(await figures.findByText('The bank shows more owed')).toBeInTheDocument();
     expect(figures.getByText('$200.00')).toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent(/Nuggets shows \$200\.00 less owed than the bank/);
+  });
+
+  // A debt's balance is below zero, so charted as it is, paying it down climbed toward zero.
+  it("charts a debt as what's owed, in a colour of its own, and words it so", async () => {
+    const card = connected({ type: 'Liability', account_type: 'credit_card', account_group: 'credit cards', import_balance: '-141.65', import_available_balance: null });
+    api(card, '-141.65', {
+      'GET /accounts/:uuid/balance-history': {
+        account_id: card.id,
+        balance_history: [
+          { account_id: card.id, balance_date: '2026-12-02', balance: -141.65 },
+          { account_id: card.id, balance_date: '2026-11-30', balance: 0 },
+          { account_id: card.id, balance_date: '2026-10-31', balance: 20 },
+          { account_id: card.id, balance_date: '2026-09-30', balance: -9167.69 },
+        ],
+      },
+    });
+    renderPage(card);
+    expect(await screen.findByText('Owed, last 12 months')).toBeInTheDocument();
+    expect(screen.getByText('Owed in Nuggets at month end')).toBeInTheDocument();
+    expect(screen.getByText('$141.65 owed today, from $9,167.69 owed at the end of September 2026.')).toBeInTheDocument();
+    await waitFor(() => expect(line.props).not.toBeNull());
+    const props = line.props as ChartProps & { tooltip: (arg: unknown) => React.ReactElement };
+    // Oldest first, above zero while owed: paid down, the line comes down. A credit is below zero,
+    // and nothing owed is 0, never -0.
+    expect(props.data[0]?.data).toEqual([
+      { x: '2026-09-30', y: 9167.69 },
+      { x: '2026-10-31', y: -20 },
+      { x: '2026-11-30', y: 0 },
+      { x: '2026-12-02', y: 141.65 },
+    ]);
+    expect(Object.is(props.data[0]?.data[2]?.y, 0)).toBe(true);
+    // Not the accent every other account draws in, line and wash (jsdom has no theme: the
+    // variables' names).
+    expect(props.colors).toEqual(['var(--plum-9)']);
+    expect(washColors(props)).toEqual(['var(--plum-9)', 'var(--plum-9)']);
+    // Room under the lowest point: here the credit, below zero.
+    expect(props.yScale.min).toBeLessThan(-20);
+    // The data table says it in the same words.
+    await userEvent.click(screen.getByRole('button', { name: 'Show data' }));
+    const table = within(screen.getByRole('table', { name: 'Owed, last 12 months' }));
+    expect(table.getByRole('columnheader', { name: 'Owed' })).toBeInTheDocument();
+    expect(table.getByRole('cell', { name: '$9,167.69 owed' })).toBeInTheDocument();
+    expect(table.getByRole('cell', { name: '$20.00 credit' })).toBeInTheDocument();
+    expect(table.getByRole('cell', { name: '$0.00 owed' })).toBeInTheDocument();
+    // And the tooltip.
+    renderWithProviders(props.tooltip({ point: { data: { x: '2026-10-31', y: -20 } } }));
+    expect(screen.getAllByText('$20.00 credit')).toHaveLength(2);
+  });
+
+  it("starts a debt that's always owed at zero owed, never below", async () => {
+    const card = connected({ type: 'Liability', account_type: 'credit_card', account_group: 'credit cards', import_balance: '-5.00', import_available_balance: null });
+    api(card, '-5.00', {
+      'GET /accounts/:uuid/balance-history': {
+        account_id: card.id,
+        balance_history: [
+          { account_id: card.id, balance_date: '2026-11-30', balance: -5 },
+          { account_id: card.id, balance_date: '2026-10-31', balance: -200 },
+        ],
+      },
+    });
+    renderPage(card);
+    expect(await screen.findByText('$5.00 owed today, from $200.00 owed at the end of October 2026.')).toBeInTheDocument();
+    await waitFor(() => expect(line.props).not.toBeNull());
+    expect((line.props as ChartProps).yScale.min).toBe(0);
+  });
+
+  it('charts any other account as its balance, in the accent', async () => {
+    api(connected());
+    renderPage(connected());
+    expect(await screen.findByText('Balance, last 12 months')).toBeInTheDocument();
+    expect(screen.getByText('$900.00 today, from $640.50 at the end of October 2026.')).toBeInTheDocument();
+    await waitFor(() => expect(line.props).not.toBeNull());
+    const props = line.props as ChartProps;
+    expect(props.data[0]?.data).toEqual([
+      { x: '2026-10-31', y: 640.5 },
+      { x: '2026-11-14', y: 900 },
+    ]);
+    expect(props.colors).toEqual(['var(--accent-9)']);
+    expect(washColors(props)).toEqual(['var(--accent-9)', 'var(--accent-9)']);
   });
 
   it('has nothing to compare for an account no bank reports on, and never shows an unavailable balance as zero', async () => {

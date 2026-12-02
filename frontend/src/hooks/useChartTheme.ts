@@ -39,6 +39,12 @@ export interface ChartColors {
   negative: string;
   /** A target or limit line: amber 9. */
   warning: string;
+  /**
+   * What's owed, on a debt's chart: a colour apart from the accent's, but calm, as a debt is
+   * no emergency. The brand palette's wine (`--chart-7`: a mauve on navy), or Radix's plum, step 9
+   * (brown, when the accent is plum or one of its neighbours, {@link NEAR_PLUM}).
+   */
+  owed: string;
   /** Distinct colours for categories (pie slices, Sankey nodes): the brand's palette, or Radix's hues at step 9. */
   series: string[];
   /** The text colour to put on each `series` colour (Radix's `--{hue}-contrast`; black or white on a brand colour). */
@@ -61,6 +67,13 @@ const ROLES = {
   negative: '--red-9',
   warning: '--amber-9',
 } as const;
+
+/**
+ * The Radix accents too near plum to tell a debt's chart from an asset's (purple's step 9 is
+ * 6.7 apart from plum's, CIEDE2000, where indigo and iris, 5.3, read as one colour): a debt
+ * is drawn in brown under them.
+ */
+export const NEAR_PLUM: ReadonlySet<string> = new Set(['plum', 'purple', 'pink', 'violet']);
 
 /** Hues far enough apart to tell neighbours apart, in both appearances. */
 export const SERIES_HUES = ['blue', 'orange', 'grass', 'purple', 'cyan', 'crimson', 'amber', 'teal', 'pink', 'brown', 'indigo', 'lime'];
@@ -178,6 +191,8 @@ export const readChartColors = (): ChartColors => {
   const series = brand ? BRAND_SERIES.map(read) : SERIES_HUES.map((hue) => read(`--${hue}-9`));
   const seriesText = brand ? series.map((color) => readableOn(color)) : SERIES_HUES.map((hue) => read(`--${hue}-contrast`));
   if (brand && series[0] !== undefined) roles.accent = series[0];
+  const nearPlum = NEAR_PLUM.has(themeElement().getAttribute('data-accent-color') ?? '');
+  const owed = brand ? read('--chart-7') : read(nearPlum ? '--brown-9' : '--plum-9');
   const onColor = new Map<string, string>([
     [roles.accent, brand ? readableOn(roles.accent) : read('--accent-contrast')],
     [roles.positive, read('--green-contrast')],
@@ -189,12 +204,13 @@ export const readChartColors = (): ChartColors => {
     if (text !== undefined) onColor.set(color, text);
   });
   const textOn = (color: string) => onColor.get(color) ?? readableOn(toHex(color));
-  const colors = { ...roles, series, seriesText, textOn };
+  const colors = { ...roles, owed, series, seriesText, textOn };
   return { ...colors, nivo: nivoTheme(colors) };
 };
 
 const sameColors = (a: ChartColors, b: ChartColors) =>
   (Object.keys(ROLES) as (keyof typeof ROLES)[]).every((role) => a[role] === b[role]) &&
+  a.owed === b.owed &&
   a.series.every((color, i) => color === b.series[i] && a.seriesText[i] === b.seriesText[i]);
 
 // The theme as an external store: Radix applies a theme change as attributes on its root

@@ -96,6 +96,12 @@ const NO_FILTERS: TransactionFilters = {
 /** A filter's value that narrows the list (not empty, not "all"). */
 const narrows = (value: unknown) => value !== null && value !== undefined && value !== '' && value !== 'all';
 
+/**
+ * A debt's balance in words: what's owed ("$141.65 owed"), or, paid past zero, the credit
+ * ("$20.00 credit"). `0 - balance`, not `-balance`: a zero balance stays 0, never -0.
+ */
+const owedText = (balance: number) => (balance > 0 ? `${ledgerMoney(balance)} credit` : `${ledgerMoney(0 - balance)} owed`);
+
 /** The provider's name as people write it. */
 const providerName = (provider: string | null) => (!provider || provider === 'simplefin' ? 'SimpleFin' : provider);
 
@@ -435,18 +441,27 @@ const AccountDetailPage: React.FC = () => {
 
   // The balance at each month's end, oldest first; the last point is today's.
   const history = useMemo(() => [...(historyQuery.data ?? [])].reverse(), [historyQuery.data]);
+  // A debt is charted as what's owed, above zero, so paying it down brings the line down: its
+  // balance, below zero, would climb as the debt shrank. Every other account charts its balance.
+  const liability = account?.type === assetType.enum.Liability;
+  const charted = useMemo(
+    () => history.map((point) => ({ day: point.balance_date, value: liability ? 0 - point.balance : point.balance })),
+    [history, liability],
+  );
+  // A charted value in words: what's owed (or the credit) on a debt, else the balance.
+  const chartedText = (value: number) => (liability ? owedText(0 - value) : ledgerMoney(value));
   const historyChart = useMemo(() => {
-    const values = history.map((point) => point.balance);
+    const values = charted.map((point) => point.value);
     if (values.length === 0) return null;
     const low = Math.min(...values);
     const high = Math.max(...values);
-    // Room under the line, without crossing zero for a balance that never does.
+    // Room under the line, without crossing zero for a value that never does.
     const pad = (high - low || Math.abs(high) || 1) * 0.15;
     const floor = low >= 0 ? Math.max(0, low - pad) : low - pad;
-    const first = history[0];
-    const last = history[history.length - 1];
+    const first = charted[0];
+    const last = charted[charted.length - 1];
     return { floor, ceiling: high + pad, first, last };
-  }, [history]);
+  }, [charted]);
 
   if (accountQuery.isError && errorStatus(accountQuery.error) !== 404) {
     return (
@@ -625,8 +640,13 @@ const AccountDetailPage: React.FC = () => {
 
   const monthName = (day: string) => formatCalendarDate(day, 'en-US', { month: 'short' });
   const historySummary = historyChart?.first && historyChart.last
-    ? `${ledgerMoney(historyChart.last.balance)} today, from ${ledgerMoney(historyChart.first.balance)} at the end of ${formatCalendarDate(historyChart.first.balance_date, 'en-US', { month: 'long', year: 'numeric' })}.`
+    ? `${chartedText(historyChart.last.value)} today, from ${chartedText(historyChart.first.value)} at the end of ${formatCalendarDate(historyChart.first.day, 'en-US', { month: 'long', year: 'numeric' })}.`
     : 'No balance history yet.';
+  // What the chart shows, and its colours: what's owed on a debt, in a calm colour of its own;
+  // the balance elsewhere, in the accent with the theme's gold wash under it.
+  const chartTitle = `${liability ? 'Owed' : 'Balance'}, last ${HISTORY_POINTS} months`;
+  const lineColor = liability ? chart.owed : chart.accent;
+  const washColor = liability ? chart.owed : 'var(--accent-9)';
 
   return (
     <PageContainer>
@@ -766,12 +786,12 @@ const AccountDetailPage: React.FC = () => {
           }
         >
           <SectionCard
-            label={`Balance, last ${HISTORY_POINTS} months`}
+            label={chartTitle}
             flush
             padded
             aside={
               <Text color="gray" className={SMALL_TEXT}>
-                Nuggets balance at month end
+                {liability ? 'Owed in Nuggets at month end' : 'Nuggets balance at month end'}
               </Text>
             }
           >
@@ -787,17 +807,19 @@ const AccountDetailPage: React.FC = () => {
               </Flex>
             ) : (
               <ChartFigure
-                title={`Balance, last ${HISTORY_POINTS} months`}
+                title={chartTitle}
                 summary={historySummary}
-                columns={['Day', 'Balance']}
+                columns={['Day', liability ? 'Owed' : 'Balance']}
+                // A debt's figures are words ("$141.65 owed"), still set as figures.
+                numericColumns={[1]}
                 rows={history.map((point) => [
                   formatCalendarDate(point.balance_date, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-                  <Money key="balance" amount={point.balance} tone="negative" />,
+                  liability ? owedText(point.balance) : <Money key="balance" amount={point.balance} tone="negative" />,
                 ])}
               >
                 <Box height={chartHeight}>
                   <ResponsiveLine
-                    data={[{ id: 'balance', data: history.map((point) => ({ x: point.balance_date, y: point.balance })) }]}
+                    data={[{ id: 'balance', data: charted.map((point) => ({ x: point.day, y: point.value })) }]}
                     margin={{ top: 8, right: 12, bottom: 28, left: 56 }}
                     xScale={{ type: 'point' }}
                     yScale={{ type: 'linear', min: historyChart.floor, max: historyChart.ceiling }}
@@ -813,20 +835,21 @@ const AccountDetailPage: React.FC = () => {
                     axisLeft={{ tickSize: 0, tickPadding: 8, tickValues: 4, format: (value) => ledgerMoney(Number(value), { compact: true }) }}
                     enableGridX={false}
                     gridYValues={4}
-                    colors={[chart.accent]}
+                    colors={[lineColor]}
                     lineWidth={2.5}
                     enablePoints={false}
                     enableArea
                     areaBaselineValue={historyChart.floor}
                     areaOpacity={1}
-                    // The design's wash under the line: the theme's gold, thinned.
+                    // The design's wash under the line: the line's colour (the theme's gold, under a
+                    // balance), thinned.
                     defs={[
                       {
                         id: 'balance-wash',
                         type: 'linearGradient',
                         colors: [
-                          { offset: 0, color: 'var(--accent-9)', opacity: 0.28 },
-                          { offset: 100, color: 'var(--accent-9)', opacity: 0.12 },
+                          { offset: 0, color: washColor, opacity: 0.28 },
+                          { offset: 100, color: washColor, opacity: 0.12 },
                         ],
                       },
                     ]}
@@ -839,7 +862,7 @@ const AccountDetailPage: React.FC = () => {
                           {formatCalendarDate(String(point.data.x), 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
                         </Text>
                         <Text as="div" size="1">
-                          {ledgerMoney(Number(point.data.y))}
+                          {chartedText(Number(point.data.y))}
                         </Text>
                       </Box>
                     )}

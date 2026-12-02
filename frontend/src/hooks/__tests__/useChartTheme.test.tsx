@@ -64,6 +64,39 @@ describe('useChartTheme', () => {
     expect(result.current.series).not.toContain('#0c1a2e');
   });
 
+  // A debt's chart: a colour apart from the accent's, and no alarm (never red).
+  it("gives what's owed a calm colour of its own: the brand's wine, else plum, else brown beside a plum-like accent", async () => {
+    setVars({ '--plum-9': '#ab4aba', '--brown-9': '#ad7f58', '--red-9': '#e5484d' });
+    const { result } = renderHook(() => useChartTheme());
+    expect(result.current.owed).toBe('#ab4aba');
+
+    // Only the owed colour changing still re-renders a chart (nothing else here moves).
+    await act(async () => {
+      setVars({ '--plum-9': '#a144af' });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(result.current.owed).toBe('#a144af');
+
+    // Purple is too near plum to tell the two charts apart, as plum itself is.
+    for (const [accent, nine] of [['purple', '#8e4ec6'], ['plum', '#ab4aba']]) {
+      await act(async () => {
+        setVars({ '--accent-9': nine });
+        root.setAttribute('data-accent-color', accent);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(result.current.owed).toBe('#ad7f58');
+    }
+
+    await act(async () => {
+      const palette = ['#0c1a2e', '#c8a24a', '#7f9bc4', '#33496e', '#9c7522', '#2e8b5e', '#6e2a47', '#b9b3a6', '#1f4e79', '#c0392b', '#e3c677', '#5a7099'];
+      setVars(Object.fromEntries(palette.map((color, at) => [`--chart-${at + 1}`, color])));
+      root.className = 'nuggets-brand';
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(result.current.owed).toBe('#6e2a47');
+    expect(result.current.owed).not.toBe(result.current.accent);
+  });
+
   it('follows the accent picker: a change to the theme element re-reads the colours', async () => {
     const { result } = renderHook(() => useChartTheme());
     expect(result.current.accent).toBe('#3e63dd');
