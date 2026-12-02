@@ -96,6 +96,19 @@ describe('AccountsPage', () => {
     expect(screen.queryByText('line_of_credit')).not.toBeInTheDocument();
   });
 
+  // Two cards of one bank read alike: the number's last four tell them apart, never the whole of it.
+  it("shows the last four of an account's number beside its kind", async () => {
+    mockedGetAccounts.mockResolvedValue([
+      { ...sampleAccount, id: 7, uuid: 'c7', name: 'Travel card', type: 'Liability', account_type: 'credit_card', account_number: '4111 1111 1111 1009' } as unknown as Account,
+      { ...sampleAccount, id: 8, uuid: 'c8', name: 'Grocery card', type: 'Liability', account_type: 'credit_card', account_number: null } as unknown as Account,
+    ]);
+    renderWithProviders(<AccountsPage />);
+    await screen.findAllByText('Travel card');
+    expect(screen.getAllByText('Credit Card · ••1009')).toHaveLength(1);
+    expect(screen.getAllByText('Credit Card')).toHaveLength(1); // the card with no number
+    expect(screen.queryByText(/4111/)).not.toBeInTheDocument();
+  });
+
   it('opens each account from a link the keyboard reaches, not a clickable card', async () => {
     mockedGetAccounts.mockResolvedValue([sampleAccount]);
     renderWithProviders(<AccountsPage />);

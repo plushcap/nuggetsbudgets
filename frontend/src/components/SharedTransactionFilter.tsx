@@ -12,6 +12,7 @@ import { periodChoices, periodOptionLabel } from '../utils/budgetPeriods';
 import { personName } from '../utils/personName';
 import { REVIEW_STATUSES, REVIEW_STATUS_LABELS, TRANSACTION_TYPE_LABELS, type TransactionReviewStatus, type TransactionType, formatMoney, budgetItemStatus } from '@nuggets/shared';
 import { TRANSACTION_TYPE_OPTIONS } from '../utils/vocabularyOptions';
+import { withAccountNumber } from '../utils/accountNumber';
 
 /**
  * Whose transactions: anyone's (`all`), the person signed in (`mine`), theirs and nobody's
@@ -365,7 +366,7 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
                   <Select.Item value="none">All {accounts.length} accounts</Select.Item>
                   {accounts.map((account) => (
                     <Select.Item key={account.id} value={account.id.toString()}>
-                      {account.name}
+                      {withAccountNumber(account.name, account.account_number)}
                     </Select.Item>
                   ))}
                 </Select.Content>

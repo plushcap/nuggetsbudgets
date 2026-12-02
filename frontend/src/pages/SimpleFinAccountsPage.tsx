@@ -33,6 +33,7 @@ import { FormField } from '../components/FormSection';
 import FormActions from '../components/FormActions';
 import { SMALL_TEXT } from '../components/templateStyles';
 import { accountEditPath } from '../utils/accountPaths';
+import { withAccountNumber } from '../utils/accountNumber';
 
 // How fresh the bank's balance is (the API's three words): the stalest first, so what needs
 // attention is at the top.
@@ -274,7 +275,7 @@ const SimpleFinAccountsPage: React.FC = () => {
               {sorted.map((bankAccount) => {
                 const account = mappedTo.get(bankAccount.simplefin_account_id);
                 const nuggetsAccount = account ? (
-                  <RowLink to={`/accounts/${account.uuid}`}>{account.name}</RowLink>
+                  <RowLink to={`/accounts/${account.uuid}`}>{withAccountNumber(account.name, account.account_number)}</RowLink>
                 ) : bankAccount.nuggets_account_name ? (
                   <Text weight="medium">{bankAccount.nuggets_account_name}</Text>
                 ) : (
@@ -393,7 +394,7 @@ const SimpleFinAccountsPage: React.FC = () => {
                   <Select.Content>
                     {mappable.map((account) => (
                       <Select.Item key={account.uuid} value={account.uuid}>
-                        {account.name}
+                        {withAccountNumber(account.name, account.account_number)}
                         {account.institution_name ? ` · ${account.institution_name}` : ''}
                       </Select.Item>
                     ))}

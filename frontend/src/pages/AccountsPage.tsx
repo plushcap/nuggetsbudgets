@@ -24,6 +24,7 @@ import AccountConnectionPill, {
 } from '../components/AccountConnectionPill';
 import { Money } from '../components/LedgerMoneyFormat';
 import { eyebrowText } from '../components/Eyebrow';
+import { accountNumberTail, withAccountNumber } from '../utils/accountNumber';
 import { ROOMY_GAP, cx, scaled } from '../components/templateStyles';
 import { TONE_TEXT } from '../components/displayTones';
 import { ownImageSrc } from '../utils/safeUrls';
@@ -157,6 +158,7 @@ const AccountRow: React.FC<{ account: Account }> = ({ account }) => {
   const about = [
     account.institution_name,
     vocabularyLabel(ACCOUNT_TYPE_LABELS, account.account_type),
+    accountNumberTail(account.account_number),
     account.is_envelope_account && 'envelope',
     account.exclude_account_balance && 'not in net worth',
   ].filter(Boolean);
@@ -331,7 +333,7 @@ const AccountsPage: React.FC = () => {
         key: account.uuid,
         to: BANK_CONNECTION_PATH,
         tone: CONNECTION_TONE[health.status],
-        label: account.name,
+        label: withAccountNumber(account.name, account.account_number),
         detail: eyebrowText(account.institution_name, health.reason),
         value: health.needsReconnect ? 'Reconnect' : CONNECTION_LABEL[health.status],
         valueTone: CONNECTION_TONE[health.status],

@@ -72,6 +72,7 @@ import { eyebrowText } from '../components/Eyebrow';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import InvestmentAccountView from '../components/accounts/InvestmentAccountView';
 import { holdsInvestments } from '../utils/accountKinds';
+import { accountNumberTail } from '../utils/accountNumber';
 import { SMALL_TEXT, scaled } from '../components/templateStyles';
 
 const HISTORY_POINTS = 12;
@@ -110,12 +111,6 @@ const dayAndTime = (instant: string | null | undefined) => {
   if (!instant) return '';
   const date = new Date(instant);
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-};
-
-/** An account number with only its last four characters in sight. */
-const maskedNumber = (number: string) => {
-  const kept = number.replace(/\s+/g, '').slice(-4);
-  return kept ? `•••• ${kept}` : '';
 };
 
 /**
@@ -606,8 +601,10 @@ const AccountDetailPage: React.FC = () => {
   const investments = holdsInvestments(account);
   const typeLabel = ACCOUNT_TYPE_LABELS[account.account_type as AccountType] ?? account.account_type.replace(/_/g, ' ');
   const lastSync = dayAndTime(account.import_last_sync);
+  const numberTail = accountNumberTail(account.account_number);
   const subtitle = eyebrowText(
     typeLabel,
+    numberTail,
     connected ? `connected via ${providerName(account.import_provider)}` : 'not connected to a bank',
     connected && lastSync && `last synced ${lastSync}`,
   );
@@ -619,7 +616,7 @@ const AccountDetailPage: React.FC = () => {
   const accountFacts = [
     { label: 'Institution', value: account.institution_name || '—' },
     { label: 'Type', value: typeLabel },
-    ...(account.account_number ? [{ label: 'Number', value: maskedNumber(account.account_number) }] : []),
+    ...(numberTail ? [{ label: 'Number', value: numberTail }] : []),
     { label: 'Opened in Nuggets', value: formatInstantDate(account.created_at, 'en-US', { month: 'short', year: 'numeric' }) || '—' },
     ...(health
       ? [

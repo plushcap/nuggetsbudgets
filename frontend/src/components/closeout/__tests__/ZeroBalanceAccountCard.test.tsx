@@ -61,6 +61,12 @@ describe('ZeroBalanceAccountCard', () => {
     expect(within(row).getByText('HM')).toBeInTheDocument();
   });
 
+  // A closed month's statement keeps no number: it is the account's own, from its row today.
+  it("says the last four of the account's number beside its type", () => {
+    renderRow({ ...zero, current_balance: 12.34 }, { fullAccounts: [{ ...full, account_number: '00-1234-5678' } as Account] });
+    expect(screen.getByRole('listitem')).toHaveTextContent('Checking Account · ••5678 · current balance $12.34');
+  });
+
   it('goes by its own name alone when it has no institution, or its full row is not known', () => {
     renderRow(zero, { fullAccounts: [{ ...full, institution_name: null } as Account] });
     expect(within(screen.getByRole('listitem')).getByText('Payroll clearing')).toBeInTheDocument();

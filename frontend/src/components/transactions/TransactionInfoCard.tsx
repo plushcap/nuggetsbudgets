@@ -34,6 +34,8 @@ import SectionCard from '../SectionCard';
 import StatusDot, { statusTone, type StatusTone } from '../StatusDot';
 import type { Tag } from '../TagSelector';
 import { cx } from '../templateStyles';
+import { useAccountNumbers } from '../../hooks/useAccountNumbers';
+import { withAccountNumber } from '../../utils/accountNumber';
 import { AmountField } from './AmountField';
 import { BudgetItemField } from './BudgetItemField';
 import { ExternalIdField, ExternalLinkField } from './ExternalReferenceFields';
@@ -96,7 +98,9 @@ const otherSideHref = (transaction: TransactionWithSplits, otherUuid: string): s
  */
 const OtherSideRow: React.FC<{ transaction: TransactionWithSplits }> = ({ transaction }) => {
   const otherUuid = transaction.transfer_transaction_uuid ?? null;
-  const accountName = transaction.transfer_account_name ?? null;
+  const numbers = useAccountNumbers();
+  const otherAccount = transaction.transfer_account_name ?? null;
+  const accountName = otherAccount === null ? null : withAccountNumber(otherAccount, numbers.get(transaction.transfer_account_uuid ?? ''));
   const itemName = transaction.transfer_budget_item_name ?? null;
   const itemUuid = transaction.transfer_budget_item_uuid ?? null;
   const counts = otherSideCountsInBudget(transaction, transaction.type);
@@ -150,6 +154,8 @@ const TransactionFacts: React.FC<{
   merchants: MerchantLite[];
   selectedTags: Tag[];
 }> = ({ transaction, merchants, selectedTags }) => {
+  const numbers = useAccountNumbers();
+  const accountName = transaction.account_name ? withAccountNumber(transaction.account_name, numbers.get(transaction.account_uuid ?? '')) : null;
   const merchant = transaction.merchant_id ? merchants.find((listed) => listed.id === transaction.merchant_id) : undefined;
   const status = vocabularyLabel(STATUS_LABELS, transaction.status);
   const review = vocabularyLabel(REVIEW_LABELS, transaction.review_status);
@@ -194,10 +200,10 @@ const TransactionFacts: React.FC<{
         value={
           transaction.account_uuid ? (
             <Link asChild>
-              <RouterLink to={`/accounts/${transaction.account_uuid}`}>{transaction.account_name}</RouterLink>
+              <RouterLink to={`/accounts/${transaction.account_uuid}`}>{accountName}</RouterLink>
             </Link>
           ) : (
-            (transaction.account_name ?? NOTHING)
+            (accountName ?? NOTHING)
           )
         }
       />

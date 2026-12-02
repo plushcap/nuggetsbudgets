@@ -7,6 +7,7 @@ import RadixBudgetItemSelector from '../RadixBudgetItemSelector';
 import CategoryPicker from '../CategoryPicker';
 import { categoryPath } from '../../utils/categoryTree';
 import { fieldWord, fieldWords, type DraftReferenceLeaf } from './ruleDraft';
+import { withAccountNumber } from '../../utils/accountNumber';
 
 /** The rows a rule's conditions can name, for the pickers and the chips' names. */
 export interface RuleChoices {
@@ -108,7 +109,7 @@ const ReferenceField: React.FC<ReferenceFieldProps> = ({ leaf, onChange, choices
             <Select.Content>
               {left.map((account) => (
                 <Select.Item key={account.uuid} value={account.uuid}>
-                  {account.name}
+                  {withAccountNumber(account.name, account.account_number)}
                 </Select.Item>
               ))}
             </Select.Content>

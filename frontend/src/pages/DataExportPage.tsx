@@ -30,6 +30,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { apiErrorMessage } from '../utils/errors';
 import { personName } from '../utils/personName';
 import { readLastExport, writeLastExport, type ExportKind, type LastExport } from '../utils/lastExport';
+import { withAccountNumber } from '../utils/accountNumber';
 
 /** The transaction exports' columns that follow the amount and its balance: the same in both. */
 const TRANSACTION_DETAIL_COLUMNS = [
@@ -643,7 +644,7 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
                       <Select.Item value={ALL_ACCOUNTS}>All accounts</Select.Item>
                       {accounts.map(account => (
                         <Select.Item key={account.uuid} value={account.uuid}>
-                          {account.name}
+                          {withAccountNumber(account.name, account.account_number)}
                         </Select.Item>
                       ))}
                     </Select.Content>
