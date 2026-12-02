@@ -28,7 +28,7 @@ const options = (names: string[]): ResolverOptions<FieldValues> => ({
 
 /** What the form shows beside each of `fields` for these values. */
 async function shownBeside(schema: z.ZodType, values: FieldValues, fields: string[]) {
-  const resolver = withUnreadableAmounts(zodResolver(schema as never) as Resolver<FieldValues>);
+  const resolver: Resolver<FieldValues> = withUnreadableAmounts(zodResolver(schema as z.ZodType<FieldValues, FieldValues>));
   const { errors } = await resolver(values, undefined, options(Object.keys(values)));
   return Object.fromEntries(fields.map((field) => [field, (errors as Record<string, { message?: string } | undefined>)[field]?.message]));
 }
