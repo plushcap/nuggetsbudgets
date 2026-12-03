@@ -14,7 +14,7 @@ import SectionCard from '../components/SectionCard';
 import AllocationBar, { type AllocationSegment } from '../components/AllocationBar';
 import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/TableCard';
 import PositionAccountGroup from '../components/investments/PositionAccountGroup';
-import { DESKTOP_ONLY, PHONE_ONLY, counted } from '../components/investments/reportFigures';
+import { DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
 import { Money } from '../components/LedgerMoneyFormat';
 import type { BarTone, TextTone } from '../components/displayTones';
 import { cx } from '../components/templateStyles';
@@ -33,6 +33,7 @@ import { DateUtils } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { errorStatus } from '../utils/errors';
 import { holdingEventLabel, signedEventAmount } from '../utils/investmentText';
+import { counted } from '@nuggets/shared';
 
 /** The history shows a position's latest events; the activity ledger has them all. */
 const HISTORY_LIMIT = 100;

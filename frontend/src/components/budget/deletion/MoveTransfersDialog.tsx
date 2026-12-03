@@ -10,7 +10,8 @@ import PageLoader from '../../PageLoader';
 import FormActions from '../../FormActions';
 import { apiErrorMessage } from '../../../utils/errors';
 import { EMPTY_LIST } from '../../../utils/emptyList';
-import { BeforeAfter, kindWords, moveWords, plural, sameKindTargets, type DeletionItem } from './deletionParts';
+import { BeforeAfter, kindWords, moveWords, sameKindTargets, type DeletionItem } from './deletionParts';
+import { plural } from '@nuggets/shared';
 
 interface MoveTransfersDialogProps {
   item: DeletionItem;

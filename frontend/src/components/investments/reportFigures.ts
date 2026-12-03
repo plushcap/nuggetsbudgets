@@ -13,9 +13,6 @@ export const sumCents = (amounts: ReadonlyArray<number | string | null | undefin
 /** A loss red, by its cents (-0.004 is $0.00); a gain keeps the surface's own ink. */
 export const lossTone = (amount: number | null | undefined): TextTone => (centsOf(amount) < 0 ? 'red' : 'ink');
 
-/** "1 sale", "3 sales". */
-export const counted = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
-
 /** A percentage the API already rounded, as "2.05%". */
 export const percentText = (percentage: number): string => `${percentage.toFixed(2)}%`;
 

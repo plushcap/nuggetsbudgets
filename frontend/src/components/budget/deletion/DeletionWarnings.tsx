@@ -6,7 +6,8 @@ import KeyValueList, { KeyValueRow, type KeyValueItem } from '../../KeyValueList
 import Notice from '../../Notice';
 import { ledgerMoney } from '../../LedgerMoneyFormat';
 import { MEDIUM_DATE, formatCalendarDate } from '../../../utils/dateUtils';
-import { BeforeAfter, joinNames, plural, type DeletionItem } from './deletionParts';
+import { BeforeAfter, joinNames, type DeletionItem } from './deletionParts';
+import { plural } from '@nuggets/shared';
 
 /** What goes with one item, a line for each kind of thing it has (and its lines, always). */
 export function warningRows(item: DeletionItem): KeyValueItem[] {

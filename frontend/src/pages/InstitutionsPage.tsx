@@ -23,6 +23,7 @@ import InstitutionLogo from '../components/institutions/InstitutionLogo';
 import { rowClick } from '../components/StretchedLink';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import { SMALL_TEXT } from '../components/templateStyles';
+import { plural } from '@nuggets/shared';
 
 /** A page of the table: under this many institutions there is no pager. */
 const PAGE_SIZE = 25;
@@ -33,7 +34,7 @@ const editPath = (institution: Pick<Institution, 'uuid'>) => `/settings/institut
 const accountsPath = (institution: Pick<Institution, 'uuid'>) => `/accounts?institution=${institution.uuid}`;
 
 const accountCount = (institution: Institution): number => Number(institution.account_count ?? 0);
-const countWords = (count: number): string => `${count} ${count === 1 ? 'account' : 'accounts'}`;
+const countWords = (count: number): string => plural(count, 'account', 'accounts');
 
 const InstitutionsPage: React.FC = () => {
   const navigate = useNavigate();

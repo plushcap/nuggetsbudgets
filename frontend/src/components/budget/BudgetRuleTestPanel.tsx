@@ -1,6 +1,7 @@
 import React, { useId, useMemo, useState } from 'react';
 import { Box, Button, Select, Text, TextField } from '@radix-ui/themes';
 import type { BudgetItemMatchingRuleCount, BudgetItemMatchingRuleCounts } from '@nuggets/shared';
+import { counted } from '@nuggets/shared';
 import type { BudgetItemMatchingRule } from '../../services/api';
 import { byMatchOrder, useBudgetItemMatchingRuleCountsQuery } from '../../hooks/queries/budgetRuleOrder';
 import { formatCalendarDate } from '../../utils/dateUtils';
@@ -27,8 +28,6 @@ interface BudgetRuleTestPanelProps {
 
 const NO_MERCHANT = 'none';
 
-const plural = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
-
 /** A rule's count over the window, in words: its own matches, and how many it would file when others take some first. */
 function ruleCountText(count: BudgetItemMatchingRuleCount | undefined): string {
   if (!count) return '—';
@@ -36,7 +35,7 @@ function ruleCountText(count: BudgetItemMatchingRuleCount | undefined): string {
   if (count.skipped === 'invalid_pattern') return 'Can’t count this pattern';
   if (count.skipped === 'not_counted') return 'Not counted';
   const matches = count.matches ?? 0;
-  const text = plural(matches, 'transaction would match', 'transactions would match');
+  const text = counted(matches, 'transaction would match', 'transactions would match');
   return count.wins !== null && count.wins !== matches ? `${text}, ${count.wins.toLocaleString()} filed by it` : text;
 }
 
@@ -182,12 +181,12 @@ const BudgetRuleTestPanel: React.FC<BudgetRuleTestPanelProps> = ({ title, rules,
                   tone="amber"
                 />
               )}
-              {result.others.length > 0 && <KeyValueRow label="Also match" value={plural(result.others.length, 'more rule', 'more rules')} />}
+              {result.others.length > 0 && <KeyValueRow label="Also match" value={counted(result.others.length, 'more rule', 'more rules')} />}
               {result.needAmount.length > 0 && (
-                <KeyValueRow label="Need an amount" value={plural(result.needAmount.length, 'rule with a range', 'rules with a range')} tone="amber" />
+                <KeyValueRow label="Need an amount" value={counted(result.needAmount.length, 'rule with a range', 'rules with a range')} tone="amber" />
               )}
               {result.untested.length > 0 && (
-                <KeyValueRow label="Not tested here" value={plural(result.untested.length, 'regex rule', 'regex rules')} />
+                <KeyValueRow label="Not tested here" value={counted(result.untested.length, 'regex rule', 'regex rules')} />
               )}
             </KeyValueList>
             <Text as="p" color="gray" mt="3" className={SMALL_TEXT}>
@@ -217,9 +216,9 @@ const BudgetRuleTestPanel: React.FC<BudgetRuleTestPanelProps> = ({ title, rules,
                 <KeyValueList>
                   <KeyValueRow
                     label={`Filed under ${focusItem.name}`}
-                    value={`${(counts.data.item_matched ?? 0).toLocaleString()} of ${plural(counts.data.transactions, 'transaction', 'transactions')}`}
+                    value={`${(counts.data.item_matched ?? 0).toLocaleString()} of ${counted(counts.data.transactions, 'transaction', 'transactions')}`}
                   />
-                  <KeyValueRow label="Filed by any rule" value={plural(counts.data.matched, 'transaction', 'transactions')} />
+                  <KeyValueRow label="Filed by any rule" value={counted(counts.data.matched, 'transaction', 'transactions')} />
                   {focusRules.map((rule, i) => (
                     <KeyValueRow
                       key={rule.uuid}

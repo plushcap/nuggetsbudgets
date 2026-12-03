@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import { Button, Dialog, DropdownMenu, Flex, Select, Text } from '@radix-ui/themes';
 import { Lock } from 'lucide-react';
-import { BUDGET_PERIOD_CLOSED_CODE, BULK_TAG_MAX_TAGS, BULK_TAG_MAX_TRANSACTIONS, transactionReviewStatus } from '@nuggets/shared';
+import { BUDGET_PERIOD_CLOSED_CODE, BULK_TAG_MAX_TAGS, BULK_TAG_MAX_TRANSACTIONS, transactionReviewStatus, plural } from '@nuggets/shared';
 import type { BudgetItem, BudgetPeriod, Tag, Transaction, TransactionBulkEdit, User } from '../../services/api';
 import { isSessionExpiredError } from '../../services/api/base';
 import { useApplyTagsToTransactionsMutation, useBulkUpdateTransactionsMutation } from '../../hooks/queries';
@@ -33,7 +33,7 @@ interface TransactionBulkBarProps {
   onUpdated?: (() => void) | undefined;
 }
 
-const count = (n: number): string => `${n} ${n === 1 ? 'transaction' : 'transactions'}`;
+const count = (n: number): string => plural(n, 'transaction', 'transactions');
 
 /** That `n` selected rows are a closed budget period's, which review and the budget item leave as they are. */
 const closedSentence = (n: number): string =>

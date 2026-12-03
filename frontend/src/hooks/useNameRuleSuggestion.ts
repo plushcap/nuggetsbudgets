@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { merchantRuleCreateSchema, ruleTextFromMerchantName, type CountedMerchantRuleMethod, type MerchantRuleMatches } from '@nuggets/shared';
+import { merchantRuleCreateSchema, ruleTextFromMerchantName, type CountedMerchantRuleMethod, type MerchantRuleMatches, counted } from '@nuggets/shared';
 import { countMerchantRuleMatches } from '../services/api';
 import { merchantRuleMatchesKey, useMerchantRuleMatchesQuery, type UnsavedMerchantRule } from './queries';
-import { plural, takeableCount } from '../components/merchants/ruleTakeText';
+import { takeableCount } from '../components/merchants/ruleTakeText';
 import { useDebouncedValue } from './useDebouncedValue';
 
 /** How long the typing rests before the rule is counted. */
@@ -107,7 +107,7 @@ export function useNameRuleSuggestion(name: string): NameRuleSuggestion {
     if (!include || !valid || fresh || current === null) return null;
     const now = await queryClient.fetchQuery({ queryKey: merchantRuleMatchesKey(current), queryFn: () => countMerchantRuleMatches(current) });
     if (now.otherMerchantCount > 0) {
-      return `The rule also matches ${plural(now.otherMerchantCount, 'transaction', 'transactions')} of other merchants. Check it, then save again.`;
+      return `The rule also matches ${counted(now.otherMerchantCount, 'transaction', 'transactions')} of other merchants. Check it, then save again.`;
     }
     if (includeChoice === null && takeableCount(now) === 0) {
       return 'The rule matches no imported transaction now. Check it, then save again.';

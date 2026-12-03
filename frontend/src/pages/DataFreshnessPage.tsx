@@ -14,9 +14,10 @@ import StatusDot from '../components/StatusDot';
 import CopyableCode from '../components/CopyableCode';
 import { Money } from '../components/LedgerMoneyFormat';
 import { cx } from '../components/templateStyles';
-import { DESKTOP_ONLY, PHONE_ONLY, counted } from '../components/investments/reportFigures';
+import { DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
 import { useDataFreshnessQuery } from '../hooks/queries/investments';
 import { ageInDays, refreshPrompt } from '../utils/investmentText';
+import { counted } from '@nuggets/shared';
 
 /** Stale (there is data, but it is old) or missing (there never was any), in words. */
 const Status: React.FC<{ missing: boolean }> = ({ missing }) =>

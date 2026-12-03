@@ -1,9 +1,9 @@
 import React from 'react';
 import { Button, Dialog, Flex, Grid, Table, Text } from '@radix-ui/themes';
+import { counted } from '@nuggets/shared';
 import type { Merchant } from '../../services/api';
 import FormActions from '../FormActions';
 import MerchantPickerField from './MerchantPickerField';
-import { counted } from './merchantListView';
 
 interface MergeMerchantDialogProps {
   /** The merchant merged away (deleted), or null while the dialog still asks for it. */
@@ -20,7 +20,7 @@ interface MergeMerchantDialogProps {
 
 /** A merchant's transactions and rules, as the before and after columns read them. */
 const counts = (transactions: number, rules: number, rulesAtMost = false): string =>
-  `${counted(transactions, 'transaction')} · ${rulesAtMost ? 'up to ' : ''}${counted(rules, 'rule')}`;
+  `${counted(transactions, 'transaction', 'transactions')} · ${rulesAtMost ? 'up to ' : ''}${counted(rules, 'rule', 'rules')}`;
 
 /**
  * Asks before merging one merchant into another: which is merged away, which is kept, and

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ACCOUNT_TYPE_LABELS, vocabularyLabel, assetType } from '@nuggets/shared';
+import { ACCOUNT_TYPE_LABELS, vocabularyLabel, assetType, plural } from '@nuggets/shared';
 import { Badge, Box, Button, Flex, Grid, Link as TextLink, Text } from '@radix-ui/themes';
 import { type Account } from '../services/api';
 import { useAccountsQuery } from '../hooks/queries/accounts';
@@ -107,8 +107,6 @@ const sumBalances = (list: readonly Account[]): number | null =>
 /** A figure, or "Unavailable" when it couldn't be computed: never $0. Red below zero, by its cents. */
 const Balance: React.FC<{ amount: number | null }> = ({ amount }) =>
   amount === null ? <Text color="gray">Unavailable</Text> : <Money amount={amount} tone="negative" />;
-
-const countOf = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 
 /** The day an instant fell on, "Nov 13"; with its year when that isn't this one. */
 const shortDay = (instant: string): string => {
@@ -359,8 +357,8 @@ const AccountsPage: React.FC = () => {
           'Ledger',
           !loading &&
             (showHiddenAccounts
-              ? `${countOf(accounts.length, 'account', 'accounts')}, hidden and closed included`
-              : countOf(accounts.length, 'active account', 'active accounts'))
+              ? `${plural(accounts.length, 'account', 'accounts')}, hidden and closed included`
+              : plural(accounts.length, 'active account', 'active accounts'))
         )}
         title="Accounts"
         subtitle={subtitle}
@@ -432,7 +430,7 @@ const AccountsPage: React.FC = () => {
                       key={section.group}
                       title={groupTitle(section.group)}
                       count={eyebrowText(
-                        countOf(section.accounts.length, 'account', 'accounts'),
+                        plural(section.accounts.length, 'account', 'accounts'),
                         (groupCounts.get(section.group) ?? 0) > 1 && counted
                       )}
                       headerTone="subtle"

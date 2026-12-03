@@ -17,7 +17,7 @@ import FormActions from '../FormActions';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import { DateUtils } from '../../utils/dateUtils';
 import { useSeededState } from '../../hooks/useSeededState';
-import { sameBudgetItemKind } from '@nuggets/shared';
+import { sameBudgetItemKind, plural } from '@nuggets/shared';
 import { deletePageHref } from './deletion/deletionParts';
 import { errorMessage } from '../../utils/errors';
 
@@ -35,8 +35,6 @@ interface RetireBudgetItemDialogProps {
   onClose: () => void;
   onDone?: (outcome: RetireOutcome) => void;
 }
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
  * Retiring a budget item: archive it (hidden from new work, history kept),

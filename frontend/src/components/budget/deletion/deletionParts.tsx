@@ -6,9 +6,6 @@ import { ledgerMoney } from '../../LedgerMoneyFormat';
 
 export type DeletionItem = BudgetItemDeletionReportItem;
 
-/** "1 transaction", "3 transactions". */
-export const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
-
 /** The names joined as a sentence says them: "A", "A and B", "A, B and C". */
 export const joinNames = (names: readonly string[]): string =>
   names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;

@@ -22,6 +22,7 @@ import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { downloadCsv } from '../services/api/investments';
 import { apiErrorMessage } from '../utils/errors';
 import { logger } from '../utils/logger';
+import { plural } from '@nuggets/shared';
 
 /** The day a year before `day` ('YYYY-MM-DD'): Feb 29 goes to Feb 28. */
 const yearBefore = (day: string): string => {
@@ -29,15 +30,12 @@ const yearBefore = (day: string): string => {
   return `${String(Number(year) - 1).padStart(4, '0')}-${month}-${month === '02' && date === '29' ? '28' : date}`;
 };
 
-/** "1 holding", "3 holdings". */
-const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
-
 /** What the data-health report counts as out of date, in words: "2 prices and 1 expense ratio". */
 function staleText(prices: number, compositions: number, ratios: number): string {
   const parts = [
-    prices > 0 && counted(prices, 'price', 'prices'),
-    compositions > 0 && counted(compositions, 'fund composition', 'fund compositions'),
-    ratios > 0 && counted(ratios, 'expense ratio', 'expense ratios'),
+    prices > 0 && plural(prices, 'price', 'prices'),
+    compositions > 0 && plural(compositions, 'fund composition', 'fund compositions'),
+    ratios > 0 && plural(ratios, 'expense ratio', 'expense ratios'),
   ].filter((part): part is string => Boolean(part));
   const last = parts.pop() ?? '';
   return parts.length > 0 ? `${parts.join(', ')} and ${last}` : last;
@@ -70,8 +68,8 @@ const InvestmentsPage: React.FC = () => {
       void queryClient.invalidateQueries({ queryKey: investmentKeys.all });
       if (result.status === 'error') toast.error('Prices could not be refreshed.');
       else if (result.prices_failed > 0)
-        toast.success(`${counted(result.prices_updated, 'price', 'prices')} updated; ${result.prices_failed} could not be fetched.`);
-      else toast.success(`${counted(result.prices_updated, 'price', 'prices')} updated.`);
+        toast.success(`${plural(result.prices_updated, 'price', 'prices')} updated; ${result.prices_failed} could not be fetched.`);
+      else toast.success(`${plural(result.prices_updated, 'price', 'prices')} updated.`);
     } catch (err) {
       logger.error({ err }, 'Price refresh failed');
       toast.error(apiErrorMessage(err, 'Prices could not be refreshed.'));
@@ -105,7 +103,7 @@ const InvestmentsPage: React.FC = () => {
   const subtitle = !overview
     ? undefined
     : [
-        `${counted(accounts, 'investment account', 'investment accounts')}.`,
+        `${plural(accounts, 'investment account', 'investment accounts')}.`,
         freshness && staleCount === 0 ? 'Prices and fund data are up to date.' : '',
       ]
         .filter(Boolean)

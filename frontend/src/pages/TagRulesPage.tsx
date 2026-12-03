@@ -3,7 +3,7 @@ import { Link as RouterLink, Route, Routes, useNavigate } from 'react-router-dom
 import { toast } from 'react-hot-toast';
 import { Button, Callout, Flex, IconButton, Switch, Table, Text, Tooltip } from '@radix-ui/themes';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
-import { TAG_RULE_PROBLEM_LABELS, tagRuleAppliesTo, tagRuleMode } from '@nuggets/shared';
+import { TAG_RULE_PROBLEM_LABELS, tagRuleAppliesTo, tagRuleMode, counted } from '@nuggets/shared';
 import {
   useDeleteTagRuleMutation,
   useReorderTagRulesMutation,
@@ -63,9 +63,6 @@ const ruleWrite = (rule: TagRule, changes: { is_active: boolean }) => ({
   is_active: changes.is_active,
   conditions: conditionsForWrite(rule.conditions),
 });
-
-/** A count with its noun: "1 transaction", "12 budget items". */
-const counted = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
 
 /** What carries the rule's tag (or category) because of it now. */
 const tagged = (rule: TagRule): string => {

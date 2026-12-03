@@ -11,7 +11,8 @@ import { eyebrowText } from '../../Eyebrow';
 import { apiErrorMessage } from '../../../utils/errors';
 import { formatInstantDate } from '../../../utils/dateUtils';
 import { EMPTY_LIST } from '../../../utils/emptyList';
-import { attachmentHref, attachmentTargets, plural, type DeletionItem } from './deletionParts';
+import { attachmentHref, attachmentTargets, type DeletionItem } from './deletionParts';
+import { plural } from '@nuggets/shared';
 
 type Attachment = DeletionItem['blockers']['attachments'][number];
 

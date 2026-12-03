@@ -14,11 +14,12 @@ import InfoPopover from '../components/InfoPopover';
 import { Money } from '../components/LedgerMoneyFormat';
 import type { StatusTone } from '../components/displayTones';
 import { cx } from '../components/templateStyles';
-import { counted, percentText, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
+import { percentText, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
 import { useReconciliationQuery } from '../hooks/queries/investments';
 import type { ReconciliationResult } from '../services/api/investments';
 import { MEDIUM_DATE, formatInstantDate } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
+import { counted } from '@nuggets/shared';
 
 type ReconciledAccount = ReconciliationResult['accounts'][number];
 

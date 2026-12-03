@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Badge, Button, Flex, Table, Text } from '@radix-ui/themes';
 import { Lock, Unlock } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { isUuid, type PayYearCheck, type PayYearEmployer, type PayYearRow, type PayYearRowChange, type PayYearSummary } from '@nuggets/shared';
+import { isUuid, type PayYearCheck, type PayYearEmployer, type PayYearRow, type PayYearRowChange, type PayYearSummary, plural } from '@nuggets/shared';
 import { useClosePayYearMutation, usePayYearQuery, useReopenPayYearMutation } from '../hooks/queries';
 import { useConfirmation } from '../hooks/useConfirmation';
 import { useAuth } from '../contexts/AuthContext';
@@ -40,8 +40,6 @@ import { useBreadcrumb } from '../components/shell/pageChrome';
 const YEAR = /^\d{4}$/;
 /** How many open checks the close's dialog lists before it says how many more there are. */
 const DIALOG_CHECKS = 8;
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 // What a check is about, for its row's name, and what its W-2 side is compared with. A kind
 // missing here (a new one) reads by its employer and its own message.

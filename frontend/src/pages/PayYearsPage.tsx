@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, Flex, Select, Table, Text } from '@radix-ui/themes';
-import { isUuid, type PayYearListItem } from '@nuggets/shared';
+import { isUuid, type PayYearListItem, plural } from '@nuggets/shared';
 import { useHouseholdPeopleQuery, usePayYearsQuery } from '../hooks/queries';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { closedDay, paySourceWords, payYearPath } from '../utils/payYears';
@@ -23,8 +23,6 @@ const ALL = 'all';
 /** Columns a phone's table leaves out; the person moves under the year there. */
 const DESKTOP_ONLY = 'max-sm:hidden';
 const PHONE_ONLY = 'sm:hidden';
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /** A closed year whose figures saved at the close couldn't be read, so its row shows today's (as its page says). */
 const UNREADABLE = 'Saved figures unreadable: today’s shown';

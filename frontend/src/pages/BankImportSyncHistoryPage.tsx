@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Box, Button, Flex, IconButton, Select, Table, Text, Tooltip, VisuallyHidden } from '@radix-ui/themes';
-import { isUuid, SYNC_LOG_SEARCH_MAX, type SyncLog } from '@nuggets/shared';
+import { isUuid, SYNC_LOG_SEARCH_MAX, type SyncLog, plural } from '@nuggets/shared';
 import {
   useImportSettingsQuery,
   useImportSyncLogQuery,
@@ -67,16 +67,15 @@ const formatDuration = (startTime: string | null, endTime: string | null): strin
 const formatStarted = (startTime: string | null): string =>
   startTime ? formatInstantDate(startTime, undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
 
-const counted = (count: number | null, one: string, many: string): string | null =>
-  count && count > 0 ? `${count} ${count === 1 ? one : many}` : null;
+const countIfAny = (count: number | null, one: string, many: string): string | null => (count && count > 0 ? plural(count, one, many) : null);
 
 /** What a sync did, in words: its counts that aren't zero, or that it brought nothing new. */
 const resultWords = (log: SyncLog): string => {
   const parts = [
-    counted(log.accounts_synced, 'account', 'accounts'),
-    counted(log.transactions_imported, 'imported', 'imported'),
-    counted(log.transactions_updated, 'updated', 'updated'),
-    counted(log.balance_adjustments_created, 'balance adjustment', 'balance adjustments'),
+    countIfAny(log.accounts_synced, 'account', 'accounts'),
+    countIfAny(log.transactions_imported, 'imported', 'imported'),
+    countIfAny(log.transactions_updated, 'updated', 'updated'),
+    countIfAny(log.balance_adjustments_created, 'balance adjustment', 'balance adjustments'),
   ].filter((part): part is string => part !== null);
   if (parts.length > 0) return parts.join(' · ');
   if (log.sync_status === 'started') return 'Still running';

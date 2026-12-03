@@ -2,6 +2,7 @@ import React from 'react';
 import { Button, Flex, Text } from '@radix-ui/themes';
 import { AlertTriangle } from 'lucide-react';
 import type { BudgetRuleConflict, BudgetRuleConflictReason, BudgetRuleConflicts } from '@nuggets/shared';
+import { plural } from '@nuggets/shared';
 import type { BudgetItemMatchingRule } from '../../services/api';
 import { formatCalendarDate } from '../../utils/dateUtils';
 import { ledgerMoney } from '../LedgerMoneyFormat';
@@ -56,8 +57,6 @@ const LOSES_BECAUSE: Readonly<Record<BudgetRuleConflictReason, string>> = {
   priority: 'that rule’s priority comes first',
   older: 'same priority, and that rule is older',
 };
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The other rule in a few words, with its budget item. */
 function otherRule(side: RuleConflictSide): string {

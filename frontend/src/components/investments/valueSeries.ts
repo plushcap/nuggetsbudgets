@@ -1,6 +1,6 @@
 import type { ValueSeriesPoint } from '@nuggets/shared';
+import { counted } from '@nuggets/shared';
 import { calendarDaysBetween } from '../../utils/dateUtils';
-import { counted } from './reportFigures';
 import type { ChartPoint } from './PortfolioLineChart';
 
 /**

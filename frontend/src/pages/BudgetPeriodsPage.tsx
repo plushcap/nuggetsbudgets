@@ -30,6 +30,7 @@ import { CLOSED_UNCHECKED_LABEL } from '../components/closeout/ClosedPeriodNotic
 import { CLOSE_EARLIER_LABEL, useCloseEarlierMonths } from '../components/closeout/closeEarlier';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import { SMALL_TEXT } from '../components/templateStyles';
+import { plural } from '@nuggets/shared';
 
 /** A page of the table: under this many periods there is no pager. */
 const PAGE_SIZE = 25;
@@ -57,8 +58,6 @@ export function periodStatus(
 // A period's first and last days are calendar dates, not UTC instants.
 const formatDateRange = (startDate: string, endDate: string) =>
   `${formatCalendarDate(startDate, undefined, { month: 'short', day: 'numeric' })} – ${formatCalendarDate(endDate, undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`;
-
-const countWords = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 const BudgetPeriodsPage: React.FC = () => {
   const navigate = useNavigate();
@@ -269,7 +268,7 @@ const BudgetPeriodsPage: React.FC = () => {
           label="Filter budget periods"
           actions={
             <Text color="gray" className={SMALL_TEXT}>
-              {countWords(filteredPeriods.length, 'period', 'periods')}
+              {plural(filteredPeriods.length, 'period', 'periods')}
               {span && ` · ${span}`}
             </Text>
           }
@@ -333,8 +332,8 @@ const BudgetPeriodsPage: React.FC = () => {
                         {period.closed_at && period.closed_unchecked && <Badge color="gray">{CLOSED_UNCHECKED_LABEL}</Badge>}
                       </Flex>
                       <Text color="gray" weight="regular" className={`${SMALL_TEXT} md:hidden`}>
-                        {dates} · {countWords(transactions, 'transaction', 'transactions')} · {countWords(items, 'item', 'items')} ·{' '}
-                        {countWords(events, 'event', 'events')}
+                        {dates} · {plural(transactions, 'transaction', 'transactions')} · {plural(items, 'item', 'items')} ·{' '}
+                        {plural(events, 'event', 'events')}
                       </Text>
                     </Flex>
                   </Table.RowHeaderCell>

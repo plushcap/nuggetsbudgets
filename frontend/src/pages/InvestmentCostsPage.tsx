@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Flex, Link as TextLink, Table, Text } from '@radix-ui/themes';
-import { FEE_TYPE_LABELS, vocabularyLabel } from '@nuggets/shared';
+import { FEE_TYPE_LABELS, vocabularyLabel, counted } from '@nuggets/shared';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -13,7 +13,7 @@ import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/T
 import Notice from '../components/Notice';
 import { Money } from '../components/LedgerMoneyFormat';
 import { cx } from '../components/templateStyles';
-import { counted, listed, percentText, sumCents, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
+import { listed, percentText, sumCents, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
 import { useCostOfOwnershipQuery, useDataFreshnessQuery, useFeesSummaryQuery } from '../hooks/queries/investments';
 import { centsOf } from '../utils/currency';
 import { EMPTY_LIST } from '../utils/emptyList';

@@ -50,9 +50,10 @@ import {
   computeAllSubtotals,
   deriveBudgetSections,
   matchesBudgetSearch,
+  plural,
 } from '@nuggets/shared';
 import Notice from '../components/Notice';
-import { deletePageHref, plural } from '../components/budget/deletion/deletionParts';
+import { deletePageHref } from '../components/budget/deletion/deletionParts';
 
 const SUBTITLE = 'Planned against actual for every income source and expense.';
 
