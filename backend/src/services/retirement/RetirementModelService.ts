@@ -20,6 +20,7 @@ import {
   ONE_OFF_MIN_CENTS,
   categoryPathText,
   CHILD_HEALTHCARE_RELATIONSHIPS,
+  isAdultRelationship,
   ONE_OFF_MULTIPLE,
   employerContributionTreatment,
   milestoneKind,
@@ -258,9 +259,6 @@ async function baselinesOf(
   return out;
 }
 
-/** The adults: those whose healthcare the plan buys after work (to 65, then Medicare), and who may have a former spouse. */
-const ADULT_RELATIONSHIPS: ReadonlySet<string> = new Set(['self', 'spouse', 'partner']);
-
 /** A category of health insurance premiums: its path ("Health › Insurance", or its own name alone) says health (or medical) and insurance (or premium). */
 const HEALTH_INSURANCE = /^(?=.*\b(health|medical)\b)(?=.*\b(insurance|premiums?)\b)/i;
 
@@ -484,7 +482,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
       // The plan buys an adult healthcare after work, and a child or dependent cover to their
       // cover-until age once no adult works, unless they are left out (the defaults when no amount is set).
       healthcare:
-        row && (ADULT_RELATIONSHIPS.has(p.relationship) || CHILD_HEALTHCARE_RELATIONSHIPS.has(p.relationship)) && row.healthcare_included
+        row && (isAdultRelationship(p.relationship) || CHILD_HEALTHCARE_RELATIONSHIPS.has(p.relationship)) && row.healthcare_included
           ? { pre65_monthly_cents: centsOrNull(row.healthcare_pre65_monthly), medicare_monthly_cents: centsOrNull(row.healthcare_medicare_monthly) }
           : null,
       healthcare_cover_until_age: row ? row.healthcare_cover_until_age : null,
@@ -494,7 +492,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
       in_high_school: p.relationship === 'child' && p.in_high_school,
       // A former spouse is a household person's fact, the same in every plan; an adult's only.
       former_spouse:
-        ADULT_RELATIONSHIPS.has(p.relationship) && p.former_spouse_benefit_at_fra !== null && p.former_spouse_birth_date !== null && p.former_spouse_marriage_years !== null
+        isAdultRelationship(p.relationship) && p.former_spouse_benefit_at_fra !== null && p.former_spouse_birth_date !== null && p.former_spouse_marriage_years !== null
           ? {
               benefit_at_fra_cents: numericToCents(p.former_spouse_benefit_at_fra),
               birth_date: p.former_spouse_birth_date,

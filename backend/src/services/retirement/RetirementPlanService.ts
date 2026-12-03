@@ -15,7 +15,7 @@ import {
   spendingFate,
   defaultAccountIncluded,
   defaultSpendingFate,
-  householdRelationship,
+  ADULT_RELATIONSHIPS,
   mergeRetirementSettings,
   layScenarioRow,
   neutralizeScenarioRow,
@@ -101,9 +101,6 @@ const logger = createLogger({ service: 'RetirementPlanService' });
  * @nuggets/shared): a later change of the base reaches every field a scenario didn't change.
  * DELETE of a scenario's row takes the scenario back to the base's.
  */
-
-/** The relationships the base plan starts with: the household's adults. */
-const PLAN_RELATIONSHIPS = [householdRelationship.enum.self, householdRelationship.enum.spouse, householdRelationship.enum.partner];
 
 /** `basis` with the body's sent fields (those not undefined) over it. */
 function overlay<B extends object>(basis: B, body: { [K in keyof B]?: B[K] | undefined }): B {
@@ -303,14 +300,15 @@ export async function createPlan(input: RetirementPlanCreateInput, userId: numbe
   }
 
   if (parentId === null) {
-    // Each starts with no salary, so as not working (no retirement age): an adult at home, or
-    // retired already, doesn't hold back the household's retirement. Giving them a salary and a
-    // retirement age makes them a working person. At most the plan's limit of people.
+    // The base plan starts with the household's adults (ADULT_RELATIONSHIPS). Each starts with
+    // no salary, so as not working (no retirement age): an adult at home, or retired already,
+    // doesn't hold back the household's retirement. Giving them a salary and a retirement age
+    // makes them a working person. At most the plan's limit of people.
     await sql`
       INSERT INTO retirement_plan_people (plan_id, person_id, retirement_age_months, created_by_user_id, updated_by_user_id)
       SELECT ${created.id}, hp.id, NULL, ${userId}, ${userId}
         FROM household_people hp
-       WHERE hp.relationship = ANY(${PLAN_RELATIONSHIPS}::text[])
+       WHERE hp.relationship = ANY(${ADULT_RELATIONSHIPS}::text[])
        ORDER BY hp.sort_order, hp.birth_date, hp.id
        LIMIT ${RETIREMENT_LIMITS.plan_people}
        -- Held until the rows are written, so a person deleted at the same time isn't half-referenced.
