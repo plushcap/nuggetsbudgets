@@ -241,17 +241,19 @@ describeDb('calculate_figures_for_period_items', () => {
     return { periodItems };
   };
 
-  /** Every period item's figures each way, as text, on `client` (which has the temporary functions). */
-  const everyWay = async (client: PoolClient, ids: number[]) =>
-    (
-      await client.query<Row>(
+  /**
+   * Every period item's figures each way, as text, on `client` (which has the temporary functions).
+   * The definitions from before are asked on their own: joined to the rows, with statistics taken
+   * before the seeding, the set one ran again for every row (242 rows took 12 seconds).
+   */
+  const everyWay = async (client: PoolClient, ids: number[]): Promise<Row[]> => {
+    const rows = (
+      await client.query<Omit<Row, 'remaining_before' | 'set_remaining_before'>>(
         `SELECT u.id, bp.closed_at IS NOT NULL AS closed, bi.expense_type, bi.rollover,
                 calculate_budget_for_period_item(u.id)::text AS budget,
                 calculate_actual_for_period_item(u.id)::text AS actual,
                 calculate_remaining_for_period_item(u.id)::text AS remaining,
-                pg_temp.remaining_before(u.id)::text AS remaining_before,
                 s.remaining::text AS set_remaining,
-                sb.remaining::text AS set_remaining_before,
                 f.budget::text AS figures_budget,
                 f.actual::text AS figures_actual,
                 f.remaining::text AS figures_remaining
@@ -261,11 +263,19 @@ describeDb('calculate_figures_for_period_items', () => {
            JOIN budget_period bp ON bp.id = bpi.budget_period_id
            LEFT JOIN calculate_figures_for_period_items($1::int[]) f ON f.budget_period_item_id = u.id
            LEFT JOIN calculate_remaining_for_period_items($1::int[]) s ON s.budget_period_item_id = u.id
-           LEFT JOIN pg_temp.remaining_set_before($1::int[]) sb ON sb.budget_period_item_id = u.id
           ORDER BY u.id`,
         [ids]
       )
     ).rows;
+    const byId = async (text: string) => {
+      const answer = (await client.query<{ id: number; remaining: string }>(text, [ids])).rows;
+      expect(answer, text).toHaveLength(ids.length);
+      return new Map(answer.map((row) => [row.id, row.remaining]));
+    };
+    const before = await byId('SELECT id, pg_temp.remaining_before(id)::text AS remaining FROM unnest($1::int[]) AS u(id)');
+    const setBefore = await byId('SELECT budget_period_item_id AS id, remaining::text FROM pg_temp.remaining_set_before($1::int[])');
+    return rows.map((row) => ({ ...row, remaining_before: before.get(row.id) ?? '', set_remaining_before: setBefore.get(row.id) ?? null }));
+  };
 
   const expectSame = (rows: Row[], label: string) => {
     for (const row of rows) {
@@ -346,7 +356,7 @@ describeDb('calculate_figures_for_period_items', () => {
     const { periodItems } = await seedTenant(b, 5, 2001);
     const theirs = periodItems.map((p) => p.id);
     const mine = (await a.pool.query<{ id: number }>('SELECT id FROM budget_period_items ORDER BY id LIMIT 3')).rows.map((r) => r.id);
-    const answer = async (ids: Array<number | null>) =>
+    const answer = async (ids: Array<number | null> | null) =>
       (
         await a.pool.query<{ budget_period_item_id: number }>(
           'SELECT budget_period_item_id FROM calculate_figures_for_period_items($1::int[]) ORDER BY 1',
@@ -355,6 +365,7 @@ describeDb('calculate_figures_for_period_items', () => {
       ).rows.map((r) => r.budget_period_item_id);
     expect(await answer([mine[0], mine[0], mine[1], null, -1, 2147483647, ...theirs])).toEqual([mine[0], mine[1]]);
     expect(await answer([])).toEqual([]);
+    expect(await answer(null)).toEqual([]);
     // B's own figures don't see A's rows either.
     expectSame(await withBefore(b, (client) => everyWay(client, theirs)), 'tenant B');
   }, 120_000);
