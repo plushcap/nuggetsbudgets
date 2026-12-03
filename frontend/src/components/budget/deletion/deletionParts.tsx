@@ -6,10 +6,6 @@ import { ledgerMoney } from '../../LedgerMoneyFormat';
 
 export type DeletionItem = BudgetItemDeletionReportItem;
 
-/** The names joined as a sentence says them: "A", "A and B", "A, B and C". */
-export const joinNames = (names: readonly string[]): string =>
-  names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-
 /** An item's kind in words, as the pickers that take only its kind say it: "Expense · Monthly · rolls over". */
 export const kindWords = (kind: DeletionItem['kind']): string =>
   [kind.expense_type ?? 'No type', kind.type ?? 'no budget type', kind.rollover ? 'rolls over' : 'doesn’t roll over'].join(' · ');

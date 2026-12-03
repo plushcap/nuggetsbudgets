@@ -22,7 +22,7 @@ import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { downloadCsv } from '../services/api/investments';
 import { apiErrorMessage } from '../utils/errors';
 import { logger } from '../utils/logger';
-import { plural } from '@nuggets/shared';
+import { plural, joinNames } from '@nuggets/shared';
 
 /** The day a year before `day` ('YYYY-MM-DD'): Feb 29 goes to Feb 28. */
 const yearBefore = (day: string): string => {
@@ -37,8 +37,7 @@ function staleText(prices: number, compositions: number, ratios: number): string
     compositions > 0 && plural(compositions, 'fund composition', 'fund compositions'),
     ratios > 0 && plural(ratios, 'expense ratio', 'expense ratios'),
   ].filter((part): part is string => Boolean(part));
-  const last = parts.pop() ?? '';
-  return parts.length > 0 ? `${parts.join(', ')} and ${last}` : last;
+  return joinNames(parts);
 }
 
 const InvestmentsPage: React.FC = () => {

@@ -234,6 +234,3 @@ export function lastSurvivor(model: RetirementModel): { name: string; age: numbe
   }
   return best && { name: best.name, age: best.age };
 }
-
-/** Names as a list: "Morgan", "Morgan and Sasha", "Morgan, Sasha and Riley". */
-export const namesText = (names: readonly string[]): string => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);

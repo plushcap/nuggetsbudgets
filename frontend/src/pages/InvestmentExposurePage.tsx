@@ -2,7 +2,7 @@ import React from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, Flex, Link as TextLink, Table, Text } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
-import { rowsToCsv } from '@nuggets/shared';
+import { rowsToCsv, joinNames } from '@nuggets/shared';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -15,7 +15,7 @@ import Notice from '../components/Notice';
 import { rowClick } from '../components/StretchedLink';
 import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import { cx } from '../components/templateStyles';
-import { listed, percentText, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
+import { percentText, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
 import { useHoldingsQuery, useUnderlyingExposureQuery } from '../hooks/queries/investments';
 import { centsOf, centsToAmount } from '../utils/currency';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -151,7 +151,7 @@ const InvestmentExposurePage: React.FC = () => {
               <Notice tone="warn" title="Concentration">
                 {concentrated.length === 1
                   ? `${concentrated[0]?.name ?? concentrated[0]?.ticker} is ${percentText(concentrated[0]?.percentage ?? 0)} of your portfolio once fund holdings are included.`
-                  : `${listed(concentrated.map((row) => `${row.name ?? row.ticker} (${percentText(row.percentage)})`))} are each more than ${CONCENTRATION_THRESHOLD_PCT}% of your portfolio once fund holdings are included.`}
+                  : `${joinNames(concentrated.map((row) => `${row.name ?? row.ticker} (${percentText(row.percentage)})`))} are each more than ${CONCENTRATION_THRESHOLD_PCT}% of your portfolio once fund holdings are included.`}
               </Notice>
             )}
             {data.unknown_value > 0 && (

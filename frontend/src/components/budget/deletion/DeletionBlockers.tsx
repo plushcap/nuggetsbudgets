@@ -6,8 +6,8 @@ import SectionCard from '../../SectionCard';
 import AttentionList from '../../AttentionList';
 import { ledgerMoney } from '../../LedgerMoneyFormat';
 import { periodKey } from '../../../utils/budgetPeriods';
-import { attachmentHref, joinNames, moveWords, type DeletionItem } from './deletionParts';
-import { plural } from '@nuggets/shared';
+import { attachmentHref, moveWords, type DeletionItem } from './deletionParts';
+import { plural, joinNames } from '@nuggets/shared';
 
 /** The fixes a blocker opens, each its own dialog. */
 export type DeletionFix = 'transactions' | 'balance' | 'attachments' | 'moves';

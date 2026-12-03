@@ -9,8 +9,9 @@ import {
   type RetirementModelWarning,
   type RetirementSimulation,
   type RetirementWays,
+  joinNames,
 } from '@nuggets/shared';
-import { addMonthsToDay, ageOfDay, monthYear, namesText, percentText, SPLIT_STALE_DAYS } from './retirementText';
+import { addMonthsToDay, ageOfDay, monthYear, percentText, SPLIT_STALE_DAYS } from './retirementText';
 import type { RetirementTab } from './types';
 
 /**
@@ -34,7 +35,7 @@ export const workingPeople = (model: RetirementModel): RetirementModelPerson[] =
 export const agesLine = (people: readonly { name: string; months: number }[]): string => people.map((p) => `${p.name} ${ageShort(p.months)}`).join(' · ');
 
 /** The ages alone, for a sentence: "58 and 57". */
-export const agesWords = (months: readonly number[]): string => namesText(months.map(ageShort));
+export const agesWords = (months: readonly number[]): string => joinNames(months.map(ageShort));
 
 /**
  * Whether the plan as set meets the target: the paths it lasts in against the paths needed,

@@ -15,6 +15,7 @@ import {
   type RetirementAssumedItem,
   type RetirementModel,
   type RetirementProjection,
+  joinNames,
 } from '@nuggets/shared';
 import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../TableCard';
 import Notice, { NoticeLink } from '../Notice';
@@ -38,7 +39,7 @@ import RetirementGlossary from './RetirementGlossary';
 import ScenarioComparisonTable from './ScenarioComparisonTable';
 import { RetryButton } from './WorkerFailure';
 import { DOLLAR_BASES, byYearInDollars, dollarsFileTag, dollarsNote, dollarsText, planStartYear, type DollarBasis } from './retirementDollars';
-import { TREATMENT_SHORT, addMonthsToDay, csvWholeAmount, namesText, percentText, projectedMoney } from './retirementText';
+import { TREATMENT_SHORT, addMonthsToDay, csvWholeAmount, percentText, projectedMoney } from './retirementText';
 import { keyYears, planHolds, tabWords, thingsToCheck } from './overviewFigures';
 import { OverviewBand, PlanGapSection, ThingsToCheck, type Way } from './OverviewParts';
 import { usePlanChanges } from './planChanges';
@@ -86,9 +87,9 @@ export function yearMarkers(model: RetirementModel): YearMarker[] {
     .map(([year, { retire, claim, die }]) => ({
       year,
       label: [
-        retire.length ? `${namesText(retire)} ${retire.length > 1 ? 'retire' : 'retires'}` : '',
-        claim.length ? `${namesText(claim)} ${claim.length > 1 ? 'claim' : 'claims'} SS` : '',
-        die.length ? `${namesText(die)} ${die.length > 1 ? 'die' : 'dies'} (what-if)` : '',
+        retire.length ? `${joinNames(retire)} ${retire.length > 1 ? 'retire' : 'retires'}` : '',
+        claim.length ? `${joinNames(claim)} ${claim.length > 1 ? 'claim' : 'claims'} SS` : '',
+        die.length ? `${joinNames(die)} ${die.length > 1 ? 'die' : 'dies'} (what-if)` : '',
       ]
         .filter(Boolean)
         .join(' · '),

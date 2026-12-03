@@ -16,12 +16,6 @@ export const lossTone = (amount: number | null | undefined): TextTone => (centsO
 /** A percentage the API already rounded, as "2.05%". */
 export const percentText = (percentage: number): string => `${percentage.toFixed(2)}%`;
 
-/** "A", "A and B", "A, B and C". */
-export function listed(names: readonly string[]): string {
-  const last = names[names.length - 1] ?? '';
-  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${last}` : last;
-}
-
 /** A column a phone's table leaves out. */
 export const DESKTOP_ONLY = 'max-sm:hidden';
 /** A line that stands in for those columns, on a phone only. */

@@ -7,6 +7,7 @@ import {
   type TagRuleMatch,
   type TagRuleMode,
   type TagRuleTextMethod,
+  joinNames,
 } from '@nuggets/shared';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 
@@ -79,9 +80,6 @@ const TEXT_VERBS: Record<TagRuleTextMethod, [string, string]> = {
   ends_with: ['ends with', 'does not end with'],
   regex: ['matches the pattern', 'does not match the pattern'],
 };
-
-const joinNames = (names: string[], word: 'or' | 'and'): string =>
-  names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} ${word} ${names[names.length - 1]}`;
 
 /** One condition in words: "Merchant is Costco or Sam's Club", "Amount is money out of at least $50.00". */
 export function describeCondition(condition: TagRuleConditionResponse): string {
