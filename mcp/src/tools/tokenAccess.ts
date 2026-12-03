@@ -10,7 +10,7 @@ export const TOKEN_ACCESS_TOOLS = defineTools({ untrustedFields: [] }, (tool) =>
     name: 'get_token_access',
     title: 'Get this token’s access level',
     description:
-      'Return the access level of the token you are using now: level (0 is Off, else 1 to 4) and its name, ' +
+      'Return the access level of the token you are using now: level (1 to 4; an Off token is refused, with token_level 0) and its name, ' +
       'and while its owner has raised it for a while, raisedUntil (when the raise ends) and fallbackLevel (the level it goes back to then); both are null otherwise. ' +
       'Each tool’s description ends with the level it needs. Only the user changes the level, in Settings → MCP Access; no tool does.',
     inputSchema: {},

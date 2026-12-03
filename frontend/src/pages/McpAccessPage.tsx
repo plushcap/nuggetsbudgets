@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { toast } from 'react-hot-toast';
 import { AlertTriangle, MoreHorizontal, PauseCircle } from 'lucide-react';
 import { Box, Button, Dialog, DropdownMenu, Flex, IconButton, RadioGroup, SegmentedControl, Select, Table, Text, TextField } from '@radix-ui/themes';
@@ -154,6 +154,9 @@ const RAISE_CHOICES: ReadonlyArray<{ value: RaiseChoice; label: string }> = [
 ];
 const DEFAULT_RAISE: RaiseChoice = '1h';
 
+/** How long after a raise's end the list is loaded again, so the server's clock has passed it too. */
+const RAISE_END_SLACK_MS = 1000;
+
 /** A token's raise, in words: "Until Today 3:45 PM, then level 1"; null without one. */
 const raiseWords = (t: Pick<McpToken, 'raisedUntil' | 'fallbackLevel'>): string | null =>
   t.raisedUntil && t.fallbackLevel !== null ? `Until ${shortInstant(t.raisedUntil)}, then ${mcpAccessLevelName(t.fallbackLevel).toLowerCase()}` : null;
@@ -214,6 +217,17 @@ const McpAccessPage: React.FC = () => {
   const tokensQuery = useMcpTokensQuery({ meta: { suppressErrorToast: true } });
   // `null` preserves the page's "still loading" state (no successful load yet).
   const tokens: McpToken[] | null = tokensQuery.data ?? null;
+  // When the first raise on the list ends, load the list again, so its token shows the level it went back to.
+  const firstRaiseEnd = useMemo(() => {
+    const ends = (tokensQuery.data ?? []).flatMap((t) => (t.raisedUntil ? [new Date(t.raisedUntil).getTime()] : []));
+    return ends.length > 0 ? Math.min(...ends) : null;
+  }, [tokensQuery.data]);
+  const { refetch: refetchTokens } = tokensQuery;
+  useEffect(() => {
+    if (firstRaiseEnd === null || Number.isNaN(firstRaiseEnd)) return undefined;
+    const timer = setTimeout(() => void refetchTokens(), Math.max(0, firstRaiseEnd - Date.now()) + RAISE_END_SLACK_MS);
+    return () => clearTimeout(timer);
+  }, [firstRaiseEnd, refetchTokens]);
   const mintTokenMutation = useMintMcpTokenMutation();
   const revokeTokenMutation = useRevokeMcpTokenMutation();
   const setLevelMutation = useSetMcpTokenLevelMutation();

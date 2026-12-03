@@ -349,6 +349,18 @@ describe('McpAccessPage', () => {
     expect(toast.success).toHaveBeenCalledWith('"agent" is now at level 1');
   });
 
+  it('loads the tokens again when a raise ends, so the token shows the level it went back to', async () => {
+    const token = { ...minted, uuid: 'a', label: 'agent', tenantName: 'Household', lastUsedAt: null };
+    api.getMcpTokens
+      .mockResolvedValueOnce([{ ...token, level: 3, raisedUntil: new Date(Date.now() + 100).toISOString(), fallbackLevel: 1 }])
+      .mockResolvedValue([{ ...token, level: 1, raisedUntil: null, fallbackLevel: null }]);
+    renderPage();
+    const row = within((await screen.findByText('agent')).closest('tr') as HTMLElement);
+    expect(row.getAllByText(/Until .+, then level 1/).length).toBeGreaterThan(0);
+    await waitFor(() => expect(row.queryByText(/Until /)).not.toBeInTheDocument(), { timeout: 3000 });
+    expect(within(row.getByRole('radiogroup', { name: 'Access level of agent' })).getByRole('radio', { name: '1' })).toBeChecked();
+  });
+
   it('turns every token off at once, after a confirmation', async () => {
     api.getMcpTokens.mockResolvedValue([
       { ...minted, uuid: 'a', label: 'reader', level: 1, tenantName: 'Household', lastUsedAt: null },
