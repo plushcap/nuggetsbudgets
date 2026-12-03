@@ -12,12 +12,7 @@ export function createMerchantSpendingRoutes(): Router {
   const router = Router();
 
   router.get('/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const spending = await getMerchantSpending(String(req.params.uuid));
-    if (!spending) {
-      res.status(404).json({ error: 'Merchant not found' });
-      return;
-    }
-    res.json(spending);
+    res.json(await getMerchantSpending(String(req.params.uuid)));
   }));
 
   return router;

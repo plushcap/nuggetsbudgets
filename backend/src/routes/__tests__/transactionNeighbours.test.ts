@@ -224,7 +224,12 @@ describe('Transaction neighbours in the paged list', () => {
   });
 
   it('answers 404 for a transaction that does not exist, and 400 for a filter that is not one', async () => {
-    await request(app).get('/api/transactions/00000000-0000-7000-8000-000000000000/neighbours').expect(404);
+    // The transaction's refusal, as every other transaction route answers it: the detail, its
+    // neighbours and its attachments alike.
+    for (const path of ['', '/neighbours', '/attachments']) {
+      const res = await request(app).get(`/api/transactions/00000000-0000-7000-8000-000000000000${path}`).expect(404);
+      expect(res.body).toEqual({ error: 'Transaction not found', code: 'NOT_FOUND', message: 'Transaction not found' });
+    }
     // Not a uuid at all: no transaction, never a failed cast.
     for (const value of ['abc', '%00', `${uuidOf['a-newest']}%00`, 'x'.repeat(3000)]) {
       await request(app).get(`/api/transactions/${value}/neighbours`).expect(404);

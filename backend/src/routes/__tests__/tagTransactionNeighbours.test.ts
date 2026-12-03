@@ -204,7 +204,8 @@ describe('Transaction neighbours in a tag’s list', () => {
   it('answers 404 for what is not a uuid, and 400 for a range that is not one', async () => {
     await request(app).get(`/api/tags/not-a-uuid/transactions/${uuidOf['a-newest']}/neighbours`).expect(404);
     await request(app).get(`/api/tags/${rootTag}/transactions/not-a-uuid/neighbours`).expect(404);
-    await request(app).get(`/api/tags/${rootTag}/transactions/00000000-0000-7000-8000-000000000000/neighbours`).expect(404);
+    const none = await request(app).get(`/api/tags/${rootTag}/transactions/00000000-0000-7000-8000-000000000000/neighbours`).expect(404);
+    expect(none.body).toEqual({ error: 'Transaction not found', code: 'NOT_FOUND', message: 'Transaction not found' });
     const res = await request(app).get(`/api/tags/${rootTag}/transactions/${uuidOf['a-newest']}/neighbours?start_date=2026-13-40`);
     expect(res.status).toBe(400);
   });

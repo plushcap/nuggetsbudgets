@@ -23,6 +23,7 @@ export {
   listTransactionsPage,
   transactionNeighbours,
   getTransactionDetail,
+  transactionDetailOrRefuse,
   listTransactionAttachments,
   type ListQuery,
 } from './list.js';
