@@ -1,6 +1,5 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { notificationFacts, notificationRulesSchema, setNotificationPreferencesRequestSchema } from '@nuggets/shared';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 const factList = Object.entries(notificationFacts)
   .map(([kind, facts]) => {
@@ -30,8 +29,8 @@ const describesRules =
  * members about) and the caller's own choice of how each reaches them.
  * Changing the rules needs a tenant admin; the API enforces it.
  */
-export function registerNotificationTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
+export const NOTIFICATION_TOOLS = defineTools((tool) => {
+  tool({
     name: 'get_notification_rules',
     title: 'Get notification rules',
     description: `Return the active tenant's notification rules (its saved ones, or the defaults). ${describesRules}`,
@@ -40,7 +39,7 @@ export function registerNotificationTools(server: McpServer, ctx: ToolContext): 
     handler: async (_args, { client }) => client.get('/api/notifications/rules'),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'set_notification_rules',
     title: 'Replace notification rules',
     description:
@@ -52,7 +51,7 @@ export function registerNotificationTools(server: McpServer, ctx: ToolContext): 
     handler: async ({ rules }, { client }) => client.put('/api/notifications/rules', { rules }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_my_notification_preferences',
     title: 'Get my notification preferences',
     description:
@@ -62,7 +61,7 @@ export function registerNotificationTools(server: McpServer, ctx: ToolContext): 
     handler: async (_args, { client }) => client.get('/api/notifications/preferences'),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'set_my_notification_preferences',
     title: 'Set my notification preferences',
     description:
@@ -71,4 +70,4 @@ export function registerNotificationTools(server: McpServer, ctx: ToolContext): 
     destructive: true,
     handler: async ({ rules }, { client }) => client.put('/api/notifications/preferences', { rules }),
   });
-}
+});

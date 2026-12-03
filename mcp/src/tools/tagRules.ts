@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   TAG_RULE_AMOUNT_DIRECTIONS,
   TAG_RULE_APPLIES_TO,
@@ -17,7 +16,7 @@ import {
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput } from '../schemas.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 import { CATEGORY_FIELDS } from './transactions.js';
 
 /**
@@ -214,8 +213,8 @@ function ruleBody(args: {
   return body;
 }
 
-export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
+export const TAG_RULE_TOOLS = defineTools({ untrustedFields: TAG_RULE_UNTRUSTED_FIELDS }, (tool) => {
+  tool({
     name: 'list_tag_rules',
     title: 'List tag rules',
     description:
@@ -232,7 +231,6 @@ export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void 
       gives: z.enum(TAG_RULE_GIVES).optional().describe('tag: only the rules giving tags; category: only the category rules. Both when left out.'),
     },
     readOnly: true,
-    untrustedFields: TAG_RULE_UNTRUSTED_FIELDS,
     handler: async (args, { client }) =>
       client.get(
         '/api/tag-rules',
@@ -247,17 +245,16 @@ export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void 
       ),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_tag_rule',
     title: 'Get tag rule',
     description: 'Fetch one tag rule by uuid. ' + RULE_ANSWER,
     inputSchema: { uuid },
     readOnly: true,
-    untrustedFields: TAG_RULE_UNTRUSTED_FIELDS,
     handler: async ({ uuid: ruleUuid }, { client }) => client.get(apiPath`/api/tag-rules/${ruleUuid}`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'test_tag_rule',
     title: 'Preview a tag rule’s matches',
     description:
@@ -270,7 +267,6 @@ export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void 
       conditions: conditionsArg,
     },
     readOnly: true,
-    untrustedFields: TAG_RULE_UNTRUSTED_FIELDS,
     handler: async (args, { client }) => {
       const body: Record<string, unknown> = {};
       if (args.appliesTo !== undefined) body.applies_to = args.appliesTo;
@@ -279,7 +275,7 @@ export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void 
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'review_category_rule',
     title: 'Review a category rule’s matches',
     description:
@@ -297,7 +293,8 @@ export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void 
     handler: async ({ uuid: ruleUuid }, { client }) => client.get(apiPath`/api/tag-rules/${ruleUuid}/category-review`),
   });
 
-  registerTool(server, ctx, {
+  tool({
+    untrustedFields: [],
     name: 'assign_category_rule_matches',
     title: 'Put a category rule’s matches in its category',
     description:
@@ -322,7 +319,7 @@ export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void 
       client.post(apiPath`/api/tag-rules/${ruleUuid}/assign-category`, { uuids: transactionUuids }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'create_tag_rule',
     title: 'Create tag rule',
     description:
@@ -339,11 +336,10 @@ export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void 
       conditions: conditionsArg,
     },
     destructive: false,
-    untrustedFields: TAG_RULE_UNTRUSTED_FIELDS,
     handler: async (args, { client }) => client.post('/api/tag-rules', ruleBody(args)),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'update_tag_rule',
     title: 'Update tag rule',
     description:
@@ -362,11 +358,11 @@ export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void 
       conditions: conditionsArg,
     },
     destructive: true,
-    untrustedFields: TAG_RULE_UNTRUSTED_FIELDS,
     handler: async ({ uuid: ruleUuid, ...rule }, { client }) => client.put(apiPath`/api/tag-rules/${ruleUuid}`, ruleBody(rule)),
   });
 
-  registerTool(server, ctx, {
+  tool({
+    untrustedFields: [],
     name: 'delete_tag_rule',
     title: 'Delete tag rule',
     description:
@@ -377,7 +373,7 @@ export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void 
     handler: async ({ uuid: ruleUuid }, { client }) => client.request('DELETE', apiPath`/api/tag-rules/${ruleUuid}`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'reorder_tag_rules',
     title: 'Reorder tag rules',
     description:
@@ -391,7 +387,6 @@ export function registerTagRuleTools(server: McpServer, ctx: ToolContext): void 
       gives: z.enum(TAG_RULE_GIVES).optional().describe('Reorder only the rules giving tags, or only the category rules; the others keep their places.'),
     },
     destructive: true,
-    untrustedFields: TAG_RULE_UNTRUSTED_FIELDS,
     handler: async ({ uuids, gives }, { client }) => client.put('/api/tag-rules/order', gives === undefined ? { uuids } : { uuids, gives }),
   });
-}
+});

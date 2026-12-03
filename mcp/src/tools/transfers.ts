@@ -1,7 +1,6 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { calendarDay, transactionType, transferCreateSchema } from '@nuggets/shared';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 /**
  * Transfers create two linked transactions in a single backend call:
@@ -22,8 +21,8 @@ import { registerTool, type ToolContext } from './helpers.js';
  * (`Transfer: <Destination Account>`, `Payment: <Destination Account>` or
  * `Savings move: <Destination Account>`) so the pair shows up sensibly in transaction lists.
  */
-export function registerTransferTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
+export const TRANSFER_TOOLS = defineTools((tool) => {
+  tool({
     name: 'create_transfer',
     title: 'Create a transfer, payment or savings move between accounts',
     description:
@@ -74,4 +73,4 @@ export function registerTransferTools(server: McpServer, ctx: ToolContext): void
       return client.post('/api/transfer', body);
     },
   });
-}
+});

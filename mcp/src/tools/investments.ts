@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   ACQUISITION_METHODS,
   COST_BASIS_METHODS,
@@ -27,7 +26,7 @@ import {
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput, decimalArg } from '../schemas.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 /** A buy's, sale's, reinvested dividend's or imported lot's adjusted_for_splits. */
 const adjustedForSplitsArg = () =>
@@ -42,9 +41,9 @@ const dataQualityEnum = z.enum(DATA_QUALITIES);
 /** A decimalArg above zero. Text that isn't a number passes, for the backend to refuse with its reason. */
 const positiveDecimalArg = (message: string) => decimalArg().refine((v) => !(Number(v) <= 0), message);
 
-export function registerInvestmentTools(server: McpServer, ctx: ToolContext): void {
+export const INVESTMENT_TOOLS = defineTools((tool) => {
   // ----------------------------------------------------------- securities CRUD
-  registerTool(server, ctx, {
+  tool({
     name: 'list_securities',
     title: 'List securities',
     description:
@@ -59,7 +58,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
       })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_security',
     title: 'Get security',
     description: 'Fetch a single security by UUID.',
@@ -68,7 +67,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/investments/securities/${uuid}`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'create_security',
     title: 'Create a security',
     description:
@@ -105,7 +104,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'update_security',
     title: 'Update a security',
     description:
@@ -142,7 +141,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'list_unused_securities',
     title: 'List unused securities',
     description:
@@ -161,7 +160,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
       })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'delete_securities',
     title: 'Delete securities',
     description:
@@ -172,7 +171,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // -------------------------------------------------------------------- prices
-  registerTool(server, ctx, {
+  tool({
     name: 'get_security_price_history',
     title: 'Get security price history',
     description: 'Return the recorded price history for a security (most recent first), by security UUID.',
@@ -181,7 +180,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/investments/securities/${uuid}/prices`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'update_security_price',
     title: 'Record a security price',
     description:
@@ -208,7 +207,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'update_security_prices_bulk',
     title: 'Record security prices (bulk)',
     description:
@@ -246,7 +245,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // -------------------------------------------------------------------- events
-  registerTool(server, ctx, {
+  tool({
     name: 'record_buy_event',
     title: 'Record a buy',
     description:
@@ -291,7 +290,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'record_sell_event',
     title: 'Record a sell',
     description:
@@ -337,7 +336,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'record_dividend_event',
     title: 'Record a dividend',
     description:
@@ -386,7 +385,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // ------------------------------------------------------------------ holdings
-  registerTool(server, ctx, {
+  tool({
     name: 'list_holdings',
     title: 'List holdings',
     description:
@@ -399,7 +398,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
       client.get('/api/investments/holdings', queryString(holdingsQuery, { account: args.accountUuid })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_holding_lots',
     title: 'Get holding tax lots',
     description:
@@ -414,7 +413,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // ------------------------------------------------------------------- reports
-  registerTool(server, ctx, {
+  tool({
     name: 'get_unrealized_gain_loss',
     title: 'Unrealized gain/loss report',
     description:
@@ -427,7 +426,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
       client.get('/api/investments/reports/unrealized-gain-loss', queryString(holdingsQuery, { account: args.accountUuid })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_realized_gain_loss',
     title: 'Realized gain/loss report',
     description:
@@ -447,7 +446,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // -------------------------------------------------------- cost-basis setting
-  registerTool(server, ctx, {
+  tool({
     name: 'set_cost_basis_method',
     title: 'Set cost-basis method',
     description:
@@ -471,7 +470,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // -------------------------------------------------------- corporate actions
-  registerTool(server, ctx, {
+  tool({
     name: 'record_split_event',
     title: 'Record stock split',
     description:
@@ -496,7 +495,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
       }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'record_return_of_capital_event',
     title: 'Record return of capital',
     description:
@@ -517,7 +516,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
       }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'list_holding_events',
     title: 'List holding events',
     description:
@@ -545,7 +544,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // -------------------------------------------------------------- freshness
-  registerTool(server, ctx, {
+  tool({
     name: 'get_data_freshness_report',
     title: 'Data freshness report',
     description:
@@ -556,7 +555,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // -------------------------------------------------------------------- fees
-  registerTool(server, ctx, {
+  tool({
     name: 'record_fee_event',
     title: 'Record fee',
     description:
@@ -580,7 +579,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_fees_summary',
     title: 'Total fees report',
     description: 'Aggregate explicit fees paid by fee_type over a period, optionally scoped to one account.',
@@ -589,7 +588,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.get('/api/investments/reports/fees', queryString(investmentRangeQuery, { start_date: args.startDate, end_date: args.endDate, account: args.accountUuid })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_total_cost_of_ownership',
     title: 'Total cost of ownership',
     description: 'Combine explicit fees with imputed expense-ratio drag per holding (estimated) to show the true annual cost of ownership. Optionally scope to one account.',
@@ -599,7 +598,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // -------------------------------------------------- tax planning / advisory
-  registerTool(server, ctx, {
+  tool({
     name: 'preview_sell_tax_impact',
     title: 'Preview sell tax impact',
     description:
@@ -622,7 +621,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
       })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'find_tax_loss_harvest_candidates',
     title: 'Find tax-loss-harvest candidates',
     description: 'Open lots held today that are at a loss at the latest price (largest loss first), with a wash-sale caution: a lot sold, or acquired after today, is not listed. Lots in tax-advantaged accounts (traditional, Roth, HSA, 529, pension: a loss there saves no tax) are left out too, counted in excluded_tax_advantaged (accounts, lots, reason). Optionally scope to one account and a minimum loss.',
@@ -632,7 +631,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.get('/api/investments/reports/tax-loss-harvest', queryString(taxLossHarvestQuery, { account: args.accountUuid, min_loss: args.minLoss })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'suggest_lot_selection',
     title: 'Suggest lot selection',
     description: 'Rank a security\'s open lots for a sell objective (minimize_gain, maximize_loss, longest_held, highest_cost) to inform a specific-ID sell. Only lots acquired on or before date (today when not given) are ranked: a sale on that date can sell no others.',
@@ -649,7 +648,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_concentration_risk',
     title: 'Concentration risk',
     description: 'Per-security share of the portfolio, flagging positions above a threshold percentage (default 10%).',
@@ -658,7 +657,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.get('/api/investments/reports/concentration', queryString(concentrationQuery, { threshold: args.thresholdPct })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_wash_sale_report',
     title: 'Wash sale report',
     description: 'Return disallowed wash-sale losses for a period (security, sell date, disallowed amount) for tax reporting.',
@@ -667,7 +666,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.get('/api/investments/reports/wash-sales', queryString(investmentRangeQuery, { start_date: args.startDate, end_date: args.endDate })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'record_spinoff_event',
     title: 'Record spinoff',
     description: 'Apply a spinoff: move a fraction (0–1) of each source-security lot\'s basis into a new security, creating shares at shareRatio that inherit the holding period. Both securities must already exist. Supports dryRun.',
@@ -687,7 +686,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
       }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'record_merger_event',
     title: 'Record merger',
     description: 'Apply a merger. type=cash closes lots at cashPerShare (realized gain/loss); type=stock converts lots to the acquirer at exchangeRatio (basis & holding period preserved). Supports dryRun.',
@@ -709,7 +708,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'batch_import_lots',
     title: 'Batch import historical lots',
     description: 'Bulk-load historical tax lots (the multi-year backfill). Each row creates a historical_import event + a lot atomically; rows whose external_reference already exists are skipped (idempotent). Supports dryRun to preview. Each created row answers its lot\'s wash_sale (flagged, disallowed, adjustments), the dry run\'s what it would be with lot_uuid null. Up to 500 lots per call. acquisition_method must be one of the allowed values (default purchase) — an unrecognized value is rejected in both dryRun and real modes.',
@@ -733,7 +732,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.post('/api/investments/lots/batch-import', { lots: args.lots, dry_run: args.dryRun ?? false }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'set_lot_covered',
     title: "Correct a lot's covered status",
     description:
@@ -746,7 +745,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.patch(apiPath`/api/investments/lots/${args.lotUuid}`, { is_covered: args.isCovered }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_reconciliation_status',
     title: 'Reconciliation status',
     description: 'Per investment account: holdings at their latest prices plus the account\'s cash (its balance in Nuggets, without pending) vs the balance the broker reports through the SimpleFin sync, flagging discrepancies beyond max(1%, 50 in the tenant\'s currency). An account that auto-rebalances to the imported balance has no separate cash figure and is not compared (calculated_value null, with a reason).',
@@ -755,7 +754,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async (_args, { client }) => client.get('/api/investments/reports/reconciliation'),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_securities_needing_data',
     title: 'Securities needing data',
     description: 'Securities lacking a data category: price (never recorded), composition (pass-through funds with none), or expense_ratio (pass-through funds missing it). Use to prioritize agent refresh.',
@@ -764,7 +763,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.get('/api/investments/reports/securities-needing-data', queryString(securitiesNeedingDataQuery, { category: args.category ?? 'price' })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_price_history_gaps',
     title: 'Price history gaps',
     description: 'Date ranges within a security\'s price history where consecutive prices are more than thresholdDays apart — used to target historical backfill.',
@@ -773,7 +772,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.get(apiPath`/api/investments/securities/${args.securityUuid}/price-gaps`, queryString(priceGapsQuery, { threshold_days: args.thresholdDays })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_portfolio_performance',
     title: 'Portfolio performance',
     description: 'Money-weighted (xIRR) and time-weighted (Modified Dietz) returns plus total/annualized return and current value, computed from the cash-flow stream. Optionally scope to one account and a date range.',
@@ -782,7 +781,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.get('/api/investments/reports/performance', queryString(investmentRangeQuery, { account: args.accountUuid, start_date: args.startDate, end_date: args.endDate })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_dividend_history',
     title: 'Dividend history',
     description: 'Dividend income over a period (qualified vs ordinary split), optionally scoped to one account.',
@@ -792,7 +791,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // ----------------------------------------------------- look-through / funds
-  registerTool(server, ctx, {
+  tool({
     name: 'update_fund_composition',
     title: 'Update fund composition',
     description:
@@ -824,7 +823,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
       }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'update_expense_ratio',
     title: 'Update expense ratio',
     description: "Set a security's published net expense ratio (percentage, e.g. 0.03 for 3 bps). Stamps the expense-ratio freshness timestamp.",
@@ -834,7 +833,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
       client.post('/api/investments/expense-ratio', { security_uuid: args.securityUuid, expense_ratio_percentage: args.expenseRatioPercentage }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_fund_composition',
     title: 'Get fund composition',
     description: "Return a fund's current composition (latest snapshot per dimension) with weights.",
@@ -843,7 +842,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.get(apiPath`/api/investments/securities/${args.securityUuid}/composition`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_lookthrough_allocation',
     title: 'Look-through allocation',
     description:
@@ -858,7 +857,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // ------------------------------------------- holdings-level look-through (stocks)
-  registerTool(server, ctx, {
+  tool({
     name: 'update_underlying_holdings',
     title: 'Update fund underlying holdings',
     description:
@@ -889,7 +888,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
       }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'set_underlying_holdings_tracking',
     title: 'Toggle underlying-holdings tracking',
     description:
@@ -903,7 +902,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
       }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_underlying_holdings',
     title: 'Get fund underlying holdings',
     description: "Return a fund's current underlying securities (latest snapshot) with each ticker, weight, and optional share count.",
@@ -912,7 +911,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.get(apiPath`/api/investments/securities/${args.securityUuid}/underlying-holdings`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'find_underlying_exposure',
     title: 'Find underlying stock exposure',
     description:
@@ -922,7 +921,7 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.get('/api/investments/reports/underlying-exposure', queryString(holdingsQuery, { account: args.accountUuid })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_portfolio_value_series',
     title: 'Portfolio value series (equity curve)',
     description:
@@ -935,4 +934,4 @@ export function registerInvestmentTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) =>
       client.get('/api/investments/reports/value-series', queryString(valueSeriesQuery, { start_date: args.startDate, limit: args.limit })),
   });
-}
+});

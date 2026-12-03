@@ -1,8 +1,7 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { budgetItemMatchingRuleMethod, budgetItemMatchingRulesQuery, queryString } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 /**
  * Budget item matching rules — the automatic classification layer.
@@ -18,8 +17,8 @@ import { registerTool, type ToolContext } from './helpers.js';
 
 const ruleMethods = budgetItemMatchingRuleMethod.options;
 
-export function registerBudgetMatchingRuleTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
+export const BUDGET_MATCHING_RULE_TOOLS = defineTools((tool) => {
+  tool({
     name: 'list_budget_matching_rules',
     title: 'List budget matching rules',
     description:
@@ -32,7 +31,7 @@ export function registerBudgetMatchingRuleTools(server: McpServer, ctx: ToolCont
       client.get('/api/budgets/item-matching-rules', queryString(budgetItemMatchingRulesQuery, { budget_item_uuid: budgetItemUuid })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'create_budget_matching_rule',
     title: 'Create budget matching rule',
     description:
@@ -69,7 +68,7 @@ export function registerBudgetMatchingRuleTools(server: McpServer, ctx: ToolCont
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'update_budget_matching_rule',
     title: 'Update budget matching rule',
     description:
@@ -136,7 +135,7 @@ export function registerBudgetMatchingRuleTools(server: McpServer, ctx: ToolCont
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'delete_budget_matching_rule',
     title: 'Delete budget matching rule',
     description:
@@ -146,4 +145,4 @@ export function registerBudgetMatchingRuleTools(server: McpServer, ctx: ToolCont
     handler: async ({ ruleUuid }, { client }) =>
       client.request('DELETE', apiPath`/api/budgets/item-matching-rules/${ruleUuid}`),
   });
-}
+});

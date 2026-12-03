@@ -1,11 +1,10 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { budgetAmountUpdateSchema, calculateActualRemaining, computeAllSubtotals, deriveBudgetSections, type SubtotalItem } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
-export function registerBudgetPeriodTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
+export const BUDGET_PERIOD_TOOLS = defineTools((tool) => {
+  tool({
     name: 'list_budget_periods',
     title: 'List budget periods',
     description:
@@ -22,7 +21,7 @@ export function registerBudgetPeriodTools(server: McpServer, ctx: ToolContext): 
       openOnly ? client.get('/api/budget-periods/management', { open: 'true' }) : client.get('/api/budget-periods/management'),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_budget_period_summary',
     title: 'Budget period summary',
     description: 'Return the spending/allocation summary for a budget period, per budget item.',
@@ -31,7 +30,7 @@ export function registerBudgetPeriodTools(server: McpServer, ctx: ToolContext): 
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/budgets/periods/${uuid}/summary`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'list_budget_period_items',
     title: 'Budget allocations for a period',
     description:
@@ -55,7 +54,7 @@ export function registerBudgetPeriodTools(server: McpServer, ctx: ToolContext): 
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'set_budget_period_item_budget',
     title: 'Set a budget item’s planned amount in a period',
     description:
@@ -78,4 +77,4 @@ export function registerBudgetPeriodTools(server: McpServer, ctx: ToolContext): 
     handler: async ({ periodItemUuid, amount, description }, { client }) =>
       client.put(apiPath`/api/budgets/period-items/${periodItemUuid}/budget`, { amount, description }),
   });
-}
+});

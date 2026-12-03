@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   REVIEW_STATUSES,
   TRANSACTION_STATUSES,
@@ -11,7 +10,7 @@ import {
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput } from '../schemas.js';
-import { registerTool, type ToolArgs, type ToolContext } from './helpers.js';
+import { defineTools, type ToolArgs } from './helpers.js';
 
 // The list routes take a calendar day, YYYY-MM-DD, and answer anything else (a timestamp
 // such as 2026-01-01T00:00:00Z) 400; ids are positive whole numbers. A date a tool writes is
@@ -68,8 +67,8 @@ function buildTxQuery(args: Partial<ToolArgs<typeof transactionFilters>>): strin
   });
 }
 
-export function registerTransactionTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
+export const TRANSACTION_TOOLS = defineTools((tool) => {
+  tool({
     name: 'list_transactions',
     title: 'List transactions',
     description:
@@ -83,7 +82,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_transaction',
     title: 'Get transaction',
     description:
@@ -97,7 +96,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'set_transaction_category',
     title: 'Set a transaction’s category',
     description:
@@ -120,7 +119,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
       client.put(apiPath`/api/transactions/${uuid}/category`, { category_uuid: categoryUuid }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'classify_transaction',
     title: 'Classify a transaction',
     description:
@@ -160,7 +159,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'update_transaction',
     title: 'Edit transaction fields',
     description:
@@ -201,7 +200,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'create_transaction',
     title: 'Create a transaction',
     description:
@@ -240,7 +239,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'create_transactions',
     title: 'Bulk-create transactions',
     description:
@@ -286,7 +285,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'split_transaction',
     title: 'Split a transaction across budget items',
     description:
@@ -326,7 +325,7 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'bulk_classify',
     title: 'Bulk classify transactions',
     description:
@@ -348,4 +347,4 @@ export function registerTransactionTools(server: McpServer, ctx: ToolContext): v
       return client.put('/api/transactions/bulk', { transactionUuids: args.uuids, updates });
     },
   });
-}
+});

@@ -1,8 +1,7 @@
 import { z } from 'zod';
 import { BUDGET_PRIORITIES, CATEGORY_DESIGNATIONS, CATEGORY_MAX_LEVELS, budgetItemStatus, calendarDay } from '@nuggets/shared';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { apiPath } from '../client.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 /**
  * Nuggets separates "categories" (a taxonomy with icons, four levels deep, that budget items
@@ -173,8 +172,8 @@ const CREATE_DESCRIPTION = [
   '  rollover true (so the monthly set-aside accumulates between payments).',
 ].join('\n');
 
-export function registerBudgetItemTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
+export const BUDGET_ITEM_TOOLS = defineTools((tool) => {
+  tool({
     name: 'list_budget_items',
     title: 'List budget items',
     description:
@@ -191,7 +190,7 @@ export function registerBudgetItemTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'create_budget_item',
     title: 'Create budget item',
     description: CREATE_DESCRIPTION,
@@ -200,7 +199,7 @@ export function registerBudgetItemTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.post('/api/budgets/items', args),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'update_budget_item',
     title: 'Update budget item',
     description:
@@ -225,7 +224,7 @@ export function registerBudgetItemTools(server: McpServer, ctx: ToolContext): vo
 
   // --- Categories (higher-level taxonomy, four levels deep) ---
 
-  registerTool(server, ctx, {
+  tool({
     name: 'list_categories',
     title: 'List budget categories',
     description:
@@ -282,7 +281,7 @@ export function registerBudgetItemTools(server: McpServer, ctx: ToolContext): vo
     return body;
   };
 
-  registerTool(server, ctx, {
+  tool({
     name: 'create_category',
     title: 'Create budget category',
     description:
@@ -306,7 +305,7 @@ export function registerBudgetItemTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.post('/api/categories', categoryBody(args)),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'update_category',
     title: 'Update budget category',
     description:
@@ -344,4 +343,4 @@ export function registerBudgetItemTools(server: McpServer, ctx: ToolContext): vo
       return client.put(apiPath`/api/categories/${uuid}`, categoryBody(fields));
     },
   });
-}
+});

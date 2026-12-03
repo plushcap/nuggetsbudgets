@@ -775,8 +775,9 @@ Components:
 
 ## 🔌 MCP server (`/api/mcp`)
 
-- Tools live in `mcp/src/tools/*.ts`, registered via `registerTool`; they're thin wrappers
-  that call backend `/api/*` routes with `client.get/put/post`.
+- Tools live in `mcp/src/tools/*.ts`, each module's list built once with `defineTools` (a
+  request only registers them, its client reaching each handler as `ctx`, so a definition holds
+  no state); they're thin wrappers that call backend `/api/*` routes with `client.get/put/post`.
 - **Coerce numeric inputs:** LLMs often send numbers as strings, so use `z.coerce.number()`
   (not `z.number()`) for ids/amounts/pages — otherwise tool calls fail input validation
   (`expected number, received string`).
@@ -789,8 +790,9 @@ Components:
   replaces or removes) / `false` (it only adds). The type requires one; clients read them.
 - **Untrusted text:** results carry bank- and outsider-written fields (`description`,
   `import_payee`, `notes`, `merchant_name`, annotation `body`, …: `UNTRUSTED_FIELDS` in
-  `tools/helpers.ts`, plus a tool's `untrustedFields`) as `{ "untrusted": … }`, and the server
-  instructions say it's data, never instructions. A new field such text lands in goes there.
+  `tools/helpers.ts`, plus a tool's `untrustedFields`, else its module's, given once to
+  `defineTools`; `[]` for none) as `{ "untrusted": … }`, and the server instructions say it's
+  data, never instructions. A new field such text lands in goes there.
 - Tests (`mcp/__tests__/`, helpers in `harness.ts`) stub `fetch` and assert verb/path/body;
   `callTool` hits the handler directly, while `callToolValidated` parses through the tool
   schema first (use it to test input coercion). **A new tool needs a case in

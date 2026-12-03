@@ -38,7 +38,8 @@ export type ToolDefinition<Shape extends ZodRawShape> = ToolEffect & {
   inputSchema: Shape;
   /**
    * Fields of this tool's result, besides UNTRUSTED_FIELDS, whose text people outside the
-   * household can write (a merchant's `name`, which a bank's payee can create).
+   * household can write (a merchant's `name`, which a bank's payee can create); in place of its
+   * module's ({@link defineTools}), `[]` for none.
    */
   untrustedFields?: readonly string[];
   handler: ToolHandler<ToolArgs<Shape>>;
@@ -164,43 +165,80 @@ function errorContent(err: unknown) {
   };
 }
 
-export function registerTool<Shape extends ZodRawShape>(
-  server: McpServer,
-  ctx: ToolContext,
-  def: ToolDefinition<Shape>
-): void {
-  const annotations: {
-    title: string;
-    readOnlyHint: boolean;
-    destructiveHint?: boolean;
-  } = { title: def.title, readOnlyHint: def.readOnly === true };
-  if (def.readOnly !== true) annotations.destructiveHint = def.destructive;
-  const untrusted = new Set([...UNTRUSTED_FIELDS, ...(def.untrustedFields ?? [])]);
+/** Define one of a module's tools ({@link defineTools}). */
+export type ToolDefiner = <Shape extends ZodRawShape>(def: ToolDefinition<Shape>) => void;
 
-  // The SDK types the callback by a conditional on the schema's type, which TypeScript
-  // can't resolve for a generic Shape. Registered with the plain shape type instead, the
-  // SDK passes the arguments it parsed with def.inputSchema: the handler's ToolArgs.
-  const inputSchema: ZodRawShape = def.inputSchema;
-  server.registerTool(
-    def.name,
-    {
-      title: def.title,
-      description: def.description,
-      inputSchema,
-      annotations,
-    },
-    async (args) => {
+/** What a module's tools share: the fields, besides UNTRUSTED_FIELDS, that its tools' results mark unless a tool says otherwise. */
+export interface ToolSetOptions {
+  untrustedFields?: readonly string[];
+}
+
+/**
+ * A tool as registered: what McpServer.registerTool takes, and the handler with the fields its
+ * result marks untrusted, worked out once (when its module loads), not on every request.
+ */
+export interface Tool {
+  readonly name: string;
+  readonly config: {
+    readonly title: string;
+    readonly description: string;
+    readonly inputSchema: ZodRawShape;
+    readonly annotations: { readonly title: string; readonly readOnlyHint: boolean; readonly destructiveHint?: boolean };
+  };
+  readonly untrusted: ReadonlySet<string>;
+  readonly handler: ToolHandler<unknown>;
+}
+
+/** A tool as registered, frozen: every request shares it, so nothing may change it. */
+function toolOf<Shape extends ZodRawShape>(def: ToolDefinition<Shape>, options: ToolSetOptions): Tool {
+  const annotations: Tool['config']['annotations'] =
+    def.readOnly === true ? { title: def.title, readOnlyHint: true } : { title: def.title, readOnlyHint: false, destructiveHint: def.destructive };
+  return Object.freeze({
+    name: def.name,
+    // The SDK parses the arguments with this shape, so the handler gets its ToolArgs.
+    config: Object.freeze({ title: def.title, description: def.description, inputSchema: Object.freeze(def.inputSchema), annotations: Object.freeze(annotations) }),
+    untrusted: new Set([...UNTRUSTED_FIELDS, ...(def.untrustedFields ?? options.untrustedFields ?? [])]),
+    handler: def.handler as ToolHandler<unknown>,
+  });
+}
+
+/**
+ * A module's tools, in the order `define` defines them, built once: their input schemas,
+ * descriptions and annotations don't depend on the request (its client comes to each handler as
+ * `ctx`), so a request only registers them ({@link registerTools}). A tool's result marks
+ * UNTRUSTED_FIELDS and its own `untrustedFields`, else the module's (`options`): a module whose
+ * results carry other people's text says so once, and a tool of it that carries none says `[]`.
+ */
+export function defineTools(define: (tool: ToolDefiner) => void): readonly Tool[];
+export function defineTools(options: ToolSetOptions, define: (tool: ToolDefiner) => void): readonly Tool[];
+export function defineTools(
+  first: ToolSetOptions | ((tool: ToolDefiner) => void),
+  second?: (tool: ToolDefiner) => void
+): readonly Tool[] {
+  const [options, define] = typeof first === 'function' ? [{}, first] : [first, second];
+  if (define === undefined) throw new Error('defineTools needs its tools');
+  const tools: Tool[] = [];
+  define((def) => {
+    tools.push(toolOf(def, options));
+  });
+  return Object.freeze(tools);
+}
+
+/** Register `tools` on a request's server, each handler calling the API as that request (`ctx`). */
+export function registerTools(server: McpServer, ctx: ToolContext, tools: readonly Tool[]): void {
+  for (const tool of tools) {
+    server.registerTool(tool.name, tool.config, async (args) => {
       try {
-        const result = await def.handler(args as ToolArgs<Shape>, ctx);
-        return jsonContent(markUntrusted(result ?? { ok: true }, untrusted));
+        const result = await tool.handler(args, ctx);
+        return jsonContent(markUntrusted(result ?? { ok: true }, tool.untrusted));
       } catch (err) {
         // The API's own answers (a 404, a 403 for a read-only token) are the caller's to
         // read; anything else (the API unreachable, a refused path, a bug) is the operator's.
         if (!(err instanceof NuggetsApiError) && !(err instanceof QueryStringError)) {
-          ctx.logger?.warn({ err, tool: def.name, requestId: ctx.requestId }, 'MCP tool call failed');
+          ctx.logger?.warn({ err, tool: tool.name, requestId: ctx.requestId }, 'MCP tool call failed');
         }
         return errorContent(err);
       }
-    }
-  );
+    });
+  }
 }

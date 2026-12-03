@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   ANNOTATION_FEEDBACK,
   ANNOTATION_KINDS,
@@ -10,7 +9,7 @@ import {
   queryString,
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 /**
  * Annotations — the agent's reasoning & discussion log on records.
@@ -22,8 +21,8 @@ const SUBJECT_TYPES = z.enum(ANNOTATION_SUBJECT_TYPES).extract(['transaction']);
 const KINDS = ANNOTATION_KINDS;
 const SEVERITIES = ANNOTATION_SEVERITIES;
 
-export function registerAnnotationTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
+export const ANNOTATION_TOOLS = defineTools((tool) => {
+  tool({
     name: 'list_annotations',
     title: 'List annotations on a record',
     description:
@@ -38,7 +37,7 @@ export function registerAnnotationTools(server: McpServer, ctx: ToolContext): vo
       client.get('/api/annotations', queryString(annotationTimelineQuery, { subject_type: args.subjectType, subject_uuid: args.subjectUuid })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'create_annotation',
     title: 'Add an annotation to a record',
     description:
@@ -80,7 +79,7 @@ export function registerAnnotationTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_annotation_inbox',
     title: 'Get the agent annotation inbox',
     description:
@@ -107,7 +106,7 @@ export function registerAnnotationTools(server: McpServer, ctx: ToolContext): vo
       ),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'reply_annotation',
     title: 'Reply within an annotation thread',
     description:
@@ -136,7 +135,7 @@ export function registerAnnotationTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'resolve_annotation',
     title: 'Resolve an annotation thread',
     description:
@@ -163,7 +162,7 @@ export function registerAnnotationTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'set_annotation_feedback',
     title: 'Record feedback on an annotation thread',
     description:
@@ -183,7 +182,7 @@ export function registerAnnotationTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'apply_annotation_learning',
     title: 'Apply learning from incorrect feedback',
     description:
@@ -217,4 +216,4 @@ export function registerAnnotationTools(server: McpServer, ctx: ToolContext): vo
       return client.patch(apiPath`/api/annotations/${args.uuid}`, patch);
     },
   });
-}
+});
