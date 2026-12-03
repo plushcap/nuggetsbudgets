@@ -1,5 +1,5 @@
 import { monthIndexOf, previousDay } from './retirementDates.js';
-import type { RetirementModel, RetirementModelPerson } from './retirementModel.js';
+import { isAdultRelationship, type RetirementModel, type RetirementModelPerson } from './retirementModel.js';
 import { hasWages } from './retirementWork.js';
 import { modelTiming, partTimeEarnings, withPartTimeEarnings, type PlanOfPerson } from './retirementTiming.js';
 import {
@@ -183,8 +183,6 @@ export interface PersonSocialSecurityPlan {
   /** Every stretch they are paid, by kind (the children's on their record included). */
   payments: SsPayment[];
 }
-
-const ADULTS = new Set(['self', 'spouse', 'partner']);
 
 /** The last element that matches. */
 function lastOf<T>(list: readonly T[], test: (item: T) => boolean): T | undefined {
@@ -376,7 +374,7 @@ export function socialSecurityPlans(
   const pairingOf = new Map(pairings.map((p) => [p.self.person.uuid, p]));
 
   // Children: the household's, of its adults in the plan.
-  const parents = [...earners.values()].filter((e) => ADULTS.has(e.person.relationship));
+  const parents = [...earners.values()].filter((e) => isAdultRelationship(e.person.relationship));
   const children = model.people
     .filter((p) => p.relationship === 'child')
     .map((child) => ({
@@ -400,7 +398,7 @@ export function socialSecurityPlans(
   const divorcedIneligible = new Map<string, 'married_in_plan' | 'marriage_too_short'>();
   for (const self of earners.values()) {
     const former = self.person.former_spouse;
-    if (!former || !ADULTS.has(self.person.relationship)) continue;
+    if (!former || !isAdultRelationship(self.person.relationship)) continue;
     if (pairingOf.has(self.person.uuid) || (couple?.married && (couple.a.uuid === self.person.uuid || couple.b.uuid === self.person.uuid))) {
       divorcedIneligible.set(self.person.uuid, 'married_in_plan');
       continue;

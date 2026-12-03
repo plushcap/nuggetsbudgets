@@ -18,7 +18,7 @@ import type {
   SustainableSpending,
   TreatmentCents,
 } from './retirementModel.js';
-import { MODEL_TAX_TREATMENTS } from './retirementModel.js';
+import { MODEL_TAX_TREATMENTS, isAdultRelationship } from './retirementModel.js';
 import { settingsReturns, type RetirementPlanSettings } from './retirementSettings.js';
 import { deathMonthIndex, marriedCouple, socialSecurityPlans, type PersonSocialSecurityPlan } from './retirementSocialSecurity.js';
 import { additionalMedicareTax, payrollTax, requiredDistributionCents, returnTax, taxYearParams, type ReturnTax, type TaxYearParams } from './retirementTax.js';
@@ -237,9 +237,6 @@ function contributionLimitKind(account: RetirementModelAccount): 'workplace' | '
       return null;
   }
 }
-
-/** The household's adults, whose deaths turn its spending to the survivor share, and whose last death ends the plan. */
-const ADULT_RELATIONSHIPS: ReadonlySet<string> = new Set(['self', 'spouse', 'partner']);
 
 // Who works: retirementWork.ts (Social Security's earnings record reads it too).
 export { personWorks } from './retirementWork.js';
@@ -559,7 +556,8 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
   }
   const planStates = [...states.values()].filter((state) => state.person.in_plan);
   const firstPlan = planStates[0];
-  const adultStates = planStates.filter((state) => ADULT_RELATIONSHIPS.has(state.person.relationship));
+  // The household's adults, whose deaths turn its spending to the survivor share, and whose last death ends the plan.
+  const adultStates = planStates.filter((state) => isAdultRelationship(state.person.relationship));
   const householdRetireIndex = timing.householdRetireIndex;
   // The household's employer cover, which keeps its children covered: it ends when the last working
   // adult of the plan retires; at the plan's start when no adult works (retirementHealthcare.ts).

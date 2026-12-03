@@ -1,3 +1,4 @@
+import { isAdultRelationship } from './retirementModel.js';
 import { SCENARIO_FIELD_GROUPS, type ScenarioRowKind } from './retirementScenario.js';
 
 /**
@@ -80,15 +81,12 @@ export function planPersonAgeProblem(
   return null;
 }
 
-/** The relationships whose person is an adult of a plan: self, spouse and partner. */
-const ADULT_RELATIONSHIPS: readonly string[] = ['self', 'spouse', 'partner'];
-
 /**
  * Why a household person can't have this birth date and relationship on `today` (the household's),
  * or null: a self, spouse or partner is at least RETIREMENT_ADULT_MIN_AGE_YEARS old.
  */
 export function adultAgeProblem(birthDate: string, relationship: string, today: string): RetirementFieldProblem | null {
-  if (!ADULT_RELATIONSHIPS.includes(relationship)) return null;
+  if (!isAdultRelationship(relationship)) return null;
   if (ageInMonths(birthDate, today) >= RETIREMENT_ADULT_MIN_AGE_YEARS * 12) return null;
   const who = relationship === 'self' ? 'You (Self)' : relationship === 'spouse' ? 'A spouse' : 'A partner';
   return { field: 'birth_date', message: `${who} must be at least ${RETIREMENT_ADULT_MIN_AGE_YEARS} years old: check the Birth date, or choose another Relationship.` };

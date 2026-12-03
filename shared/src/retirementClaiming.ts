@@ -2,7 +2,7 @@ import { monthIndexOf } from './retirementDates.js';
 import { maxSustainableSpending, projectRetirement } from './retirementEngine.js';
 import { centsText, planHorizonYears } from './retirementLimits.js';
 import { collapseSpending } from './retirementSimulation.js';
-import type { RetirementModel, RetirementModelPerson } from './retirementModel.js';
+import { isAdultRelationship, type RetirementModel, type RetirementModelPerson } from './retirementModel.js';
 import { planBenefitAtFraCents, socialSecurityPlans } from './retirementSocialSecurity.js';
 import { SS_MAX_CLAIM_AGE_MONTHS, SS_MIN_CLAIM_AGE_MONTHS, SS_SURVIVOR_MIN_AGE_MONTHS, fullRetirementAgeMonths, survivorFullRetirementAgeMonths } from './socialSecurity.js';
 
@@ -93,8 +93,6 @@ export interface ClaimingAnswer {
   reason: 'social_security_off' | 'no_one_to_claim' | null;
 }
 
-const ADULTS = new Set(['self', 'spouse', 'partner']);
-
 /** A model's work a projection (its horizon's years × rows), as simulationPathWork counts it. */
 function projectionWork(model: RetirementModel): number {
   const rows = 200 + model.people.length + 15 * model.accounts.filter((a) => a.included).length + model.cash_flows.length + 4 * model.spending.length;
@@ -112,7 +110,7 @@ export function claimingPeople(model: RetirementModel): ClaimingPerson[] {
   const plans = new Map(socialSecurityPlans(model).map((p) => [p.person_uuid, p]));
   const out: ClaimingPerson[] = [];
   for (const person of model.people) {
-    if (!person.in_plan || !ADULTS.has(person.relationship)) continue;
+    if (!person.in_plan || !isAdultRelationship(person.relationship)) continue;
     if ((person.ss_benefit_in_payment_cents ?? null) !== null) continue;
     if ((planBenefitAtFraCents(model, person) ?? 0) <= 0) continue;
     // Their age now, in months (the next whole month): no claim in the past.
