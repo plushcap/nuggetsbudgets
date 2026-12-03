@@ -325,6 +325,21 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
   });
 
   tool({
+    name: 'delete_transaction',
+    title: 'Delete a transaction',
+    description:
+      'Delete a transaction by its uuid, only when the user asked for it; it can’t be undone. ' +
+      'Its splits, and the other side of a transfer, payment or savings move, go with it, as do its tags, category, annotations, attachments and links (a bill’s payment, a paycheck’s deposit, a retirement tax source). ' +
+      'One split isn’t deleted on its own (400): change the splits with split_transaction instead. ' +
+      'A transaction filed under a closed budget period, or whose split or other side is, isn’t deleted (409 BUDGET_PERIOD_CLOSED): don’t retry. ' +
+      'One a bank sync brought in (is_import in get_transaction) comes back with the next sync while the bank still sends it, and on an account that follows the bank’s balance (import_account_rebalance in get_account), a balance adjustment takes its place once the bank stops sending it: say so before deleting one. ' +
+      'Of two copies of one charge, ask the user which to keep: deleting a side of a transfer, payment or savings move deletes its other side too, and once the bank’s copy is deleted, the next sync, while the bank still sends it, links the bank’s row to the copy entered by hand, keeping what was set on it, if that copy has the same amount, is dated from 7 days before the bank copy’s date to 4 days after it, and isn’t reconciled; otherwise the bank’s copy comes back.',
+    inputSchema: { uuid: z.string().uuid().describe('The transaction (list_transactions or get_transaction gives it).') },
+    destructive: true,
+    handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/transactions/${uuid}`),
+  });
+
+  tool({
     name: 'bulk_classify',
     title: 'Bulk classify transactions',
     description:

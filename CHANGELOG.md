@@ -77,6 +77,12 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **An agent can delete a transaction.** The MCP tool `delete_transaction` deletes one, as a
+  transaction page's Delete does: its splits and the other side of a transfer, payment or savings
+  move go with it, and a closed period refuses it. Only a read-and-write MCP token may; a
+  read-only one is refused. The tool tells the agent to delete only what you asked it to, that a
+  transaction your bank sent comes back with the next sync while the bank still sends it, and to
+  ask you which of two copies of one charge to keep.
 - **An account's number, by its last four.** Wherever you pick or look at one account, its
   number shows as **••1009** (the account's Number field; only its last four characters, never
   the whole of it), so two cards of one bank read apart: the Accounts list, the account's page,
