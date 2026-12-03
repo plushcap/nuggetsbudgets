@@ -300,18 +300,38 @@ export const apiPatch = async <T>(endpoint: string, data?: unknown): Promise<T> 
 };
 
 /**
+ * What a DELETE sends and reads, for the few routes that need more than the path.
+ */
+export interface ApiDeleteOptions {
+  /** A JSON body (most DELETE routes take none), serialised as apiPost's. */
+  data?: unknown;
+  /**
+   * 'none' for a route that answers 204 No Content: only the status is checked (a refusal
+   * rejects as ever) and the call resolves with undefined, without reading the body.
+   */
+  answer?: 'json' | 'none';
+}
+
+/**
  * Generic DELETE request helper
  *
  * @param endpoint - API endpoint (relative to API_BASE_URL)
+ * @param options - A body to send, and whether to read the answer (ApiDeleteOptions)
  * @returns Parsed response data (may be undefined for 204 responses)
  */
-export const apiDelete = async <T>(endpoint: string): Promise<T> => {
+export const apiDelete = async <T>(endpoint: string, { data, answer = 'json' }: ApiDeleteOptions = {}): Promise<T> => {
   try {
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
       method: 'DELETE',
       headers: getAuthHeaders(),
       credentials: 'include', // Include session cookie
+      // null, not a spread: no body, and the API contract test reads the call (apiCallScanner).
+      body: data ? JSON.stringify(data) : null,
     });
+    if (answer === 'none') {
+      await assertOk(response);
+      return undefined as T;
+    }
     return await handleResponse<T>(response);
   } catch (error) {
     logger.error({ err: error, endpoint, method: 'DELETE' }, 'API DELETE request failed');

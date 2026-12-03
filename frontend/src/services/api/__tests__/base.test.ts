@@ -1,5 +1,7 @@
-import { describe, it, expect, vi } from 'vitest';
-import { toLedgerWording, handleResponse, assertOk, isSessionExpiredError, SessionExpiredError, getCsrfToken } from '../base';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { toLedgerWording, handleResponse, assertOk, isSessionExpiredError, SessionExpiredError, getCsrfToken, apiDelete } from '../base';
+import { TEST_CSRF_TOKEN, mockApi } from '../../../test/apiServer';
+import { logger } from '../../../utils/logger';
 
 /**
  * The backend speaks "tenant" (the internal name for a Ledger). Users must never
@@ -205,5 +207,60 @@ describe('getCsrfToken', () => {
     expect(getCsrfToken()).toBe('dev-value');
     clear();
     expect(getCsrfToken()).toBeUndefined();
+  });
+});
+
+/**
+ * apiDelete sends a JSON body when given one (a merchant's replacement), and for a route that
+ * answers 204 No Content it can leave the answer unread (`answer: 'none'`): only its status
+ * counts, as assertOk's does, so a 2xx body that isn't JSON doesn't fail the delete.
+ */
+describe('apiDelete', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    document.cookie = 'csrf_token=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+  });
+
+  it('sends no body and reads the JSON answer, with the session cookie and the CSRF token', async () => {
+    const api = mockApi({ 'DELETE /things/:uuid': { success: true } });
+    await expect(apiDelete('/things/t-1')).resolves.toEqual({ success: true });
+    const [request] = api.calls('DELETE /things/:uuid');
+    expect(request?.body).toBeUndefined();
+    expect(request?.headers.get('X-CSRF-Token')).toBe(TEST_CSRF_TOKEN);
+    expect(request?.credentials).toBe('include');
+  });
+
+  it('sends a JSON body when given one', async () => {
+    const api = mockApi({ 'DELETE /things/:uuid': { status: 204 } });
+    await expect(apiDelete('/things/t-1', { data: { replacementMerchantId: 'm-2' } })).resolves.toBeUndefined();
+    const [request] = api.calls('DELETE /things/:uuid');
+    expect(request?.body).toEqual({ replacementMerchantId: 'm-2' });
+    expect(request?.headers.get('Content-Type')).toBe('application/json');
+    expect(request?.headers.get('X-CSRF-Token')).toBe(TEST_CSRF_TOKEN);
+  });
+
+  it("with answer 'none', resolves without reading a 2xx body, which the default refuses", async () => {
+    vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    for (const body of ['', '<!doctype html><p>ok</p>']) {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 200, headers: { 'content-type': 'text/html' } })));
+      await expect(apiDelete('/things/t-1', { answer: 'none' })).resolves.toBeUndefined();
+      await expect(apiDelete('/things/t-1')).rejects.toThrow(/Failed to parse response JSON/);
+    }
+  });
+
+  it("with answer 'none', still rejects a refusal with the server's reason, and an expired session", async () => {
+    vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    mockApi({ 'DELETE /things/:uuid': { status: 409, body: { error: 'That tenant still uses it', code: 'IN_USE', requestId: 'req-409' } } });
+    await expect(apiDelete('/things/t-1', { answer: 'none' })).rejects.toMatchObject({
+      message: 'That ledger still uses it',
+      status: 409,
+      code: 'IN_USE',
+      requestId: 'req-409',
+    });
+    const dispatched = vi.spyOn(window, 'dispatchEvent');
+    mockApi({ 'DELETE /things/:uuid': { status: 401, body: { error: 'No session' } } });
+    await expect(apiDelete('/things/t-1', { answer: 'none' })).rejects.toMatchObject({ name: 'SessionExpiredError', status: 401 });
+    expect(dispatched.mock.calls.map(([event]) => (event as Event).type)).toContain('session-expired');
   });
 });
