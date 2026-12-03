@@ -1,6 +1,5 @@
 import React from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { Button } from '@radix-ui/themes';
+import { useParams } from 'react-router-dom';
 import { useW2Query } from '../hooks/queries';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
 import { w2FormFrom, w2Name } from '../utils/w2s';
@@ -8,7 +7,7 @@ import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
 import LoadError from '../components/LoadError';
-import EmptyState from '../components/EmptyState';
+import PayRecordNotFound from '../components/payRecords/PayRecordNotFound';
 import W2Form from '../components/w2s/W2Form';
 import { PayYearLockNotice, usePayYearLock } from '../components/payYears/PayYearLock';
 import { eyebrowText } from '../components/Eyebrow';
@@ -61,16 +60,7 @@ const EditW2Page: React.FC = () => {
   if (!w2) {
     return (
       <PageContainer width="form">
-        <PageHeader eyebrow="Ledger · W-2s" title="W-2 not found" backPath="/paychecks/w2s" backLabel="Back to W-2s" />
-        <EmptyState
-          title="W-2 not found"
-          description="It may have been deleted."
-          action={
-            <Button asChild variant="soft" color="gray">
-              <Link to="/paychecks/w2s">Back to W-2s</Link>
-            </Button>
-          }
-        />
+        <PayRecordNotFound record="w2" />
       </PageContainer>
     );
   }

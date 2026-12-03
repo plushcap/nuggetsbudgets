@@ -16,7 +16,7 @@ import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
 import LoadError from '../components/LoadError';
-import EmptyState from '../components/EmptyState';
+import PayRecordNotFound from '../components/payRecords/PayRecordNotFound';
 import DetailLayout from '../components/DetailLayout';
 import KeyValueList, { KeyValueRow, type KeyValueItem } from '../components/KeyValueList';
 import SectionCard from '../components/SectionCard';
@@ -184,16 +184,7 @@ const PaycheckDetailPage: React.FC = () => {
   if (!paycheck) {
     return (
       <PageContainer>
-        <PageHeader eyebrow="Ledger · Paychecks" title="Paycheck not found" backPath="/paychecks" backLabel="Back to paychecks" />
-        <EmptyState
-          title="Paycheck not found"
-          description="It may have been deleted."
-          action={
-            <Button asChild variant="soft" color="gray">
-              <Link to="/paychecks">Back to paychecks</Link>
-            </Button>
-          }
-        />
+        <PayRecordNotFound record="paycheck" />
       </PageContainer>
     );
   }
