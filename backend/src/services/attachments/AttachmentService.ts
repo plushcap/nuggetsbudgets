@@ -21,10 +21,8 @@ const __dirname = getDirname(import.meta.url);
  * files to their names inside the transaction and removes them if it then rolls back (a later
  * file's insert failed, or the commit); a delete removes the file once the row's delete has
  * committed. A crash in between leaves at worst a file no row names, never a row naming a
- * file that is gone. A row deleted with what it hangs off (ON DELETE CASCADE: a transaction,
- * its splits, an account's or a security's holding events) leaves its file too; the daily
- * retention job removes every file no row names (purgeOrphanAttachmentFiles,
- * services/maintenance/retention.ts).
+ * file that is gone. That file, and one a row deleted with what it hangs off (ON DELETE
+ * CASCADE) named, the daily retention job removes (purgeOrphanAttachmentFiles).
  */
 
 /** Where uploads live: `<backend>/uploads`, which a backup archives. */
@@ -41,15 +39,6 @@ export function storedFilePath(safeFilename: string, uploadDir: string = UPLOAD_
   const resolved = path.resolve(root, safeFilename);
   return resolved.startsWith(root + path.sep) ? resolved : null;
 }
-
-/**
- * A name the attachment code gives a file in UPLOAD_DIR: a stored file's safe_filename (the
- * row's uuid, '_', its name made safe: generate_safe_filename) or an upload's before it has
- * one (temporaryUploadName: 'temp_', a uuid, '_', …). Nothing else there is an attachment's
- * (the old `<kind>-images` folders, a file someone put there).
- */
-const ATTACHMENT_FILE_NAME = /^(?:temp_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_/;
-export const isAttachmentFileName = (name: string): boolean => ATTACHMENT_FILE_NAME.test(name);
 
 /** An attachment request refused: answered with its status, `{ error, code, message }`. */
 export class AttachmentError extends DomainError {

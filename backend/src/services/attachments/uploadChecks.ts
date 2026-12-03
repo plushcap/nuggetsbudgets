@@ -1,5 +1,7 @@
 import path from 'path';
+import { randomUUID } from 'crypto';
 import { promises as fsp } from 'fs';
+import { isUuid } from '@nuggets/shared';
 import { UploadRejectedError } from '../../utils/imageUpload.js';
 import { sanitizeImage, sniffFileType, SNIFF_BYTES, type SniffedType } from '../../utils/uploadSafety.js';
 import type { CheckedFile } from './AttachmentService.js';
@@ -79,10 +81,23 @@ export async function checkUploadedFile(file: { path: string; originalname: stri
   return { mimeType: expected.mimeType, size: file.size };
 }
 
+const TEMPORARY_PREFIX = 'temp_';
+
 /**
  * An uploaded file's temporary name in the uploads directory, until its row gives it the real
- * one. The name sent is the uploader's: any directory part and unsafe characters go, so it can't
- * leave the directory.
+ * one: 'temp_', a new uuid, '_', the name sent. That name is the uploader's: any directory part
+ * and unsafe characters go, so it can't leave the directory.
  */
-export const temporaryUploadName = (originalname: string, unique: string): string =>
-  `temp_${unique}_${path.basename(String(originalname)).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100)}`;
+export const temporaryUploadName = (originalname: string): string =>
+  `${TEMPORARY_PREFIX}${randomUUID()}_${path.basename(String(originalname)).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100)}`;
+
+/**
+ * A name the attachment code gives a file in the uploads directory: a stored file's
+ * safe_filename (the row's uuid, '_', its name made safe: generate_safe_filename) or an
+ * upload's before it has one ({@link temporaryUploadName}). Nothing else there is an
+ * attachment's (the old `<kind>-images` folders, a file someone put there).
+ */
+export function isAttachmentFileName(name: string): boolean {
+  const rest = name.startsWith(TEMPORARY_PREFIX) ? name.slice(TEMPORARY_PREFIX.length) : name;
+  return rest[36] === '_' && isUuid(rest.slice(0, 36));
+}

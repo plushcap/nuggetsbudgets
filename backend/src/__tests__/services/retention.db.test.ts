@@ -7,6 +7,7 @@ import { Pool } from 'pg';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { withTenant } from '../../db/withTenant.js';
 import { deleteTransaction } from '../../services/transactions/index.js';
+import { temporaryUploadName } from '../../services/attachments/uploadChecks.js';
 import {
   purgeEndedSessions,
   purgeOldBackupRuns,
@@ -51,6 +52,16 @@ describe('Retention', () => {
     await a?.cleanup();
     await b?.cleanup();
   });
+
+  // Inserted through the ledger's own connection, so tenant_id comes from its default.
+  const insert = async <Row = { id: number; uuid: string }>(t: TestTenant, table: string, cols: Record<string, unknown>, returning = 'id, uuid') => {
+    const keys = Object.keys(cols);
+    const { rows } = await t.pool.query(
+      `INSERT INTO ${table} (${keys.join(', ')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING ${returning}`,
+      Object.values(cols)
+    );
+    return rows[0] as Row;
+  };
 
   const idsIn = async (table: string, ids: number[]) =>
     (await owner.query<{ id: number }>(`SELECT id FROM ${table} WHERE id = ANY($1) ORDER BY id`, [ids])).rows.map((r) => r.id);
@@ -152,80 +163,78 @@ describe('Retention', () => {
 
   describe('attachment files', () => {
     let dir: string;
-    let outside: string;
-    const twoDaysAgo = () => new Date(Date.now() - 48 * 3_600_000);
+    const left = async () => (await fsp.readdir(dir)).sort();
+    const backdate = (at: string) => fsp.lutimes(at, ago(2), ago(2));
     /** A file in the uploads directory, last written two days ago (`old`) or just now. */
     const file = async (name: string, old = true) => {
-      const at = path.join(dir, name);
-      await fsp.writeFile(at, '%PDF-1.4 fake');
-      if (old) await fsp.utimes(at, twoDaysAgo(), twoDaysAgo());
+      await fsp.writeFile(path.join(dir, name), '%PDF-1.4 fake');
+      if (old) await backdate(path.join(dir, name));
       return name;
     };
-    const left = async () => (await fsp.readdir(dir)).sort();
-    const one = async <T>(t: TestTenant, text: string, values: unknown[]) => (await t.pool.query(text, values)).rows[0] as T;
-    /** An attachment row of ledger `t` on `owner` (its column and id); answers the file name the database gave it. */
-    const attachment = async (t: TestTenant, owner: { column: 'merchant_id' | 'transaction_id'; id: number }, fileName = 'receipt.pdf') =>
+    /** An attachment row of ledger `t` on the row `column` names; answers the file name the database gave it. */
+    const attachment = async (t: TestTenant, column: 'merchant_id' | 'transaction_id', id: number, fileName = 'receipt.pdf') =>
       (
-        await one<{ safe_filename: string }>(
+        await insert<{ safe_filename: string }>(
           t,
-          `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, ${owner.column})
-           VALUES ($1, $1, '', '', '', $2) RETURNING safe_filename`,
-          [fileName, owner.id]
+          'attachments',
+          { name: fileName, original_filename: fileName, safe_filename: '', file_extension: '', file_name: '', [column]: id },
+          'safe_filename'
         )
       ).safe_filename;
-    const merchant = async (t: TestTenant) =>
-      ({ column: 'merchant_id' as const, id: (await one<{ id: number }>(t, 'INSERT INTO merchants (name) VALUES ($1) RETURNING id', [`Retention files ${randomUUID()}`])).id });
+    const onMerchant = async (t: TestTenant, fileName?: string) =>
+      attachment(t, 'merchant_id', (await insert(t, 'merchants', { name: `Retention files ${randomUUID()}` })).id, fileName);
 
     beforeEach(async () => {
       dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'nuggets-uploads-'));
-      outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'nuggets-outside-'));
     });
 
     afterEach(async () => {
       await fsp.rm(dir, { recursive: true, force: true });
-      await fsp.rm(outside, { recursive: true, force: true });
     });
 
     it("removes the files no ledger's row names, a day after they were written, and nothing else", async () => {
-      const namedByA = await file(await attachment(a, await merchant(a)));
+      const namedByA = await file(await onMerchant(a));
       // Named by the other ledger's row: every ledger's rows are read, not one's.
-      const namedByB = await file(await attachment(b, await merchant(b), 'w2 form.pdf'));
+      const namedByB = await file(await onMerchant(b, 'w2 form.pdf'));
       await file(`${randomUUID()}_receipt.pdf`);
-      await file(`temp_${randomUUID()}_scan.pdf`); // an upload a crash left behind
+      await file(temporaryUploadName('scan.pdf')); // an upload a crash left behind
       // Written within the day: an upload's file takes its row's name before the row commits.
       const justWritten = await file(`${randomUUID()}_receipt.pdf`, false);
-      const uploading = await file(`temp_${randomUUID()}_scan.pdf`, false);
+      const uploading = await file(temporaryUploadName('scan.pdf'), false);
       // Not an attachment's: another name, a folder (the old image folders), a link.
       const notOurs = await file('README.txt');
       const folder = `${randomUUID()}_folder`;
       await fsp.mkdir(path.join(dir, folder));
       await fsp.writeFile(path.join(dir, folder, `${randomUUID()}_inside.pdf`), 'x');
-      await fsp.utimes(path.join(dir, folder), twoDaysAgo(), twoDaysAgo());
+      await backdate(path.join(dir, folder));
       const legacyImages = 'merchant-images';
       await fsp.mkdir(path.join(dir, legacyImages));
-      // To an old file: followed, the link would be one.
+      // To an old file outside the directory: followed, the link would be one.
+      const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'nuggets-outside-'));
       const target = path.join(outside, 'kept.pdf');
       await fsp.writeFile(target, 'x');
-      await fsp.utimes(target, twoDaysAgo(), twoDaysAgo());
+      await backdate(target);
       const link = `${randomUUID()}_link.pdf`;
       await fsp.symlink(target, path.join(dir, link));
-      await fsp.lutimes(path.join(dir, link), twoDaysAgo(), twoDaysAgo());
+      await backdate(path.join(dir, link));
 
-      expect(await purgeOrphanAttachmentFiles(dir)).toBe(2);
-      expect(await left()).toEqual([namedByA, namedByB, justWritten, uploading, notOurs, folder, legacyImages, link].sort());
-      expect(await fsp.readdir(path.join(dir, folder))).toHaveLength(1);
-      await expect(fsp.readFile(target, 'utf8')).resolves.toBe('x');
-      expect(await purgeOrphanAttachmentFiles(dir)).toBe(0);
+      try {
+        expect(await purgeOrphanAttachmentFiles(dir)).toBe(2);
+        expect(await left()).toEqual([namedByA, namedByB, justWritten, uploading, notOurs, folder, legacyImages, link].sort());
+        expect(await fsp.readdir(path.join(dir, folder))).toHaveLength(1);
+        await expect(fsp.readFile(target, 'utf8')).resolves.toBe('x');
+        expect(await purgeOrphanAttachmentFiles(dir)).toBe(0);
+      } finally {
+        await fsp.rm(outside, { recursive: true, force: true });
+      }
     });
 
     it("removes a deleted transaction's attachment file, which the delete left (ON DELETE CASCADE)", async () => {
-      const account = await one<{ id: number }>(a, `INSERT INTO accounts (name, account_type, account_group) VALUES ($1, 'checking', 'cash') RETURNING id`, [`Retention files ${randomUUID()}`]);
-      const transaction = await one<{ id: number; uuid: string }>(
-        a,
-        `INSERT INTO transactions (account_id, amount, transaction_date, type, description) VALUES ($1, -12.34, app_today() - 3, 'expense', 'Receipt') RETURNING id, uuid`,
-        [account.id]
-      );
-      const receipt = await file(await attachment(a, { column: 'transaction_id', id: transaction.id }));
+      const account = await insert(a, 'accounts', { name: `Retention files ${randomUUID()}`, account_type: 'checking', account_group: 'cash' });
+      const transaction = await insert(a, 'transactions', {
+        account_id: account.id, amount: -12.34, transaction_date: '2026-01-15', type: 'expense', description: 'Receipt',
+      });
+      const receipt = await file(await attachment(a, 'transaction_id', transaction.id));
       expect(await purgeOrphanAttachmentFiles(dir)).toBe(0);
 
       await withTenant(a.tenantId, () => deleteTransaction(transaction.uuid));
@@ -261,15 +270,6 @@ describe('Retention', () => {
   });
 
   describe("a ledger's rows", () => {
-    // Inserted through the ledger's own connection, so tenant_id comes from its default.
-    const insert = async (t: TestTenant, table: string, cols: Record<string, unknown>) => {
-      const keys = Object.keys(cols);
-      const { rows } = await t.pool.query<{ id: number; uuid: string }>(
-        `INSERT INTO ${table} (${keys.join(', ')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id, uuid`,
-        Object.values(cols)
-      );
-      return rows[0];
-    };
     const notification = (t: TestTenant, status: string | null, createdDaysAgo: number) =>
       insert(t, 'notifications', {
         user_id: t.userId,

@@ -28,22 +28,19 @@
  *   in a later statement. Profile pictures aren't stored_images
  *   (user_profile_images, one per user, deleted with the user).
  * - An attachment's file goes with its row when a person deletes the attachment, or the
- *   paycheck or W-2 it is a document of; a row deleted with what it hangs off (a
+ *   paycheck or W-2 it is a document of. A row deleted with what it hangs off (a
  *   transaction, its splits, an account's or a security's holding events: ON DELETE
- *   CASCADE) leaves it, as does a crash between a delete's commit and its file's removal,
- *   or an upload's temporary file. The sweep removes those. An upload's file takes its
+ *   CASCADE) leaves it, as do a crash between a delete's commit and its file's removal and
+ *   a crashed upload's temporary file: the sweep removes those. An upload's file takes its
  *   row's name before the row commits, hence the day's grace.
  *
  * Each job deletes in batches of `batchSize` rows, each in a transaction of its own, and
  * at most `maxBatches` of them per run, so a first run over a long backlog neither holds
  * locks for long nor runs for ever: the rest goes the next day. Ledger jobs run in that
  * ledger's transaction (getDb(), RLS-scoped), the organization job in that
- * organization's (withOrganization, RLS-scoped), and the global one on globalDb. The
- * attachment files' sweep reads every ledger's rows, each in its ledger's transaction,
- * before it removes a file, and removes at most `batchSize * maxBatches` a run.
+ * organization's (withOrganization, RLS-scoped), and the global one on globalDb.
  */
 
-import path from 'path';
 import { promises as fsp } from 'fs';
 import { sql, type RawBuilder } from 'kysely';
 import { getDb, globalDb, withOrganization, withTenant } from '../../db/withTenant.js';
@@ -52,7 +49,9 @@ import { refuseSetting } from '../../utils/productionConfig.js';
 import { createLogger } from '../../utils/logger.js';
 import { strictSetting } from '../../config.js';
 import { tenantImageReferences } from '../ImageService.js';
-import { isAttachmentFileName } from '../attachments/AttachmentService.js';
+import { storedFilePath } from '../attachments/AttachmentService.js';
+import { isAttachmentFileName } from '../attachments/uploadChecks.js';
+import { errorCode } from '../../utils/errors.js';
 
 const logger = createLogger({ service: 'Retention' });
 
@@ -72,14 +71,8 @@ export interface RetentionLimits {
 
 export const DEFAULT_LIMITS: RetentionLimits = { batchSize: 500, maxBatches: 50 };
 
-/** An image nothing points at is kept this long after it was stored. */
-const ORPHAN_IMAGE_GRACE_HOURS = 24;
-
-/**
- * An attachment file no row names is kept this long after it was last written: an upload's
- * file is written, then renamed to its row's name in the transaction that inserts the row.
- */
-const ORPHAN_ATTACHMENT_FILE_GRACE_HOURS = 24;
+/** An image, or an attachment's file, nothing points at is kept this long after it was stored. */
+const ORPHAN_GRACE_HOURS = 24;
 
 /** The retention settings (see the module comment); checked at startup too (index.ts). */
 export function retentionPolicy(env: NodeJS.ProcessEnv = process.env): RetentionPolicy {
@@ -106,10 +99,7 @@ export interface RetentionOptions {
    * read, and that job deletes nothing. Without it the job doesn't run.
    */
   backupFileNames?: (() => Promise<readonly string[]>) | undefined;
-  /**
-   * The directory the attachments' files are in (AttachmentService's UPLOAD_DIR): the
-   * attachment_files job removes the files in it no row names. Without it the job doesn't run.
-   */
+  /** The attachments' directory (UPLOAD_DIR), for the attachment_files job. Without it the job doesn't run. */
   attachmentUploadDir?: string | undefined;
 }
 
@@ -159,16 +149,12 @@ async function allTenantIds(): Promise<number[]> {
   return (await globalDb.selectFrom('tenants').select('id').orderBy('id').execute()).map((t) => t.id);
 }
 
-type OptionalOptions = 'tenantIds' | 'organizationIds' | 'backupFileNames' | 'attachmentUploadDir';
-type ResolvedOptions = Required<Omit<RetentionOptions, OptionalOptions>> & Pick<RetentionOptions, OptionalOptions>;
+type ResolvedOptions = RetentionOptions & Required<Pick<RetentionOptions, 'limits' | 'shouldStop'>>;
 
 const withDefaults = (options: RetentionOptions): ResolvedOptions => ({
+  ...options,
   limits: options.limits ?? DEFAULT_LIMITS,
   shouldStop: options.shouldStop ?? (() => false),
-  tenantIds: options.tenantIds,
-  organizationIds: options.organizationIds,
-  backupFileNames: options.backupFileNames,
-  attachmentUploadDir: options.attachmentUploadDir,
 });
 
 // ---------------------------------------------------------------------------------------
@@ -223,65 +209,53 @@ export async function purgeOldBackupRuns(fileNames: readonly string[], options: 
 }
 
 /**
- * The attachment files in `uploadDir` that no ledger's `attachments` row names by its
- * safe_filename, last written more than a day ago: removed, at most `batchSize * maxBatches`
- * of them, the rest next run. Only a regular file directly in it with an attachment's name
- * (isAttachmentFileName) is one; a folder, a link or another name is left alone. Every
- * ledger's rows are read (whatever `tenantIds` says: a file is removed only when none names
- * it), each ledger's in a transaction of its own, before any file goes; a ledger that can't
- * be read fails the job, and nothing is removed. A directory that isn't there has none.
+ * The attachment files (isAttachmentFileName) directly in `uploadDir` that no ledger's row
+ * names, last written more than a day ago. Every ledger's rows are read, whatever
+ * `tenantIds` says, before any file goes; a ledger that can't be read fails the job, and
+ * nothing goes. A folder or a link is no file here.
  */
 export async function purgeOrphanAttachmentFiles(uploadDir: string, options: RetentionOptions = {}): Promise<number> {
   const opts = withDefaults(options);
   let names: string[];
   try {
-    names = await fsp.readdir(uploadDir);
+    names = (await fsp.readdir(uploadDir)).filter(isAttachmentFileName);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+    if (errorCode(err) === 'ENOENT') return 0;
     throw err;
   }
-  const writtenBefore = Date.now() - ORPHAN_ATTACHMENT_FILE_GRACE_HOURS * 3_600_000;
-  const candidates: string[] = [];
-  for (const name of names.filter(isAttachmentFileName)) {
-    // lstat: a link isn't a file here, wherever it points. One gone meanwhile is none.
-    const stats = await fsp.lstat(path.join(uploadDir, name)).catch(() => null);
-    if (stats?.isFile() && stats.mtimeMs < writtenBefore) candidates.push(name);
-  }
-  if (candidates.length === 0) return 0;
+  if (names.length === 0) return 0;
 
   const named = new Set<string>();
   for (const tenantId of await allTenantIds()) {
     if (opts.shouldStop()) return 0;
-    const rows = await withTenant(tenantId, () =>
-      sql<{ safe_filename: string }>`
-        SELECT safe_filename FROM attachments
-         WHERE tenant_id = current_tenant_id() AND safe_filename = ANY(${candidates}::text[])`.execute(getDb())
-    );
-    for (const row of rows.rows) named.add(row.safe_filename);
+    const rows = await withTenant(tenantId, () => getDb().selectFrom('attachments').select('safe_filename').execute());
+    for (const row of rows) named.add(row.safe_filename);
   }
 
-  const orphans = candidates.filter((name) => !named.has(name));
-  const bound = opts.limits.batchSize * opts.limits.maxBatches;
+  const unnamed = names.filter((name) => !named.has(name));
+  const writtenBefore = Date.now() - ORPHAN_GRACE_HOURS * 3_600_000;
+  const failures = new Set<string>();
   let removed = 0;
-  const failures: string[] = [];
-  for (const name of orphans.slice(0, bound)) {
-    if (opts.shouldStop()) break;
-    try {
-      await fsp.unlink(path.join(uploadDir, name));
-      removed++;
-    } catch (err) {
-      // Gone meanwhile (its attachment's delete removed it) is fine. The error's message names
-      // the file, whose name is the person's, so only its code is logged.
-      const code = (err as NodeJS.ErrnoException).code ?? 'unknown';
-      if (code !== 'ENOENT') failures.push(code);
+  await inBatches('attachment_files', opts, async (limit) => {
+    const batch = unnamed.splice(0, limit);
+    for (const name of batch) {
+      const file = storedFilePath(name, uploadDir);
+      if (file === null) continue;
+      // lstat: a link isn't followed. One gone meanwhile (its attachment's delete removed it) is none.
+      const stats = await fsp.lstat(file).catch(() => null);
+      if (!stats?.isFile() || stats.mtimeMs >= writtenBefore) continue;
+      try {
+        await fsp.unlink(file);
+        removed++;
+      } catch (err) {
+        // Only the code: the error's message names the file, whose name is the person's.
+        const code = errorCode(err) ?? 'unknown';
+        if (code !== 'ENOENT') failures.add(code);
+      }
     }
-  }
-  if (failures.length > 0) {
-    logger.warn({ job: 'attachment_files', failed: failures.length, codes: [...new Set(failures)] }, 'Could not remove some attachment files no row names');
-  }
-  if (orphans.length > bound && !opts.shouldStop()) {
-    logger.info({ job: 'attachment_files', deleted: removed, bound }, 'Retention stopped at its bound for this run; the rest goes next run');
-  }
+    return batch.length;
+  });
+  if (failures.size > 0) logger.warn({ job: 'attachment_files', codes: [...failures] }, 'Could not remove some attachment files no row names');
   return removed;
 }
 
@@ -376,7 +350,7 @@ function deleteOrphanTenantImages(limit: number) {
   return deleteBatch('stored_images', sql`
     SELECT si.id FROM stored_images si
      WHERE si.tenant_id = current_tenant_id()
-       AND si.created_at < now() - make_interval(hours => ${ORPHAN_IMAGE_GRACE_HOURS})
+       AND si.created_at < now() - make_interval(hours => ${ORPHAN_GRACE_HOURS})
        AND si.uuid::text NOT IN (
              SELECT uuid FROM (${tenantImageReferences}) refs
               WHERE uuid IS NOT NULL)
