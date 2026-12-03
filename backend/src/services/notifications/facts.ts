@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { getDb } from '../../db/withTenant.js';
+import { currentTenant, getDb } from '../../db/withTenant.js';
 import type { Facts } from './conditions.js';
 import { daysBetween } from './schedule.js';
 import { budgetExpenseType, budgetItemFactKind, budgetItemStatus, transactionReviewStatus, transactionType } from '@nuggets/shared';
@@ -9,10 +9,6 @@ import { budgetExpenseType, budgetItemFactKind, budgetItemStatus, transactionRev
  * `notificationFacts` in @nuggets/shared) plus what its message needs.
  * Everything runs on getDb(), inside the tenant's transaction.
  */
-
-// Every query here also runs under RLS; naming the tenant as well keeps a role
-// that bypasses RLS (the CI database role is a superuser) from mixing tenants.
-const currentTenant = sql<number>`current_setting('app.current_tenant_id', true)::int`;
 
 /** pg returns NUMERIC as a string. */
 function money(value: string | number | null): number {

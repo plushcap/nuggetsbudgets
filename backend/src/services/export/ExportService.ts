@@ -1,4 +1,5 @@
 import { sql, type RawBuilder } from 'kysely';
+import { isUuid } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { appToday } from '../../utils/appDate.js';
 import { accountNotFound } from '../accounts/AccountError.js';
@@ -52,8 +53,6 @@ const tagNames = (taggableType: 'transaction' | 'budget_item', idColumn: string)
 const dateFilter = ({ start, end }: { start?: string; end?: string }): RawBuilder<unknown> => sql`
   ${start ? sql` AND t.transaction_date >= ${start}::date` : sql``}
   ${end ? sql` AND t.transaction_date <= ${end}::date` : sql``}`;
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Rows an export reads at a time: the most of it held in memory at once. */
 export const EXPORT_BATCH_ROWS = 1000;
@@ -379,7 +378,7 @@ export class ExportService {
    */
   async accountTransactions(tenantId: number, accountUuid: string, range: DayRange): Promise<CsvExport> {
     const { account, ids, today } = await withTenant(tenantId, async () => {
-      const account = UUID_RE.test(accountUuid)
+      const account = isUuid(accountUuid)
         ? await getDb().selectFrom('accounts').select(['id', 'name']).where('uuid', '=', accountUuid).executeTakeFirst()
         : undefined;
       if (!account) throw accountNotFound();

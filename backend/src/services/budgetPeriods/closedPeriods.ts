@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { transactionType } from '@nuggets/shared';
+import { BUDGET_PERIOD_CLOSED_CODE, transactionType } from '@nuggets/shared';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { isLockConflict } from '../transactions/locks.js';
@@ -38,7 +38,7 @@ import { BudgetPeriodError } from './BudgetPeriodError.js';
 const logger = createLogger({ service: 'ClosedPeriods' });
 
 /** The code of the 409 a write to a closed period answers. */
-export const BUDGET_PERIOD_CLOSED = 'BUDGET_PERIOD_CLOSED';
+export const BUDGET_PERIOD_CLOSED = BUDGET_PERIOD_CLOSED_CODE;
 
 /** A closed period, as a refusal names it. */
 export interface ClosedPeriod {

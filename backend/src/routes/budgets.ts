@@ -211,9 +211,10 @@ export function createBudgetRoutes(): Router {
   // has its period is a 409 (BudgetPeriodExistsError).
   //
   // Note: this app is transaction-based; envelope rollover doesn't apply. The SQL
-  // function `create_budget_period_with_items` still has an `p_auto_rollover` parameter
-  // for legacy reasons but currently hardcodes `starting = 0`. We let the service's
-  // default ride and don't expose a misleading flag to clients.
+  // function `create_budget_period_with_items` still has a `p_auto_rollover` parameter,
+  // which changes nothing (every item's `starting` is 0 either way), so the service doesn't
+  // pass it. POST /api/budget-periods still checks an `auto_rollover` in its body (true or
+  // false, else 400) and ignores it.
   router.post('/periods', validateBody(budgetPeriodCreateSchema), tenantHandler(async (req: AuthenticatedRequest, res) => {
     const { period, budgetItemsCreated } = await budgetService.createMonthPeriod(req.body.year, req.body.month, req.user.userId);
     res.status(201).json({ ...period, budgetItemsCreated });

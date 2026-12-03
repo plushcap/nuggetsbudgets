@@ -7,9 +7,9 @@ import { isLockConflict } from './transactions/locks.js';
 import { firstMissingReference, missingReferenceError } from './tenantReferences.js';
 import { deleteImageByUrl, imageUrl, storeImage } from './ImageService.js';
 import { appToday } from '../utils/appDate.js';
-import { addMonths, daysBetween, firstOfMonth, lastOfMonth, yearMonthOf } from '../utils/calendarDate.js';
+import { addMonths, daysBetween, firstOfMonth, lastOfMonth } from '../utils/calendarDate.js';
 import { centsToAmount, centsToNumber, invalidAmountAnswer, numericToCents, readCents } from '../utils/money.js';
-import { type GOAL_HISTORY_PERIODS, type GoalCreateInput, type GoalUpdateInput, goalStatus } from '@nuggets/shared';
+import { type GOAL_HISTORY_PERIODS, type GoalCreateInput, type GoalUpdateInput, goalStatus, monthIndexOf } from '@nuggets/shared';
 import { projectedDay } from '../utils/goalProjection.js';
 import { oneRow } from '../utils/present.js';
 
@@ -106,12 +106,6 @@ export interface GoalProgressPoint {
     snapshot_date: string;
     total_from_accounts: string;
     total_progress: string;
-}
-
-/** Months since year 0 of a calendar date's month: whole-month arithmetic without a Date. */
-function monthIndex(day: string): number {
-    const { year, month } = yearMonthOf(day);
-    return year * 12 + month - 1;
 }
 
 /**
@@ -486,7 +480,7 @@ export class GoalService {
                 throw new ControlPlaneError(400, 'INVALID_DATE_RANGE', 'start_date must be on or before end_date');
             }
             if (start > last) return [];
-            if (monthIndex(last) - monthIndex(start) > PROGRESS_HISTORY_MAX_MONTHS) {
+            if (monthIndexOf(last) - monthIndexOf(start) > PROGRESS_HISTORY_MAX_MONTHS) {
                 throw new ControlPlaneError(
                     400,
                     'DATE_RANGE_TOO_LONG',

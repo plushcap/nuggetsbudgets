@@ -59,26 +59,11 @@ export interface ForEachTenantResult {
  * context per tenant. A failure in one tenant is logged and does not
  * abort the rest; per-tenant counts are returned and logged.
  */
-export async function forEachTenant(
+export function forEachTenant(
   job: string,
   fn: (tenantId: number) => Promise<unknown>
 ): Promise<ForEachTenantResult> {
-  const tenantIds = await getActiveTenantIds();
-  let succeeded = 0;
-  let failed = 0;
-
-  for (const tenantId of tenantIds) {
-    try {
-      await withTenant(tenantId, () => fn(tenantId));
-      succeeded++;
-    } catch (err) {
-      failed++;
-      logger.error({ err, tenantId, job }, 'Per-tenant scheduled job failed');
-    }
-  }
-
-  logger.info({ job, total: tenantIds.length, succeeded, failed }, 'Completed per-tenant scheduled job');
-  return { total: tenantIds.length, succeeded, failed };
+  return forEachTenantId(job, (tenantId) => withTenant(tenantId, () => fn(tenantId)));
 }
 
 /**

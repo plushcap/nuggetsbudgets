@@ -15,6 +15,7 @@ import { BASELINE } from '../db/baseline.js';
 import { V2_4_0_NEWEST_VERSION } from '../db/v240Migrations.js';
 import { createLogger } from '../utils/logger.js';
 import { oneRow } from '../utils/present.js';
+import { prefixPattern } from '../utils/likePattern.js';
 import { errorCode, errorMessage } from '../utils/errors.js';
 import { getDirname } from '../utils/esm-compat.js';
 import { initializeSecrets } from '../utils/docker-secrets.js';
@@ -2416,7 +2417,7 @@ export class BackupService {
       await this.withConnection(this.maintenanceDatabase, async (client) => {
         const scratch = await client.query<{ datname: string }>(
           `SELECT datname FROM pg_database WHERE datname LIKE $1 AND datname ~ '_restore_[0-9]{17}$'`,
-          [`${this.location.database.replace(/[\\%_]/g, '\\$&')}\\_restore\\_%`]
+          [prefixPattern(`${this.location.database}_restore_`)]
         );
         for (const { datname } of scratch.rows) {
           await client.query(`DROP DATABASE IF EXISTS ${escapeIdentifier(datname)} WITH (FORCE)`);

@@ -7,6 +7,7 @@ import { assertTransactionsOpen } from '../budgetPeriods/closedPeriods.js';
 import { accountCreateSchema, accountUpdateSchemaFor, type AccountRetirementFactsInput, taxTreatment, accountGroup as accountGroups, accountType as accountTypes, assetType, transactionReviewStatus, transactionStatus, transactionType } from '@nuggets/shared';
 import type { z } from 'zod';
 import { errorCode } from '../../utils/errors.js';
+import { isLockConflict } from '../transactions/locks.js';
 import { createLogger } from '../../utils/logger.js';
 import { readCents, centsToAmount, centsToNumber, numericToCents, fitsAmount, invalidAmountAnswer, MAX_AMOUNT_TEXT } from '../../utils/money.js';
 import { storeImage, imageUrl, deleteImageByUrl } from '../ImageService.js';
@@ -574,7 +575,7 @@ export async function deleteAccount(uuid: string): Promise<{ name: string }> {
     // Postgres fails one side: here, 409 and try again, not a 500. Locking the
     // account first instead deadlocked with splitting the opening balance, which locks the
     // transaction and then, inserting its splits, the account.
-    if (['40P01', '55P03'].includes(errorCode(err) ?? '')) {
+    if (isLockConflict(err)) {
       throw new AccountError(409, {
         error: 'The account is busy',
         code: 'RECORD_BUSY',

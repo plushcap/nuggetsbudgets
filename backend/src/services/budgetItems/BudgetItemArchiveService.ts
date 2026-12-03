@@ -1,14 +1,13 @@
 import { sql } from 'kysely';
 import type { BudgetItemUsage } from '@nuggets/shared';
-import { getDb } from '../../db/withTenant.js';
+import { currentTenant, getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
-import { centsToAmount, numericToCents } from '../../utils/money.js';
+import { centsToAmount, centsToNumber, numericToCents } from '../../utils/money.js';
 import { MERGE_SOURCE, lockBudgetItemRows, startingBalanceFiling, startingDateRule } from '../BudgetService.js';
 import { BudgetItemKindMismatchError, definitionLocked } from './definitionLock.js';
 import { assertPeriodItemsOpen } from '../budgetPeriods/closedPeriods.js';
 import { addPeriodRows, lockedOpenPeriodIds } from '../budgetPeriods/periodRows.js';
-import { isLockConflict, lockTransactions } from '../transactions/locks.js';
-import { ControlPlaneError } from '../controlPlaneErrors.js';
+import { lockOrRecordBusy, lockTransactions } from '../transactions/locks.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { oneRow } from '../../utils/present.js';
 import { tenantMoneyText } from '../tenantMoneyFormat.js';
@@ -16,10 +15,6 @@ import { BUDGET_ACTUAL_TYPES, budgetExpenseType, budgetItemStatus, sameBudgetIte
 import { lockTagRulesIfNamed, repointTagRules } from '../tagRules/TagRuleService.js';
 
 const logger = createLogger({ service: 'BudgetItemArchiveService' });
-
-// Every query here also runs under RLS; naming the tenant as well keeps a role
-// that bypasses RLS (the CI database role is a superuser) from mixing tenants.
-export const currentTenant = sql<number>`current_setting('app.current_tenant_id', true)::int`;
 
 /** A retirement or change of kind the item's money doesn't allow, or an item that isn't there: answered `{ error, code, message }` with its status. */
 export class BudgetItemArchiveError extends DomainError {
@@ -29,24 +24,13 @@ export class BudgetItemArchiveError extends DomainError {
 }
 
 /** Run `lock`; a wait past the lock timeout, or a deadlock, is a 409 to try again (nothing merged, archived or restored). */
-async function lockOrBusy(lock: () => Promise<void>, done: 'merged' | 'archived' | 'restored' = 'merged'): Promise<void> {
-  try {
-    await lock();
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    const what = { merged: 'merge', archived: 'archive', restored: 'restore' }[done];
-    logger.warn({ err }, `A budget item ${what} could not lock its items or budget periods in time; nothing ${done}`);
-    throw new ControlPlaneError(
-      409,
-      'RECORD_BUSY',
-      `Another change to these budget items or their budget periods was being saved at the same time, so nothing was ${done}. Try again.`
-    );
-  }
-}
-
-/** pg returns NUMERIC as a string. */
-export function money(value: string | number | null | undefined): number {
-  return value == null ? 0 : Math.round(Number(value) * 100) / 100;
+function lockOrBusy(lock: () => Promise<void>, done: 'merged' | 'archived' | 'restored' = 'merged'): Promise<void> {
+  const what = { merged: 'merge', archived: 'archive', restored: 'restore' }[done];
+  return lockOrRecordBusy(lock, {
+    logger,
+    log: `A budget item ${what} could not lock its items or budget periods in time; nothing ${done}`,
+    message: `Another change to these budget items or their budget periods was being saved at the same time, so nothing was ${done}. Try again.`,
+  });
 }
 
 interface Item {
@@ -69,7 +53,7 @@ export async function envelopeBalance(itemId: number): Promise<number> {
      ORDER BY bp.start_date DESC
      LIMIT 1
   `.execute(getDb());
-  return money(rows[0]?.remaining);
+  return centsToNumber(numericToCents(rows[0]?.remaining));
 }
 
 /** The item's row in the period today falls in (or the latest one, when none has started). */

@@ -13,14 +13,12 @@ import type {
   OrganizationListItem,
   OrgTenantSummary,
 } from '@nuggets/shared';
-import { organizationStatus } from '@nuggets/shared';
+import { isUuid, organizationStatus } from '@nuggets/shared';
 
 /**
  * Organization-admin + deployment-admin operations. All on {@link globalDb}:
  * `organizations`/`organization_users`/`tenants` are global control-plane tables.
  */
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Authorize org-admin access to the org with `orgUuid` and return its id.
@@ -34,7 +32,7 @@ export async function assertOrgAdmin(
   orgUuid: string,
   isDeploymentAdmin: boolean
 ): Promise<number> {
-  if (!UUID_RE.test(orgUuid)) throw new ControlPlaneError(404, 'ORG_NOT_FOUND', 'Organization not found.');
+  if (!isUuid(orgUuid)) throw new ControlPlaneError(404, 'ORG_NOT_FOUND', 'Organization not found.');
   const org = await globalDb
     .selectFrom('organizations')
     .select(['id', 'status'])

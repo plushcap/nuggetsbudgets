@@ -1,5 +1,6 @@
 import { paycheckAmount } from '@nuggets/shared';
 import { errorCode } from '../../utils/errors.js';
+import { centsToAmount } from '../../utils/money.js';
 import { DomainError } from '../domainErrors.js';
 
 /**
@@ -28,8 +29,8 @@ export const totalsMismatch = (expected: { grossCents: number; netCents: number 
     409,
     'PAYCHECK_TOTALS_MISMATCH',
     expected.grossCents !== given.grossCents
-      ? `The line items that add to gross pay add up to ${paycheckAmount(expected.grossCents).toFixed(2)}, not the gross pay of ${paycheckAmount(given.grossCents).toFixed(2)}.`
-      : `Gross pay and the line items that come off it make net pay ${paycheckAmount(expected.netCents).toFixed(2)}, not ${paycheckAmount(given.netCents).toFixed(2)}.`,
+      ? `The line items that add to gross pay add up to ${centsToAmount(expected.grossCents)}, not the gross pay of ${centsToAmount(given.grossCents)}.`
+      : `Gross pay and the line items that come off it make net pay ${centsToAmount(expected.netCents)}, not ${centsToAmount(given.netCents)}.`,
     {
       expected_gross_pay: paycheckAmount(expected.grossCents),
       expected_net_pay: paycheckAmount(expected.netCents),

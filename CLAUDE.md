@@ -609,7 +609,8 @@ nullable, no-default columns are `T | null`). `kysely-codegen` also turns a colu
 - **Lists page first.** Choose the page from the main table alone (filters on its own
   columns: a joined name or uuid becomes `fk IN (SELECT id …)`), ordered with `id` as the last
   tiebreaker, then join names and aggregate (tags) for that page only; count without joins. Read
-  `page`/`limit`/`offset` with `utils/pagination.ts`, which bounds them.
+  `page`/`limit`/`offset` through the route's query schema (`queryPage`, `queryInt` in
+  `@nuggets/shared`), which bounds them.
 - **Under RLS an index serves only leakproof conditions.** Postgres won't run a non-leakproof
   operator below the tenant policy, so `ILIKE`/`LIKE`/`~*`, `lower(col) = …` and trigram or
   expression indexes don't help a request query (`=`/`<`/`= ANY` on plain columns do). Check the

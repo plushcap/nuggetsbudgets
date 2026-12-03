@@ -7,6 +7,7 @@ import { sql } from 'kysely';
 import { getDb } from '../../db/withTenant.js';
 import { appDatesOf } from '../../utils/appDate.js';
 import { createLogger } from '../../utils/logger.js';
+import { numericToCents } from '../../utils/money.js';
 import { datingSecond, importIdOf, parseImportAmount } from './importFields.js';
 import type { SimplefinTransaction } from './types.js';
 import { present } from '../../utils/present.js';
@@ -170,7 +171,7 @@ export async function planPendingReplacements(
       : [{
           id: row.id,
           importTransactionId: row.import_transaction_id,
-          cents: Math.round(Number(row.bank_amount) * 100),
+          cents: numericToCents(row.bank_amount),
           date: row.bank_date,
           payee: row.import_payee,
           description: row.import_description,

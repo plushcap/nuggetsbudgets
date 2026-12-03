@@ -46,8 +46,6 @@ export function isLongTermHolding(holdingPeriodStart: string, saleDate: string):
 
 /** Round to cents (the read-side reports' floats; the engine itself is exact). */
 export const round2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100;
-/** Round a share quantity to 6 dp (the read-side reports' floats). */
-export const round6 = (n: number): number => Math.round((n + Number.EPSILON) * 1e6) / 1e6;
 
 /**
  * A share count times a per-share figure is in 10^-10 dollars: this many of them make a cent.
@@ -70,7 +68,6 @@ export function sharesText(shares: bigint): string {
 }
 
 const sum = (values: bigint[]): bigint => values.reduce((total, value) => total + value, 0n);
-const dollars = (cents: bigint): AnswerDecimal => centsNumber(cents);
 
 export interface OpenLot {
   id: number;
@@ -197,17 +194,17 @@ export function sellPlanAmounts(plan: SellPlan): SellPlanAmounts {
     consumptions: plan.consumptions.map((c) => ({
       lotId: c.lotId,
       sharesConsumed: unitsToNumber(c.sharesConsumed, SHARES.scale),
-      basisConsumed: dollars(c.basisConsumed),
-      proceeds: dollars(c.proceeds),
-      realizedGainLoss: dollars(c.realizedGainLoss),
+      basisConsumed: centsNumber(c.basisConsumed),
+      proceeds: centsNumber(c.proceeds),
+      realizedGainLoss: centsNumber(c.realizedGainLoss),
       holdingPeriodDays: c.holdingPeriodDays,
       isLongTerm: c.isLongTerm,
     })),
-    totalProceeds: dollars(plan.totalProceeds),
-    totalBasis: dollars(plan.totalBasis),
-    totalRealized: dollars(plan.totalRealized),
-    longTermRealized: dollars(plan.longTermRealized),
-    shortTermRealized: dollars(plan.shortTermRealized),
+    totalProceeds: centsNumber(plan.totalProceeds),
+    totalBasis: centsNumber(plan.totalBasis),
+    totalRealized: centsNumber(plan.totalRealized),
+    longTermRealized: centsNumber(plan.longTermRealized),
+    shortTermRealized: centsNumber(plan.shortTermRealized),
   };
 }
 

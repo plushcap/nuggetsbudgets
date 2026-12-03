@@ -285,12 +285,7 @@ export class BudgetPeriodResolver {
         // (AccountSyncer's call has no savepoint of its own). The caller has locked no
         // transactions, so it waits for the ledger's budget item rows lock (an archive or a
         // merge), up to the lock timeout.
-        const createdPeriod = await this.savepoint(() => this.budgetService.createBudgetPeriod(
-          year,
-          month,
-          importUserId,
-          true, // Enable auto-rollover
-        ));
+        const createdPeriod = await this.savepoint(() => this.budgetService.createBudgetPeriod(year, month, importUserId));
 
         this.logger.info({
           month,

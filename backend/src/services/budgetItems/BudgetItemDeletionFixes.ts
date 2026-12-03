@@ -16,7 +16,7 @@ import {
   type DeletionMoveTransfersAnswer,
   type DeletionTransactionsFixAnswer,
 } from '@nuggets/shared';
-import { getDb, withSavepoint, withTenant } from '../../db/withTenant.js';
+import { currentTenant, getDb, withSavepoint, withTenant } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { centsToAmount, centsToNumber, numericToCents } from '../../utils/money.js';
 import { present } from '../../utils/present.js';
@@ -27,8 +27,8 @@ import { UPLOAD_DIR } from '../attachments/AttachmentService.js';
 import { assertPeriodsOpen, assertTransactionsOpen, closedAmong, closedPeriodNamesOfTransactions } from '../budgetPeriods/closedPeriods.js';
 import { addPeriodRows } from '../budgetPeriods/periodRows.js';
 import { bulkUpdateTransactionsById } from '../transactions/update.js';
-import { isLockConflict, lockTransactions } from '../transactions/locks.js';
-import { BudgetItemArchiveError, currentTenant, remainingCents } from './BudgetItemArchiveService.js';
+import { lockOrRecordBusy, lockTransactions } from '../transactions/locks.js';
+import { BudgetItemArchiveError, remainingCents } from './BudgetItemArchiveService.js';
 import { envelopeMoney, tenantPeriods, linked, periodRef } from './BudgetItemDeletionReport.js';
 import { BUDGET_ITEM_KIND_MISMATCH, kindDifferences } from './definitionLock.js';
 
@@ -78,15 +78,12 @@ async function fixItem(uuid: string): Promise<FixItem> {
 }
 
 /** A lock not granted in time, or a deadlock: 409 RECORD_BUSY, `nothingDone`. */
-async function lockOrBusy(lock: () => Promise<unknown>, nothingDone: string): Promise<void> {
-  try {
-    await lock();
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err }, 'A budget item delete fix could not lock its rows in time');
-    throw new ControlPlaneError(409, 'RECORD_BUSY', `Another change to these budget items was being saved at the same time, so ${nothingDone}. Try again.`);
-  }
-}
+const lockOrBusy = (lock: () => Promise<unknown>, nothingDone: string): Promise<void> =>
+  lockOrRecordBusy(lock, {
+    logger,
+    log: 'A budget item delete fix could not lock its rows in time',
+    message: `Another change to these budget items was being saved at the same time, so ${nothingDone}. Try again.`,
+  });
 
 const sameItem = () => new DomainError(400, SAME_BUDGET_ITEM, 'Choose another budget item: that is the one being deleted.');
 

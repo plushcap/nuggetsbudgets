@@ -5,20 +5,15 @@ import { createLogger } from '../../utils/logger.js';
 import { applySplit, applyReturnOfCapital, applySpinoff, mergerCashDisposal, mergerStockConversion, type SplitLot } from './corporateActions.js';
 import { ControlPlaneError, notFoundError } from '../controlPlaneErrors.js';
 import {
-  CENTS, FRACTION, PER_SHARE, SHARES, assertFits, centsNumber, divRound, numericUnits, requestUnits, unitsToNumber, unitsToText,
-  type DecimalValue,
+  CENTS, FRACTION, PER_SHARE, SHARES, assertFits, centsNumber, centsText, divRound, numericUnits, perShareText, requestUnits,
+  shareText, unitsToNumber, type DecimalValue,
 } from '../../utils/decimal.js';
 import { corporateActionType, holdingEventType } from '@nuggets/shared';
 
 // Exact figures: see corporateActions.ts for the units. A request's ratio or amount
 // is read as sent; a result is written as exact text and answered as a number.
-const shareText = (units: bigint) => unitsToText(units, SHARES.scale);
-const perShareText = (units: bigint) => unitsToText(units, PER_SHARE.scale);
-const centsText = (cents: bigint) => unitsToText(cents, CENTS.scale);
 const shareNumber = (units: bigint) => unitsToNumber(units, SHARES.scale);
 const perShareNumber = (units: bigint) => unitsToNumber(units, PER_SHARE.scale);
-// An answer's dollars: a number while a double holds it exactly, exact text past that (centsNumber).
-const dollars = (cents: bigint) => centsNumber(cents);
 
 const logger = createLogger({ service: 'CorporateActionService' });
 
@@ -519,8 +514,8 @@ export class CorporateActionService {
     const outcome = applyReturnOfCapital(lots, amountPerShare);
     for (const r of outcome.lots) assertFits(r.totalCostBasis, CENTS, 'A lot\'s cost basis after the return of capital');
     const answer = {
-      lots: outcome.lots.map((r) => ({ lotId: r.lotId, costBasisPerShare: perShareNumber(r.costBasisPerShare), realizedLongTermGain: dollars(r.realizedLongTermGain) })),
-      totalRealizedLongTermGain: dollars(outcome.totalRealizedLongTermGain),
+      lots: outcome.lots.map((r) => ({ lotId: r.lotId, costBasisPerShare: perShareNumber(r.costBasisPerShare), realizedLongTermGain: centsNumber(r.realizedLongTermGain) })),
+      totalRealizedLongTermGain: centsNumber(outcome.totalRealizedLongTermGain),
     };
     if (input.dryRun) return { dry_run: true, ...answer };
 
@@ -619,7 +614,7 @@ export class CorporateActionService {
           sourceNewCostBasisPerShare: perShareNumber(r.sourceNewCostBasisPerShare),
           newShares: shareNumber(r.newShares),
           newCostBasisPerShare: perShareNumber(r.newCostBasisPerShare),
-          newTotalCostBasis: dollars(r.newTotalCostBasis),
+          newTotalCostBasis: centsNumber(r.newTotalCostBasis),
           holdingPeriodStart: r.holdingPeriodStart,
         })),
       };
@@ -686,9 +681,9 @@ export class CorporateActionService {
         consumptions: consumptions.map((c) => ({
           lotId: c.lotId,
           sharesConsumed: shareNumber(c.sharesConsumed),
-          basisConsumed: dollars(c.basisConsumed),
-          proceeds: dollars(c.proceeds),
-          realizedGainLoss: dollars(c.realizedGainLoss),
+          basisConsumed: centsNumber(c.basisConsumed),
+          proceeds: centsNumber(c.proceeds),
+          realizedGainLoss: centsNumber(c.realizedGainLoss),
           holdingPeriodDays: c.holdingPeriodDays,
           isLongTerm: c.isLongTerm,
         })),
@@ -716,7 +711,7 @@ export class CorporateActionService {
       await getDb().updateTable('tax_lots').set({ shares_remaining: '0', total_cost_basis: '0', is_open: false }).where('id', '=', c.lotId).execute();
     }
     logger.info({ securityId, lots: consumptions.length }, 'Applied cash merger');
-    return { action_type: 'merger_cash', closed_lots: consumptions.length, total_realized: dollars(totalRealized) };
+    return { action_type: 'merger_cash', closed_lots: consumptions.length, total_realized: centsNumber(totalRealized) };
   }
 
   /** Stock merger: convert to acquirer at exchange ratio. */
@@ -740,7 +735,7 @@ export class CorporateActionService {
           sourceLotId: r.sourceLotId,
           newShares: shareNumber(r.newShares),
           newCostBasisPerShare: perShareNumber(r.newCostBasisPerShare),
-          newTotalCostBasis: dollars(r.newTotalCostBasis),
+          newTotalCostBasis: centsNumber(r.newTotalCostBasis),
           holdingPeriodStart: r.holdingPeriodStart,
         })),
       };

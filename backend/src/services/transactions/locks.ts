@@ -2,7 +2,7 @@ import { sql, type Expression, type ExpressionBuilder, type SqlBool } from 'kyse
 import type { DB } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
-import { errorCode } from '../../utils/errors.js';
+import { isLockConflictError as isLockConflict } from '../../utils/apiError.js';
 import { ControlPlaneError } from '../controlPlaneErrors.js';
 
 const logger = createLogger({ service: 'TransactionLocks' });
@@ -44,21 +44,13 @@ const logger = createLogger({ service: 'TransactionLocks' });
 /** Which transactions a lock takes: a condition on `transactions` alone. */
 export type TransactionsWhere = (eb: ExpressionBuilder<DB, 'transactions'>) => Expression<SqlBool>;
 
-/** SQLSTATE lock_not_available: a lock wasn't granted within lock_timeout (DB_LOCK_TIMEOUT_MS). */
-const LOCK_NOT_AVAILABLE = '55P03';
-/** SQLSTATE deadlock_detected: Postgres broke a deadlock by failing this transaction. */
-const DEADLOCK_DETECTED = '40P01';
-
 /**
  * Whether `err` is a lock a statement couldn't get: a wait past the pool's lock_timeout
  * (55P03), or a deadlock Postgres broke by failing it (40P01). Either aborted the
  * transaction (or the savepoint) it ran in, so nothing it wrote is kept: a conflict to try
- * again, not a server error.
+ * again, not a server error. utils/apiError.ts's check, under the name the services use.
  */
-export function isLockConflict(err: unknown): boolean {
-  const code = errorCode(err);
-  return code === LOCK_NOT_AVAILABLE || code === DEADLOCK_DETECTED;
-}
+export { isLockConflict };
 
 /** The code of the 409 a write answers when the transactions it changes were busy. */
 export const TRANSACTION_BUSY = 'TRANSACTION_BUSY';
@@ -129,6 +121,24 @@ export async function lockRowsForDelete<T>(what: string, lock: () => Promise<T>)
     if (!isLockConflict(err)) throw err;
     logger.warn({ err, what }, 'A delete could not lock its rows in time; nothing deleted');
     throw new ControlPlaneError(409, 'RECORD_BUSY', `Another change to ${what} was being saved at the same time, so nothing was deleted. Try again.`);
+  }
+}
+
+/**
+ * Run `lock`; a lock it couldn't get in time, or a deadlock ({@link isLockConflict}), is
+ * logged on the caller's `logger` as `log` and answered 409 RECORD_BUSY with `message`:
+ * nothing was done, try again. Any other error passes through.
+ */
+export async function lockOrRecordBusy(
+  lock: () => Promise<unknown>,
+  refusal: { logger: ReturnType<typeof createLogger>; log: string; message: string },
+): Promise<void> {
+  try {
+    await lock();
+  } catch (err) {
+    if (!isLockConflict(err)) throw err;
+    refusal.logger.warn({ err }, refusal.log);
+    throw new ControlPlaneError(409, 'RECORD_BUSY', refusal.message);
   }
 }
 

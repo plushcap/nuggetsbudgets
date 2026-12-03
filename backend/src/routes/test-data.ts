@@ -237,12 +237,7 @@ export function createTestDataRoutes(): Router {
         return;
       }
 
-      const result = await budgetService.createBudgetPeriod(
-        year,
-        monthNumber,
-        req.user.userId,
-        false // auto_rollover = false for test data
-      );
+      const result = await budgetService.createBudgetPeriod(year, monthNumber, req.user.userId);
 
       results.push({
         year,
@@ -635,12 +630,7 @@ export function createTestDataRoutes(): Router {
     ];
 
     for (const month of months) {
-      const result = await budgetService.createBudgetPeriod(
-        month.year,
-        month.monthNumber,
-        req.user.userId,
-        false // auto_rollover = false for test data
-      );
+      const result = await budgetService.createBudgetPeriod(month.year, month.monthNumber, req.user.userId);
 
       results.periods.push({
         year: month.year,

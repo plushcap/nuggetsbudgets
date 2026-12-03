@@ -1,3 +1,4 @@
+import { centsToAmount } from '../../utils/money.js';
 import { DomainError } from '../domainErrors.js';
 
 /** A refusal of the retirement basis services: a {@link DomainError}, answered by the route wrapper. */
@@ -28,7 +29,7 @@ export const basisOverTransaction = (entriesCents: number, transactionCents: num
     400,
     'BASIS_OVER_TRANSACTION',
     'The entries add up to more than the transaction. Split at most its amount, in its sign.',
-    { field: 'entries', entries_total: (entriesCents / 100).toFixed(2), transaction_amount: (transactionCents / 100).toFixed(2) },
+    { field: 'entries', entries_total: centsToAmount(entriesCents), transaction_amount: centsToAmount(transactionCents) },
   );
 
 /** A correction (or another entry) that would take a source of the account below 0. */
