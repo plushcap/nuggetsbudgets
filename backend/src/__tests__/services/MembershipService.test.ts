@@ -59,13 +59,13 @@ describe('userIsDeploymentAdmin', () => {
 });
 
 describe('getMembershipSummary', () => {
-  // Query order: userIsDeploymentAdmin (takeFirst), budgets (execute), orgs (execute).
+  // The caller passes the deployment-admin flag the request already has; queries: budgets
+  // (execute), then orgs (execute).
   it('marks a plain budget member as role "member"', async () => {
-    takeFirstQueue.push(undefined); // not deployment admin
     executeQueue.push([budgetRow({ tenantIsAdmin: false, orgIsAdmin: null })]);
     executeQueue.push([{ uuid: 'org-uuid', name: 'Organization 1', status: 'active', isAdmin: false }]);
 
-    const result = await getMembershipSummary(1, 5);
+    const result = await getMembershipSummary(1, 5, false);
 
     expect(result.isDeploymentAdmin).toBe(false);
     expect(result.tenants).toHaveLength(1);
@@ -78,11 +78,10 @@ describe('getMembershipSummary', () => {
   });
 
   it('marks a tenant_users admin as role "admin" on that budget', async () => {
-    takeFirstQueue.push(undefined);
     executeQueue.push([budgetRow({ tenantIsAdmin: true, orgIsAdmin: null })]);
     executeQueue.push([]);
 
-    const result = await getMembershipSummary(1, 5);
+    const result = await getMembershipSummary(1, 5, false);
 
     expect(result.tenants[0].role).toBe('admin');
     expect(result.tenantRole).toBe('admin');
@@ -90,11 +89,10 @@ describe('getMembershipSummary', () => {
   });
 
   it('treats a deployment admin as admin everywhere', async () => {
-    takeFirstQueue.push({ id: 1 }); // deployment admin
     executeQueue.push([budgetRow({ tenantId: 9, tenantIsAdmin: null, orgIsAdmin: null })]);
     executeQueue.push([]);
 
-    const result = await getMembershipSummary(1, null);
+    const result = await getMembershipSummary(1, null, true);
 
     expect(result.isDeploymentAdmin).toBe(true);
     expect(result.tenants[0].role).toBe('admin');
@@ -105,11 +103,10 @@ describe('getMembershipSummary', () => {
   });
 
   it('returns null active context when the active id is not among accessible budgets', async () => {
-    takeFirstQueue.push(undefined);
     executeQueue.push([budgetRow({ tenantId: 5 })]);
     executeQueue.push([]);
 
-    const result = await getMembershipSummary(1, 999); // 999 not in the list
+    const result = await getMembershipSummary(1, 999, false); // 999 not in the list
 
     expect(result.activeTenant).toBeNull();
     expect(result.tenantRole).toBeNull();

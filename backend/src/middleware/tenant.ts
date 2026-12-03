@@ -25,8 +25,6 @@ const logger = createLogger({ service: 'TenantMiddleware' });
 export interface TenantRequest extends AuthenticatedRequest {
   /** Active tenant id resolved from session / claim / sole-membership (may be null). */
   activeTenantId?: number | null;
-  /** Deployment admin (deployment_users.role = 'admin'). */
-  isDeploymentAdmin?: boolean;
   /** Set once tenant access is verified by `requireTenantMember`. */
   tenant?: { id: number; isAdmin: boolean };
   /** Organization that owns the active tenant (set alongside `tenant`). */
@@ -40,10 +38,10 @@ export interface TenantRequest extends AuthenticatedRequest {
 // budgets and organizations. See the import above.
 
 /**
- * Resolve the active tenant for the request (no enforcement): session's
- * `active_tenant_id`, else (Bearer/MCP JWT tenant claim — Phase 6), else the
- * user's sole tenant membership. Stashes `req.activeTenantId` and
- * `req.isDeploymentAdmin`.
+ * Resolve the active tenant for the request (no enforcement): the session's
+ * `active_tenant_id` (read with the session, `req.session.activeTenantId`), else a
+ * Bearer/MCP token's ledger, else the user's sole tenant membership. Stashes
+ * `req.activeTenantId`, and `req.isDeploymentAdmin` (read with the session or token).
  */
 export const resolveTenant = async (req: TenantRequest, res: Response, next: NextFunction) => {
   try {
@@ -51,17 +49,9 @@ export const resolveTenant = async (req: TenantRequest, res: Response, next: Nex
       return res.status(401).json({ error: 'Authentication required', code: 'AUTH_REQUIRED' });
     }
     const userId = req.user.userId;
-    req.isDeploymentAdmin = await userIsDeploymentAdmin(userId);
+    req.isDeploymentAdmin = await isDeploymentAdminRequest(req);
 
-    let tenantId: number | null = null;
-    if (req.session?.id) {
-      const session = await db
-        .selectFrom('sessions')
-        .select('active_tenant_id')
-        .where('id', '=', req.session.id)
-        .executeTakeFirst();
-      tenantId = session?.active_tenant_id ?? null;
-    }
+    let tenantId: number | null = req.session?.activeTenantId ?? null;
     // Bearer/MCP tokens carry their ledger as a `tenantId` claim (Phase 6),
     // stashed on req by authenticateSession. Honor it for token-auth requests
     // (which have no browser session); requireTenantMember still re-validates.

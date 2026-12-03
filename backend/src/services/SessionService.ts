@@ -186,6 +186,13 @@ export interface OwnSession {
 export interface ValidatedSession {
   sessionId: number;
   userId: number;
+  /** The user's email and must_change_password, read with the session. */
+  email: string;
+  mustChangePassword: boolean;
+  /** The session's active ledger (sessions.active_tenant_id), read with it. */
+  activeTenantId: number | null;
+  /** Whether the user is a deployment admin (deployment_users.role = 'admin'), read with it. */
+  isDeploymentAdmin: boolean;
   needsRotation: boolean;
   /** True when accepted under the post-rotation grace window (don't slide/rotate). */
   graceRotated?: boolean;
@@ -344,10 +351,21 @@ export class SessionService {
     const tokenHash = this.hashSessionToken(token);
 
     try {
+      // What the request needs about its user and session comes in the same read: the
+      // middleware after this (the user's email, the ledger it opens, the admin check) asks
+      // the database nothing more about them.
       const session = await this.db
         .selectFrom('sessions as s')
         .innerJoin('users as u', 'u.id', 's.user_id')
-        .select([...SESSION_CHECK_COLUMNS, 's.last_activity_at'])
+        .select([...SESSION_CHECK_COLUMNS, 's.last_activity_at', 's.active_tenant_id', 'u.email', 'u.must_change_password'])
+        .select((eb) =>
+          eb
+            .exists(
+              eb.selectFrom('deployment_users as du').select('du.id').whereRef('du.user_id', '=', 'u.id').where('du.role', '=', 'admin')
+            )
+            .$castTo<boolean>()
+            .as('is_deployment_admin')
+        )
         .where('s.session_token_hash', '=', tokenHash)
         .executeTakeFirst();
 
@@ -362,9 +380,17 @@ export class SessionService {
         if (verdict.revoke && !session.is_revoked) await this.revokeSession(session.id, verdict.revoke);
         return null;
       }
+      const known = {
+        sessionId: session.id,
+        userId: session.user_id,
+        email: session.email,
+        mustChangePassword: session.must_change_password,
+        activeTenantId: session.active_tenant_id,
+        isDeploymentAdmin: session.is_deployment_admin,
+      };
       if (verdict.grace) {
         // Accepted under grace: valid for now, but do not rotate again or slide it.
-        return { sessionId: session.id, userId: session.user_id, needsRotation: false, graceRotated: true };
+        return { ...known, needsRotation: false, graceRotated: true };
       }
 
       // Extend session expiration (sliding window), never past the absolute lifetime, at
@@ -399,11 +425,7 @@ export class SessionService {
         'Session validated successfully'
       );
 
-      return {
-        sessionId: session.id,
-        userId: session.user_id,
-        needsRotation,
-      };
+      return { ...known, needsRotation };
     } catch (error) {
       logger.error({ err: error }, 'Failed to validate session');
       return null;
@@ -442,18 +464,18 @@ export class SessionService {
    * runs first, and the claim then finds the old session revoked, or after, and
    * revokes the replacement.
    *
-   * @returns New token + session id, or `null` if another request already rotated
-   *   (or the session was revoked meanwhile).
+   * @returns New token + session id, and the active ledger the new session carries, or
+   *   `null` if another request already rotated (or the session was revoked meanwhile).
    */
   async rotateSession(
     oldSessionId: number,
     data: SessionData
-  ): Promise<{ token: string; sessionId: number } | null> {
+  ): Promise<{ token: string; sessionId: number; activeTenantId: number | null } | null> {
     const token = this.generateSessionToken();
     const tokenHash = this.hashSessionToken(token);
 
     try {
-      const newSessionId = await this.db.transaction().execute(async (trx) => {
+      const rotated = await this.db.transaction().execute(async (trx) => {
         await lockUserForNewCredential(trx, data.userId);
 
         // Atomically claim the rotation AND read what carries over, in one statement.
@@ -492,21 +514,21 @@ export class SessionService {
             // A re-authentication a moment ago still counts after the hourly rotation.
             reauthenticated_at: claim.reauthenticated_at ?? null,
           })
-          .returning('id')
+          .returning(['id', 'active_tenant_id'])
           .executeTakeFirstOrThrow();
-        return inserted.id;
+        return inserted;
       });
 
-      if (newSessionId === null) {
+      if (rotated === null) {
         // A concurrent request already rotated this session; don't mint a duplicate.
         logger.debug({ oldSessionId }, 'Session rotation skipped (already rotated by a concurrent request)');
         return null;
       }
       logger.info(
-        { userId: data.userId, oldSessionId, newSessionId },
+        { userId: data.userId, oldSessionId, newSessionId: rotated.id },
         'Session rotated successfully'
       );
-      return { token, sessionId: newSessionId };
+      return { token, sessionId: rotated.id, activeTenantId: rotated.active_tenant_id };
     } catch (error) {
       // The transaction rolled back, claim included, so the old session still stands
       // and the user isn't stranded without a valid session.

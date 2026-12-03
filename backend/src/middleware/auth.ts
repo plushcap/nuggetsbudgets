@@ -42,6 +42,12 @@ const logger = createLogger({ service: 'Auth' });
 const sessionService = new SessionService();
 
 /**
+ * How often a personal access token's last_used_at is written: at most once a minute, so a
+ * burst of MCP tool calls writes the row once. The MCP page shows it by the day.
+ */
+const TOKEN_LAST_USED_INTERVAL_MS = 60_000;
+
+/**
  * What a session whose password an admin set may still do: see who it is, change the
  * password, and sign out, which also takes the browser's push subscription off the account
  * so the next person on the device doesn't get its alerts. Everything else answers
@@ -93,9 +99,16 @@ export interface AuthenticatedRequest extends Request {
   /** The personal_access_tokens row a Bearer/MCP request authenticated with, and its scope. */
   patId?: number;
   patScope?: TokenScope;
+  /**
+   * Whether the user is a deployment admin (deployment_users.role = 'admin'), read with the
+   * session or the token; resolveTenant, requireDeploymentAdmin and the routes read it.
+   */
+  isDeploymentAdmin?: boolean;
   session?: {
     id: number;
     needsRotation: boolean;
+    /** The session's active ledger (sessions.active_tenant_id), which resolveTenant reads first. */
+    activeTenantId: number | null;
   };
   /** The CSRF token CSRFProtection.cookieSetter gave the client; GET /api/csrf-token answers it. */
   csrfToken?: string;
@@ -139,10 +152,23 @@ export const authenticateSession = async (
           logger.warn({ ip: req.ip, url: pathOnly(req.originalUrl), hasJti: !!jti }, 'Bearer token refused: not a personal access token');
           return res.status(401).json({ error: 'Not a personal access token', code: 'INVALID_TOKEN' });
         }
+        // The token's row and its user in one read (the user may be missing: USER_NOT_FOUND).
         const pat = await db
-          .selectFrom('personal_access_tokens')
-          .select(['id', 'user_id', 'tenant_id', 'scope', 'revoked_at', 'expires_at'])
-          .where('jti', '=', jti)
+          .selectFrom('personal_access_tokens as p')
+          .leftJoin('users as u', 'u.id', 'p.user_id')
+          .select([
+            'p.id', 'p.user_id', 'p.tenant_id', 'p.scope', 'p.revoked_at', 'p.expires_at', 'p.last_used_at',
+            'u.id as account_id', 'u.email', 'u.is_locked',
+          ])
+          .select((eb) =>
+            eb
+              .exists(
+                eb.selectFrom('deployment_users as du').select('du.id').whereRef('du.user_id', '=', 'p.user_id').where('du.role', '=', 'admin')
+              )
+              .$castTo<boolean>()
+              .as('is_deployment_admin')
+          )
+          .where('p.jti', '=', jti)
           .limit(1)
           .executeTakeFirst();
         if (!pat) {
@@ -166,28 +192,39 @@ export const authenticateSession = async (
         }
         const patId = pat.id;
 
-        const user = await db
-          .selectFrom('users')
-          .select(['id', 'email', 'is_locked'])
-          .where('id', '=', pat.user_id)
-          .executeTakeFirst();
-        if (!user) {
+        if (pat.account_id === null || pat.email === null) {
           return res.status(401).json({ error: 'User not found', code: 'USER_NOT_FOUND' });
         }
+        const user = { id: pat.account_id, email: pat.email };
         // A locked account can't use its tokens either (locking revokes them too;
         // this covers any minted or restored since). login_disabled is not checked
         // here: a service account signs in only with tokens, by design.
-        if (user.is_locked) {
+        if (pat.is_locked) {
           logger.warn({ userId: user.id, aud, url: pathOnly(req.originalUrl) }, 'Bearer auth refused: account is locked');
           return res.status(401).json({ error: 'Account is locked', code: 'ACCOUNT_LOCKED' });
         }
         // Best-effort; don’t fail auth if the bump fails. Bumped for a request
-        // refused below too, so the owner sees the token being used.
-        db.updateTable('personal_access_tokens')
-          .set({ last_used_at: sql<Date>`NOW()` })
-          .where('id', '=', patId)
-          .execute()
-          .catch((err) => logger.warn({ err, jti }, 'Failed to update PAT last_used_at'));
+        // refused below too, so the owner sees the token being used. At most once a
+        // minute: a request within a minute of the last write leaves the row alone, and of
+        // concurrent requests past it one writes. A time over a minute ahead of the clock (a
+        // restore from a server whose clock ran ahead) is put right too; a few seconds
+        // between this server's clock and the database's is no reason to write.
+        const lastUsed = pat.last_used_at === null ? NaN : new Date(pat.last_used_at).getTime();
+        if (!(Math.abs(Date.now() - lastUsed) < TOKEN_LAST_USED_INTERVAL_MS)) {
+          const interval = sql`make_interval(secs => ${TOKEN_LAST_USED_INTERVAL_MS / 1000})`;
+          db.updateTable('personal_access_tokens')
+            .set({ last_used_at: sql<Date>`NOW()` })
+            .where('id', '=', patId)
+            .where((eb) =>
+              eb.or([
+                eb('last_used_at', 'is', null),
+                eb('last_used_at', '<=', sql<Date>`NOW() - ${interval}`),
+                eb('last_used_at', '>=', sql<Date>`NOW() + ${interval}`),
+              ])
+            )
+            .execute()
+            .catch((err) => logger.warn({ err, jti }, 'Failed to update PAT last_used_at'));
+        }
 
         // A token reaches only the MCP endpoint and the ledger routes its tools call, and
         // a read token may only read them (tokenAccess.ts). The row's scope is what counts.
@@ -209,6 +246,7 @@ export const authenticateSession = async (
         req.tokenTenantId = pat.tenant_id;
         req.patId = patId;
         req.patScope = scope;
+        req.isDeploymentAdmin = pat.is_deployment_admin;
         logger.debug({ userId: user.id, scope, url: pathOnly(req.originalUrl) }, 'Bearer JWT auth successful');
         return next();
       } catch (jwtError) {
@@ -253,34 +291,24 @@ export const authenticateSession = async (
       });
     }
 
-    // Get user details
-    const user = await db
-      .selectFrom('users')
-      .select(['id', 'email', 'must_change_password'])
-      .where('id', '=', validatedSession.userId)
-      .executeTakeFirst();
-
-    if (!user) {
-      clearSessionCookie(res);
-      return res.status(401).json({
-        error: 'User not found',
-        code: 'USER_NOT_FOUND',
-      });
-    }
+    // The user, read with the session (it exists: the session joins it).
+    const user = { id: validatedSession.userId, email: validatedSession.email };
 
     // A password an admin set (a new account, or a reset) is replaced before the session
     // reaches anything else. Checked before rotation, so a refused request doesn't
     // rotate the token (validation has slid the idle timeout, as for any request; the
     // absolute lifetime still ends the session).
-    if (user.must_change_password && !mayUseBeforePasswordChange(req)) {
+    if (validatedSession.mustChangePassword && !mayUseBeforePasswordChange(req)) {
       return res.status(403).json({
         error: 'Choose a new password before continuing',
         code: 'PASSWORD_CHANGE_REQUIRED',
       });
     }
 
-    // Which session id should downstream session writes (e.g. active-ledger) hit.
+    // Which session id should downstream session writes (e.g. active-ledger) hit, and the
+    // ledger that session has open.
     let effectiveSessionId = validatedSession.sessionId;
+    let activeTenantId = validatedSession.activeTenantId;
 
     // Handle session rotation if needed (token older than the rotation interval).
     if (validatedSession.needsRotation) {
@@ -293,6 +321,7 @@ export const authenticateSession = async (
         if (rotated) {
           setSessionCookie(res, rotated.token);
           effectiveSessionId = rotated.sessionId; // downstream writes hit the live session
+          activeTenantId = rotated.activeTenantId; // the ledger it carried over
           logger.info({ userId: user.id }, 'Session rotated during request');
         }
         // rotated === null → a concurrent request already rotated; keep the
@@ -318,7 +347,9 @@ export const authenticateSession = async (
     req.session = {
       id: effectiveSessionId,
       needsRotation: validatedSession.needsRotation,
+      activeTenantId,
     };
+    req.isDeploymentAdmin = validatedSession.isDeploymentAdmin;
 
     logger.debug({
       userId: user.id,

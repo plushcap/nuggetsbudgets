@@ -33,7 +33,7 @@ import {
   mintPersonalAccessToken,
   revokeOwnPersonalAccessToken,
 } from '../services/personalAccessTokens.js';
-import { resolveTenant, type TenantRequest } from '../middleware/tenant.js';
+import { isDeploymentAdminRequest, resolveTenant, type TenantRequest } from '../middleware/tenant.js';
 import { accessibleTenantByUuid, getMembershipSummary, switchActiveTenant } from '../services/MembershipService.js';
 import {
   changeOwnPassword,
@@ -328,7 +328,7 @@ export function createAuthRoutes(): Router {
     const user = await getOwnAccount(req.user.userId);
     // Multi-tenancy: the budgets/orgs the caller can see + active-budget role
     // context. Drives the tenant switcher and role-gated settings pages.
-    const membership = await getMembershipSummary(req.user.userId, activeTenantOf(req));
+    const membership = await getMembershipSummary(req.user.userId, activeTenantOf(req), await isDeploymentAdminRequest(req));
     res.json({ user, membership });
   }));
 
@@ -338,7 +338,7 @@ export function createAuthRoutes(): Router {
    * Reads only global control-plane tables, so it works with no active budget.
    */
   router.get('/tenants', resolveTenant, authHandler(async (req, res) => {
-    res.json(await getMembershipSummary(req.user.userId, activeTenantOf(req)));
+    res.json(await getMembershipSummary(req.user.userId, activeTenantOf(req), await isDeploymentAdminRequest(req)));
   }));
 
   /**
