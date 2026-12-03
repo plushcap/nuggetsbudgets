@@ -99,17 +99,18 @@ export const listedInPeriod = sql`(${listedWithoutBalance} OR ${carriesBalance(s
  * emptied since would otherwise take that money out of the month's list and totals, a closed
  * month's included. Asked for by uuid, it always shows.
  *
- * The remaining of every row that may be answered (the one asked for; else the ones listed
- * whatever their balance, and the envelopes, which a balance may list) comes from one call of
- * calculate_remaining_for_period_items, which sums the envelopes' histories in one pass where
- * the per-row function summed each envelope's on its own (the two answer the same), and
- * {@link listedInPeriod} reads that figure. The order ends with the period item's id, so items
- * alike in everything it sorts by keep one order.
+ * The budget, actual and remaining of every row that may be answered (the one asked for; else
+ * the ones listed whatever their balance, and the envelopes, which a balance may list) come from
+ * one call of calculate_figures_for_period_items: a monthly item's remaining from the budget and
+ * actual it answers, where calculate_remaining_for_period_item worked both out again, and the
+ * envelopes' from their histories summed in one pass (each answers what the per-row functions
+ * did). {@link listedInPeriod} reads that remaining. The order ends with the period item's id,
+ * so items alike in everything it sorts by keep one order.
  */
 export async function budgetPeriodItems(periodUuid: string, budgetItemUuid?: string | undefined) {
   const periodId = await budgetPeriodIdOf(periodUuid);
   const candidate = budgetItemUuid ? sql`bi.uuid = ${budgetItemUuid}` : sql`(${listedWithoutBalance} OR bi.rollover)`;
-  const listed = budgetItemUuid ? sql`true` : sql`(${listedWithoutBalance} OR ${carriesBalance(sql`r.remaining`)})`;
+  const listed = budgetItemUuid ? sql`true` : sql`(${listedWithoutBalance} OR ${carriesBalance(sql`f.remaining`)})`;
 
   // Raw sql: calculate_* PL/pgSQL calls per row over a multi-join.
   const { rows } = await sql<Record<string, unknown>>`
@@ -134,12 +135,12 @@ export async function budgetPeriodItems(periodUuid: string, budgetItemUuid?: str
       bi.icon,
       bi.status,
       c.name as category_name,
-      calculate_budget_for_period_item(bpi.id) as calculated_budget,
-      calculate_actual_for_period_item(bpi.id) as calculated_actual,
+      f.budget as calculated_budget,
+      f.actual as calculated_actual,
       calculate_transfers_for_period_item(bpi.id) as calculated_transfers,
-      r.remaining as calculated_remaining
-    FROM calculate_remaining_for_period_items(ARRAY(SELECT id FROM candidates)) r
-    JOIN budget_period_items bpi ON bpi.id = r.budget_period_item_id
+      f.remaining as calculated_remaining
+    FROM calculate_figures_for_period_items(ARRAY(SELECT id FROM candidates)) f
+    JOIN budget_period_items bpi ON bpi.id = f.budget_period_item_id
     JOIN budget_items bi ON bpi.budget_item_id = bi.id
     LEFT JOIN categories c ON bi.category_id = c.id
     WHERE ${listed}

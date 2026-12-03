@@ -30,10 +30,11 @@ export interface BudgetItemSubject {
 
 /**
  * Every active budget item in each budget period that contains `today`, with
- * its figures from the event-sourced calculate_* functions. Their remaining comes from one call
- * of calculate_remaining_for_period_items, which sums the envelopes' histories in one pass where
- * the per-row function summed each envelope's on its own (the two answer the same); each row
- * looks its own up, so the rows come in the order they always did.
+ * its figures from the event-sourced calculate_* functions. Their budget, actual and remaining
+ * come from one call of calculate_figures_for_period_items: a monthly item's remaining from the
+ * budget and actual it answers, where calculate_remaining_for_period_item worked both out again,
+ * and the envelopes' from their histories summed in one pass (each answers what the per-row
+ * functions did); each row looks its own up, so the rows come in the order they always did.
  */
 export async function loadBudgetItemSubjects(today: string): Promise<BudgetItemSubject[]> {
   const subjects = sql`
@@ -61,9 +62,9 @@ export async function loadBudgetItemSubjects(today: string): Promise<BudgetItemS
     actual: string;
     remaining: string;
   }>`
-    WITH remaining AS MATERIALIZED (
-      SELECT r.budget_period_item_id, r.remaining
-        FROM calculate_remaining_for_period_items(ARRAY(SELECT bpi.id ${subjects})) r
+    WITH figures AS MATERIALIZED (
+      SELECT f.budget_period_item_id, f.budget, f.actual, f.remaining
+        FROM calculate_figures_for_period_items(ARRAY(SELECT bpi.id ${subjects})) f
     )
     SELECT bpi.uuid AS period_item_uuid,
            bi.uuid AS item_uuid,
@@ -75,9 +76,9 @@ export async function loadBudgetItemSubjects(today: string): Promise<BudgetItemS
            bp.name AS period_name,
            to_char(bp.start_date, 'YYYY-MM-DD') AS start_date,
            to_char(bp.end_date, 'YYYY-MM-DD') AS end_date,
-           calculate_budget_for_period_item(bpi.id) AS budgeted,
-           calculate_actual_for_period_item(bpi.id) AS actual,
-           (SELECT r.remaining FROM remaining r WHERE r.budget_period_item_id = bpi.id) AS remaining
+           (SELECT f.budget FROM figures f WHERE f.budget_period_item_id = bpi.id) AS budgeted,
+           (SELECT f.actual FROM figures f WHERE f.budget_period_item_id = bpi.id) AS actual,
+           (SELECT f.remaining FROM figures f WHERE f.budget_period_item_id = bpi.id) AS remaining
     ${subjects}
   `.execute(getDb());
 
