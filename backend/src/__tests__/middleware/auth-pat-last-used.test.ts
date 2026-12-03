@@ -22,7 +22,7 @@ const state = vi.hoisted(() => {
   };
 });
 
-// The lookups answer the token's row, then its user's; the bump fails.
+// The lookup answers the token's row with its user's beside it; the bump fails.
 vi.mock('../../db.js', () => {
   const select: object = new Proxy({}, {
     get: (_t, prop) => (prop === 'executeTakeFirst' ? () => Promise.resolve(state.rows.shift()) : () => select),
@@ -59,10 +59,19 @@ describe("a failed update of a token's last_used_at", () => {
       { userId: 42, email: 'a@b.c', tenantId: 7, scope: 'read_write' },
       { expiresIn: '1d', jwtid: 'last-used-jti' }
     );
-    state.rows.push(
-      { id: 1, user_id: 42, tenant_id: 7, scope: 'read_write', revoked_at: null, expires_at: new Date(Date.now() + 86_400_000) },
-      { id: 42, email: 'a@b.c', is_locked: false }
-    );
+    state.rows.push({
+      id: 1,
+      user_id: 42,
+      tenant_id: 7,
+      scope: 'read_write',
+      revoked_at: null,
+      expires_at: new Date(Date.now() + 86_400_000),
+      last_used_at: null,
+      account_id: 42,
+      email: 'a@b.c',
+      is_locked: false,
+      is_deployment_admin: false,
+    });
     const req = {
       headers: { authorization: `Bearer ${token}` },
       ip: '127.0.0.1',

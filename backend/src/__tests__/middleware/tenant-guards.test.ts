@@ -126,7 +126,7 @@ describe('isDeploymentAdminRequest', () => {
 describe('a lookup that fails', () => {
   it('resolveTenant answers 500 TENANT_RESOLVE_ERROR, without the error', async () => {
     state.failDb = true;
-    const { res, next } = await run(tenant.resolveTenant, { ...member, session: { id: 10, needsRotation: false } });
+    const { res, next } = await run(tenant.resolveTenant, { ...member, session: { id: 10, needsRotation: false, activeTenantId: null } });
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(500);
     expect(res.body).toEqual({ error: 'Tenant resolution failed', code: 'TENANT_RESOLVE_ERROR' });
@@ -157,11 +157,24 @@ describe('a lookup that fails', () => {
 describe('resolveTenant', () => {
   it('takes the sole ledger of a user with one and no session ledger, and records whether they are a deployment admin', async () => {
     state.isDeploymentAdmin = vi.fn(async () => true);
-    // The session row has no active ledger; the user's memberships: one.
-    state.rows = [{ active_tenant_id: null }, [{ tenant_id: 9 }]];
-    const { req, next } = await run(tenant.resolveTenant, { ...member, session: { id: 10, needsRotation: false } });
+    // The session has no active ledger; the user's memberships: one.
+    state.rows = [[{ tenant_id: 9 }]];
+    const { req, next } = await run(tenant.resolveTenant, { ...member, session: { id: 10, needsRotation: false, activeTenantId: null } });
     expect(next).toHaveBeenCalledOnce();
     expect(req.activeTenantId).toBe(9);
     expect(req.isDeploymentAdmin).toBe(true);
+  });
+
+  it('takes the ledger and the admin flag read with the session, asking the database nothing', async () => {
+    const { req, next } = await run(tenant.resolveTenant, {
+      ...member,
+      isDeploymentAdmin: true,
+      session: { id: 10, needsRotation: false, activeTenantId: 7 },
+    });
+    expect(next).toHaveBeenCalledOnce();
+    expect(req.activeTenantId).toBe(7);
+    expect(req.isDeploymentAdmin).toBe(true);
+    expect(state.isDeploymentAdmin).not.toHaveBeenCalled();
+    expect(state.rows).toEqual([]);
   });
 });

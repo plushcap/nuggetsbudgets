@@ -22,6 +22,8 @@ process.env.CSRF_SECRET = 'test';
 // personal-access-tokens.test.ts ("strict verification") and auth-sessions.db.test.ts.
 const mockQuery = vi.fn();
 const takeFirstQueue: unknown[] = [];
+/** The tables an UPDATE was started on, in order (the last_used_at write). */
+const updated: string[] = [];
 const builder: object = new Proxy(
   {},
   {
@@ -34,7 +36,13 @@ const builder: object = new Proxy(
 );
 vi.mock('../db.js', () => ({
   default: { query: (...args: unknown[]) => mockQuery(...args) },
-  db: { selectFrom: () => builder, updateTable: () => builder },
+  db: {
+    selectFrom: () => builder,
+    updateTable: (table: string) => {
+      updated.push(table);
+      return builder;
+    },
+  },
 }));
 
 let authenticateSession: typeof AuthModule.authenticateSession;
@@ -58,6 +66,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   takeFirstQueue.length = 0;
+  updated.length = 0;
 });
 
 /** The error body the middleware answers with. */
@@ -78,6 +87,7 @@ function mockRes() {
 
 const DAY_MS = 86_400_000;
 const UUID = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+/** A token's row as the one lookup reads it: the token, and its user beside it (left joined). */
 const livePat = (overrides: Record<string, unknown> = {}) => ({
   id: 1,
   user_id: 42,
@@ -85,9 +95,13 @@ const livePat = (overrides: Record<string, unknown> = {}) => ({
   scope: 'read_write',
   revoked_at: null,
   expires_at: new Date(Date.now() + DAY_MS),
+  last_used_at: null,
+  account_id: 42,
+  email: 'a@b.c',
+  is_locked: false,
+  is_deployment_admin: false,
   ...overrides,
 });
-const liveUser = { id: 42, email: 'a@b.c', is_locked: false };
 
 function mintToken(overrides: { jti?: string; userId?: number; tenantId?: number } = {}) {
   return signPersonalAccessToken(
@@ -128,14 +142,49 @@ describe('signPersonalAccessToken', () => {
 
 describe('authenticateSession Bearer path', () => {
   it('populates req.user and the token from a live row, and calls next()', async () => {
-    takeFirstQueue.push(livePat(), liveUser);
+    takeFirstQueue.push(livePat());
     const { req, res, next } = await authenticate(mintToken());
     expect(next).toHaveBeenCalledOnce();
     expect(req.user).toEqual({ userId: 42, email: 'a@b.c' });
     expect(req.tokenTenantId).toBe(7);
     expect(req.patId).toBe(1);
     expect(req.patScope).toBe('read_write');
+    expect(req.isDeploymentAdmin).toBe(false);
     expect(res.statusCode).toBeUndefined();
+  });
+
+  it("records whether the token's user is a deployment admin, read with the token", async () => {
+    takeFirstQueue.push(livePat({ is_deployment_admin: true }));
+    const { req, next } = await authenticate(mintToken());
+    expect(next).toHaveBeenCalledOnce();
+    expect(req.isDeploymentAdmin).toBe(true);
+  });
+
+  it.each([
+    ['whose user is gone', 'USER_NOT_FOUND', { account_id: null, email: null, is_locked: null }],
+    ['whose user is locked', 'ACCOUNT_LOCKED', { is_locked: true }],
+  ])('rejects a live token %s (401 %s)', async (_label, code, user) => {
+    takeFirstQueue.push(livePat(user));
+    const { res, next } = await authenticate(mintToken());
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(401);
+    expect(res.body?.code).toBe(code);
+  });
+
+  // At most once a minute: a burst of tool calls writes the row once. A time over a minute
+  // ahead of the clock (restored from a server whose clock ran ahead) is put right; a few
+  // seconds ahead (the database's clock a little ahead of this server's) is left alone.
+  it.each([
+    ['never used', null, true],
+    ['last used over a minute ago', new Date(Date.now() - 61_000), true],
+    ['last used a moment ago', new Date(Date.now() - 5_000), false],
+    ['last used a few seconds ahead of the clock', new Date(Date.now() + 5_000), false],
+    ['last used a day ahead of the clock', new Date(Date.now() + 86_400_000), true],
+  ])('writes last_used_at for a token %s only when it is over a minute off', async (_label, lastUsedAt, writes) => {
+    takeFirstQueue.push(livePat({ last_used_at: lastUsedAt }));
+    const { next } = await authenticate(mintToken());
+    expect(next).toHaveBeenCalledOnce();
+    expect(updated).toEqual(writes ? ['personal_access_tokens'] : []);
   });
 
   it.each([
@@ -148,7 +197,7 @@ describe('authenticateSession Bearer path', () => {
     ['for another user', livePat({ user_id: 43 }), 'TOKEN_INVALID'],
     ['for another ledger', livePat({ tenant_id: 8 }), 'TOKEN_INVALID'],
   ])('rejects a token whose row is %s (401 %s)', async (_label, row, code) => {
-    takeFirstQueue.push(row, liveUser);
+    takeFirstQueue.push(row);
     const { res, next } = await authenticate(mintToken());
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(401);
@@ -166,11 +215,11 @@ describe('authenticateSession Bearer path', () => {
     ['past its exp', () => jwt.sign({ userId: 42, tenantId: 7, exp: Math.floor(Date.now() / 1000) - 10 }, SECRET, { audience: 'mcp', jwtid: 'j' })],
     ['not a JWT', () => 'not.a.jwt'],
   ])('rejects a token %s before looking it up (401)', async (_label, make) => {
-    takeFirstQueue.push(livePat(), liveUser); // would pass, if it got that far
+    takeFirstQueue.push(livePat()); // would pass, if it got that far
     const { res, next } = await authenticate(make());
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(401);
-    expect(takeFirstQueue).toHaveLength(2);
+    expect(takeFirstQueue).toHaveLength(1);
   });
 
   it.each([
@@ -178,7 +227,7 @@ describe('authenticateSession Bearer path', () => {
     ['a ledger claim as a string', { userId: 42, tenantId: '7' }],
     ['a user claim as a string', { userId: '42', tenantId: 7 }],
   ])('rejects a token with %s, though its row is live (401 TOKEN_INVALID)', async (_label, claims) => {
-    takeFirstQueue.push(livePat(), liveUser);
+    takeFirstQueue.push(livePat());
     const { res, next } = await authenticate(jwt.sign(claims, SECRET, { audience: 'mcp', jwtid: 'j', expiresIn: '1d' }));
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(401);
@@ -200,7 +249,7 @@ describe('authenticateSession Bearer path', () => {
   });
 
   it('refuses a verified token on a route tokens may not reach (403 INTERACTIVE_SESSION_REQUIRED)', async () => {
-    takeFirstQueue.push(livePat(), liveUser);
+    takeFirstQueue.push(livePat());
     const { req, res, next } = await authenticate(mintToken(), { method: 'POST', url: '/api/auth/mcp-token' });
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(403);
@@ -209,21 +258,21 @@ describe('authenticateSession Bearer path', () => {
   });
 
   it('refuses a write by a read token (403 TOKEN_READ_ONLY) but lets it read and call /api/mcp', async () => {
-    takeFirstQueue.push(livePat({ scope: 'read' }), liveUser);
+    takeFirstQueue.push(livePat({ scope: 'read' }));
     const write = await authenticate(mintToken(), { method: 'PUT', url: `/api/transactions/${UUID}` });
     expect(write.res.statusCode).toBe(403);
     expect(write.res.body?.code).toBe('TOKEN_READ_ONLY');
 
-    takeFirstQueue.push(livePat({ scope: 'read' }), liveUser);
+    takeFirstQueue.push(livePat({ scope: 'read' }));
     expect((await authenticate(mintToken(), { method: 'GET', url: `/api/transactions/${UUID}` })).next).toHaveBeenCalledOnce();
 
-    takeFirstQueue.push(livePat({ scope: 'read' }), liveUser);
+    takeFirstQueue.push(livePat({ scope: 'read' }));
     expect((await authenticate(mintToken(), { method: 'POST', url: '/api/mcp' })).next).toHaveBeenCalledOnce();
   });
 
   it('lets a token reach only listed routes, with ids where the route has parameters', async () => {
     const reach = async (method: string, url: string) => {
-      takeFirstQueue.push(livePat(), liveUser);
+      takeFirstQueue.push(livePat());
       const { res, next } = await authenticate(mintToken(), { method, url });
       return vi.mocked(next).mock.calls.length === 1 ? 'next' : `${res.statusCode} ${res.body?.code}`;
     };
@@ -254,7 +303,7 @@ describe('requireInteractiveSession and requireRecentReauth', () => {
   ])('%s refuses a request that authenticated with a token, and one with no session', async (_name, guard) => {
     for (const req of [
       // (A token request never has a session; this one does, to test the token check alone.)
-      asRequest({ user: { userId: 42, email: 'a@b.c' }, patId: 1, patScope: 'read_write', session: { id: 5, needsRotation: false } }),
+      asRequest({ user: { userId: 42, email: 'a@b.c' }, patId: 1, patScope: 'read_write', session: { id: 5, needsRotation: false, activeTenantId: null } }),
       asRequest({ user: { userId: 42, email: 'a@b.c' } }),
     ]) {
       const res = mockRes();
@@ -269,7 +318,7 @@ describe('requireInteractiveSession and requireRecentReauth', () => {
   it('requireInteractiveSession lets a browser session through', async () => {
     const res = mockRes();
     const next = vi.fn() as NextFunction;
-    await requireInteractiveSession(asRequest({ user: { userId: 42, email: 'a@b.c' }, session: { id: 5, needsRotation: false } }), res, next);
+    await requireInteractiveSession(asRequest({ user: { userId: 42, email: 'a@b.c' }, session: { id: 5, needsRotation: false, activeTenantId: null } }), res, next);
     expect(next).toHaveBeenCalledOnce();
   });
 });

@@ -6,7 +6,8 @@ import type { AuthenticatedRequest } from '../../middleware/auth.js';
  * authenticateSession's browser-session path, and the two guards mounted after it
  * (requireInteractiveSession, requireRecentReauth): each refusal's answer, the rotation and
  * sliding-cookie branches, and that an internal failure answers a generic 500. The
- * session service, the cookies and the user lookup are stubbed; the session rules
+ * session service and the cookies are stubbed, and the path asks the database nothing
+ * itself: the user, the active ledger and the admin flag come with the session. The session rules
  * themselves are tested against the database in auth-sessions.db.test.ts, the Bearer path
  * in auth-bearer.test.ts.
  */
@@ -17,7 +18,8 @@ vi.hoisted(() => {
 
 const state = vi.hoisted(() => ({
   cookie: undefined as string | undefined,
-  users: [] as unknown[],
+  /** Tables the middleware queried itself (it should query none). */
+  queried: [] as string[],
   validateSession: null as unknown as Mock,
   rotateSession: null as unknown as Mock,
   isRecentlyReauthenticated: null as unknown as Mock,
@@ -30,13 +32,16 @@ vi.mock('../../db.js', () => {
     {},
     {
       get(_t, prop) {
-        if (prop === 'executeTakeFirst') return () => Promise.resolve(state.users.shift());
-        if (prop === 'execute') return () => Promise.resolve([]);
+        if (prop === 'executeTakeFirst' || prop === 'execute') return () => Promise.resolve(undefined);
         return () => builder;
       },
     }
   );
-  return { default: {}, db: { selectFrom: () => builder, updateTable: () => builder } };
+  const query = (table: string) => {
+    state.queried.push(table);
+    return builder;
+  };
+  return { default: {}, db: { selectFrom: query, updateTable: query } };
 });
 
 vi.mock('../../services/SessionService.js', () => ({
@@ -80,14 +85,23 @@ async function authenticate(fields: Partial<AuthenticatedRequest> = {}) {
   return { req, res, next };
 }
 
-const user = (overrides: Record<string, unknown> = {}) => ({ id: 42, email: 'member@example.com', must_change_password: false, ...overrides });
-const valid = (overrides: Record<string, unknown> = {}) => ({ sessionId: 10, userId: 42, needsRotation: false, graceRotated: false, ...overrides });
+const valid = (overrides: Record<string, unknown> = {}) => ({
+  sessionId: 10,
+  userId: 42,
+  email: 'member@example.com',
+  mustChangePassword: false,
+  activeTenantId: 7,
+  isDeploymentAdmin: false,
+  needsRotation: false,
+  graceRotated: false,
+  ...overrides,
+});
 
 beforeEach(() => {
   state.cookie = 'session-token';
-  state.users = [];
+  state.queried = [];
   state.validateSession = vi.fn(async () => valid());
-  state.rotateSession = vi.fn(async () => ({ token: 'rotated-token', sessionId: 11 }));
+  state.rotateSession = vi.fn(async () => ({ token: 'rotated-token', sessionId: 11, activeTenantId: 7 }));
   state.isRecentlyReauthenticated = vi.fn(async () => true);
   state.setCookie = vi.fn();
   state.clearCookie = vi.fn();
@@ -110,59 +124,58 @@ describe('authenticateSession, with a session cookie', () => {
     expect(state.clearCookie).toHaveBeenCalledOnce();
   });
 
-  it("clears the cookie of a session whose user is gone (401 USER_NOT_FOUND)", async () => {
-    const { res, next } = await authenticate();
-    expect(next).not.toHaveBeenCalled();
-    expect(res.statusCode).toBe(401);
-    expect(res.body?.code).toBe('USER_NOT_FOUND');
-    expect(state.clearCookie).toHaveBeenCalledOnce();
-  });
-
   it('lets a user who must change their password reach only the routes for that', async () => {
-    state.users = [user({ must_change_password: true })];
+    state.validateSession = vi.fn(async () => valid({ mustChangePassword: true }));
     let { res, next } = await authenticate({ method: 'POST', originalUrl: '/api/transactions' });
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(403);
     expect(res.body?.code).toBe('PASSWORD_CHANGE_REQUIRED');
 
     // A trailing slash and a query don't make it another route.
-    state.users = [user({ must_change_password: true })];
     ({ res, next } = await authenticate({ method: 'GET', originalUrl: '/api/auth/me/?fresh=1' }));
     expect(next).toHaveBeenCalledOnce();
     expect(res.statusCode).toBeUndefined();
   });
 
   it('slides the cookie of a current session, and attaches the user and session', async () => {
-    state.users = [user()];
     const { req, next } = await authenticate();
     expect(next).toHaveBeenCalledOnce();
     expect(req.user).toEqual({ userId: 42, email: 'member@example.com' });
-    expect(req.session).toEqual({ id: 10, needsRotation: false });
+    expect(req.session).toEqual({ id: 10, needsRotation: false, activeTenantId: 7 });
+    expect(req.isDeploymentAdmin).toBe(false);
     expect(state.setCookie).toHaveBeenCalledWith(expect.anything(), 'session-token');
     expect(state.rotateSession).not.toHaveBeenCalled();
+    // The user, the ledger and the admin flag came with the session: nothing else was asked.
+    expect(state.queried).toEqual([]);
+  });
+
+  it("records whether the session's user is a deployment admin, read with the session", async () => {
+    state.validateSession = vi.fn(async () => valid({ isDeploymentAdmin: true, activeTenantId: null }));
+    const { req, next } = await authenticate();
+    expect(next).toHaveBeenCalledOnce();
+    expect(req.isDeploymentAdmin).toBe(true);
+    expect(req.session).toEqual({ id: 10, needsRotation: false, activeTenantId: null });
   });
 
   it("doesn't slide the cookie of an old token accepted in the rotation grace window", async () => {
-    state.users = [user()];
     state.validateSession = vi.fn(async () => valid({ graceRotated: true }));
     const { next } = await authenticate();
     expect(next).toHaveBeenCalledOnce();
     expect(state.setCookie).not.toHaveBeenCalled();
   });
 
-  it('rotates a token due for it, and points the request at the new session', async () => {
-    state.users = [user()];
+  it('rotates a token due for it, and points the request at the new session and the ledger it carried', async () => {
     state.validateSession = vi.fn(async () => valid({ needsRotation: true }));
+    state.rotateSession = vi.fn(async () => ({ token: 'rotated-token', sessionId: 11, activeTenantId: 8 }));
     const { req, next } = await authenticate({ headers: { 'user-agent': 'test-agent' } });
     expect(next).toHaveBeenCalledOnce();
     expect(state.rotateSession).toHaveBeenCalledWith(10, { userId: 42, ipAddress: '127.0.0.1', userAgent: 'test-agent' });
     expect(state.setCookie).toHaveBeenCalledWith(expect.anything(), 'rotated-token');
-    expect(req.session).toEqual({ id: 11, needsRotation: true });
+    expect(req.session).toEqual({ id: 11, needsRotation: true, activeTenantId: 8 });
   });
 
   it('keeps the current cookie when another request rotated first, or the rotation fails', async () => {
     for (const rotate of [async () => null, async () => Promise.reject(new Error('rotation failed (internal detail)'))]) {
-      state.users = [user()];
       state.validateSession = vi.fn(async () => valid({ needsRotation: true }));
       state.rotateSession = vi.fn(rotate);
       state.setCookie = vi.fn();
@@ -170,7 +183,7 @@ describe('authenticateSession, with a session cookie', () => {
       expect(next).toHaveBeenCalledOnce();
       expect(res.statusCode).toBeUndefined();
       expect(state.setCookie).not.toHaveBeenCalled();
-      expect(req.session).toEqual({ id: 10, needsRotation: true });
+      expect(req.session).toEqual({ id: 10, needsRotation: true, activeTenantId: 7 });
     }
   });
 
@@ -192,7 +205,7 @@ describe('requireInteractiveSession and requireRecentReauth', () => {
     await guard(request(fields), res, next);
     return { res, next };
   };
-  const signedIn = { user: { userId: 42, email: 'member@example.com' }, session: { id: 10, needsRotation: false } };
+  const signedIn = { user: { userId: 42, email: 'member@example.com' }, session: { id: 10, needsRotation: false, activeTenantId: null } };
 
   it.each([
     ['requireInteractiveSession', requireInteractiveSession],

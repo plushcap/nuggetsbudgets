@@ -114,12 +114,19 @@ describe('requireDeploymentAdmin', () => {
 });
 
 describe('requireTenantMember', () => {
-  // loadTenantAccess query order: tenants⋈organizations (selects orgId +
-  // tenantStatus + orgStatus), then [tenant_users, organization_users].
+  // loadTenantAccess reads one row: the ledger and its organization (orgId, tenantStatus,
+  // orgStatus), and the user's tenant_users and organization_users rows beside them (null
+  // without one).
+  const accessRow = (tenantMember: { is_admin: boolean } | null, orgMember: { is_admin: boolean } | null) => ({
+    orgId: 9,
+    tenantStatus: 'active',
+    orgStatus: 'active',
+    tenantMembershipId: tenantMember ? 3 : null,
+    tenantMemberIsAdmin: tenantMember?.is_admin ?? null,
+    orgMemberIsAdmin: orgMember?.is_admin ?? null,
+  });
   it('grants a plain budget member access and enters context', async () => {
-    takeFirstQueue.push({ orgId: 9, tenantStatus: 'active', orgStatus: 'active' }); // tenants
-    takeFirstQueue.push({ is_admin: false }); // tenant_users (member)
-    takeFirstQueue.push(undefined); // organization_users (none)
+    takeFirstQueue.push(accessRow({ is_admin: false }, null));
     const req = { user: { userId: 1 }, activeTenantId: 5, isDeploymentAdmin: false } as unknown as TenantRequest;
     const res = mockRes();
     const next = vi.fn() as NextFunction;
@@ -130,9 +137,7 @@ describe('requireTenantMember', () => {
   });
 
   it('marks the member as budget admin when tenant_users.is_admin', async () => {
-    takeFirstQueue.push({ orgId: 9, tenantStatus: 'active', orgStatus: 'active' });
-    takeFirstQueue.push({ is_admin: true });
-    takeFirstQueue.push(undefined);
+    takeFirstQueue.push(accessRow({ is_admin: true }, null));
     const req = { user: { userId: 1 }, activeTenantId: 5, isDeploymentAdmin: false } as unknown as TenantRequest;
     const res = mockRes();
     const next = vi.fn() as NextFunction;
@@ -141,9 +146,7 @@ describe('requireTenantMember', () => {
   });
 
   it('grants org admins access to any budget in their org (no tenant_users row needed)', async () => {
-    takeFirstQueue.push({ orgId: 9, tenantStatus: 'active', orgStatus: 'active' });
-    takeFirstQueue.push(undefined); // no tenant membership
-    takeFirstQueue.push({ is_admin: true }); // org admin
+    takeFirstQueue.push(accessRow(null, { is_admin: true }));
     const req = { user: { userId: 1 }, activeTenantId: 5, isDeploymentAdmin: false } as unknown as TenantRequest;
     const res = mockRes();
     const next = vi.fn() as NextFunction;
@@ -154,9 +157,18 @@ describe('requireTenantMember', () => {
   });
 
   it('403 when the user has no access to the budget', async () => {
-    takeFirstQueue.push({ orgId: 9, tenantStatus: 'active', orgStatus: 'active' });
-    takeFirstQueue.push(undefined);
-    takeFirstQueue.push(undefined);
+    takeFirstQueue.push(accessRow(null, null));
+    const req = { user: { userId: 1 }, activeTenantId: 5, isDeploymentAdmin: false } as unknown as TenantRequest;
+    const res = mockRes();
+    const next = vi.fn() as NextFunction;
+    await requireTenantMember(req, res, next);
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(403);
+    expect(res.body?.code).toBe('TENANT_FORBIDDEN');
+  });
+
+  it("403 for a member of the ledger's organization who isn't its admin and has no tenant_users row", async () => {
+    takeFirstQueue.push(accessRow(null, { is_admin: false }));
     const req = { user: { userId: 1 }, activeTenantId: 5, isDeploymentAdmin: false } as unknown as TenantRequest;
     const res = mockRes();
     const next = vi.fn() as NextFunction;
@@ -167,9 +179,7 @@ describe('requireTenantMember', () => {
   });
 
   it('clears a stale active_tenant_id from the browser session on denial', async () => {
-    takeFirstQueue.push({ orgId: 9, tenantStatus: 'active', orgStatus: 'active' });
-    takeFirstQueue.push(undefined); // no tenant membership
-    takeFirstQueue.push(undefined); // no org admin → access denied
+    takeFirstQueue.push(accessRow(null, null));
     const req = {
       user: { userId: 1 },
       activeTenantId: 5,
@@ -186,9 +196,7 @@ describe('requireTenantMember', () => {
   });
 
   it('does not touch the session on denial for token auth (no session)', async () => {
-    takeFirstQueue.push({ orgId: 9, tenantStatus: 'active', orgStatus: 'active' });
-    takeFirstQueue.push(undefined);
-    takeFirstQueue.push(undefined);
+    takeFirstQueue.push(accessRow(null, null));
     const req = { user: { userId: 1 }, activeTenantId: 5, isDeploymentAdmin: false } as unknown as TenantRequest;
     const res = mockRes();
     const next = vi.fn() as NextFunction;
@@ -198,9 +206,8 @@ describe('requireTenantMember', () => {
   });
 
   it('fails closed (403) when the budget is suspended', async () => {
-    // Only the tenants⋈organizations row is consumed; the status gate returns
-    // before the membership lookups.
-    takeFirstQueue.push({ orgId: 9, tenantStatus: 'suspended', orgStatus: 'active' });
+    // The status gate refuses whatever the memberships are.
+    takeFirstQueue.push({ ...accessRow({ is_admin: true }, { is_admin: true }), tenantStatus: 'suspended' });
     const req = { user: { userId: 1 }, activeTenantId: 5, isDeploymentAdmin: true } as unknown as TenantRequest;
     const res = mockRes();
     const next = vi.fn() as NextFunction;

@@ -274,6 +274,13 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Changed
 
+- **Each request asks the database less before it starts.** Signing a request in reads the
+  user, the ledger the session has open and whether they are a deployment admin with the
+  session (or the MCP token) itself, and checking ledger access is one query. A ledger
+  request made six round trips to the database for this (five with an MCP token) and now
+  makes two. An MCP token's "last used" time
+  is saved at most once a minute, so a burst of tool calls writes it once; the MCP access page
+  shows it by the day.
 - **A debt's chart shows what's owed.** On a credit card's, loan's or mortgage's page, the
   12-month chart was the balance, below zero, so paying the debt down made the line climb.
   It is now "Owed, last 12 months": paying down brings the line down toward $0, and the

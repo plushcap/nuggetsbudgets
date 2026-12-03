@@ -57,34 +57,32 @@ export async function loadTenantAccess(
   tenantId: number,
   isDeploymentAdmin: boolean
 ): Promise<TenantAccess | null> {
+  // The ledger, its organization and the user's two memberships in one read: each
+  // membership table has one row at most per user (its UNIQUE (user_id, …) key).
   const tenant = await globalDb
     .selectFrom('tenants as t')
     .innerJoin('organizations as o', 'o.id', 't.organization_id')
-    .select(['t.organization_id as orgId', 't.status as tenantStatus', 'o.status as orgStatus'])
+    .leftJoin('tenant_users as tu', (join) => join.onRef('tu.tenant_id', '=', 't.id').on('tu.user_id', '=', userId))
+    .leftJoin('organization_users as ou', (join) =>
+      join.onRef('ou.organization_id', '=', 't.organization_id').on('ou.user_id', '=', userId)
+    )
+    .select([
+      't.organization_id as orgId',
+      't.status as tenantStatus',
+      'o.status as orgStatus',
+      'tu.id as tenantMembershipId',
+      'tu.is_admin as tenantMemberIsAdmin',
+      'ou.is_admin as orgMemberIsAdmin',
+    ])
     .where('t.id', '=', tenantId)
     .executeTakeFirst();
   if (!tenant) return null;
   if (tenant.tenantStatus !== tenantStatus.enum.active || tenant.orgStatus !== organizationStatus.enum.active) return null;
 
   const orgId = tenant.orgId;
-  const [tenantMembership, orgMembership] = await Promise.all([
-    globalDb
-      .selectFrom('tenant_users')
-      .select('is_admin')
-      .where('user_id', '=', userId)
-      .where('tenant_id', '=', tenantId)
-      .executeTakeFirst(),
-    globalDb
-      .selectFrom('organization_users')
-      .select('is_admin')
-      .where('user_id', '=', userId)
-      .where('organization_id', '=', orgId)
-      .executeTakeFirst(),
-  ]);
-
-  const orgIsAdmin = isDeploymentAdmin || !!orgMembership?.is_admin;
-  const tenantIsAdmin = orgIsAdmin || !!tenantMembership?.is_admin;
-  const hasAccess = orgIsAdmin || !!tenantMembership;
+  const orgIsAdmin = isDeploymentAdmin || !!tenant.orgMemberIsAdmin;
+  const tenantIsAdmin = orgIsAdmin || !!tenant.tenantMemberIsAdmin;
+  const hasAccess = orgIsAdmin || tenant.tenantMembershipId !== null;
   return { hasAccess, tenantIsAdmin, orgId, orgIsAdmin };
 }
 
@@ -179,14 +177,13 @@ export async function switchActiveTenant(userId: number, sessionId: number, tena
  * The caller's full membership picture: deployment-admin flag, the budgets they
  * can access (with effective role), the organizations they belong to, and the
  * role context of the currently-active budget. Backs both GET /api/auth/me and
- * GET /api/auth/tenants.
+ * GET /api/auth/tenants, which pass the deployment-admin flag the request already has.
  */
 export async function getMembershipSummary(
   userId: number,
-  activeTenantId: number | null
+  activeTenantId: number | null,
+  isDeploymentAdmin: boolean
 ): Promise<MembershipSummary> {
-  const isDeploymentAdmin = await userIsDeploymentAdmin(userId);
-
   // Accessible budgets + the user's tenant/org membership flags, in one pass.
   const budgetRows = await globalDb
     .selectFrom('tenants as t')

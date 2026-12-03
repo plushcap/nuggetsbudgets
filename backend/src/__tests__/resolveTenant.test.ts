@@ -57,9 +57,8 @@ describe('resolveTenant — Bearer/MCP tenant claim (Phase 6)', () => {
     expect(req.activeTenantId).toBe(7);
   });
 
-  it('prefers the browser session active tenant over a token claim', async () => {
-    takeFirstQueue.push({ active_tenant_id: 5 }); // sessions lookup
-    const req = { user: { userId: 1 }, session: { id: 99 }, tokenTenantId: 7 } as unknown as TenantRequest;
+  it('prefers the browser session active tenant (read with the session) over a token claim', async () => {
+    const req = { user: { userId: 1 }, session: { id: 99, needsRotation: false, activeTenantId: 5 }, tokenTenantId: 7 } as unknown as TenantRequest;
     const res = mockRes();
     const next = vi.fn() as NextFunction;
     await resolveTenant(req, res, next);
