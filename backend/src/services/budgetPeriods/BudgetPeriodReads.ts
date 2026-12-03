@@ -1,4 +1,4 @@
-import { sql } from 'kysely';
+import { sql, type RawBuilder } from 'kysely';
 import { transactionType } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { appToday } from '../../utils/appDate.js';
@@ -71,16 +71,24 @@ export async function budgetPeriodSummary(uuid: string) {
 }
 
 /**
+ * The part of {@link listedInPeriod} that needs no figure: the item isn't archived, or the
+ * period item has budget events or transactions.
+ */
+const listedWithoutBalance = sql`(COALESCE(bi.status, 'active') <> 'archived'
+                OR EXISTS (SELECT 1 FROM budget_period_transactions bpt WHERE bpt.budget_period_item_id = bpi.id)
+                OR EXISTS (SELECT 1 FROM transactions t WHERE t.budget_period_item_id = bpi.id))`;
+
+/** Its other part: an envelope that carries a balance through the period, given its `remaining` there. */
+const carriesBalance = (remaining: RawBuilder<unknown>) => sql`(bi.rollover AND ${remaining} <> 0)`;
+
+/**
  * Whether a period item (`bpi`, of budget item `bi`) is one of its period's, as the Budget page
  * lists them: an archived item shows only in the periods it had budget events or transactions in,
  * or carried a balance through (an envelope with money left there, from an earlier month), so
  * archiving an envelope emptied since doesn't take that money out of the month's list and totals,
  * a closed month's included.
  */
-export const listedInPeriod = sql`(COALESCE(bi.status, 'active') <> 'archived'
-                OR EXISTS (SELECT 1 FROM budget_period_transactions bpt WHERE bpt.budget_period_item_id = bpi.id)
-                OR EXISTS (SELECT 1 FROM transactions t WHERE t.budget_period_item_id = bpi.id)
-                OR (bi.rollover AND calculate_remaining_for_period_item(bpi.id) <> 0))`;
+export const listedInPeriod = sql`(${listedWithoutBalance} OR ${carriesBalance(sql`calculate_remaining_for_period_item(bpi.id)`)})`;
 
 /**
  * A period's items, with their budget items' fields and their computed figures. The
@@ -90,13 +98,27 @@ export const listedInPeriod = sql`(COALESCE(bi.status, 'active') <> 'archived'
  * through (an envelope with money left there, from an earlier month): archiving an envelope
  * emptied since would otherwise take that money out of the month's list and totals, a closed
  * month's included. Asked for by uuid, it always shows.
+ *
+ * The remaining of every row that may be answered (the one asked for; else the ones listed
+ * whatever their balance, and the envelopes, which a balance may list) comes from one call of
+ * calculate_remaining_for_period_items, which sums the envelopes' histories in one pass where
+ * the per-row function summed each envelope's on its own (the two answer the same), and
+ * {@link listedInPeriod} reads that figure. The order ends with the period item's id, so items
+ * alike in everything it sorts by keep one order.
  */
 export async function budgetPeriodItems(periodUuid: string, budgetItemUuid?: string | undefined) {
   const periodId = await budgetPeriodIdOf(periodUuid);
-  const budgetItemFilter = budgetItemUuid ? sql` AND bi.uuid = ${budgetItemUuid}` : sql` AND ${listedInPeriod}`;
+  const candidate = budgetItemUuid ? sql`bi.uuid = ${budgetItemUuid}` : sql`(${listedWithoutBalance} OR bi.rollover)`;
+  const listed = budgetItemUuid ? sql`true` : sql`(${listedWithoutBalance} OR ${carriesBalance(sql`r.remaining`)})`;
 
   // Raw sql: calculate_* PL/pgSQL calls per row over a multi-join.
   const { rows } = await sql<Record<string, unknown>>`
+    WITH candidates AS MATERIALIZED (
+      SELECT bpi.id
+        FROM budget_period_items bpi
+        JOIN budget_items bi ON bpi.budget_item_id = bi.id
+       WHERE bpi.budget_period_id = ${periodId} AND ${candidate}
+    )
     SELECT
       bpi.*,
       bi.name as budget_item_name,
@@ -115,12 +137,13 @@ export async function budgetPeriodItems(periodUuid: string, budgetItemUuid?: str
       calculate_budget_for_period_item(bpi.id) as calculated_budget,
       calculate_actual_for_period_item(bpi.id) as calculated_actual,
       calculate_transfers_for_period_item(bpi.id) as calculated_transfers,
-      calculate_remaining_for_period_item(bpi.id) as calculated_remaining
-    FROM budget_period_items bpi
+      r.remaining as calculated_remaining
+    FROM calculate_remaining_for_period_items(ARRAY(SELECT id FROM candidates)) r
+    JOIN budget_period_items bpi ON bpi.id = r.budget_period_item_id
     JOIN budget_items bi ON bpi.budget_item_id = bi.id
     LEFT JOIN categories c ON bi.category_id = c.id
-    WHERE bpi.budget_period_id = ${periodId}${budgetItemFilter}
-    ORDER BY bi.expense_type DESC, bi.type, bi.subtype, bi.name
+    WHERE ${listed}
+    ORDER BY bi.expense_type DESC, bi.type, bi.subtype, bi.name, bpi.id
   `.execute(getDb());
   return rows;
 }
