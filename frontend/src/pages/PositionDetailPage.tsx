@@ -33,7 +33,7 @@ import { DateUtils } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { errorStatus } from '../utils/errors';
 import { holdingEventLabel, signedEventAmount } from '../utils/investmentText';
-import { counted } from '@nuggets/shared';
+import { counted, capitalize } from '@nuggets/shared';
 
 /** The history shows a position's latest events; the activity ledger has them all. */
 const HISTORY_LIMIT = 100;
@@ -46,7 +46,7 @@ const SHARE_TONES: readonly BarTone[] = ['ink', 'gold', 'blue', 'plum', 'green']
 /** "asset_class" as "Asset class". */
 const dimensionLabel = (dimension: string): string => {
   const words = dimension.replace(/_/g, ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return capitalize(words);
 };
 
 /** A share count as it is held: up to six decimals, thousands grouped. */

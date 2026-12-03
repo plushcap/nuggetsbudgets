@@ -4,6 +4,7 @@ import { Icon } from 'lucide-react';
 import type { IconNode, LucideIcon } from 'lucide-react';
 import dynamicIconImports from 'lucide-react/dynamicIconImports';
 import { logger } from './logger';
+import { capitalize } from '@nuggets/shared';
 
 // ---------------------------------------------------------------------------
 // Icon resolution (display path)
@@ -34,7 +35,7 @@ const iconImporters = dynamicIconImports as Record<string, () => Promise<{ defau
 const kebabToPascalCase = (kebab: string): string =>
   kebab
     .split('-')
-    .map((segment) => segment.charAt(0).toUpperCase() + segment.slice(1))
+    .map((segment) => capitalize(segment))
     .join('');
 
 // Authoritative kebab icon names (keys of the dynamic-import map). We derive

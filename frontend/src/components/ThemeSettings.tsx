@@ -12,6 +12,7 @@ import {
   type PanelBackground,
   type Scaling,
 } from '../contexts/ThemeContext';
+import { capitalize } from '@nuggets/shared';
 
 const ACCENTS: AccentColor[] = [
   'tomato', 'red', 'ruby', 'crimson', 'pink', 'plum', 'purple', 'violet', 'iris',
@@ -24,8 +25,6 @@ const MODES: AppearanceChoice[] = ['light', 'dark', 'system'];
 const RADII: ThemeRadius[] = ['none', 'small', 'medium', 'large', 'full'];
 const PANELS: PanelBackground[] = ['solid', 'translucent'];
 const SCALINGS: Scaling[] = ['90%', '95%', '100%', '105%', '110%'];
-
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** Swatch preview for an accent color (data-driven color, inline style is required). */
 const Swatch: React.FC<{ color: string }> = ({ color }) => (
@@ -109,7 +108,7 @@ const ThemeSettings: React.FC<ThemeSettingsProps> = ({ bare = false }) => {
           >
             {BRANDS.map((brand) => (
               <SegmentedControl.Item key={brand} value={brand}>
-                {cap(brand)}
+                {capitalize(brand)}
               </SegmentedControl.Item>
             ))}
           </SegmentedControl.Root>
@@ -126,7 +125,7 @@ const ThemeSettings: React.FC<ThemeSettingsProps> = ({ bare = false }) => {
           >
             {MODES.map((mode) => (
               <SegmentedControl.Item key={mode} value={mode}>
-                {cap(mode)}
+                {capitalize(mode)}
               </SegmentedControl.Item>
             ))}
           </SegmentedControl.Root>
@@ -139,7 +138,7 @@ const ThemeSettings: React.FC<ThemeSettingsProps> = ({ bare = false }) => {
           <Select.Content>
             {RADII.map((r) => (
               <Select.Item key={r} value={r}>
-                {cap(r)}
+                {capitalize(r)}
               </Select.Item>
             ))}
           </Select.Content>
@@ -170,7 +169,7 @@ const ThemeSettings: React.FC<ThemeSettingsProps> = ({ bare = false }) => {
                   <Select.Item key={c} value={c}>
                     <Flex align="center" gap="2">
                       <Swatch color={c} />
-                      {cap(c)}
+                      {capitalize(c)}
                     </Flex>
                   </Select.Item>
                 ))}
@@ -184,7 +183,7 @@ const ThemeSettings: React.FC<ThemeSettingsProps> = ({ bare = false }) => {
               <Select.Content>
                 {GRAYS.map((c) => (
                   <Select.Item key={c} value={c}>
-                    {cap(c)}
+                    {capitalize(c)}
                   </Select.Item>
                 ))}
               </Select.Content>
@@ -197,7 +196,7 @@ const ThemeSettings: React.FC<ThemeSettingsProps> = ({ bare = false }) => {
               <Select.Content>
                 {PANELS.map((p) => (
                   <Select.Item key={p} value={p}>
-                    {cap(p)}
+                    {capitalize(p)}
                   </Select.Item>
                 ))}
               </Select.Content>

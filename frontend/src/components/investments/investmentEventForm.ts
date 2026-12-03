@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { Control, FieldErrors, FieldValues, Path, ResolverResult } from 'react-hook-form';
 import type { z } from 'zod';
 import type { Security } from '@nuggets/shared';
+import { capitalize } from '@nuggets/shared';
 import type { Account } from '../../services/api';
 import { isUnreadableAmount, UNREADABLE_REQUIRED_AMOUNT_MESSAGE } from '../forms/optionalAmount';
 
@@ -267,7 +268,7 @@ export function fieldIssueMessage(issue: { code: string; message: string }, key:
   if (rest === 'must be a number') return `Enter the ${name} as a number.`;
   if (rest === 'must be greater than zero') return `Enter the ${name}, more than 0.`;
   if (rest === 'must be zero or more') return `Enter the ${name}, 0 or more.`;
-  return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${rest}.`;
+  return `${capitalize(name)} ${rest}.`;
 }
 
 /**

@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Box, Button, Flex, IconButton, Select, Table, Text, Tooltip, VisuallyHidden } from '@radix-ui/themes';
-import { isUuid, SYNC_LOG_SEARCH_MAX, type SyncLog, plural } from '@nuggets/shared';
+import { isUuid, SYNC_LOG_SEARCH_MAX, type SyncLog, plural, capitalize } from '@nuggets/shared';
 import {
   useImportSettingsQuery,
   useImportSyncLogQuery,
@@ -51,7 +51,6 @@ const wordOf = (param: string | null): string => (param && param.length <= 50 ? 
 // the importer writes get a plainer word, any other is shown as it is.
 const STATUS_WORDS: Record<string, string> = { completed: 'Completed', partial: 'Partial', failed: 'Failed', started: 'Running' };
 const TRIGGER_WORDS: Record<string, string> = { user: 'Manual', schedule: 'Scheduled', api: 'API' };
-const capitalize = (word: string): string => (word ? word.charAt(0).toUpperCase() + word.slice(1) : word);
 const statusWord = (log: SyncLog): string => STATUS_WORDS[log.sync_status] ?? capitalize(log.sync_status);
 const triggerWord = (trigger: string): string => TRIGGER_WORDS[trigger] ?? capitalize(trigger);
 

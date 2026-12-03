@@ -29,7 +29,7 @@ import {
   useRemoveOrgMemberMutation,
 } from '../hooks/queries/organizations';
 import type { MemberDto, OrgTenantSummary } from '@nuggets/shared';
-import { joinNames } from '@nuggets/shared';
+import { joinNames, capitalize } from '@nuggets/shared';
 import { useSeededState } from '../hooks/useSeededState';
 import { useReauth } from '../hooks/useReauth';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -37,9 +37,6 @@ import PageContainer from '../components/PageContainer';
 import { errorMessage } from '../utils/errors';
 
 const EYEBROW = 'Settings · Organization';
-
-/** A status as the page writes it: "active" is "Active". */
-const statusWord = (status: string): string => status.charAt(0).toUpperCase() + status.slice(1);
 
 /**
  * Manage one organization: rename, its ledgers (+ create), and members. Targets the
@@ -170,7 +167,7 @@ const OrganizationSettingsPage: React.FC = () => {
           <>
             <SettingsSection
               title="Organization name"
-              headerAction={org && <StatusDot tone={statusTone(org.status)}>{statusWord(org.status)}</StatusDot>}
+              headerAction={org && <StatusDot tone={statusTone(org.status)}>{capitalize(org.status)}</StatusDot>}
               actions={
                 <Button
                   type="submit"
@@ -260,7 +257,7 @@ const OrganizationSettingsPage: React.FC = () => {
                     </Flex>
                   </Table.RowHeaderCell>
                   <Table.Cell>
-                    <StatusDot tone={statusTone(ledger.status)}>{statusWord(ledger.status)}</StatusDot>
+                    <StatusDot tone={statusTone(ledger.status)}>{capitalize(ledger.status)}</StatusDot>
                   </Table.Cell>
                   <MoneyCell>{ledger.memberCount}</MoneyCell>
                   <ActionsCell>

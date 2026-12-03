@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ACCOUNT_TYPE_LABELS, vocabularyLabel, assetType, plural } from '@nuggets/shared';
+import { ACCOUNT_TYPE_LABELS, vocabularyLabel, assetType, plural, capitalize } from '@nuggets/shared';
 import { Badge, Box, Button, Flex, Grid, Link as TextLink, Text } from '@radix-ui/themes';
 import { type Account } from '../services/api';
 import { useAccountsQuery } from '../hooks/queries/accounts';
@@ -64,7 +64,7 @@ const groupOf = (account: Account): string => {
   return group === 'credit cards' ? 'credit_cards' : group;
 };
 
-const groupTitle = (group: string): string => GROUP_TITLES[group] ?? `${group.charAt(0).toUpperCase()}${group.slice(1)}`;
+const groupTitle = (group: string): string => GROUP_TITLES[group] ?? capitalize(group);
 
 const groupRank = (group: string): number => {
   const at = GROUP_ORDER.indexOf(group);

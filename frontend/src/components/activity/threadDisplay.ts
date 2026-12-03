@@ -7,6 +7,7 @@ import {
   annotationStatus,
   transactionReviewStatus,
   vocabularyLabel,
+  capitalize,
 } from '@nuggets/shared';
 import type { AnnotationThread } from '../../services/api/annotations';
 import { formatInstantDate } from '../../utils/dateUtils';
@@ -98,5 +99,5 @@ export const entryMoment = (createdAt: string): string =>
 /** A subject type as words ("budget_item" is "Budget item"). */
 export const subjectTypeLabel = (subjectType: string): string => {
   const words = subjectType.replace(/_/g, ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return capitalize(words);
 };

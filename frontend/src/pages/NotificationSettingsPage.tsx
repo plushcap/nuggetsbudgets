@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { toast } from 'react-hot-toast';
-import { NOTIFICATION_SETTING_KEYS, notificationStatus, type NotificationSettingsMap } from '@nuggets/shared';
+import { NOTIFICATION_SETTING_KEYS, notificationStatus, type NotificationSettingsMap, capitalize } from '@nuggets/shared';
 import { Badge, Button, DropdownMenu, Flex, IconButton, SegmentedControl, Table, Text, TextField, Tooltip } from '@radix-ui/themes';
 import { MoreHorizontal } from 'lucide-react';
 import { logger } from '../utils/logger';
@@ -45,7 +45,6 @@ const STATUS_TONE: Record<string, StatusTone> = { sent: 'green', failed: 'red', 
 /** What a scheduler action did, for its toast ("stop" + "ed" is not a word). */
 const SCHEDULER_DONE = { start: 'started', stop: 'stopped', restart: 'restarted' } as const;
 
-const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 /** A stored status as a word ("Sent"); none is "Unknown". */
 const statusWord = (status: string | null): string => (status ? capitalize(status) : 'Unknown');
 /** A notification's kind as words: "budget_item" is "Budget item". */

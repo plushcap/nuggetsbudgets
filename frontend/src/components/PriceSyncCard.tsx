@@ -17,14 +17,13 @@ import SettingsSection from './SettingsSection';
 import StatusDot, { type StatusTone } from './StatusDot';
 import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from './TableCard';
 import { SMALL_TEXT } from './templateStyles';
+import { capitalize } from '@nuggets/shared';
 
 const statusTone = (s: string): StatusTone =>
   s === 'success' ? 'green' : s === 'partial' ? 'amber' : s === 'error' ? 'red' : 'gray';
 
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
 /** Who started a run, in words: the schedule, or a person pressing Run now. */
-const triggerLabel = (trigger: string): string => (trigger === 'scheduler' ? 'Scheduled' : trigger === 'user' ? 'Manual' : cap(trigger));
+const triggerLabel = (trigger: string): string => (trigger === 'scheduler' ? 'Scheduled' : trigger === 'user' ? 'Manual' : capitalize(trigger));
 
 const fmtTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 
@@ -190,7 +189,7 @@ const PriceSyncCard: React.FC<{ orgUuid: string }> = ({ orgUuid }) => {
             <TableRow key={r.uuid}>
               <Table.RowHeaderCell>{fmtTime(r.started_at)}</Table.RowHeaderCell>
               <Table.Cell>
-                <StatusDot tone={statusTone(r.run_status)}>{cap(r.run_status)}</StatusDot>
+                <StatusDot tone={statusTone(r.run_status)}>{capitalize(r.run_status)}</StatusDot>
               </Table.Cell>
               <Table.Cell>{triggerLabel(r.run_trigger)}</Table.Cell>
               <MoneyCell>
