@@ -18,7 +18,7 @@ import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { violates } from '../../utils/errors.js';
 import { centsToAmount, centsToNumber, invalidAmountAnswer, numericToCents, readCents } from '../../utils/money.js';
 import { createLogger } from '../../utils/logger.js';
-import { listDocuments } from '../attachments/documents.js';
+import { documentFileNames, listDocuments, type DocumentRecord } from '../attachments/documents.js';
 import { employerIdByUuid } from '../paychecks/employers.js';
 import { invalidAmount, invalidReference, refusingUnstorable, w2AlreadyRecorded, w2NotFound } from './W2Error.js';
 import { assertPayYearsOpen } from '../payYears/locks.js';
@@ -240,17 +240,21 @@ export function updateW2(uuid: string, body: W2UpdateBody, actor: W2Actor): Prom
   });
 }
 
+/** A W-2's documents (the form, or its W-2c): services/attachments/documents.ts, routes/documents.ts. */
+export const W2_DOCUMENTS: DocumentRecord = { column: 'w2_id', notFound: w2NotFound, noun: 'W-2', logKey: 'w2Id' };
+
 /**
  * DELETE /api/w2s/:uuid, in the caller's transaction: the W-2, with its lines and its attachments'
- * rows. Answers the attachments' stored file names, for the caller to remove once this has committed.
+ * rows. Answers the attachments' stored file names, for the caller to remove once this has
+ * committed (deleteWithDocuments).
  */
 export async function deleteW2(uuid: string): Promise<string[]> {
   const w2 = await lockedW2(uuid);
   await assertPayYearsOpen([{ personId: w2.person_id, taxYear: w2.tax_year }]);
-  const files = await getDb().selectFrom('attachments').select('safe_filename').where('w2_id', '=', w2.id).execute();
+  const files = await documentFileNames(W2_DOCUMENTS, w2.id);
   await getDb().deleteFrom('w2s').where('id', '=', w2.id).execute();
   logger.info({ w2Id: w2.id, attachments: files.length }, 'W-2 deleted');
-  return files.map((file) => file.safe_filename).filter((name) => name !== '');
+  return files;
 }
 
 // ---------------------------------------------------------------------------
@@ -377,7 +381,7 @@ async function w2ById(id: number): Promise<W2Response> {
     .orderBy('id')
     .execute();
   const { id: _id, ...w2 } = item;
-  return { ...w2, lines: lines.map(lineAnswer), attachments: await listDocuments({ w2_id: id }) };
+  return { ...w2, lines: lines.map(lineAnswer), attachments: await listDocuments(W2_DOCUMENTS, id) };
 }
 
 /** The id of the W-2 `uuid` names, or 404. */

@@ -368,15 +368,6 @@ export type PaycheckLineItemsBody = z.infer<typeof paycheckLineItemsSchema>;
 export const paycheckDepositsSchema = z.object({ transaction_uuids: z.array(z.uuid()).max(10) });
 export type PaycheckDepositsBody = z.infer<typeof paycheckDepositsSchema>;
 
-/** POST /api/paychecks/:uuid/attachments/base64: a document for a client that can't send a form (an agent's tool). */
-export const paycheckAttachmentBase64Schema = z.object({
-  file_name: z.string().trim().min(1).max(255),
-  /** The file's bytes, base64; at most the upload limit once decoded (the server checks). */
-  content_base64: z.string().min(1).max(7_000_000),
-  notes: notesText.optional(),
-});
-export type PaycheckAttachmentBase64Body = z.infer<typeof paycheckAttachmentBase64Schema>;
-
 /** GET /api/paychecks. */
 export const paycheckListQuery = z.object({
   ...queryPage({ defaultLimit: 50, maxLimit: 200 }),

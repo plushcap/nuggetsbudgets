@@ -2,6 +2,7 @@ import path from 'path';
 import { promises as fsp } from 'fs';
 import { UploadRejectedError } from '../../utils/imageUpload.js';
 import { sanitizeImage, sniffFileType, SNIFF_BYTES, type SniffedType } from '../../utils/uploadSafety.js';
+import type { CheckedFile } from './AttachmentService.js';
 
 /**
  * What an attachment's file may be, and the check its bytes get before a row names it: the
@@ -37,6 +38,19 @@ export const ATTACHMENT_UPLOAD_LIMITS = {
   parts: 30,
   fieldSize: 64 * 1024,
 } as const;
+
+/** An upload form's text field (a name, notes), trimmed; blank or missing is none. */
+export const formText = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
+
+/** An upload's answer when none of its files was of a kind it takes (multer's fileFilter left them out). */
+export const NO_VALID_FILES = 'No valid files uploaded (allowed: PDF, DOC, DOCX, JPG, PNG, XLS, XLSX; max 5MB)';
+
+/** An upload's files, each checked ({@link checkUploadedFile}) in turn, before any row names one. */
+export async function checkUploadedFiles(files: readonly { path: string; originalname: string; size: number }[]): Promise<CheckedFile[]> {
+  const checked: CheckedFile[] = [];
+  for (const file of files) checked.push({ path: file.path, originalname: file.originalname, ...(await checkUploadedFile(file)) });
+  return checked;
+}
 
 /**
  * Check a file's bytes (written at `file.path`) against its name's extension, and strip an

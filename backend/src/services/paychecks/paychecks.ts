@@ -34,6 +34,7 @@ import { categoryRef, categoryRefColumns, categoryRefJoins, resolveCategories, t
 import { employerIdByUuid } from './employers.js';
 import { rememberRules } from './rules.js';
 import { assertPayYearsOpen, payDateYear } from '../payYears/locks.js';
+import { documentFileNames, type DocumentRecord } from '../attachments/documents.js';
 import {
   PaycheckError,
   duplicatePaycheck,
@@ -506,18 +507,21 @@ export async function setPaycheckDeposits(uuid: string, body: PaycheckDepositsBo
   return paycheckById(paycheck.id);
 }
 
+/** A paycheck's documents (its paystub): services/attachments/documents.ts, routes/documents.ts. */
+export const PAYCHECK_DOCUMENTS: DocumentRecord = { column: 'paycheck_id', notFound: paycheckNotFound, noun: 'Paycheck', logKey: 'paycheckId' };
+
 /**
  * DELETE /api/paychecks/:uuid, in the caller's transaction: the paycheck, with its line items, deposit
  * links and attachments' rows. Answers the attachments' stored file names, for the caller to
- * remove once this has committed.
+ * remove once this has committed (deleteWithDocuments).
  */
 export async function deletePaycheck(uuid: string): Promise<string[]> {
   const paycheck = await lockedPaycheck(uuid);
   await assertPayYearsOpen([yearOf(paycheck)]);
-  const files = await getDb().selectFrom('attachments').select('safe_filename').where('paycheck_id', '=', paycheck.id).execute();
+  const files = await documentFileNames(PAYCHECK_DOCUMENTS, paycheck.id);
   await getDb().deleteFrom('paychecks').where('id', '=', paycheck.id).execute();
   logger.info({ paycheckId: paycheck.id, attachments: files.length }, 'Paycheck deleted');
-  return files.map((file) => file.safe_filename).filter((name) => name !== '');
+  return files;
 }
 
 // ---------------------------------------------------------------------------

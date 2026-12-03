@@ -938,6 +938,17 @@ describe('paycheck routes', () => {
       expect(res.status).toBe(413);
       expect(res.body.code).toBe('UPLOAD_REJECTED');
     });
+
+    it('keeps blank notes on a base64 document as none, as a form and a W-2 do', async () => {
+      const paycheck = await create(stub('2026-10-02'));
+      const res = await request(app)
+        .post(`/api/paychecks/${paycheck.uuid}/attachments/base64`)
+        .send({ file_name: named('blank-notes.pdf'), content_base64: pdf.toString('base64'), notes: '   ' });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const attached = parsed(attachmentUploadResponseSchema, res).attachments;
+      written.push(...attached.map((a) => a.safe_filename));
+      expect(attached[0]?.notes).toBeNull();
+    });
   });
 
   describe('another ledger', () => {

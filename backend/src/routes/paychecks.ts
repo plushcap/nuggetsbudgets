@@ -1,10 +1,8 @@
-import { Router, type NextFunction, type Request, type Response } from 'express';
-import { promises as fsp } from 'fs';
+import { Router, type Request, type Response } from 'express';
 import {
   employerCreateSchema,
   employerListQuery,
   employerUpdateSchema,
-  paycheckAttachmentBase64Schema,
   paycheckBulkCreateSchema,
   paycheckCategoryCreateSchema,
   paycheckCategoryMergeSchema,
@@ -23,20 +21,15 @@ import {
 } from '@nuggets/shared';
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
 import { requireTenantAdmin } from '../middleware/tenant.js';
-import { requireWellFormedIds } from '../middleware/routeParams.js';
-import { refuseNulFields } from '../middleware/nulText.js';
-import { largeJsonBody } from '../middleware/largeJsonBody.js';
-import { getCurrentTenantId } from '../context/requestContext.js';
 import { tenantHandler, tenantNetworkHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
 import { createLogger } from '../utils/logger.js';
-import { DomainError } from '../services/domainErrors.js';
-import type { CheckedFile } from '../services/attachments/AttachmentService.js';
-import { checkUploadedFile } from '../services/attachments/uploadChecks.js';
-import { documentUpload } from '../services/attachments/documents.js';
+import { deleteWithDocuments } from '../services/attachments/documents.js';
 import {
+  PAYCHECK_DOCUMENTS,
   addPaycheckLineItems,
   createPaycheck,
   createPaychecks,
+  deletePaycheck,
   getPaycheck,
   latestPaycheck,
   listPaychecks,
@@ -46,13 +39,6 @@ import {
   updatePaycheck,
   type PaycheckActor,
 } from '../services/paychecks/paychecks.js';
-import {
-  attachPaycheckBase64,
-  attachPaycheckFiles,
-  deletePaycheckAndFiles,
-  listPaycheckAttachments,
-  paycheckIdForUpload,
-} from '../services/paychecks/attachments.js';
 import { createEmployer, deleteEmployer, listEmployers, updateEmployer } from '../services/paychecks/employers.js';
 import {
   categoryTree,
@@ -64,30 +50,12 @@ import {
   updateCategory,
 } from '../services/paychecks/categories.js';
 import { createRule, deleteRule, listRules, updateRule } from '../services/paychecks/rules.js';
+import { addDocumentRoutes } from './documents.js';
 
 const logger = createLogger({ service: 'PaycheckRoutes' });
 
 const param = (req: Request, name: string): string => String(req.params[name]);
 const actorOf = (req: AuthenticatedRequest): PaycheckActor => ({ userId: req.user.userId });
-
-/** The paycheck an upload names, found before multer writes a byte of it (after the mount's guards and requireWellFormedIds). */
-const uploadPaycheck = new WeakMap<Request, number>();
-
-async function paycheckForUpload(req: Request, _res: Response, next: NextFunction): Promise<void> {
-  const tenantId = getCurrentTenantId();
-  if (typeof tenantId !== 'number') {
-    next(new DomainError(400, 'NO_ACTIVE_TENANT', 'No active tenant selected'));
-    return;
-  }
-  try {
-    uploadPaycheck.set(req, await paycheckIdForUpload(tenantId, param(req, 'uuid')));
-    next();
-  } catch (err) {
-    next(err);
-  }
-}
-
-const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
 /**
  * A ledger's paychecks (/api/paychecks): each paystub's gross-to-net detail (services/paychecks).
@@ -100,7 +68,7 @@ const text = (value: unknown): string | null => (typeof value === 'string' && va
  *   GET/PUT/DELETE /:uuid            one paycheck: whole / header and line items replaced / gone
  *   PUT/POST /:uuid/line-items       the line items replaced / added, with the new gross and net pay
  *   PUT      /:uuid/deposits         the transactions it was deposited as
- *   GET/POST /:uuid/attachments      its documents / added as a form
+ *   GET/POST /:uuid/attachments      its documents / added as a form (routes/documents.ts)
  *   POST     /:uuid/attachments/base64   one added as base64 (an agent's tool)
  */
 export function createPaychecksRoutes(): Router {
@@ -134,9 +102,9 @@ export function createPaychecksRoutes(): Router {
     res.json(await updatePaycheck(param(req, 'uuid'), req.body, actorOf(req)));
   }));
 
-  // Its documents' files go once the delete has committed (services/paychecks/attachments.ts).
+  // Its documents' files go once the delete has committed (services/attachments/documents.ts).
   router.delete('/:uuid', tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
-    await deletePaycheckAndFiles(tenantId, param(req, 'uuid'));
+    await deleteWithDocuments(tenantId, () => deletePaycheck(param(req, 'uuid')));
     res.json({ deleted: true, uuid: param(req, 'uuid') });
   }));
 
@@ -152,44 +120,7 @@ export function createPaychecksRoutes(): Router {
     res.json(await setPaycheckDeposits(param(req, 'uuid'), req.body, actorOf(req)));
   }));
 
-  router.get('/:uuid/attachments', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    res.json({ attachments: await listPaycheckAttachments(param(req, 'uuid')) });
-  }));
-
-  // The paycheck is found before multer writes any file; each file's bytes are checked against
-  // its name before a row names it, and a file not attached is removed from its temporary path.
-  router.post(
-    '/:uuid/attachments',
-    requireWellFormedIds,
-    paycheckForUpload,
-    documentUpload.array('attachments'),
-    refuseNulFields,
-    tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
-      const files = (req.files as Express.Multer.File[] | undefined) ?? [];
-      try {
-        const paycheckId = uploadPaycheck.get(req);
-        if (paycheckId === undefined) throw new Error('A paycheck upload ran without its paycheck');
-        if (files.length === 0) {
-          res.status(400).json({ error: 'No valid files uploaded (allowed: PDF, DOC, DOCX, JPG, PNG, XLS, XLSX; max 5MB)' });
-          return;
-        }
-        const checked: CheckedFile[] = [];
-        for (const file of files) checked.push({ path: file.path, originalname: file.originalname, ...(await checkUploadedFile(file)) });
-        const created = await attachPaycheckFiles(tenantId, paycheckId, checked, { name: text(req.body.name), notes: text(req.body.notes) });
-        logger.info({ userId: req.user.userId, paycheckId, count: created.length }, 'Paycheck documents uploaded');
-        res.status(201).json({ attachments: created });
-      } finally {
-        await Promise.all(files.map((f) => fsp.unlink(f.path).catch(() => undefined)));
-      }
-    }),
-  );
-
-  // The body is parsed here, after the mount's guards, up to 8 MB (middleware/largeJsonBody.ts).
-  router.post('/:uuid/attachments/base64', ...largeJsonBody, validateBody(paycheckAttachmentBase64Schema), tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
-    const created = await attachPaycheckBase64(tenantId, param(req, 'uuid'), req.body);
-    logger.info({ userId: req.user.userId, count: created.length }, 'Paycheck document attached');
-    res.status(201).json({ attachments: created });
-  }));
+  addDocumentRoutes(router, PAYCHECK_DOCUMENTS, logger);
 
   return router;
 }
