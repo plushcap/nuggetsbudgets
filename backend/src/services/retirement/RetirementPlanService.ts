@@ -52,6 +52,7 @@ import { getDb } from '../../db/withTenant.js';
 import { CATEGORY_NAME_BELOW_TOP, CATEGORY_TOP_NAME } from '../categories/categoryTop.js';
 import { appToday } from '../../utils/appDate.js';
 import { present } from '../../utils/present.js';
+import { withoutUndefined } from '../../utils/withoutUndefined.js';
 import { createLogger } from '../../utils/logger.js';
 import { violates } from '../../utils/errors.js';
 import { firstMissingReference, type TenantReferenceField } from '../tenantReferences.js';
@@ -104,20 +105,15 @@ const logger = createLogger({ service: 'RetirementPlanService' });
 /** The relationships the base plan starts with: the household's adults. */
 const PLAN_RELATIONSHIPS = [householdRelationship.enum.self, householdRelationship.enum.spouse, householdRelationship.enum.partner];
 
-/** The body's keys whose value isn't undefined. */
-function defined<T extends object>(body: T): Partial<T> {
-  return Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)) as Partial<T>;
-}
-
-/** `basis` with the body's sent fields over it. */
+/** `basis` with the body's sent fields (those not undefined) over it. */
 function overlay<B extends object>(basis: B, body: { [K in keyof B]?: B[K] | undefined }): B {
-  return { ...basis, ...(defined(body) as Partial<B>) };
+  return { ...basis, ...withoutUndefined(body) };
 }
 
 const asJson = (value: object): string => JSON.stringify(value);
 
 /** The body's sent keys (those not undefined). */
-const sentKeys = (body: object): string[] => Object.keys(defined(body));
+const sentKeys = (body: object): string[] => Object.keys(withoutUndefined(body));
 
 /**
  * The row a PUT lays its body over, and the fields a scenario's row overrides so far. A base plan's:
