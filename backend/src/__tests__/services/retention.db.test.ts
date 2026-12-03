@@ -184,8 +184,12 @@ describe('Retention', () => {
     const onMerchant = async (t: TestTenant, fileName?: string) =>
       attachment(t, 'merchant_id', (await insert(t, 'merchants', { name: `Retention files ${randomUUID()}` })).id, fileName);
 
+    // A file a row names, in every directory: the sweep refuses one the database names none of.
+    let kept: string;
+
     beforeEach(async () => {
       dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'nuggets-uploads-'));
+      kept = await file(await onMerchant(a));
     });
 
     afterEach(async () => {
@@ -220,7 +224,7 @@ describe('Retention', () => {
 
       try {
         expect(await purgeOrphanAttachmentFiles(dir)).toBe(2);
-        expect(await left()).toEqual([namedByA, namedByB, justWritten, uploading, notOurs, folder, legacyImages, link].sort());
+        expect(await left()).toEqual([kept, namedByA, namedByB, justWritten, uploading, notOurs, folder, legacyImages, link].sort());
         expect(await fsp.readdir(path.join(dir, folder))).toHaveLength(1);
         await expect(fsp.readFile(target, 'utf8')).resolves.toBe('x');
         expect(await purgeOrphanAttachmentFiles(dir)).toBe(0);
@@ -239,27 +243,53 @@ describe('Retention', () => {
 
       await withTenant(a.tenantId, () => deleteTransaction(transaction.uuid));
       expect((await a.pool.query('SELECT 1 FROM attachments WHERE safe_filename = $1', [receipt])).rowCount).toBe(0);
-      expect(await left()).toEqual([receipt]);
+      expect(await left()).toEqual([kept, receipt].sort());
 
       expect(await purgeOrphanAttachmentFiles(dir)).toBe(1);
-      expect(await left()).toEqual([]);
+      expect(await left()).toEqual([kept]);
     });
 
     it('removes at most batchSize * maxBatches a run, and stops when asked to', async () => {
       for (let i = 0; i < 3; i++) await file(`${randomUUID()}_receipt.pdf`);
       expect(await purgeOrphanAttachmentFiles(dir, { shouldStop: () => true })).toBe(0);
-      expect(await left()).toHaveLength(3);
+      expect(await left()).toHaveLength(4);
       expect(await purgeOrphanAttachmentFiles(dir, { limits: { batchSize: 1, maxBatches: 2 } })).toBe(2);
-      expect(await left()).toHaveLength(1);
+      expect(await left()).toHaveLength(2);
       expect(await purgeOrphanAttachmentFiles(dir, { limits: { batchSize: 1, maxBatches: 2 } })).toBe(1);
-      expect(await left()).toEqual([]);
+      expect(await left()).toEqual([kept]);
+    });
+
+    it('removes nothing from a directory the database names none of, and fails', async () => {
+      const elsewhere = await fsp.mkdtemp(path.join(os.tmpdir(), 'nuggets-uploads-'));
+      try {
+        const old = [`${randomUUID()}_receipt.pdf`, `${randomUUID()}_paystub.pdf`];
+        for (const name of old) {
+          await fsp.writeFile(path.join(elsewhere, name), 'x');
+          await backdate(path.join(elsewhere, name));
+        }
+        await expect(purgeOrphanAttachmentFiles(elsewhere)).rejects.toThrow(/names none of/);
+        expect((await fsp.readdir(elsewhere)).sort()).toEqual(old.sort());
+      } finally {
+        await fsp.rm(elsewhere, { recursive: true, force: true });
+      }
+    });
+
+    it('fails when a file can’t be removed, after removing the rest', async () => {
+      await file(`${randomUUID()}_receipt.pdf`);
+      await fsp.chmod(dir, 0o555);
+      try {
+        await expect(purgeOrphanAttachmentFiles(dir)).rejects.toThrow(/could not remove others \(EACCES\)/);
+      } finally {
+        await fsp.chmod(dir, 0o755);
+      }
+      expect(await left()).toHaveLength(2);
     });
 
     it("runs in runRetention given the directory; a directory that isn't there has none, one that can't be read fails the job", async () => {
       await file(`${randomUUID()}_receipt.pdf`);
       const counts = await runRetention(farBack, { tenantIds: [], organizationIds: [], attachmentUploadDir: dir });
       expect(counts.attachment_files).toBe(1);
-      expect(await left()).toEqual([]);
+      expect(await left()).toEqual([kept]);
 
       expect(await purgeOrphanAttachmentFiles(path.join(dir, 'missing'))).toBe(0);
       const notADirectory = await file('not-a-directory.txt');

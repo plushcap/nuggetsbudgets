@@ -213,6 +213,12 @@ export async function purgeOldBackupRuns(fileNames: readonly string[], options: 
  * names, last written more than a day ago. Every ledger's rows are read, whatever
  * `tenantIds` says, before any file goes; a ledger that can't be read fails the job, and
  * nothing goes. A folder or a link is no file here.
+ *
+ * When the database names none of the directory's files, the two don't belong together (a
+ * new database beside an old uploads volume, a dump restored by hand after the server
+ * started): the job fails and removes nothing, rather than every file. A ledger whose last
+ * attachment went keeps its last orphans until it has another. A file that can't be
+ * removed fails the job too, after the rest have gone.
  */
 export async function purgeOrphanAttachmentFiles(uploadDir: string, options: RetentionOptions = {}): Promise<number> {
   const opts = withDefaults(options);
@@ -233,6 +239,9 @@ export async function purgeOrphanAttachmentFiles(uploadDir: string, options: Ret
   }
 
   const unnamed = names.filter((name) => !named.has(name));
+  if (unnamed.length === names.length) {
+    throw new Error('The database names none of the attachment files in the uploads directory; is it this database’s? None was removed.');
+  }
   const writtenBefore = Date.now() - ORPHAN_GRACE_HOURS * 3_600_000;
   const failures = new Set<string>();
   let removed = 0;
@@ -255,7 +264,9 @@ export async function purgeOrphanAttachmentFiles(uploadDir: string, options: Ret
     }
     return batch.length;
   });
-  if (failures.size > 0) logger.warn({ job: 'attachment_files', codes: [...failures] }, 'Could not remove some attachment files no row names');
+  if (failures.size > 0) {
+    throw new Error(`Removed ${removed} attachment files no row names; could not remove others (${[...failures].join(', ')})`);
+  }
   return removed;
 }
 
