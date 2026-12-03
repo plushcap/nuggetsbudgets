@@ -2,8 +2,7 @@
  * Reports API client.
  */
 
-import type { z } from 'zod';
-import { API_BASE_URL, getAuthHeaders, handleResponse } from './base';
+import { API_BASE_URL, apiGet, getAuthHeaders, handleResponse } from './base';
 import {
   envelopeBalancesQuery,
   envelopeBalancesResponseSchema,
@@ -78,15 +77,11 @@ export const getSankeyReport = async (
 
 export type { EnvelopeBalancesResponse, MonthlyStatementResponse, MoneyFlowResponse, ReimbursableResponse, SpendingByMerchantResponse };
 
-/** A report's answer, read with its schema. */
-const readReport = async <S extends z.ZodType>(response: Response, schema: S, name: string): Promise<z.output<S>> =>
-  parseAnswer(schema, await handleResponse<unknown>(response), name);
-
 /** One budget period's statement (GET /api/reports/monthly-statement). */
 export const getMonthlyStatement = async (budgetPeriodUuid: string): Promise<MonthlyStatementResponse> =>
-  readReport(
-    await fetch(`${API_BASE_URL}/reports/monthly-statement${queryString(monthlyStatementQuery, { budget_period_uuid: budgetPeriodUuid })}`, { headers: getAuthHeaders() }),
+  parseAnswer(
     monthlyStatementResponseSchema,
+    await apiGet<unknown>(`/reports/monthly-statement${queryString(monthlyStatementQuery, { budget_period_uuid: budgetPeriodUuid })}`),
     'Monthly statement',
   );
 
@@ -99,19 +94,17 @@ export interface SpendingByMerchantParams {
 
 /** Merchants ranked by net spending over a range of days, a page at a time (GET /api/reports/spending-by-merchant). */
 export const getSpendingByMerchant = async (params: SpendingByMerchantParams): Promise<SpendingByMerchantResponse> =>
-  readReport(
-    await fetch(`${API_BASE_URL}/reports/spending-by-merchant${queryString(spendingByMerchantQuery, params)}`, { headers: getAuthHeaders() }),
+  parseAnswer(
     spendingByMerchantResponseSchema,
+    await apiGet<unknown>(`/reports/spending-by-merchant${queryString(spendingByMerchantQuery, params)}`),
     'Spending by merchant',
   );
 
 /** Each envelope's balance at each period's end, up to the one named (GET /api/reports/envelope-balances). */
 export const getEnvelopeBalances = async (budgetPeriodUuid: string, periods: number): Promise<EnvelopeBalancesResponse> =>
-  readReport(
-    await fetch(`${API_BASE_URL}/reports/envelope-balances${queryString(envelopeBalancesQuery, { budget_period_uuid: budgetPeriodUuid, periods })}`, {
-      headers: getAuthHeaders(),
-    }),
+  parseAnswer(
     envelopeBalancesResponseSchema,
+    await apiGet<unknown>(`/reports/envelope-balances${queryString(envelopeBalancesQuery, { budget_period_uuid: budgetPeriodUuid, periods })}`),
     'Envelope balances',
   );
 
@@ -124,11 +117,7 @@ export interface ReimbursableParams {
 
 /** A reimbursable tag's spending, money back and what is still owed (GET /api/reports/reimbursable). */
 export const getReimbursable = async (params: ReimbursableParams): Promise<ReimbursableResponse> =>
-  readReport(
-    await fetch(`${API_BASE_URL}/reports/reimbursable${queryString(reimbursableQuery, params)}`, { headers: getAuthHeaders() }),
-    reimbursableResponseSchema,
-    'Reimbursable',
-  );
+  parseAnswer(reimbursableResponseSchema, await apiGet<unknown>(`/reports/reimbursable${queryString(reimbursableQuery, params)}`), 'Reimbursable');
 
 /** The window and options of the money flow by category: a range of days, or a budget period (which wins). */
 export interface MoneyFlowParams {
@@ -142,8 +131,4 @@ export interface MoneyFlowParams {
 
 /** The money flow by category, the main Sankey (GET /api/reports/money-flow): income on the left, expense on the right. */
 export const getMoneyFlowReport = async (params: MoneyFlowParams): Promise<MoneyFlowResponse> =>
-  readReport(
-    await fetch(`${API_BASE_URL}/reports/money-flow${queryString(moneyFlowQuery, params)}`, { headers: getAuthHeaders() }),
-    moneyFlowResponseSchema,
-    'Money flow',
-  );
+  parseAnswer(moneyFlowResponseSchema, await apiGet<unknown>(`/reports/money-flow${queryString(moneyFlowQuery, params)}`), 'Money flow');

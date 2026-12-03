@@ -28,7 +28,7 @@ import {
   type PasskeySignInResponse,
   type PasskeySummary,
 } from '@nuggets/shared';
-import { API_BASE_URL, apiDelete, apiErrorFrom, apiGet, getAuthHeaders, handleResponse } from './base';
+import { API_BASE_URL, apiDelete, apiErrorFrom, apiGet, apiPost, getAuthHeaders, handleResponse } from './base';
 import { parseAnswer } from './parseAnswer';
 import { logger } from '../../utils/logger';
 
@@ -72,19 +72,10 @@ export const registerPasskey = async (
 ): Promise<PasskeyRegistrationResult> => {
   try {
     // Step 1: Get registration options from server
-    const optionsResponse = await fetch(
-      `${API_BASE_URL}/passkeys/register/options`,
-      {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        credentials: 'include', // Include session cookie
-      }
-    );
-
     // WebAuthn's own options, handed to the browser as they came (the challenge checked).
     const options = parseAnswer(
       webAuthnOptionsResponseSchema,
-      await handleResponse<unknown>(optionsResponse),
+      await apiPost<unknown>('/passkeys/register/options'),
       'passkey registration options'
     ) as unknown as PublicKeyCredentialCreationOptionsJSON;
 
@@ -439,22 +430,11 @@ export const authenticateWithPasskey = async (
  * Get all passkeys for the current user
  */
 export const getUserPasskeys = async (): Promise<PasskeyCredential[]> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/passkeys`, {
-      method: 'GET',
-      headers: getAuthHeaders(),
-      credentials: 'include', // Include session cookie
-    });
+  const passkeys = parseAnswer(passkeyListResponseSchema, await apiGet<unknown>('/passkeys'), 'passkeys');
 
-    const passkeys = parseAnswer(passkeyListResponseSchema, await handleResponse<unknown>(response), 'passkeys');
+  logger.info({ count: passkeys.length }, 'Fetched user passkeys');
 
-    logger.info({ count: passkeys.length }, 'Fetched user passkeys');
-
-    return passkeys;
-  } catch (error) {
-    logger.error({ err: error }, 'Failed to fetch passkeys');
-    throw error;
-  }
+  return passkeys;
 };
 
 /** WebAuthn's Signal API (Level 3), which TypeScript's DOM types don't have yet; most browsers don't either. */
@@ -490,26 +470,12 @@ export const signalDeletedPasskey = (rpId: unknown, credentialId: string): void 
  * ({@link signalDeletedPasskey}).
  */
 export const deletePasskey = async (credentialId: string): Promise<void> => {
-  try {
-    const response = await fetch(
-      `${API_BASE_URL}/passkeys/${credentialId}`,
-      {
-        method: 'DELETE',
-        headers: getAuthHeaders(),
-        credentials: 'include', // Include session cookie
-      }
-    );
+  const answer = parseAnswer(passkeyDeletedResponseSchema, await apiDelete<unknown>(`/passkeys/${credentialId}`), 'passkey deletion');
 
-    const answer = parseAnswer(passkeyDeletedResponseSchema, await handleResponse<unknown>(response), 'passkey deletion');
-
-    logger.info({ credentialId }, 'Deleted passkey');
-    // A production build reads a mismatched answer as it came (parseAnswer), which may not be an
-    // object: the passkey is deleted all the same, so the browser is told nothing then.
-    signalDeletedPasskey((answer as { rpId?: unknown } | null | undefined)?.rpId, credentialId);
-  } catch (error) {
-    logger.error({ err: error }, 'Failed to delete passkey');
-    throw error;
-  }
+  logger.info({ credentialId }, 'Deleted passkey');
+  // A production build reads a mismatched answer as it came (parseAnswer), which may not be an
+  // object: the passkey is deleted all the same, so the browser is told nothing then.
+  signalDeletedPasskey((answer as { rpId?: unknown } | null | undefined)?.rpId, credentialId);
 };
 
 /**
