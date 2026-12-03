@@ -14,11 +14,13 @@ import { z } from 'zod';
 export const money = z.coerce.number();
 
 /**
- * A nullable NUMERIC. NOTE: `z.nullable` short-circuits on `null` BEFORE the
- * inner coercion runs, so a real `null` stays `null` rather than coercing to 0
- * (which `Number(null)` would do). Always use this for nullable numeric columns.
+ * A uuid as text, any version, either case: the shape a public id has. Looser than `z.uuid()`,
+ * which wants an RFC 4122 variant; a url parameter or a search param is read with this.
  */
-export const nullableMoney = money.nullable();
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Whether `value` is a uuid as text (UUID_PATTERN). */
+export const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID_PATTERN.test(value);
 
 /**
  * The most characters a request's decimal text may have: more than any NUMERIC column here

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { LOGIN_PASSWORD_MAX_LENGTH } from './passwordPolicy.js';
+import { UUID_PATTERN } from './primitives.js';
 import { PERSONAL_ACCESS_TOKEN_SCOPES } from './vocabulary.js';
 
 /**
@@ -121,7 +122,7 @@ export const mcpTokenCreateSchema = z.object({
   tenantUuid: z
     .string({ error: TENANT_NEEDED })
     .trim()
-    .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, TENANT_NEEDED),
+    .regex(UUID_PATTERN, TENANT_NEEDED),
 });
 export type McpTokenCreateInput = z.infer<typeof mcpTokenCreateSchema>;
 

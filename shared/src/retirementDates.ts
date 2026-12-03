@@ -1,13 +1,11 @@
 /**
- * Calendar-day arithmetic for the retirement engine, on 'YYYY-MM-DD' text (shared can't use the
- * backend's `utils/calendarDate.ts`). Never through a `Date` in local time.
+ * Calendar-day arithmetic on 'YYYY-MM-DD' text, for the retirement engine and anything else that
+ * counts months (shared can't use the backend's `utils/calendarDate.ts`). Never through a `Date`
+ * in local time.
  */
 
 /** A day's month as a count of months since year 0, so two months subtract. */
 export const monthIndexOf = (day: string): number => Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1;
-
-/** The year of a month index. */
-export const yearOfMonthIndex = (index: number): number => Math.floor(index / 12);
 
 const pad = (n: number, width: number): string => String(n).padStart(width, '0');
 
