@@ -77,8 +77,6 @@ const goalProgress = (goal: Goal): number | null => {
   return Math.min(Math.max(((goal.current_progress || 0) / goal.target_amount) * 100, 0), 100);
 };
 
-// target_date is a calendar day: show it and count to it as one, not as a UTC instant.
-
 /**
  * Calendar days from today (the household's day) to the target: 0 on the day itself, negative
  * once past; null with no (or an unreadable) date.

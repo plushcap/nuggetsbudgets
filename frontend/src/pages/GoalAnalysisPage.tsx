@@ -65,8 +65,6 @@ const MIN_CHART_POINTS = 2;
 /** Two cards to a row where each has 360px, one under the other below that. */
 const TWO_UP = `repeat(auto-fit, minmax(min(100%, ${scaled(360)}), 1fr))`;
 
-// The goal's target date is a calendar day, not an instant.
-
 interface Verdict {
   value: React.ReactNode;
   note: React.ReactNode;

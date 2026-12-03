@@ -88,7 +88,7 @@ const resultWords = (log: SyncLog): string => {
  * each left out at its default), so a filtered view can be linked to and survives a reload.
  */
 const BankImportSyncHistoryPage: React.FC = () => {
-  /** Sets (or, with null, removes) URL params; the list's own changes replace the URL, so Back leaves the list. */
+  /** The list's own changes replace the URL, so Back leaves the list. */
   const { params, set: setParams } = useUrlParams({ replace: true });
   const search = (params.get('q') ?? '').trim().slice(0, SYNC_LOG_SEARCH_MAX);
   const status = wordOf(params.get('status'));

@@ -48,7 +48,6 @@ const merchantLabel = (tx: Transaction, fallback: string): string => {
 };
 
 // transaction_date is a calendar day ('YYYY-MM-DD' or 'YYYY-MM-DDT…'); its month heads the group.
-
 const monthLabel = (monthKey: string): string =>
   formatCalendarMonth(monthKey, 'en-US', { year: 'numeric', month: 'long' });
 

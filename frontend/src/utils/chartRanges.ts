@@ -1,9 +1,10 @@
-import { MONTH_DAY } from './dateUtils';
 // Shared bar-graph time-range options + bucketing helpers used by the tag and
 // budget item detail pages. The shortest range uses daily bars (fast to load
 // and useful for recent day-by-day detail); mid ranges use weekly bars and the
 // longest ranges use monthly bars. Only the selected window is fetched so the
 // pages load fast instead of pulling years of history up front.
+
+import { MONTH_DAY } from './dateUtils';
 
 export type ChartBucket = 'day' | 'week' | 'month';
 

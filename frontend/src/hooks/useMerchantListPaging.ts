@@ -44,7 +44,7 @@ const choiceOf = <Choice extends string>(choices: readonly Choice[], param: stri
  * typing settles. The page goes back to 1 when the search, the order or the view changes.
  */
 export function useMerchantListPaging(): MerchantListPaging {
-  /** Sets (or, for a default, removes) URL params; the list's own changes replace the URL, as before: Back leaves the list. */
+  /** The list's own changes replace the URL, as before: Back leaves the list. */
   const { params: searchParams, set: setParams } = useUrlParams({ replace: true });
   const debouncedSearchTerm = searchParams.get('q') ?? '';
   const [searchTerm, setSearchTerm] = useState(debouncedSearchTerm);
