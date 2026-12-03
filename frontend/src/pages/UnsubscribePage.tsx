@@ -7,6 +7,7 @@ import AuthCard from '../components/AuthCard';
 import AuthPage from '../components/AuthPage';
 import FormActions from '../components/FormActions';
 import { inspectUnsubscribeLink, unsubscribeByLink } from '../services/api';
+import { errorResponseData } from '../utils/errors';
 
 /**
  * The page a notification email's "Stop these emails" link opens. No sign-in:
@@ -24,8 +25,8 @@ function initialToken(): string {
 
 /** The server's explanation (`{ error }`), which the API helpers leave on `response.data`. */
 function errorMessage(error: unknown): string {
-  const data = (error as { response?: { data?: { error?: unknown } } } | null)?.response?.data;
-  return typeof data?.error === 'string' ? data.error : 'This link has expired or doesn’t work.';
+  const reason = errorResponseData(error)?.error;
+  return typeof reason === 'string' ? reason : 'This link has expired or doesn’t work.';
 }
 
 const UnsubscribePage: React.FC = () => {

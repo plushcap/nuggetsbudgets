@@ -7,6 +7,7 @@ import { useAcceptInvitationMutation, useInvitationPreviewQuery } from '../hooks
 import AuthCard, { AuthSurface } from '../components/AuthCard';
 import FormActions from '../components/FormActions';
 import PageContainer from '../components/PageContainer';
+import { errorResponseData } from '../utils/errors';
 
 /**
  * The page an invitation link opens: /invitations/accept#<token>. Signing
@@ -28,8 +29,8 @@ function initialToken(): string {
 
 /** The server's explanation (`{ error }`), which the API helpers leave on `response.data`. */
 function errorMessage(error: unknown): string {
-  const data = (error as { response?: { data?: { error?: unknown } } } | null)?.response?.data;
-  return typeof data?.error === 'string' ? data.error : 'This invitation can’t be used.';
+  const reason = errorResponseData(error)?.error;
+  return typeof reason === 'string' ? reason : 'This invitation can’t be used.';
 }
 
 const personName = (p: { firstName: string | null; lastName: string | null } | null) =>
