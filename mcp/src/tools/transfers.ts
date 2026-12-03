@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { calendarDay, transactionType, transferCreateSchema } from '@nuggets/shared';
-import { defineTools } from './helpers.js';
+import { defineTools, definedFields } from './helpers.js';
 
 /**
  * Transfers create two linked transactions in a single backend call:
@@ -59,18 +59,19 @@ export const TRANSFER_TOOLS = defineTools((tool) => {
       if ((args.fromBudgetItemUuid !== undefined || args.toBudgetItemUuid !== undefined) && args.type !== transactionType.enum['savings move']) {
         throw new Error('Only a savings move is filed under a budget item: use type "savings move", or leave the budget item out.');
       }
-      const body: Record<string, unknown> = {
+      return client.post('/api/transfer', {
         source_account_uuid: args.sourceAccountUuid,
         destination_account_uuid: args.destinationAccountUuid,
         amount: args.amount,
         transaction_date: args.transactionDate,
         type: args.type,
-      };
-      if (args.description !== undefined) body.description = args.description;
-      if (args.budgetPeriodUuid !== undefined) body.budget_period_uuid = args.budgetPeriodUuid;
-      if (args.fromBudgetItemUuid !== undefined) body.from_budget_item_uuid = args.fromBudgetItemUuid;
-      if (args.toBudgetItemUuid !== undefined) body.to_budget_item_uuid = args.toBudgetItemUuid;
-      return client.post('/api/transfer', body);
+        ...definedFields(args, {
+          description: 'description',
+          budgetPeriodUuid: 'budget_period_uuid',
+          fromBudgetItemUuid: 'from_budget_item_uuid',
+          toBudgetItemUuid: 'to_budget_item_uuid',
+        }),
+      });
     },
   });
 });

@@ -10,7 +10,7 @@ import {
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput } from '../schemas.js';
-import { defineTools, type ToolArgs } from './helpers.js';
+import { defineTools, definedFields, type ToolArgs } from './helpers.js';
 
 // The list routes take a calendar day, YYYY-MM-DD, and answer anything else (a timestamp
 // such as 2026-01-01T00:00:00Z) 400; ids are positive whole numbers. A date a tool writes is
@@ -136,10 +136,11 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
     },
     destructive: true,
     handler: async (args, { client }) => {
-      const body: Record<string, unknown> = {};
-      if (args.budgetItemId !== undefined) body.budget_item_id = args.budgetItemId;
-      if (args.budgetPeriodId !== undefined) body.budget_period_id = args.budgetPeriodId;
-      if (args.merchantId !== undefined) body.merchant_id = args.merchantId;
+      const body = definedFields(args, {
+        budgetItemId: 'budget_item_id',
+        budgetPeriodId: 'budget_period_id',
+        merchantId: 'merchant_id',
+      });
 
       // Classification fields go through PUT; tags are attached via the per-tag
       // endpoint (PUT /:uuid does not accept tags). Skip the PUT for a tags-only call.
@@ -187,17 +188,19 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
         .describe('http(s) URL deep-linking to the external transaction. Pass null to clear.'),
     },
     destructive: true,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = {};
-      if (args.description !== undefined) body.description = args.description;
-      if (args.amount !== undefined) body.amount = args.amount;
-      if (args.transactionDate !== undefined) body.transaction_date = args.transactionDate;
-      if (args.notes !== undefined) body.notes = args.notes;
-      if (args.assignedTo !== undefined) body.assigned_to = args.assignedTo;
-      if (args.externalTransactionId !== undefined) body.external_transaction_id = args.externalTransactionId;
-      if (args.externalLink !== undefined) body.external_link = args.externalLink;
-      return client.put(apiPath`/api/transactions/${args.uuid}`, body);
-    },
+    handler: async (args, { client }) =>
+      client.put(
+        apiPath`/api/transactions/${args.uuid}`,
+        definedFields(args, {
+          description: 'description',
+          amount: 'amount',
+          transactionDate: 'transaction_date',
+          notes: 'notes',
+          assignedTo: 'assigned_to',
+          externalTransactionId: 'external_transaction_id',
+          externalLink: 'external_link',
+        })
+      ),
   });
 
   tool({
@@ -220,23 +223,23 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
       externalTransactionId: z.string().optional().describe('The source system\'s id for this transaction (statement/confirmation line id). Set it when importing so re-imports can be detected (search list_transactions first) and the row traces back to its source.'),
     },
     destructive: false,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = {
+    handler: async (args, { client }) =>
+      client.post('/api/transactions', {
         account_uuid: args.accountUuid,
         amount: args.amount,
         transaction_date: args.transactionDate,
         type: args.type,
-      };
-      if (args.description !== undefined) body.description = args.description;
-      if (args.merchantUuid !== undefined) body.merchant_uuid = args.merchantUuid;
-      if (args.budgetItemUuid !== undefined) body.budget_item_uuid = args.budgetItemUuid;
-      if (args.budgetPeriodUuid !== undefined) body.budget_period_uuid = args.budgetPeriodUuid;
-      if (args.reviewStatus !== undefined) body.review_status = args.reviewStatus;
-      if (args.status !== undefined) body.status = args.status;
-      if (args.externalTransactionId !== undefined) body.external_transaction_id = args.externalTransactionId;
-      if (args.tagUuids && args.tagUuids.length > 0) body.tag_uuids = args.tagUuids;
-      return client.post('/api/transactions', body);
-    },
+        ...definedFields(args, {
+          description: 'description',
+          merchantUuid: 'merchant_uuid',
+          budgetItemUuid: 'budget_item_uuid',
+          budgetPeriodUuid: 'budget_period_uuid',
+          reviewStatus: 'review_status',
+          status: 'status',
+          externalTransactionId: 'external_transaction_id',
+        }),
+        ...(args.tagUuids && args.tagUuids.length > 0 && { tag_uuids: args.tagUuids }),
+      }),
   });
 
   tool({
@@ -265,22 +268,21 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
     },
     destructive: false,
     handler: async (args, { client }) => {
-      const transactions = args.transactions.map((row) => {
-        const body: Record<string, unknown> = {
-          account_uuid: row.accountUuid,
-          amount: row.amount,
-          transaction_date: row.transactionDate,
-          type: row.type,
-        };
-        if (row.description !== undefined) body.description = row.description;
-        if (row.merchantUuid !== undefined) body.merchant_uuid = row.merchantUuid;
-        if (row.budgetItemUuid !== undefined) body.budget_item_uuid = row.budgetItemUuid;
-        if (row.budgetPeriodUuid !== undefined) body.budget_period_uuid = row.budgetPeriodUuid;
-        if (row.externalTransactionId !== undefined) body.external_transaction_id = row.externalTransactionId;
-        if (row.reviewStatus !== undefined) body.review_status = row.reviewStatus;
-        if (row.status !== undefined) body.status = row.status;
-        return body;
-      });
+      const transactions = args.transactions.map((row) => ({
+        account_uuid: row.accountUuid,
+        amount: row.amount,
+        transaction_date: row.transactionDate,
+        type: row.type,
+        ...definedFields(row, {
+          description: 'description',
+          merchantUuid: 'merchant_uuid',
+          budgetItemUuid: 'budget_item_uuid',
+          budgetPeriodUuid: 'budget_period_uuid',
+          externalTransactionId: 'external_transaction_id',
+          reviewStatus: 'review_status',
+          status: 'status',
+        }),
+      }));
       return client.post('/api/transactions/bulk', { transactions, dry_run: args.dryRun ?? false });
     },
   });
@@ -312,15 +314,12 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
     },
     destructive: true,
     handler: async (args, { client }) => {
-      const splits = args.splits.map((s) => {
-        const out: Record<string, unknown> = { amount: s.amount };
-        if (s.description !== undefined) out.description = s.description;
-        if (s.budgetItemUuid !== undefined) out.budget_item_uuid = s.budgetItemUuid;
-        if (s.budgetPeriodUuid !== undefined) out.budget_period_uuid = s.budgetPeriodUuid;
-        if (s.tagUuids && s.tagUuids.length > 0) out.tag_uuids = s.tagUuids;
-        if (s.categoryUuid !== undefined) out.category_uuid = s.categoryUuid;
-        return out;
-      });
+      const splits = args.splits.map((s) => ({
+        amount: s.amount,
+        ...definedFields(s, { description: 'description', budgetItemUuid: 'budget_item_uuid', budgetPeriodUuid: 'budget_period_uuid' }),
+        ...(s.tagUuids && s.tagUuids.length > 0 && { tag_uuids: s.tagUuids }),
+        ...definedFields(s, { categoryUuid: 'category_uuid' }),
+      }));
       return client.post(apiPath`/api/transactions/${args.uuid}/split`, { splits });
     },
   });
@@ -339,11 +338,12 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
     },
     destructive: true,
     handler: async (args, { client }) => {
-      const updates: Record<string, unknown> = {};
-      if (args.budgetItemId !== undefined) updates.budget_item_id = args.budgetItemId;
-      if (args.budgetPeriodId !== undefined) updates.budget_period_id = args.budgetPeriodId;
-      if (args.merchantId !== undefined) updates.merchant_id = args.merchantId;
-      if (args.reviewStatus !== undefined) updates.review_status = args.reviewStatus;
+      const updates = definedFields(args, {
+        budgetItemId: 'budget_item_id',
+        budgetPeriodId: 'budget_period_id',
+        merchantId: 'merchant_id',
+        reviewStatus: 'review_status',
+      });
       return client.put('/api/transactions/bulk', { transactionUuids: args.uuids, updates });
     },
   });

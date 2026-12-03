@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { queryString, transactionPageQuerySchema, transactionReviewStatus, type QueryValues } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { defineTools } from './helpers.js';
+import { defineTools, definedFields } from './helpers.js';
 
 /**
  * "Tasks" in Nuggets are not a separate entity — they are transactions with
@@ -56,15 +56,11 @@ export const TASK_TOOLS = defineTools((tool) => {
       notes: z.string().optional(),
     },
     destructive: true,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = {
+    handler: async (args, { client }) =>
+      client.put(apiPath`/api/transactions/${args.uuid}`, {
         budget_item_id: args.budgetItemId,
         review_status: transactionReviewStatus.enum.reviewed,
-      };
-      if (args.budgetPeriodId !== undefined) body.budget_period_id = args.budgetPeriodId;
-      if (args.merchantId !== undefined) body.merchant_id = args.merchantId;
-      if (args.notes !== undefined) body.notes = args.notes;
-      return client.put(apiPath`/api/transactions/${args.uuid}`, body);
-    },
+        ...definedFields(args, { budgetPeriodId: 'budget_period_id', merchantId: 'merchant_id', notes: 'notes' }),
+      }),
   });
 });
