@@ -94,7 +94,7 @@ export async function lockBudgetItemRows(mode: 'add' | 'retire', nothingDone: st
             ? sql`SELECT pg_advisory_xact_lock(${BUDGET_ITEM_ROWS_LOCK_CLASS}::int, current_tenant_id())`
             : sql`SELECT pg_advisory_xact_lock_shared(${BUDGET_ITEM_ROWS_LOCK_CLASS}::int, current_tenant_id())`
         ).execute(getDb()),
-        () => new BudgetChangeError(409, 'RECORD_BUSY', `Another change to the budget was being saved at the same time, so ${nothingDone}. Try again.`),
+        new BudgetChangeError(409, 'RECORD_BUSY', `Another change to the budget was being saved at the same time, so ${nothingDone}. Try again.`),
         { logger, message: 'Could not take the budget item rows lock in time', fields: { mode } }
     );
 }

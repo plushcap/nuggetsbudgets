@@ -50,18 +50,19 @@ export interface BusyLog {
 
 /**
  * Run `work`; a lock it couldn't get in time, or a deadlock ({@link isLockConflictError}), is
- * logged as `log` says (a warning, with the error) and refused with `refusal()`: a 409 the
- * service writes for people, naming what was busy and what wasn't done. The error aborted the
- * transaction (or the savepoint) it ran in, which the error answer rolls back: nothing was
- * saved, and trying again may well work. Any other error passes through.
+ * logged as `log` says (a warning, with the error) and refused with `refusal`: a 409 the service
+ * writes for people, naming what was busy and what wasn't done, made before the work runs (from
+ * what the caller knows then). The error aborted the transaction (or the savepoint) it ran in,
+ * which the error answer rolls back: nothing was saved, and trying again may well work. Any other
+ * error passes through.
  */
-export async function refuseIfBusy<T>(work: () => Promise<T>, refusal: () => DomainError, log?: BusyLog): Promise<T> {
+export async function refuseIfBusy<T>(work: () => Promise<T>, refusal: DomainError, log?: BusyLog): Promise<T> {
   try {
     return await work();
   } catch (err) {
     if (!isLockConflictError(err)) throw err;
     if (log) log.logger.warn({ err, ...log.fields }, log.message);
-    throw refusal();
+    throw refusal;
   }
 }
 

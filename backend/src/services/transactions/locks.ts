@@ -83,7 +83,7 @@ export async function lockTransactions(where: TransactionsWhere, { forDelete = f
 export function lockingTransactions<T>(lock: () => Promise<T>, { nothing = 'saved' }: { nothing?: 'saved' | 'deleted' } = {}): Promise<T> {
   return refuseIfBusy(
     lock,
-    () => new ControlPlaneError(409, TRANSACTION_BUSY, `Another change to these transactions was being saved at the same time, so nothing was ${nothing}. Try again.`),
+    new ControlPlaneError(409, TRANSACTION_BUSY, `Another change to these transactions was being saved at the same time, so nothing was ${nothing}. Try again.`),
     { logger, message: 'A write could not lock its transactions in time; nothing saved', fields: { nothing } }
   );
 }
@@ -103,7 +103,7 @@ export function lockingTransactions<T>(lock: () => Promise<T>, { nothing = 'save
 export function lockRowsForDelete<T>(what: string, lock: () => Promise<T>): Promise<T> {
   return refuseIfBusy(
     lock,
-    () => new ControlPlaneError(409, 'RECORD_BUSY', `Another change to ${what} was being saved at the same time, so nothing was deleted. Try again.`),
+    new ControlPlaneError(409, 'RECORD_BUSY', `Another change to ${what} was being saved at the same time, so nothing was deleted. Try again.`),
     { logger, message: 'A delete could not lock its rows in time; nothing deleted', fields: { what } }
   );
 }
@@ -130,7 +130,7 @@ export function lockRowsForDelete<T>(what: string, lock: () => Promise<T>): Prom
 export async function lockTransactionsForReference(where: TransactionsWhere): Promise<number[]> {
   const rows = await refuseIfBusy(
     () => getDb().selectFrom('transactions').select('id').where(where).orderBy('id').forKeyShare().execute(),
-    () => new ControlPlaneError(409, TRANSACTION_BUSY, 'Another change to this transaction was being saved at the same time, so nothing was saved. Try again.'),
+    new ControlPlaneError(409, TRANSACTION_BUSY, 'Another change to this transaction was being saved at the same time, so nothing was saved. Try again.'),
     { logger, message: 'A tag or note write could not lock its transaction in time; nothing saved' }
   );
   return rows.map((row) => row.id);
@@ -208,7 +208,7 @@ export async function lockRowsForReference(type: ReferencedType, ids: readonly n
     () => sql<{ id: number }>`
       SELECT id FROM ${sql.table(REFERENCED_TABLES[type])} WHERE id = ANY(${[...ids]}::int[]) ORDER BY id FOR KEY SHARE
     `.execute(getDb()),
-    () => new ControlPlaneError(409, 'RECORD_BUSY', `Another change to this ${REFERENCED_LABELS[type]} was being saved at the same time, so nothing was saved. Try again.`),
+    new ControlPlaneError(409, 'RECORD_BUSY', `Another change to this ${REFERENCED_LABELS[type]} was being saved at the same time, so nothing was saved. Try again.`),
     { logger, message: 'A tag or note write could not lock its subject in time; nothing saved', fields: { subjectType: type } }
   );
   return rows.map((row) => row.id);

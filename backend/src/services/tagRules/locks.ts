@@ -54,7 +54,7 @@ export async function lockTagRules(): Promise<void> {
         await sql`SELECT set_config('lock_timeout', ${`${TAG_RULES_LOCK_QUEUE_MS}ms`}, true)`.execute(getDb());
         await sql`SELECT pg_advisory_xact_lock(${TAG_RULES_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb());
       }),
-    tagRulesBusy
+    tagRulesBusy()
   );
   // The savepoint kept the setting with the lock: back to the transaction's own.
   await sql`SELECT set_config('lock_timeout', ${before}, true)`.execute(getDb());

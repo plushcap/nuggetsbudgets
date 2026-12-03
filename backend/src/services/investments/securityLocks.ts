@@ -40,7 +40,7 @@ export async function lockSecuritiesForWrite(which: { ids: number[] } | { uuids:
     ? which.ids.length > 0 ? securities().where('id', 'in', [...new Set(which.ids)]) : null
     : which.uuids.length > 0 ? securities().where('uuid', 'in', [...new Set(which.uuids)]) : null;
   if (!query) return [];
-  return refuseIfBusy(() => query.orderBy('id').forNoKeyUpdate().execute(), securitiesBusy, {
+  return refuseIfBusy(() => query.orderBy('id').forNoKeyUpdate().execute(), securitiesBusy(), {
     logger,
     message: 'A write could not lock its securities in time; nothing saved',
   });

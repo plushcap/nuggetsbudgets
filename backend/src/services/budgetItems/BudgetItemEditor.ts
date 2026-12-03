@@ -263,7 +263,7 @@ export async function createBudgetItem(fields: BudgetItemCreateFields, userId: n
 export function updateBudgetItem(uuid: string, updates: BudgetItemFields, userId: number): Promise<SavedBudgetItem> {
   return refuseIfBusy(
     () => updateLockedBudgetItem(uuid, updates, userId),
-    () => new BudgetChangeError(409, 'RECORD_BUSY', 'Another change to this budget item was being saved at the same time, so nothing was saved. Try again.'),
+    new BudgetChangeError(409, 'RECORD_BUSY', 'Another change to this budget item was being saved at the same time, so nothing was saved. Try again.'),
     { logger, message: 'A budget item edit could not lock what it changes in time; nothing saved', fields: { uuid } }
   );
 }

@@ -33,7 +33,7 @@ const UNDERLYING_CREATES_LOCK_CLASS = 0x554e4453;
 async function lockUnderlyingCreates(): Promise<void> {
   await refuseIfBusy(
     () => sql`SELECT pg_advisory_xact_lock(${UNDERLYING_CREATES_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb()),
-    securitiesBusy,
+    securitiesBusy(),
     { logger, message: 'A holdings snapshot could not take the lock on creating securities in time; nothing saved' }
   );
 }

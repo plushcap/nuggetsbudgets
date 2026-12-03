@@ -92,7 +92,7 @@ export class LotService {
       async () => {
         for (const securityId of [...new Set(chain.map((r) => r.security_id))].sort((x, y) => x - y)) await lockSecurityLots(securityId);
       },
-      lotBusy,
+      lotBusy(),
       { logger, message: "A lot correction could not lock its securities' lots in time; nothing changed" }
     );
     const lot = await getDb().selectFrom('tax_lots').selectAll().where('uuid', '=', uuid).executeTakeFirst();

@@ -82,7 +82,7 @@ async function fixItem(uuid: string): Promise<FixItem> {
 const lockOrBusy = async (lock: () => Promise<unknown>, nothingDone: string): Promise<void> => {
   await refuseIfBusy(
     lock,
-    () => new ControlPlaneError(409, 'RECORD_BUSY', `Another change to these budget items was being saved at the same time, so ${nothingDone}. Try again.`),
+    new ControlPlaneError(409, 'RECORD_BUSY', `Another change to these budget items was being saved at the same time, so ${nothingDone}. Try again.`),
     { logger, message: 'A budget item delete fix could not lock its rows in time' }
   );
 };

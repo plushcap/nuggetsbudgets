@@ -145,7 +145,7 @@ const goalBusy = (): GoalError =>
  * is a 409 RECORD_BUSY (not a 500).
  */
 async function lockGoal(goalId: number): Promise<void> {
-    await refuseIfBusy(() => getDb().selectFrom('goals').select('id').where('id', '=', goalId).forNoKeyUpdate().execute(), goalBusy);
+    await refuseIfBusy(() => getDb().selectFrom('goals').select('id').where('id', '=', goalId).forNoKeyUpdate().execute(), goalBusy());
 }
 
 /**

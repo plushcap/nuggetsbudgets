@@ -73,7 +73,7 @@ export async function assertPayYearsOpen(refs: Iterable<PayYearRef>): Promise<vo
     async () => {
       for (const ref of wanted) await sql`SELECT pg_advisory_xact_lock_shared(${lockKey(ref)})`.execute(getDb());
     },
-    () => payYearBusy('nothing was saved'),
+    payYearBusy('nothing was saved'),
     { logger, message: 'Could not lock a pay year in time; nothing saved' }
   );
   const { rows } = await sql<{ person_uuid: string; tax_year: number }>`
@@ -97,7 +97,7 @@ export async function assertPayYearsOpen(refs: Iterable<PayYearRef>): Promise<vo
 export async function lockPayYear(ref: PayYearRef, nothingDone: string): Promise<void> {
   await refuseIfBusy(
     () => sql`SELECT pg_advisory_xact_lock(${lockKey(ref)})`.execute(getDb()),
-    () => payYearBusy(nothingDone),
+    payYearBusy(nothingDone),
     { logger, message: 'Could not lock the pay year in time', fields: { personId: ref.personId, taxYear: ref.taxYear } }
   );
 }

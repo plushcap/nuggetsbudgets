@@ -68,12 +68,11 @@ export async function lockDayRangeWriters(): Promise<void> {
       await sql`SELECT id FROM goals ORDER BY id FOR NO KEY UPDATE`.execute(getDb());
       await sql`SELECT id FROM accounts ORDER BY id FOR NO KEY UPDATE`.execute(getDb());
     },
-    () =>
-      new ControlPlaneError(
-        409,
-        'RECORD_BUSY',
-        'Another change to the goals or accounts was being saved at the same time, so the time zone was not changed. Try again.'
-      ),
+    new ControlPlaneError(
+      409,
+      'RECORD_BUSY',
+      'Another change to the goals or accounts was being saved at the same time, so the time zone was not changed. Try again.'
+    ),
     { logger, message: 'A time zone change could not lock the goals and accounts in time; nothing changed' }
   );
 }

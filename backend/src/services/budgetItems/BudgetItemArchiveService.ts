@@ -30,7 +30,7 @@ function lockOrBusy(lock: () => Promise<void>, done: 'merged' | 'archived' | 're
   const what = { merged: 'merge', archived: 'archive', restored: 'restore' }[done];
   return refuseIfBusy(
     lock,
-    () => new ControlPlaneError(409, 'RECORD_BUSY', `Another change to these budget items or their budget periods was being saved at the same time, so nothing was ${done}. Try again.`),
+    new ControlPlaneError(409, 'RECORD_BUSY', `Another change to these budget items or their budget periods was being saved at the same time, so nothing was ${done}. Try again.`),
     { logger, message: `A budget item ${what} could not lock its items or budget periods in time; nothing ${done}` }
   );
 }

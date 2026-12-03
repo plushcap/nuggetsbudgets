@@ -128,7 +128,7 @@ async function periodRow(uuid: string, lock: boolean): Promise<PeriodRow> {
   if (lock) {
     await refuseIfBusy(
       () => getDb().selectFrom('budget_period').select('id').where('uuid', '=', uuid).forUpdate().execute(),
-      () => new BudgetPeriodError(409, 'RECORD_BUSY', 'Changes to this budget period were being saved at the same time, so nothing changed. Try again.'),
+      new BudgetPeriodError(409, 'RECORD_BUSY', 'Changes to this budget period were being saved at the same time, so nothing changed. Try again.'),
       { logger, message: 'Could not lock the budget period in time; nothing changed' }
     );
   }
@@ -286,7 +286,7 @@ export async function closeEarlierPeriods(uuid: string, userId: number): Promise
           .orderBy('id')
           .forUpdate()
           .execute(),
-      () => new BudgetPeriodError(409, 'RECORD_BUSY', 'Changes to one of these budget periods were being saved at the same time, so nothing was closed. Try again.'),
+      new BudgetPeriodError(409, 'RECORD_BUSY', 'Changes to one of these budget periods were being saved at the same time, so nothing was closed. Try again.'),
       { logger, message: 'Could not lock the earlier budget periods in time; nothing closed' }
     );
     // Each one's statement as it stands, under its lock: its checks are saved, not enforced.

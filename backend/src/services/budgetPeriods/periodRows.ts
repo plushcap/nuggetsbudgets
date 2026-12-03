@@ -41,7 +41,7 @@ const logger = createLogger({ service: 'BudgetPeriodRows' });
 export async function lockedOpenPeriodIds(nothingDone = 'nothing was saved'): Promise<number[]> {
   const rows = await refuseIfBusy(
     () => getDb().selectFrom('budget_period').select(['id', 'closed_at']).orderBy('id').forShare().execute(),
-    () => new BudgetPeriodError(409, 'RECORD_BUSY', `The budget periods were being changed at the same time, so ${nothingDone}. Try again.`),
+    new BudgetPeriodError(409, 'RECORD_BUSY', `The budget periods were being changed at the same time, so ${nothingDone}. Try again.`),
     { logger, message: 'Could not lock the budget periods in time; nothing saved' }
   );
   return rows.filter((row) => row.closed_at === null).map((row) => row.id);
@@ -79,7 +79,7 @@ export async function lockRowsForReopen(): Promise<void> {
        WHERE COALESCE(status, ${budgetItemStatus.enum.active}) <> ${budgetItemStatus.enum.archived}
        ORDER BY id FOR KEY SHARE
     `.execute(getDb()),
-    () => new BudgetPeriodError(409, 'RECORD_BUSY', 'The budget items were being changed at the same time, so nothing was reopened. Try again.'),
+    new BudgetPeriodError(409, 'RECORD_BUSY', 'The budget items were being changed at the same time, so nothing was reopened. Try again.'),
     { logger, message: 'Could not lock the budget items in time; nothing reopened' }
   );
 }

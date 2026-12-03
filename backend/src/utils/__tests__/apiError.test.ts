@@ -149,16 +149,16 @@ describe('busy refusals', () => {
   };
 
   it("answers the work's value when it gets its locks", async () => {
-    const refusal = vi.fn(busy);
-    await expect(refuseIfBusy(async () => 42, refusal)).resolves.toBe(42);
-    expect(refusal).not.toHaveBeenCalled();
+    await expect(refuseIfBusy(async () => 42, busy())).resolves.toBe(42);
   });
 
   it("refuses a lock timeout or a deadlock with the service's refusal, its class kept, and logs it on the caller's logger", async () => {
     for (const code of ['55P03', '40P01']) {
       const { warn, log } = fakeLog();
       const err = lockError(code);
-      const refused = await refuseIfBusy(() => Promise.reject(err), busy, log).catch((thrown: unknown) => thrown);
+      const refusal = busy();
+      const refused = await refuseIfBusy(() => Promise.reject(err), refusal, log).catch((thrown: unknown) => thrown);
+      expect(refused).toBe(refusal);
       expect(refused).toBeInstanceOf(ControlPlaneError);
       expect(refused).toMatchObject({ status: 409, code: 'RECORD_BUSY' });
       expect(warn).toHaveBeenCalledWith({ err, goalId: 7 }, 'Could not lock the goal');
@@ -166,17 +166,15 @@ describe('busy refusals', () => {
   });
 
   it('logs nothing when the caller asked for no line', async () => {
-    await expect(refuseIfBusy(() => Promise.reject(lockError('55P03')), busy)).rejects.toMatchObject({ code: 'RECORD_BUSY' });
+    await expect(refuseIfBusy(() => Promise.reject(lockError('55P03')), busy())).rejects.toMatchObject({ code: 'RECORD_BUSY' });
   });
 
-  it('passes any other error through as it is, without logging it or making the refusal', async () => {
+  it('passes any other error through as it is, without logging it', async () => {
     const { warn, log } = fakeLog();
-    const refusal = vi.fn(busy);
     const other = Object.assign(new Error('duplicate key'), { code: '23505' });
-    await expect(refuseIfBusy(() => Promise.reject(other), refusal, log)).rejects.toBe(other);
+    await expect(refuseIfBusy(() => Promise.reject(other), busy(), log)).rejects.toBe(other);
     const domain = new ControlPlaneError(404, 'NOT_FOUND', 'Goal not found');
-    await expect(refuseIfBusy(() => Promise.reject(domain), refusal, log)).rejects.toBe(domain);
-    expect(refusal).not.toHaveBeenCalled();
+    await expect(refuseIfBusy(() => Promise.reject(domain), busy(), log)).rejects.toBe(domain);
     expect(warn).not.toHaveBeenCalled();
   });
 

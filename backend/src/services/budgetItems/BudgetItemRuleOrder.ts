@@ -61,7 +61,7 @@ export class BudgetItemRuleOrder {
     // BudgetItemRuleBulk), so two that share rules wait for each other rather than deadlock.
     await refuseIfBusy(
       () => sql`SELECT id FROM budget_item_matching_rules WHERE budget_item_id = ${item.id} ORDER BY id FOR NO KEY UPDATE`.execute(db),
-      () => new DomainError(409, 'RECORD_BUSY', 'These rules were being changed at the same time. Try again.'),
+      new DomainError(409, 'RECORD_BUSY', 'These rules were being changed at the same time. Try again.'),
       { logger, message: 'Could not lock the budget item rules to reorder them' }
     );
     const { rows } = await sql<{ id: number; uuid: string; priority: number | null }>`

@@ -22,7 +22,7 @@ const logger = createLogger({ service: 'BudgetItemDeletion' });
 const lockOrBusy = async (lock: () => Promise<unknown>): Promise<void> => {
   await refuseIfBusy(
     lock,
-    () => new ControlPlaneError(409, 'RECORD_BUSY', 'Another change to these budget items or their budget periods was being saved at the same time, so nothing was deleted. Try again.'),
+    new ControlPlaneError(409, 'RECORD_BUSY', 'Another change to these budget items or their budget periods was being saved at the same time, so nothing was deleted. Try again.'),
     { logger, message: 'A budget item delete could not lock its items or budget periods in time; nothing deleted' }
   );
 };

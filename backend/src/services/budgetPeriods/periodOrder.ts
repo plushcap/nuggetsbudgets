@@ -62,7 +62,7 @@ interface Place {
 export async function lockPeriodOrder(nothingDone: string): Promise<void> {
   await refuseIfBusy(
     () => sql`SELECT pg_advisory_xact_lock(${PERIOD_ORDER_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb()),
-    () => new BudgetPeriodError(409, 'RECORD_BUSY', `Another budget period was being closed, reopened or created at the same time, so ${nothingDone}. Try again.`),
+    new BudgetPeriodError(409, 'RECORD_BUSY', `Another budget period was being closed, reopened or created at the same time, so ${nothingDone}. Try again.`),
     { logger, message: 'Could not take the budget period order lock in time' }
   );
 }

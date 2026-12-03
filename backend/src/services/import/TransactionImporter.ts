@@ -912,7 +912,7 @@ export class TransactionImporter {
           () => sql<{ id: number; budget_item_id: number; is_active: boolean | null }>`
             SELECT id, budget_item_id, is_active FROM budget_item_matching_rules WHERE id = ANY(${rules}::int[]) ORDER BY id FOR KEY SHARE
           `.execute(getDb()),
-          () => new ControlPlaneError(409, 'RECORD_BUSY', 'Another change to these budget item rules was being saved at the same time, so nothing was saved. Try again.')
+          new ControlPlaneError(409, 'RECORD_BUSY', 'Another change to these budget item rules was being saved at the same time, so nothing was saved. Try again.')
         ));
         for (const { id } of heldRules) locked.rules.add(id);
       }

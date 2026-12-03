@@ -576,12 +576,11 @@ export async function deleteAccount(uuid: string): Promise<{ name: string }> {
             .execute();
           return (await getDb().deleteFrom('accounts').where('id', '=', accountId).executeTakeFirst()).numDeletedRows;
         }),
-      () =>
-        new AccountError(409, {
-          error: 'The account is busy',
-          code: 'RECORD_BUSY',
-          message: `Account "${account.name}" is being changed by another request. Try again in a moment.`,
-        })
+      new AccountError(409, {
+        error: 'The account is busy',
+        code: 'RECORD_BUSY',
+        message: `Account "${account.name}" is being changed by another request. Try again in a moment.`,
+      })
     );
   } catch (err) {
     if (!violates(err, 'restrict') && !violates(err, 'foreignKey')) throw err;

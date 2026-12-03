@@ -78,7 +78,7 @@ export async function closedAmong(periodIds: Iterable<number | null | undefined>
   if (wanted.length === 0) return closed;
   const rows = await refuseIfBusy(
     () => getDb().selectFrom('budget_period').select(['id', 'uuid', 'name', 'closed_at']).where('id', 'in', wanted).orderBy('id').forShare().execute(),
-    periodBusy,
+    periodBusy(),
     { logger, message: 'Could not lock budget periods in time; nothing saved', fields: { periodIds: wanted } }
   );
   for (const row of rows) if (row.closed_at !== null) closed.set(row.id, { id: row.id, uuid: row.uuid, name: row.name });

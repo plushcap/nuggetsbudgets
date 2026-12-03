@@ -67,7 +67,7 @@ export async function setRulesActive(ruleUuids: readonly string[], isActive: boo
       }
       return { changed: toChange.length, unchanged: rows.length - toChange.length };
     },
-    () => new DomainError(409, 'RECORD_BUSY', 'One of these rules was being saved at the same time, so nothing was changed. Try again.'),
+    new DomainError(409, 'RECORD_BUSY', 'One of these rules was being saved at the same time, so nothing was changed. Try again.'),
     { logger, message: 'Could not lock the matching rules in time', fields: { rules: wanted.length } }
   );
 }
