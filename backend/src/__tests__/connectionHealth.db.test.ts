@@ -115,7 +115,7 @@ describeDb("a sync's connection health", () => {
       at: row.at === null ? null : row.at.getTime() === start.getTime() ? 'start' : row.at.toISOString(),
     }));
 
-  /** Run `write` in a ledger transaction, and the transaction's start. */
+  /** Run `write` in a tenant transaction, and the transaction's start. */
   const run = async (write: () => Promise<void>) => {
     counting = true;
     statements = 0;

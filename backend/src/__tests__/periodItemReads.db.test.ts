@@ -16,7 +16,7 @@ import { createTestTenant, type TestTenant } from '../test/testTenant.js';
  * calculate_remaining_for_period_items. They answer what they answered when each row called
  * calculate_remaining_for_period_item: the same rows, in the same order, with the same figures,
  * an archived envelope listed by the balance it carries (and not once it carries none), over a
- * ledger with envelopes and monthly items of expense and income, archived ones, spending, and
+ * tenant with envelopes and monthly items of expense and income, archived ones, spending, and
  * a closed period.
  */
 

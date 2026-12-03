@@ -374,7 +374,7 @@ export class GoalService {
 
     /**
      * {@link calculateCurrentProgress} of each of the goals, in one query: each goal's progress
-     * as of today. A goal of none of the ledger's has its progress of nothing linked, 0.
+     * as of today. A goal that isn't the tenant's has its progress of nothing linked, 0.
      */
     private async currentProgressOf(goalIds: readonly number[]): Promise<Map<number, CurrentProgress>> {
         // One date asked for each goal (today: app_today(), in the same query), one point each.
