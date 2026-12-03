@@ -227,15 +227,6 @@ export type W2CreateBody = z.infer<typeof w2CreateSchema>;
 export const w2UpdateSchema = z.object({ ...w2Fields, sequence: w2Sequence.optional() });
 export type W2UpdateBody = z.infer<typeof w2UpdateSchema>;
 
-/** POST /api/w2s/:uuid/attachments/base64: a document for a client that can't send a form (an agent's tool). */
-export const w2AttachmentBase64Schema = z.object({
-  file_name: z.string().trim().min(1).max(255),
-  /** The file's bytes, base64; at most the upload limit once decoded (the server checks). */
-  content_base64: z.string().min(1).max(7_000_000),
-  notes: notesText.optional(),
-});
-export type W2AttachmentBase64Body = z.infer<typeof w2AttachmentBase64Schema>;
-
 const queryYear = () => queryInt({ min: W2_TAX_YEARS.min, max: W2_TAX_YEARS.max });
 
 /** GET /api/w2s: a person's, an employer's, a year's or a range of years', paged. */

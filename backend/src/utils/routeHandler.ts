@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { getCurrentTenantId } from '../context/requestContext.js';
 import { withTenant } from '../db/withTenant.js';
 import { answerMalformedId, hasMalformedId } from '../middleware/routeParams.js';
-import { answerError, isLockConflictError } from './apiError.js';
+import { answerError, isBusyRefusal, isLockConflictError } from './apiError.js';
 import { DomainError } from '../services/domainErrors.js';
 import type { AuthenticatedRequest as MiddlewareAuthenticatedRequest } from '../middleware/auth.js';
 import { bodyKeys, createLogger, pathOnly } from './logger.js';
@@ -155,11 +155,7 @@ export const tenantNetworkHandler = (
     try {
       await fn(req, res, tenantId);
     } catch (err) {
-      const busyCode = isLockConflictError(err)
-        ? 'RECORD_BUSY'
-        : err instanceof DomainError && err.status === 409 && (err.code === 'RECORD_BUSY' || err.code === 'TRANSACTION_BUSY')
-          ? err.code
-          : null;
+      const busyCode = isLockConflictError(err) ? 'RECORD_BUSY' : isBusyRefusal(err) ? err.code : null;
       if (busyCode === null) throw err;
       logger.warn({ err, path: pathOnly(req.path) }, 'A route with no request transaction could not get a lock; what it committed before stays');
       throw new DomainError(409, busyCode, PARTLY_SAVED_MESSAGE);

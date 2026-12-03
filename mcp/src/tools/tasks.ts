@@ -1,16 +1,15 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { queryString, transactionPageQuerySchema, transactionReviewStatus, type QueryValues } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 /**
  * "Tasks" in Nuggets are not a separate entity — they are transactions with
  * review_status = 'needs review'. These tools are domain-named facades over
  * /api/transactions so an agent has a clear classification inbox surface.
  */
-export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
+export const TASK_TOOLS = defineTools((tool) => {
+  tool({
     name: 'list_tasks',
     title: 'List classification tasks',
     description:
@@ -44,7 +43,7 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'accept_task',
     title: 'Accept a classification task',
     description:
@@ -68,4 +67,4 @@ export function registerTaskTools(server: McpServer, ctx: ToolContext): void {
       return client.put(apiPath`/api/transactions/${args.uuid}`, body);
     },
   });
-}
+});

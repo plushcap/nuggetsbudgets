@@ -6,8 +6,8 @@ import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { assertTransactionsOpen } from '../budgetPeriods/closedPeriods.js';
 import { accountCreateSchema, accountUpdateSchemaFor, type AccountRetirementFactsInput, taxTreatment, accountGroup as accountGroups, accountType as accountTypes, assetType, transactionReviewStatus, transactionStatus, transactionType } from '@nuggets/shared';
 import type { z } from 'zod';
-import { errorCode } from '../../utils/errors.js';
-import { isLockConflict } from '../transactions/locks.js';
+import { violates } from '../../utils/errors.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { createLogger } from '../../utils/logger.js';
 import { readCents, centsToAmount, centsToNumber, numericToCents, fitsAmount, invalidAmountAnswer, MAX_AMOUNT_TEXT } from '../../utils/money.js';
 import { storeImage, imageUrl, deleteImageByUrl } from '../ImageService.js';
@@ -561,28 +561,29 @@ export async function deleteAccount(uuid: string): Promise<{ name: string }> {
 
   let deleted: bigint;
   try {
-    deleted = await withSavepoint(async () => {
-      await getDb()
-        .deleteFrom('transactions')
-        .where('account_id', '=', accountId)
-        .where('type', '=', transactionType.enum['starting balance'])
-        .execute();
-      return (await getDb().deleteFrom('accounts').where('id', '=', accountId).executeTakeFirst()).numDeletedRows;
-    });
-  } catch (err) {
     // The delete takes the opening balance, then the account. A write on the two in the
     // other order (a note on both, which locks the account first) can deadlock with it, and
     // Postgres fails one side: here, 409 and try again, not a 500. Locking the
     // account first instead deadlocked with splitting the opening balance, which locks the
     // transaction and then, inserting its splits, the account.
-    if (isLockConflict(err)) {
-      throw new AccountError(409, {
+    deleted = await refuseIfBusy(
+      () =>
+        withSavepoint(async () => {
+          await getDb()
+            .deleteFrom('transactions')
+            .where('account_id', '=', accountId)
+            .where('type', '=', transactionType.enum['starting balance'])
+            .execute();
+          return (await getDb().deleteFrom('accounts').where('id', '=', accountId).executeTakeFirst()).numDeletedRows;
+        }),
+      new AccountError(409, {
         error: 'The account is busy',
         code: 'RECORD_BUSY',
         message: `Account "${account.name}" is being changed by another request. Try again in a moment.`,
-      });
-    }
-    if (!['23001', '23503'].includes(errorCode(err) ?? '')) throw err;
+      })
+    );
+  } catch (err) {
+    if (!violates(err, 'restrict') && !violates(err, 'foreignKey')) throw err;
     throw new AccountError(409, {
       error: 'Cannot delete account with dependent records',
       message: `Account "${account.name}" has transactions or other records, so it can't be deleted. Hide it instead.`,

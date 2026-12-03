@@ -11,19 +11,21 @@ import { lockBudgetItemRows } from '../BudgetService.js';
 import { DomainError } from '../domainErrors.js';
 import { assertPeriodsOpen } from '../budgetPeriods/closedPeriods.js';
 import { closedMonthFigures, firstChangedMonth, type ClosedMonth } from '../budgetPeriods/periodFigures.js';
-import { lockOrRecordBusy } from '../transactions/locks.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
+import { ControlPlaneError } from '../controlPlaneErrors.js';
 import { deletionFacts, loadDeletionItems, type DeletionFacts } from './BudgetItemDeletionReport.js';
 import { lockTagRulesIfNamed } from '../tagRules/TagRuleService.js';
 
 const logger = createLogger({ service: 'BudgetItemDeletion' });
 
 /** A lock not granted in time, or a deadlock: 409 RECORD_BUSY, nothing deleted. */
-const lockOrBusy = (lock: () => Promise<unknown>): Promise<void> =>
-  lockOrRecordBusy(lock, {
-    logger,
-    log: 'A budget item delete could not lock its items or budget periods in time; nothing deleted',
-    message: 'Another change to these budget items or their budget periods was being saved at the same time, so nothing was deleted. Try again.',
-  });
+const lockOrBusy = async (lock: () => Promise<unknown>): Promise<void> => {
+  await refuseIfBusy(
+    lock,
+    new ControlPlaneError(409, 'RECORD_BUSY', 'Another change to these budget items or their budget periods was being saved at the same time, so nothing was deleted. Try again.'),
+    { logger, message: 'A budget item delete could not lock its items or budget periods in time; nothing deleted' }
+  );
+};
 
 /** Whether `text` names one of `uuids`, in any case. */
 const namesAny = (text: string, uuids: readonly string[]) => {

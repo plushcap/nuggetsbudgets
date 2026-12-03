@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
-import { isLockConflict } from '../transactions/locks.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { payYearBusy, payYearClosed } from './PayYearError.js';
 
 /**
@@ -69,13 +69,13 @@ function distinct(refs: Iterable<PayYearRef>): PayYearRef[] {
 export async function assertPayYearsOpen(refs: Iterable<PayYearRef>): Promise<void> {
   const wanted = distinct(refs);
   if (wanted.length === 0) return;
-  try {
-    for (const ref of wanted) await sql`SELECT pg_advisory_xact_lock_shared(${lockKey(ref)})`.execute(getDb());
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err }, 'Could not lock a pay year in time; nothing saved');
-    throw payYearBusy('nothing was saved');
-  }
+  await refuseIfBusy(
+    async () => {
+      for (const ref of wanted) await sql`SELECT pg_advisory_xact_lock_shared(${lockKey(ref)})`.execute(getDb());
+    },
+    payYearBusy('nothing was saved'),
+    { logger, message: 'Could not lock a pay year in time; nothing saved' }
+  );
   const { rows } = await sql<{ person_uuid: string; tax_year: number }>`
     SELECT hp.uuid AS person_uuid, y.tax_year
       FROM pay_years y
@@ -95,11 +95,9 @@ export async function assertPayYearsOpen(refs: Iterable<PayYearRef>): Promise<vo
  * while it decides, so no write of the year is under way beside it.
  */
 export async function lockPayYear(ref: PayYearRef, nothingDone: string): Promise<void> {
-  try {
-    await sql`SELECT pg_advisory_xact_lock(${lockKey(ref)})`.execute(getDb());
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err, personId: ref.personId, taxYear: ref.taxYear }, 'Could not lock the pay year in time');
-    throw payYearBusy(nothingDone);
-  }
+  await refuseIfBusy(
+    () => sql`SELECT pg_advisory_xact_lock(${lockKey(ref)})`.execute(getDb()),
+    payYearBusy(nothingDone),
+    { logger, message: 'Could not lock the pay year in time', fields: { personId: ref.personId, taxYear: ref.taxYear } }
+  );
 }

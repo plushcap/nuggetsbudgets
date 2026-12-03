@@ -4,7 +4,7 @@ import type { TaxLots } from '../../db/schema.generated.js';
 import { appToday } from '../../utils/appDate.js';
 import { createLogger } from '../../utils/logger.js';
 import { DomainError } from '../domainErrors.js';
-import { isLockConflict } from '../transactions/locks.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { isUuid } from '../../middleware/routeParams.js';
 import { insertHoldingEvent } from './HoldingsService.js';
 import { lockSecurityLots } from './WashSaleService.js';
@@ -88,13 +88,13 @@ export class LotService {
     // A lot's chain never changes once written (its parent, security, account and acquisition date).
     const chain = (await sql<{ security_id: number }>`${lotChain(uuid)} SELECT security_id FROM chain`.execute(getDb())).rows;
     if (chain.length === 0) throw lotMissing();
-    try {
-      for (const securityId of [...new Set(chain.map((r) => r.security_id))].sort((x, y) => x - y)) await lockSecurityLots(securityId);
-    } catch (err) {
-      if (!isLockConflict(err)) throw err;
-      logger.warn({ err }, "A lot correction could not lock its securities' lots in time; nothing changed");
-      throw lotBusy();
-    }
+    await refuseIfBusy(
+      async () => {
+        for (const securityId of [...new Set(chain.map((r) => r.security_id))].sort((x, y) => x - y)) await lockSecurityLots(securityId);
+      },
+      lotBusy(),
+      { logger, message: "A lot correction could not lock its securities' lots in time; nothing changed" }
+    );
     const lot = await getDb().selectFrom('tax_lots').selectAll().where('uuid', '=', uuid).executeTakeFirst();
     if (!lot) throw lotMissing();
     if (lot.is_covered === isCovered) return lot;

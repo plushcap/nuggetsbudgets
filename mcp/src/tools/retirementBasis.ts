@@ -1,9 +1,8 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { BASIS_MAX_ENTRIES_PER_TRANSACTION, BASIS_RULE_KINDS, BASIS_SOURCES, calendarDay } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { decimalArg } from '../schemas.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 /**
  * A retirement account's tax basis: what its money counts as for tax (pre-tax, Roth, the
@@ -20,9 +19,8 @@ const BASIS_UNTRUSTED_FIELDS = ['transaction_description', 'name', 'counterpart_
 const LAYERS =
   'layers: the Roth layers today, in cents: contributions_cents (Roth contributions not yet withdrawn: free of tax and the 10% at any age), conversions [{ tax_year, cents, taxable_cents }] (of each, taxable_cents was taxable when converted: only that part owes the 10% if withdrawn before 59½ within five tax years of its own, the conversion year the first, and it comes out first), first_tax_year (the first Roth contribution’s year: earnings are tax-free from 59½ once five tax years have passed since it), roth_balance_cents, earnings_cents (the Roth balance less the basis), basis_over_balance_cents (a basis above the balance: something is mis-recorded), after_tax_basis_cents, untagged { count, cents } (deposits AND withdrawals no entry says all of, and what of them is unsaid), to_confirm (entries whose tax year a rule asks to confirm), ordering (ira: contributions, then conversions oldest first, then earnings; pro_rata: a workplace plan’s, basis and earnings in proportion).';
 
-export function registerRetirementBasisTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
-    untrustedFields: BASIS_UNTRUSTED_FIELDS,
+export const RETIREMENT_BASIS_TOOLS = defineTools({ untrustedFields: BASIS_UNTRUSTED_FIELDS }, (tool) => {
+  tool({
     name: 'list_retirement_basis',
     title: 'List retirement account basis',
     description:
@@ -35,8 +33,7 @@ export function registerRetirementBasisTools(server: McpServer, ctx: ToolContext
     handler: async ({ accountUuid }, { client }) => client.get(apiPath`/api/retirement-basis/accounts/${accountUuid}`),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: BASIS_UNTRUSTED_FIELDS,
+  tool({
     name: 'tag_transaction_basis',
     title: 'Tag a transaction’s tax source',
     description:
@@ -64,8 +61,7 @@ export function registerRetirementBasisTools(server: McpServer, ctx: ToolContext
     handler: async ({ transactionUuid, entries }, { client }) => client.put(apiPath`/api/retirement-basis/transactions/${transactionUuid}`, { entries }),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: BASIS_UNTRUSTED_FIELDS,
+  tool({
     name: 'add_retirement_basis_entry',
     title: 'Add a retirement basis entry',
     description:
@@ -92,4 +88,4 @@ export function registerRetirementBasisTools(server: McpServer, ctx: ToolContext
       return client.post(apiPath`/api/retirement-basis/accounts/${accountUuid}/entries`, { kind, source: source ?? 'roth', ...rest });
     },
   });
-}
+});

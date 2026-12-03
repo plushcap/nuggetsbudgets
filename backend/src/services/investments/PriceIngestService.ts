@@ -130,6 +130,10 @@ export class PriceIngestService {
         updated += written.closes;
         for (const id of written.securities) priced.add(id);
       } catch (err) {
+        // A batch's securities held by another change (RECORD_BUSY, lockSecuritiesForWrite) are
+        // skipped for the next run. Anything else stops the run, a TRANSACTION_BUSY included: that
+        // comes from settling the ledger's tag rules at COMMIT, which every later batch would
+        // wait for in turn.
         if (!(err instanceof DomainError && err.code === 'RECORD_BUSY')) {
           const result = { total: tickers.length, updated, failed: tickers.length - priced.size, busy };
           logger.warn(result, 'Price sync stopped at a batch it could not write; the batches before it are saved');

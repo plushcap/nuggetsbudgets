@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   PAYCHECK_COUNTS_AS,
   PAYCHECK_EFFECTS,
@@ -16,7 +15,7 @@ import {
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput, decimalArg } from '../schemas.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 /**
  * Paychecks: each paystub's gross-to-net detail, apart from the accounts and the budget (which
@@ -107,9 +106,8 @@ const COUNTS_AS =
   'A tax or an FSA contribution takes its kind, as a W-2 reports them apart (federal_income_tax, state_income_tax, local_income_tax, social_security_tax, medicare_tax, state_disability_tax, health_fsa_contribution, dependent_care_fsa_contribution); the broad income_tax, payroll_tax and fsa_contribution are for one of another kind, or where the stub doesn’t say. ' +
   'tax_treatment (pre_tax or after_tax) only under a group that comes off net pay (400 CATEGORY_TREATMENT_NOT_ALLOWED): ask the user, never choose one. Some counts_as values fix it (taxes have none, a Roth or after-tax deferral and a loan repayment are after_tax, a pre-tax deferral, an HSA or an FSA contribution pre_tax): left out, it is that one; another is refused (400 CATEGORY_TREATMENT_FIXED).';
 
-export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_FIELDS }, (tool) => {
+  tool({
     name: 'list_paychecks',
     title: 'List paychecks',
     description:
@@ -139,8 +137,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
       ),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'get_paycheck',
     title: 'Get a paycheck',
     description: 'One paycheck by its uuid, with every line item and its linked deposits. ' + PAYCHECK_ANSWER,
@@ -149,8 +146,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid: id }, { client }) => client.get(apiPath`/api/paychecks/${id}`),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'get_paycheck_summary',
     title: 'Get paycheck totals',
     description:
@@ -174,8 +170,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
 
   // ------------------------------------------------------------------ categories
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'list_paycheck_categories',
     title: 'List paycheck categories',
     description:
@@ -186,8 +181,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async (_args, { client }) => client.get('/api/paycheck-categories'),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'create_paycheck_group',
     title: 'Create a paycheck group',
     description: 'Add a group of paycheck categories: its name (unique among the groups: 409 CATEGORY_NAME_TAKEN) and its effect. ' + EFFECTS + ' Ask the user which effect, never choose one. ' + ADMIN + ' Answers the group.',
@@ -196,8 +190,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async (args, { client }) => client.post('/api/paycheck-categories', args),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'create_paycheck_category',
     title: 'Create a paycheck category',
     description:
@@ -216,8 +209,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async (args, { client }) => client.post('/api/paycheck-categories', args),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'update_paycheck_group',
     title: 'Update a paycheck group',
     description:
@@ -228,8 +220,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paycheck-categories/${id}`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'update_paycheck_category',
     title: 'Update a paycheck category',
     description:
@@ -248,8 +239,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paycheck-categories/${id}`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'delete_paycheck_category',
     title: 'Delete a paycheck group or category',
     description:
@@ -260,8 +250,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/paycheck-categories/${id}`),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'merge_paycheck_categories',
     title: 'Merge paycheck categories',
     description:
@@ -272,8 +261,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid: id, ...body }, { client }) => client.post(apiPath`/api/paycheck-categories/${id}/merge`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'reorder_paycheck_categories',
     title: 'Reorder paycheck categories',
     description: 'Put every group, or every category of one group, in a new order: uuids, all of them, in the order to show them. Answers the tree. ' + ADMIN,
@@ -282,8 +270,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async (args, { client }) => client.put('/api/paycheck-categories/order', args),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'restore_paycheck_category_defaults',
     title: 'Restore the default paycheck categories',
     description:
@@ -296,8 +283,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
 
   // ------------------------------------------------------------------ employers and rules
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'list_employers',
     title: 'List employers',
     description:
@@ -307,8 +293,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async (args, { client }) => client.get('/api/employers', queryString(employerListQuery, { include_archived: args.includeArchived })),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'create_employer',
     title: 'Create an employer',
     description:
@@ -322,8 +307,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async (args, { client }) => client.post('/api/employers', args),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'update_employer',
     title: 'Change an employer',
     description:
@@ -338,8 +322,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/employers/${id}`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'list_paycheck_category_rules',
     title: 'List paycheck category rules',
     description:
@@ -352,8 +335,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async (args, { client }) => client.get('/api/paycheck-category-rules', queryString(paycheckCategoryRuleListQuery, { employer: args.employerUuid })),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'create_paycheck_category_rule',
     title: 'Create a paycheck category rule',
     description:
@@ -363,8 +345,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async (args, { client }) => client.post('/api/paycheck-category-rules', args),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'update_paycheck_category_rule',
     title: 'Change a paycheck category rule',
     description:
@@ -375,8 +356,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paycheck-category-rules/${id}`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'delete_paycheck_category_rule',
     title: 'Delete a paycheck category rule',
     description:
@@ -388,8 +368,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
 
   // ------------------------------------------------------------------ paychecks
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'create_paychecks',
     title: 'Create paychecks',
     description:
@@ -405,8 +384,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ paychecks }, { client }) => client.post('/api/paychecks/bulk', { paychecks }),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'update_paycheck',
     title: 'Update a paycheck',
     description:
@@ -420,8 +398,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paychecks/${id}`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'add_paycheck_line_items',
     title: 'Add paycheck line items',
     description: 'Add line items to a paycheck, after its others, with the gross_pay and net_pay all its line items make now. ' + LINE_ITEMS + ' ' + REFUSALS,
@@ -430,8 +407,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid: id, ...body }, { client }) => client.post(apiPath`/api/paychecks/${id}/line-items`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'replace_paycheck_line_items',
     title: 'Replace paycheck line items',
     description: 'Replace every line item of a paycheck, with the gross_pay and net_pay they make. ' + LINE_ITEMS + ' ' + REFUSALS,
@@ -440,8 +416,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paychecks/${id}/line-items`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'link_paycheck_deposits',
     title: 'Link a paycheck’s deposits',
     description:
@@ -451,8 +426,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid: id, transactionUuids }, { client }) => client.put(apiPath`/api/paychecks/${id}/deposits`, { transaction_uuids: transactionUuids }),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'delete_paycheck',
     title: 'Delete a paycheck',
     description: 'Delete a paycheck by its uuid, with its lines, deposit links and attached documents. Its deposits (transactions) stay. ' + PAY_YEAR_CLOSED,
@@ -461,8 +435,7 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/paychecks/${id}`),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAYCHECK_UNTRUSTED_FIELDS,
+  tool({
     name: 'attach_paycheck_document',
     title: 'Attach a paycheck document',
     description:
@@ -476,4 +449,4 @@ export function registerPaycheckTools(server: McpServer, ctx: ToolContext): void
     destructive: false,
     handler: async ({ uuid: id, ...body }, { client }) => client.post(apiPath`/api/paychecks/${id}/attachments/base64`, body),
   });
-}
+});

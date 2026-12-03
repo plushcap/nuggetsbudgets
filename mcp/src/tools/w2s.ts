@@ -1,9 +1,8 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { W2_BOX12_CODES, W2_BOX12_CODE_MEANINGS, W2_LINES_MAX, w2ListQuery, queryString } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput, decimalArg } from '../schemas.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 /**
  * W-2s: each employer's statement of a household person's pay and withholding for a tax year,
@@ -109,9 +108,8 @@ const w2Arg = {
   lines: z.array(lineArg).max(W2_LINES_MAX).optional(),
 };
 
-export function registerW2Tools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
-    untrustedFields: W2_UNTRUSTED_FIELDS,
+export const W2_TOOLS = defineTools({ untrustedFields: W2_UNTRUSTED_FIELDS }, (tool) => {
+  tool({
     name: 'list_w2s',
     title: 'List W-2s',
     description:
@@ -141,8 +139,7 @@ export function registerW2Tools(server: McpServer, ctx: ToolContext): void {
       ),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: W2_UNTRUSTED_FIELDS,
+  tool({
     name: 'get_w2',
     title: 'Get a W-2',
     description: 'One W-2 by its uuid, with every line and its attached documents. ' + W2_ANSWER,
@@ -151,8 +148,7 @@ export function registerW2Tools(server: McpServer, ctx: ToolContext): void {
     handler: async ({ uuid: id }, { client }) => client.get(apiPath`/api/w2s/${id}`),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: W2_UNTRUSTED_FIELDS,
+  tool({
     name: 'create_w2',
     title: 'Create a W-2',
     description:
@@ -171,8 +167,7 @@ export function registerW2Tools(server: McpServer, ctx: ToolContext): void {
     handler: async (args, { client }) => client.post('/api/w2s', args),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: W2_UNTRUSTED_FIELDS,
+  tool({
     name: 'update_w2',
     title: 'Replace a W-2',
     description:
@@ -194,8 +189,7 @@ export function registerW2Tools(server: McpServer, ctx: ToolContext): void {
     handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/w2s/${id}`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: W2_UNTRUSTED_FIELDS,
+  tool({
     name: 'delete_w2',
     title: 'Delete a W-2',
     description: 'Delete a W-2 by its uuid, with its lines and attached documents. Only when the user asked for it: a W-2c replaces figures with update_w2, never by a delete and a create. ' + PAY_YEAR_CLOSED,
@@ -204,8 +198,7 @@ export function registerW2Tools(server: McpServer, ctx: ToolContext): void {
     handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/w2s/${id}`),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: W2_UNTRUSTED_FIELDS,
+  tool({
     name: 'attach_w2_document',
     title: 'Attach a W-2 document',
     description:
@@ -219,4 +212,4 @@ export function registerW2Tools(server: McpServer, ctx: ToolContext): void {
     destructive: false,
     handler: async ({ uuid: id, ...body }, { client }) => client.post(apiPath`/api/w2s/${id}/attachments/base64`, body),
   });
-}
+});

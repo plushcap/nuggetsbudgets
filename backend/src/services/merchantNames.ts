@@ -1,5 +1,6 @@
 import { sql } from 'kysely';
 import { getDb } from '../db/withTenant.js';
+import { violates } from '../utils/errors.js';
 
 /**
  * A ledger's merchant names are unique ignoring case: the unique index
@@ -12,8 +13,7 @@ export const merchantNameConflictTarget = sql`tenant_id, lower(name)`;
 
 /** A database error from a write that would give the ledger a second merchant of that name. */
 export function isMerchantNameConflict(err: unknown): boolean {
-  const e = err as { code?: string; constraint?: string } | null;
-  return e?.code === '23505' && e.constraint === MERCHANT_NAME_INDEX;
+  return violates(err, 'unique', MERCHANT_NAME_INDEX);
 }
 
 /** The active ledger's merchant named `name` (any case), if it has one. */

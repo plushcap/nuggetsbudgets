@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
-import { errorCode, errorConstraint } from '../../utils/errors.js';
+import { violates } from '../../utils/errors.js';
 import { firstMissingReference } from '../tenantReferences.js';
 import {
   budgetItemAlreadyTagged,
@@ -102,7 +102,7 @@ async function tagByHand(
       return { id: tagging.id, uuid: tagging.uuid };
     });
   } catch (err) {
-    if (errorCode(err) === '23505' && errorConstraint(err) === NAMESPACE_INDEX) throw namespaceReplaceConflict();
+    if (violates(err, 'unique', NAMESPACE_INDEX)) throw namespaceReplaceConflict();
     throw err;
   }
 }
@@ -162,7 +162,7 @@ export async function tagManyByHand(
     if (takenOver.length > 0) await markTagsUsed(taggable, takenOver);
     return rows.filter((row) => row.inserted).length;
   } catch (err) {
-    if (errorCode(err) === '23505' && errorConstraint(err) === NAMESPACE_INDEX) throw namespaceReplaceConflict();
+    if (violates(err, 'unique', NAMESPACE_INDEX)) throw namespaceReplaceConflict();
     throw err;
   }
 }
@@ -195,7 +195,7 @@ export async function untagByHand(taggable: TaggableType, id: number, tagId: num
 }
 
 /** The foreign keys of a tagging to its tag, and to the report root its tag is under. */
-const TAG_FOREIGN_KEYS = new Set(['taggings_tag_id_fkey', 'taggings_report_root_id_fkey']);
+const TAG_FOREIGN_KEYS = ['taggings_tag_id_fkey', 'taggings_report_root_id_fkey'];
 
 /**
  * Whether a tagging insert was refused because its tag, or the report root its tag is under,
@@ -205,7 +205,7 @@ const TAG_FOREIGN_KEYS = new Set(['taggings_tag_id_fkey', 'taggings_report_root_
  * aborted the request's transaction (or its savepoint), which the error answer rolls back.
  */
 export function isTagDeletedMeanwhile(err: unknown): boolean {
-  return errorCode(err) === '23503' && TAG_FOREIGN_KEYS.has(errorConstraint(err) ?? '');
+  return violates(err, 'foreignKey', TAG_FOREIGN_KEYS);
 }
 
 /**

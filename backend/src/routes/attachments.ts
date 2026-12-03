@@ -12,14 +12,13 @@ import { promises as fsp } from 'fs';
 import { randomUUID } from 'crypto';
 import { createLogger } from '../utils/logger.js';
 import { contentDisposition } from '../utils/uploadSafety.js';
-import { ALLOWED_EXTENSIONS, ATTACHMENT_UPLOAD_LIMITS, checkUploadedFile, temporaryUploadName } from '../services/attachments/uploadChecks.js';
+import { ALLOWED_EXTENSIONS, ATTACHMENT_UPLOAD_LIMITS, NO_VALID_FILES, checkUploadedFiles, formText, temporaryUploadName } from '../services/attachments/uploadChecks.js';
 import { calendarDay } from '@nuggets/shared';
 import {
   AttachmentError,
   AttachmentService,
   ENTITY_FIELDS,
   UPLOAD_DIR,
-  type CheckedFile,
   type EntityField,
   type EntityIds,
 } from '../services/attachments/AttachmentService.js';
@@ -202,7 +201,7 @@ export function createAttachmentRoutes(): Router {
       const firstEntity = entityAtFirstFile.get(req);
       if (firstEntity !== undefined && firstEntity !== entityKey(req.body)) throw new AttachmentError(400, ENTITY_CHANGED);
       if (files.length === 0) {
-        res.status(400).json({ error: 'No valid files uploaded (allowed: PDF, DOC, DOCX, JPG, PNG, XLS, XLSX; max 5MB)' });
+        res.status(400).json({ error: NO_VALID_FILES });
         return;
       }
       if (providedFields.length === 0) {
@@ -210,21 +209,19 @@ export function createAttachmentRoutes(): Router {
         return;
       }
 
-      const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
       // A real day (calendarDay, 1800 to 2999), or none: anything else reached the INSERT,
       // which Postgres refused, a 500.
-      const billDate = text(req.body.bill_date);
+      const billDate = formText(req.body.bill_date);
       if (billDate !== null && !calendarDay.safeParse(billDate).success) {
         throw new AttachmentError(400, 'bill_date must be a real date, as YYYY-MM-DD, from 1800 to 2999');
       }
       // Every file's bytes are checked before any row is written.
-      const checked: CheckedFile[] = [];
-      for (const file of files) checked.push({ path: file.path, originalname: file.originalname, ...(await checkUploadedFile(file)) });
+      const checked = await checkUploadedFiles(files);
 
       // The entity is checked again under RLS as the rows go in: it may have gone meanwhile.
       const created = await attachments.create(tenantId, checked, entityIds, {
-        name: text(req.body.name),
-        notes: text(req.body.notes),
+        name: formText(req.body.name),
+        notes: formText(req.body.notes),
         billDate,
       });
       logger.info({ userId: req.user.userId, count: created.length, entity: providedFields }, 'Attachments uploaded');

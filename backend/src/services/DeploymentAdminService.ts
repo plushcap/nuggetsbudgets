@@ -4,6 +4,7 @@ import type { DB } from '../db/schema.generated.js';
 import { ControlPlaneError } from './controlPlaneErrors.js';
 import { assertMayAddTenant } from '../db/servingRole.js';
 import { seedPaycheckCategoryDefaults } from './paychecks/defaults.js';
+import { errorCode, errorConstraint, violates } from '../utils/errors.js';
 
 /**
  * Deployment-admin management + first-run bootstrap.
@@ -106,13 +107,12 @@ async function grantDeploymentAdmin(db: Transaction<DB> | typeof globalDb, userI
   } catch (err) {
     // An account deleted since its uuid was looked up (the user), or since the request was
     // authorized (the admin granting it): the foreign key answered a 500.
-    const e = err as { code?: string; constraint?: string };
-    if (e.code === '23503' && e.constraint === 'deployment_users_user_id_fkey') {
+    if (violates(err, 'foreignKey', 'deployment_users_user_id_fkey')) {
       throw new ControlPlaneError(404, 'USER_NOT_FOUND', 'User not found');
     }
-    if (e.code === '23503' && e.constraint === 'deployment_users_created_by_fkey') throw deploymentAdminRequired();
+    if (violates(err, 'foreignKey', 'deployment_users_created_by_fkey')) throw deploymentAdminRequired();
     // The granter's role was removed since the request was authorized.
-    if (e.code === '42501' && e.constraint === 'deployment_admin_required') throw deploymentAdminRequired();
+    if (errorCode(err) === '42501' && errorConstraint(err) === 'deployment_admin_required') throw deploymentAdminRequired();
     throw err;
   }
 }
@@ -126,8 +126,7 @@ async function revokeDeploymentAdmin(db: Transaction<DB> | typeof globalDb, user
   try {
     await sql`SELECT revoke_deployment_admin(${userId})`.execute(db);
   } catch (err) {
-    const e = err as { code?: string; constraint?: string };
-    if (e.code === '23514' && e.constraint === 'deployment_keeps_an_admin') throw lastDeploymentAdmin();
+    if (violates(err, 'check', 'deployment_keeps_an_admin')) throw lastDeploymentAdmin();
     throw err;
   }
 }

@@ -4,7 +4,7 @@ import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { DomainError } from '../domainErrors.js';
 import { regexRuleRoom, tooManyRegexRulesError } from '../regexRuleCap.js';
-import { isLockConflict } from '../transactions/locks.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { BudgetItemMatchingRuleError } from './BudgetItemMatchingRules.js';
 
 const logger = createLogger({ service: 'BudgetItemRuleBulk' });
@@ -29,45 +29,45 @@ const logger = createLogger({ service: 'BudgetItemRuleBulk' });
  */
 export async function setRulesActive(ruleUuids: readonly string[], isActive: boolean): Promise<BudgetRuleBulkActiveResult> {
   const wanted = [...new Set(ruleUuids.map((uuid) => uuid.toLowerCase()))];
-  try {
-    const room = isActive ? await regexRuleRoom('budget_item_matching_rules') : Infinity;
-    const rows = await getDb()
-      .selectFrom('budget_item_matching_rules')
-      .select(['id', 'uuid', 'method', 'matching_text', 'is_active'])
-      .where('uuid', 'in', wanted)
-      .orderBy('id')
-      .forNoKeyUpdate()
-      .execute();
-    if (rows.length !== wanted.length) {
-      throw new BudgetItemMatchingRuleError(400, 'INVALID_REFERENCE', 'rule_uuids must name matching rules of this tenant', { field: 'rule_uuids' });
-    }
+  return refuseIfBusy(
+    async () => {
+      const room = isActive ? await regexRuleRoom('budget_item_matching_rules') : Infinity;
+      const rows = await getDb()
+        .selectFrom('budget_item_matching_rules')
+        .select(['id', 'uuid', 'method', 'matching_text', 'is_active'])
+        .where('uuid', 'in', wanted)
+        .orderBy('id')
+        .forNoKeyUpdate()
+        .execute();
+      if (rows.length !== wanted.length) {
+        throw new BudgetItemMatchingRuleError(400, 'INVALID_REFERENCE', 'rule_uuids must name matching rules of this tenant', { field: 'rule_uuids' });
+      }
 
-    const toChange = rows.filter((row) => row.is_active !== isActive);
-    if (isActive) {
-      const regex = toChange.filter((row) => row.method === 'regex');
-      for (const row of regex) {
-        const problem = regexRuleProblem(row.matching_text ?? '');
-        if (problem) {
-          throw new BudgetItemMatchingRuleError(400, 'INVALID_PATTERN', problem, { rule_uuid: row.uuid }, { heading: 'Invalid pattern' });
+      const toChange = rows.filter((row) => row.is_active !== isActive);
+      if (isActive) {
+        const regex = toChange.filter((row) => row.method === 'regex');
+        for (const row of regex) {
+          const problem = regexRuleProblem(row.matching_text ?? '');
+          if (problem) {
+            throw new BudgetItemMatchingRuleError(400, 'INVALID_PATTERN', problem, { rule_uuid: row.uuid }, { heading: 'Invalid pattern' });
+          }
+        }
+        if (regex.length > room) {
+          const answer = tooManyRegexRulesError('budget_item_matching_rules');
+          throw new BudgetItemMatchingRuleError(400, answer.code, answer.message, {}, { heading: answer.error });
         }
       }
-      if (regex.length > room) {
-        const answer = tooManyRegexRulesError('budget_item_matching_rules');
-        throw new BudgetItemMatchingRuleError(400, answer.code, answer.message, {}, { heading: answer.error });
-      }
-    }
 
-    if (toChange.length > 0) {
-      await getDb()
-        .updateTable('budget_item_matching_rules')
-        .set({ is_active: isActive, updated_at: sql<Date>`CURRENT_TIMESTAMP` })
-        .where('id', 'in', toChange.map((row) => row.id))
-        .execute();
-    }
-    return { changed: toChange.length, unchanged: rows.length - toChange.length };
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err, rules: wanted.length }, 'Could not lock the matching rules in time');
-    throw new DomainError(409, 'RECORD_BUSY', 'One of these rules was being saved at the same time, so nothing was changed. Try again.');
-  }
+      if (toChange.length > 0) {
+        await getDb()
+          .updateTable('budget_item_matching_rules')
+          .set({ is_active: isActive, updated_at: sql<Date>`CURRENT_TIMESTAMP` })
+          .where('id', 'in', toChange.map((row) => row.id))
+          .execute();
+      }
+      return { changed: toChange.length, unchanged: rows.length - toChange.length };
+    },
+    new DomainError(409, 'RECORD_BUSY', 'One of these rules was being saved at the same time, so nothing was changed. Try again.'),
+    { logger, message: 'Could not lock the matching rules in time', fields: { rules: wanted.length } }
+  );
 }

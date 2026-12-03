@@ -1,13 +1,12 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { INT4_MAX, merchantPageQuery, merchantRuleMethod, merchantSearchQuery, queryString } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 const ruleMethods = merchantRuleMethod.options;
 
-export function registerMerchantTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
+export const MERCHANT_TOOLS = defineTools((tool) => {
+  tool({
     name: 'list_merchants',
     title: 'List merchants (paginated)',
     description:
@@ -33,7 +32,7 @@ export function registerMerchantTools(server: McpServer, ctx: ToolContext): void
       ),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'search_merchants',
     title: 'Search merchants by name (autocomplete-style)',
     description:
@@ -48,7 +47,7 @@ export function registerMerchantTools(server: McpServer, ctx: ToolContext): void
     handler: async (args, { client }) => client.get('/api/merchants/search', queryString(merchantSearchQuery, { q: args.q })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_merchant',
     title: 'Get merchant',
     description: 'Fetch a single merchant by UUID.',
@@ -59,7 +58,7 @@ export function registerMerchantTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/merchants/${uuid}`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'create_merchant',
     title: 'Create merchant',
     description: 'Create a new merchant. Name must be unique (case-insensitive).',
@@ -81,7 +80,7 @@ export function registerMerchantTools(server: McpServer, ctx: ToolContext): void
       }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'update_merchant',
     title: 'Update merchant',
     description:
@@ -119,7 +118,7 @@ export function registerMerchantTools(server: McpServer, ctx: ToolContext): void
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'list_merchant_rules',
     title: 'List merchant matching rules',
     description: 'Return the auto-match rules for a merchant.',
@@ -128,7 +127,7 @@ export function registerMerchantTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/merchants/${uuid}/rules`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'create_merchant_rule',
     title: 'Create merchant matching rule',
     description:
@@ -146,7 +145,7 @@ export function registerMerchantTools(server: McpServer, ctx: ToolContext): void
       }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'update_merchant_rule',
     title: 'Update merchant matching rule',
     description:
@@ -164,7 +163,7 @@ export function registerMerchantTools(server: McpServer, ctx: ToolContext): void
       }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'delete_merchant_rule',
     title: 'Delete merchant matching rule',
     description:
@@ -177,7 +176,7 @@ export function registerMerchantTools(server: McpServer, ctx: ToolContext): void
       client.request('DELETE', apiPath`/api/merchants/rules/${ruleUuid}`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'test_merchant_rules',
     title: 'Preview merchant-rule matches',
     description: 'Preview which existing transactions would be matched by a merchant’s rules, without applying. Rules match each transaction’s import_payee when set, otherwise its description (same signal the import sync uses).',
@@ -186,7 +185,7 @@ export function registerMerchantTools(server: McpServer, ctx: ToolContext): void
     handler: async ({ uuid }, { client }) => client.post(apiPath`/api/merchants/${uuid}/test-rules`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'apply_merchant_rules',
     title: 'Apply merchant rules to transactions',
     description:
@@ -202,7 +201,7 @@ export function registerMerchantTools(server: McpServer, ctx: ToolContext): void
       client.post(apiPath`/api/merchants/${uuid}/apply-rules`, { transactionIds }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'merge_merchants',
     title: 'Merge one merchant into another',
     description:
@@ -221,4 +220,4 @@ export function registerMerchantTools(server: McpServer, ctx: ToolContext): void
       });
     },
   });
-}
+});

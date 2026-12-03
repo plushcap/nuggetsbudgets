@@ -10,7 +10,7 @@ import { DomainError } from '../domainErrors.js';
 import { notFoundError } from '../controlPlaneErrors.js';
 import { lockRowsForDelete } from '../transactions/locks.js';
 import { isUuid } from '../../middleware/routeParams.js';
-import { errorCode, errorConstraint } from '../../utils/errors.js';
+import { violates } from '../../utils/errors.js';
 import { SECURITY_TICKER_KEY, securitiesBusy, securityExists, securityHeld, securityMissing } from './investmentErrors.js';
 import { lockSecuritiesForWrite } from './securityLocks.js';
 
@@ -87,7 +87,7 @@ async function writeUnlessTickerTaken<T>(key: { ticker: string; exchange: string
   try {
     return await withSavepoint(write);
   } catch (err) {
-    if (errorCode(err) !== '23505' || errorConstraint(err) !== SECURITY_TICKER_KEY) throw err;
+    if (!violates(err, 'unique', SECURITY_TICKER_KEY)) throw err;
     const existing = await securityWithTicker(key.ticker, key.exchange, exceptUuid);
     throw existing ? securityExists(existing) : securitiesBusy();
   }

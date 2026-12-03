@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   CASH_FLOW_DIRECTIONS,
   CASH_FLOW_END_KINDS,
@@ -35,7 +34,7 @@ import {
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput, decimalArg } from '../schemas.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 /**
  * Retirement planning: the household's people, the base plan and its scenarios, a plan's people,
@@ -199,10 +198,9 @@ const RETIREMENT_UNTRUSTED_FIELDS: readonly string[] = ['name', 'plan_name', 'ca
 const NOT_ADVICE =
   'The retirement tools are a model, not financial, tax or legal advice; they follow US federal rules (tax, Social Security, required distributions, the early-withdrawal tax, Medicare) as of the tables’ date, and a ledger in another currency should use flat rates with Social Security off. Say so when you report an answer.';
 
-export function registerRetirementTools(server: McpServer, ctx: ToolContext): void {
+export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUSTED_FIELDS }, (tool) => {
   // ------------------------------------------------------------ household people
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'list_household_people',
     title: 'List household people',
     description:
@@ -213,8 +211,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     handler: async (_args, { client }) => client.get('/api/household-people'),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'create_household_person',
     title: 'Create household person',
     description:
@@ -243,8 +240,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.post('/api/household-people', args),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'update_household_person',
     title: 'Update household person',
     description: 'Change a household person by uuid: only the fields sent (name, birth_date, relationship, sex, user_id, sort_order, in_high_school, former_spouse). in_high_school (a child of 18 still in high school: their Social Security child’s benefit runs to 19), former_spouse (for an adult: a former spouse whose Social Security record may pay a divorced spouse’s benefit: benefit_at_fra, their benefit a month at full retirement age; birth_date; marriage_years, at least 10 for any benefit; divorce_date, null for more than two years ago; death_date when they have died, for a surviving divorced spouse’s benefit; null removes it).',
@@ -272,8 +268,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     handler: async ({ uuid, ...body }, { client }) => client.put(apiPath`/api/household-people/${uuid}`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'delete_household_person',
     title: 'Delete household person',
     description:
@@ -284,7 +279,8 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // ------------------------------------------------------------ an adult's SSA Statement
-  registerTool(server, ctx, {
+  tool({
+    untrustedFields: [],
     name: 'upload_social_security_statement',
     title: 'Upload Social Security statement',
     description:
@@ -299,7 +295,8 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     handler: async ({ uuid, xml }, { client }) => client.post(apiPath`/api/household-people/${uuid}/social-security-statement`, { xml }),
   });
 
-  registerTool(server, ctx, {
+  tool({
+    untrustedFields: [],
     name: 'get_social_security_statement',
     title: 'Get Social Security statement',
     description:
@@ -310,7 +307,8 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/household-people/${uuid}/social-security-statement`),
   });
 
-  registerTool(server, ctx, {
+  tool({
+    untrustedFields: [],
     name: 'delete_social_security_statement',
     title: 'Delete Social Security statement',
     description: 'Remove a household person’s SSA Statement (404 when they have none): plans go back to their typed ss_benefit_at_fra.',
@@ -320,8 +318,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // ------------------------------------------------------------ plans
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'list_retirement_plans',
     title: 'List retirement plans',
     description:
@@ -332,8 +329,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     handler: async (_args, { client }) => client.get('/api/retirement/plans'),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'create_retirement_plan',
     title: 'Create retirement plan or scenario',
     description:
@@ -350,8 +346,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     handler: async (args, { client }) => client.post('/api/retirement/plans', args),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'update_retirement_plan',
     title: 'Update retirement plan',
     description:
@@ -388,8 +383,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     },
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'delete_retirement_plan',
     title: 'Delete retirement scenario',
     description:
@@ -400,8 +394,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/retirement/scenarios/${uuid}`),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'get_retirement_plan_model',
     title: 'Get retirement plan model (inputs)',
     description:
@@ -417,7 +410,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/retirement/plans/${uuid}/model`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     // A strategy's summary names the household's people.
     untrustedFields: [...RETIREMENT_UNTRUSTED_FIELDS, 'summary'],
     name: 'get_retirement_claiming_suggestions',
@@ -432,8 +425,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/retirement/plans/${uuid}/claiming`),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'get_retirement_projection',
     title: 'Run retirement projection',
     description:
@@ -459,8 +451,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // ------------------------------------------------------------ a plan's people
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'set_retirement_plan_person',
     title: 'Set a plan person',
     description:
@@ -498,8 +489,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       client.put(apiPath`/api/retirement/plans/${plan_uuid}/people/${person_uuid}`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'reset_retirement_plan_person',
     title: 'Reset a plan person',
     description:
@@ -511,8 +501,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // ------------------------------------------------------------ a plan's accounts
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'set_retirement_account_settings',
     title: 'Set a plan’s account settings',
     description:
@@ -542,8 +531,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       client.put(apiPath`/api/retirement/plans/${plan_uuid}/accounts/${account_uuid}`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'reset_retirement_account_settings',
     title: 'Reset a plan’s account settings',
     description:
@@ -554,8 +542,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/accounts/${account_uuid}`, { query: queryString(retirementAccountFieldsQuery, { fields: fieldsText(fields) }) }),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'set_account_retirement_facts',
     title: 'Set an account’s tax treatment, owner, split and mix',
     description:
@@ -579,8 +566,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // ------------------------------------------------------------ a plan's spending
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'set_retirement_spending_fate',
     title: 'Set a budget item’s fate in a plan',
     description:
@@ -606,8 +592,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       client.put(apiPath`/api/retirement/plans/${plan_uuid}/spending/${budget_item_uuid}`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'reset_retirement_spending_fate',
     title: 'Reset a budget item’s fate in a plan',
     description: 'Delete a plan’s fate for a budget item: in the base plan the default fate applies again; in a scenario the base plan’s ("use base"), or with fields only those fields.',
@@ -617,8 +602,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/spending/${budget_item_uuid}`, { query: queryString(retirementSpendingFieldsQuery, { fields: fieldsText(fields) }) }),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'set_retirement_spending_fates',
     title: 'Set one fate for several budget items in a plan',
     description:
@@ -640,8 +624,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     handler: async ({ plan_uuid, ...body }, { client }) => client.put(apiPath`/api/retirement/plans/${plan_uuid}/spending`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'reset_retirement_spending_fates',
     title: 'Reset several budget items’ fates in a plan',
     description:
@@ -654,8 +637,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // ------------------------------------------------------------ a plan's cash flows
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'list_retirement_cash_flows',
     title: 'List a plan’s cash flows',
     description:
@@ -666,8 +648,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     handler: async ({ plan_uuid }, { client }) => client.get(apiPath`/api/retirement/plans/${plan_uuid}/cash-flows`),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'create_retirement_cash_flow',
     title: 'Create a plan cash flow',
     description:
@@ -683,8 +664,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
     handler: async ({ plan_uuid, ...body }, { client }) => client.post(apiPath`/api/retirement/plans/${plan_uuid}/cash-flows`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'update_retirement_cash_flow',
     title: 'Update a plan cash flow',
     description:
@@ -695,8 +675,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       client.put(apiPath`/api/retirement/plans/${plan_uuid}/cash-flows/${cash_flow_uuid}`, body),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'delete_retirement_cash_flow',
     title: 'Delete a plan cash flow',
     description:
@@ -708,8 +687,7 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
   });
 
   // ------------------------------------------------------------ Social Security
-  registerTool(server, ctx, {
-    untrustedFields: RETIREMENT_UNTRUSTED_FIELDS,
+  tool({
     name: 'estimate_social_security_benefit',
     title: 'Social Security claim-age helper',
     description:
@@ -748,4 +726,4 @@ export function registerRetirementTools(server: McpServer, ctx: ToolContext): vo
       };
     },
   });
-}
+});

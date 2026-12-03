@@ -1,8 +1,7 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { PAY_YEAR_CHECK_KINDS, PAY_YEAR_PAY_LABEL, PAY_YEAR_TAX_YEARS, payYearListQuery, queryString } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 /**
  * Pay years: a household person's pay for one tax year, made complete from their W-2s where
@@ -24,9 +23,8 @@ const DIFFERENCE =
 const CLOSED =
   'status closed: the year’s paychecks and W-2s are read-only (writes answer 409 PAY_YEAR_CLOSED); a ledger admin can reopen it in the app. A closed year answers the summary saved when it was closed (employers and checks as they stood then), and since_close: the rows today’s comparison differs in (a category changed since), and today’s checks, every one, to compare with the saved checks (the Social Security statement may have changed since). statement_unreadable true: the summary saved at the close couldn’t be read, so the figures are today’s and since_close is null; a ledger admin can reopen the year and close it again to save them anew.';
 
-export function registerPayYearTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
-    untrustedFields: PAY_YEAR_UNTRUSTED_FIELDS,
+export const PAY_YEAR_TOOLS = defineTools({ untrustedFields: PAY_YEAR_UNTRUSTED_FIELDS }, (tool) => {
+  tool({
     name: 'list_pay_years',
     title: 'List pay years',
     description:
@@ -38,8 +36,7 @@ export function registerPayYearTools(server: McpServer, ctx: ToolContext): void 
     handler: async (args, { client }) => client.get('/api/pay-years', queryString(payYearListQuery, { person: args.personUuid })),
   });
 
-  registerTool(server, ctx, {
-    untrustedFields: PAY_YEAR_UNTRUSTED_FIELDS,
+  tool({
     name: 'get_pay_year',
     title: 'Get a pay year',
     description:
@@ -53,4 +50,4 @@ export function registerPayYearTools(server: McpServer, ctx: ToolContext): void 
     readOnly: true,
     handler: async ({ personUuid, year }, { client }) => client.get(apiPath`/api/pay-years/${personUuid}/${year}`),
   });
-}
+});

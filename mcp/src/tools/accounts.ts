@@ -1,11 +1,10 @@
 import { z } from 'zod';
 import { ACCOUNT_GROUPS, ACCOUNT_TYPES, ASSET_TYPES, accountBalanceHistoryQuery, queryString, uuid } from '@nuggets/shared';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { apiPath } from '../client.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
-export function registerAccountTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
+export const ACCOUNT_TOOLS = defineTools((tool) => {
+  tool({
     name: 'list_accounts',
     title: 'List accounts',
     description: 'Return all accounts with their current Nuggets balances.',
@@ -14,7 +13,7 @@ export function registerAccountTools(server: McpServer, ctx: ToolContext): void 
     handler: async (_args, { client }) => client.get('/api/accounts'),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_account',
     title: 'Get account',
     description: 'Fetch a single account by UUID.',
@@ -23,7 +22,7 @@ export function registerAccountTools(server: McpServer, ctx: ToolContext): void 
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/accounts/${uuid}`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_account_balance',
     title: 'Get account balance',
     description: 'Return the current Nuggets balance for an account: the sum of its transactions (the opening balance is a starting-balance transaction). `balance` is null with `balance_unavailable: true` when it could not be computed.',
@@ -32,7 +31,7 @@ export function registerAccountTools(server: McpServer, ctx: ToolContext): void 
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/accounts/${uuid}/balance`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_account_allocation',
     title: 'Get account allocation',
     description:
@@ -42,7 +41,7 @@ export function registerAccountTools(server: McpServer, ctx: ToolContext): void 
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/accounts/${uuid}/allocation`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_account_balance_history',
     title: 'Account balance history',
     description: 'Return month-end balances for an account (newest first, starting with today), computed from its transactions, for trend questions. limit = number of points (max 120).',
@@ -55,7 +54,7 @@ export function registerAccountTools(server: McpServer, ctx: ToolContext): void 
       client.get(apiPath`/api/accounts/${args.uuid}/balance-history`, queryString(accountBalanceHistoryQuery, { limit: args.limit })),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'set_account_instructions',
     title: 'Set account AI instructions',
     description:
@@ -70,7 +69,7 @@ export function registerAccountTools(server: McpServer, ctx: ToolContext): void 
       client.put(apiPath`/api/accounts/${args.uuid}/instructions`, { instructions: args.instructions }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'create_account',
     title: 'Create account',
     description:
@@ -106,7 +105,7 @@ export function registerAccountTools(server: McpServer, ctx: ToolContext): void 
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'adjust_account_balance',
     title: 'Adjust account balance',
     description:
@@ -120,4 +119,4 @@ export function registerAccountTools(server: McpServer, ctx: ToolContext): void 
     handler: async (args, { client }) =>
       client.post(apiPath`/api/accounts/${args.uuid}/adjust-balance`, { targetBalance: args.targetBalance }),
   });
-}
+});

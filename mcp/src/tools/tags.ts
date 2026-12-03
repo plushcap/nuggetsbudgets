@@ -1,8 +1,7 @@
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { TAG_REPORT_FLOW_MEASURES } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 /**
  * Tag tools.
@@ -41,8 +40,8 @@ const handTag = (rule: string) =>
   'A tag of a report root (list_report_roots) replaces the tag of that root it had, a person’s or a rule’s: there is one tag a root, and a hand tag of a root wins over every tag rule. A rule’s tag added by hand becomes a hand tag, and a tag taken off by hand before can come back this way. ' +
   `To tag everything that matches a condition, now and from now on, make a tag rule (${rule}) instead of tagging one at a time.`;
 
-export function registerTagTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
+export const TAG_TOOLS = defineTools((tool) => {
+  tool({
     name: 'list_tags',
     title: 'List tags',
     description:
@@ -52,7 +51,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
     handler: async (_args, { client }) => client.get('/api/tags'),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'get_tag',
     title: 'Get tag',
     description: 'Fetch a single tag by uuid, including hierarchy path and counts.',
@@ -61,7 +60,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/tags/${uuid}`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'create_tag',
     title: 'Create tag',
     description:
@@ -88,7 +87,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
     },
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'update_tag',
     title: 'Update tag',
     description:
@@ -131,7 +130,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
 
   // -- Transaction tagging --
 
-  registerTool(server, ctx, {
+  tool({
     name: 'list_transaction_tags',
     title: 'List tags on a transaction',
     description: 'Return all tags currently associated with a transaction, by name, with their hierarchy path. ' + TAGGING_ORIGIN,
@@ -142,7 +141,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
       client.get(apiPath`/api/tags/transaction/${transactionUuid}`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'add_tag_to_transaction',
     title: 'Tag a transaction',
     description:
@@ -156,7 +155,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
       client.post(apiPath`/api/transactions/${transactionUuid}/tags/${tagUuid}`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'remove_tag_from_transaction',
     title: 'Remove a tag from a transaction',
     description:
@@ -172,7 +171,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
 
   // -- Report namespaces --
 
-  registerTool(server, ctx, {
+  tool({
     name: 'list_report_roots',
     title: 'List report-root tags',
     description:
@@ -182,7 +181,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
     handler: async (_args, { client }) => client.get('/api/tags/report-roots'),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'set_tag_report_root',
     title: 'Mark a tag as a report root (or unmark it)',
     description:
@@ -203,7 +202,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
 
   // -- Budget-item tagging --
 
-  registerTool(server, ctx, {
+  tool({
     name: 'list_budget_item_tags',
     title: 'List tags on a budget item',
     description:
@@ -215,7 +214,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
       client.get(apiPath`/api/tags/budget-items/${budgetItemUuid}/tags`),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'add_tag_to_budget_item',
     title: 'Add a tag to a budget item',
     description:
@@ -229,7 +228,7 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
       client.post(apiPath`/api/tags/budget-items/${budgetItemUuid}/tags`, { tag_id: tagId }),
   });
 
-  registerTool(server, ctx, {
+  tool({
     name: 'remove_tag_from_budget_item',
     title: 'Remove a tag from a budget item',
     description:
@@ -242,4 +241,4 @@ export function registerTagTools(server: McpServer, ctx: ToolContext): void {
     handler: async ({ budgetItemUuid, tagId }, { client }) =>
       client.request('DELETE', apiPath`/api/tags/budget-items/${budgetItemUuid}/tags/${tagId}`),
   });
-}
+});

@@ -3,7 +3,7 @@ import { transactionReviewStatus, type CloseOutStatement } from '@nuggets/shared
 import { getDb } from '../../db/withTenant.js';
 import { appToday } from '../../utils/appDate.js';
 import { createLogger } from '../../utils/logger.js';
-import { isLockConflict } from '../transactions/locks.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { BudgetPeriodError, budgetPeriodNotFound } from './BudgetPeriodError.js';
 import { arrivedInClosedPeriod } from './closedPeriods.js';
 import {
@@ -126,13 +126,11 @@ const personName = (alias: string) =>
  */
 async function periodRow(uuid: string, lock: boolean): Promise<PeriodRow> {
   if (lock) {
-    try {
-      await getDb().selectFrom('budget_period').select('id').where('uuid', '=', uuid).forUpdate().execute();
-    } catch (err) {
-      if (!isLockConflict(err)) throw err;
-      logger.warn({ err }, 'Could not lock the budget period in time; nothing changed');
-      throw new BudgetPeriodError(409, 'RECORD_BUSY', 'Changes to this budget period were being saved at the same time, so nothing changed. Try again.');
-    }
+    await refuseIfBusy(
+      () => getDb().selectFrom('budget_period').select('id').where('uuid', '=', uuid).forUpdate().execute(),
+      new BudgetPeriodError(409, 'RECORD_BUSY', 'Changes to this budget period were being saved at the same time, so nothing changed. Try again.'),
+      { logger, message: 'Could not lock the budget period in time; nothing changed' }
+    );
   }
   const row = await getDb()
     .selectFrom('budget_period as bp')
@@ -279,20 +277,18 @@ export async function closeEarlierPeriods(uuid: string, userId: number): Promise
   let closedPeriods: { uuid: string; name: string }[] = [];
   if (run.length > 0) {
     const ids = run.map((earlier) => earlier.id);
-    let locked: { id: number; uuid: string; start_date: string; end_date: string }[];
-    try {
-      locked = await getDb()
-        .selectFrom('budget_period')
-        .select(['id', 'uuid', 'start_date', 'end_date'])
-        .where('id', 'in', ids)
-        .orderBy('id')
-        .forUpdate()
-        .execute();
-    } catch (err) {
-      if (!isLockConflict(err)) throw err;
-      logger.warn({ err }, 'Could not lock the earlier budget periods in time; nothing closed');
-      throw new BudgetPeriodError(409, 'RECORD_BUSY', 'Changes to one of these budget periods were being saved at the same time, so nothing was closed. Try again.');
-    }
+    const locked = await refuseIfBusy(
+      () =>
+        getDb()
+          .selectFrom('budget_period')
+          .select(['id', 'uuid', 'start_date', 'end_date'])
+          .where('id', 'in', ids)
+          .orderBy('id')
+          .forUpdate()
+          .execute(),
+      new BudgetPeriodError(409, 'RECORD_BUSY', 'Changes to one of these budget periods were being saved at the same time, so nothing was closed. Try again.'),
+      { logger, message: 'Could not lock the earlier budget periods in time; nothing closed' }
+    );
     // Each one's statement as it stands, under its lock: its checks are saved, not enforced.
     const statements = new Map<number, CloseOutStatement>();
     for (const row of locked) statements.set(row.id, (await closeOutFigures(row)).statement);

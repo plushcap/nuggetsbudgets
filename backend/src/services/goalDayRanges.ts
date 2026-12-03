@@ -3,7 +3,7 @@ import { getDb, globalDb, withTenant } from '../db/withTenant.js';
 import { createLogger } from '../utils/logger.js';
 import { ControlPlaneError } from './controlPlaneErrors.js';
 import { readTenantSetting } from './tenantSettings.js';
-import { isLockConflict } from './transactions/locks.js';
+import { refuseIfBusy } from '../utils/apiError.js';
 
 const logger = createLogger({ service: 'GoalDayRanges' });
 
@@ -62,19 +62,19 @@ export async function holdDayRangesShared(): Promise<void> {
  * again, nothing changed.
  */
 export async function lockDayRangeWriters(): Promise<void> {
-  try {
-    await sql`SELECT pg_advisory_xact_lock(${DAY_RANGES_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb());
-    await sql`SELECT id FROM goals ORDER BY id FOR NO KEY UPDATE`.execute(getDb());
-    await sql`SELECT id FROM accounts ORDER BY id FOR NO KEY UPDATE`.execute(getDb());
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err }, 'A time zone change could not lock the goals and accounts in time; nothing changed');
-    throw new ControlPlaneError(
+  await refuseIfBusy(
+    async () => {
+      await sql`SELECT pg_advisory_xact_lock(${DAY_RANGES_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb());
+      await sql`SELECT id FROM goals ORDER BY id FOR NO KEY UPDATE`.execute(getDb());
+      await sql`SELECT id FROM accounts ORDER BY id FOR NO KEY UPDATE`.execute(getDb());
+    },
+    new ControlPlaneError(
       409,
       'RECORD_BUSY',
       'Another change to the goals or accounts was being saved at the same time, so the time zone was not changed. Try again.'
-    );
-  }
+    ),
+    { logger, message: 'A time zone change could not lock the goals and accounts in time; nothing changed' }
+  );
 }
 
 /**

@@ -53,7 +53,7 @@ import { CATEGORY_NAME_BELOW_TOP, CATEGORY_TOP_NAME } from '../categories/catego
 import { appToday } from '../../utils/appDate.js';
 import { present } from '../../utils/present.js';
 import { createLogger } from '../../utils/logger.js';
-import { errorCode, errorConstraint } from '../../utils/errors.js';
+import { violates } from '../../utils/errors.js';
 import { firstMissingReference, type TenantReferenceField } from '../tenantReferences.js';
 import {
   accountNotFound,
@@ -302,7 +302,7 @@ export async function createPlan(input: RetirementPlanCreateInput, userId: numbe
       .returning(['id', 'uuid'])
       .executeTakeFirstOrThrow();
   } catch (err) {
-    if (errorCode(err) === '23505' && errorConstraint(err) === 'retirement_plans_one_base_key') throw basePlanExists();
+    if (violates(err, 'unique', 'retirement_plans_one_base_key')) throw basePlanExists();
     throw err;
   }
 
@@ -1387,7 +1387,7 @@ export async function createCashFlow(planUuid: string, body: RetirementCashFlowC
     return await flowAsRead(id);
   } catch (err) {
     // Two overrides of one base flow at once: the second meets the unique key.
-    if (errorCode(err) === '23505' && errorConstraint(err) === 'retirement_cash_flows_plan_override_key') throw overrideExists();
+    if (violates(err, 'unique', 'retirement_cash_flows_plan_override_key')) throw overrideExists();
     throw err;
   }
 }

@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import { EARLIER_PERIOD_OPEN_CODE, LATER_PERIOD_CLOSED_CODE, PERIOD_BEFORE_CLOSED_CODE } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
-import { isLockConflict } from '../transactions/locks.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { BudgetPeriodError } from './BudgetPeriodError.js';
 
 /**
@@ -60,13 +60,11 @@ interface Place {
  * ever waited for by another of the three. A wait past the lock timeout is a 409 to try again.
  */
 export async function lockPeriodOrder(nothingDone: string): Promise<void> {
-  try {
-    await sql`SELECT pg_advisory_xact_lock(${PERIOD_ORDER_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb());
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err }, 'Could not take the budget period order lock in time');
-    throw new BudgetPeriodError(409, 'RECORD_BUSY', `Another budget period was being closed, reopened or created at the same time, so ${nothingDone}. Try again.`);
-  }
+  await refuseIfBusy(
+    () => sql`SELECT pg_advisory_xact_lock(${PERIOD_ORDER_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb()),
+    new BudgetPeriodError(409, 'RECORD_BUSY', `Another budget period was being closed, reopened or created at the same time, so ${nothingDone}. Try again.`),
+    { logger, message: 'Could not take the budget period order lock in time' }
+  );
 }
 
 /** The open periods before `period`, oldest first, each with whether its last day has passed. */

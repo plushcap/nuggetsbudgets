@@ -3,7 +3,7 @@ import { getDb } from '../db/withTenant.js';
 import { accountBalanceService } from './AccountBalanceService.js';
 import { ControlPlaneError } from './controlPlaneErrors.js';
 import { DomainError } from './domainErrors.js';
-import { isLockConflict } from './transactions/locks.js';
+import { refuseIfBusy } from '../utils/apiError.js';
 import { firstMissingReference, missingReferenceError } from './tenantReferences.js';
 import { deleteImageByUrl, imageUrl, storeImage } from './ImageService.js';
 import { appToday } from '../utils/appDate.js';
@@ -145,12 +145,7 @@ const goalBusy = (): GoalError =>
  * is a 409 RECORD_BUSY (not a 500).
  */
 async function lockGoal(goalId: number): Promise<void> {
-    try {
-        await getDb().selectFrom('goals').select('id').where('id', '=', goalId).forNoKeyUpdate().execute();
-    } catch (err) {
-        if (!isLockConflict(err)) throw err;
-        throw goalBusy();
-    }
+    await refuseIfBusy(() => getDb().selectFrom('goals').select('id').where('id', '=', goalId).forNoKeyUpdate().execute(), goalBusy());
 }
 
 /**

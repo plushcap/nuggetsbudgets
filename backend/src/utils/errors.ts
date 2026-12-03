@@ -23,13 +23,32 @@ export function errorConstraint(err: unknown): string | undefined {
   return typeof err.constraint === 'string' ? err.constraint : undefined;
 }
 
-/** SQLSTATE foreign_key_violation. */
-const FOREIGN_KEY_VIOLATION = '23503';
+/** The SQLSTATE of each kind of constraint a write can break (Postgres's class 23). */
+const VIOLATIONS = {
+  /** unique_violation: a unique key or index already has the value. */
+  unique: '23505',
+  /**
+   * foreign_key_violation: the row a key points at isn't there (a delete committed while the
+   * write waited for its key check), or a row being deleted is still pointed at.
+   */
+  foreignKey: '23503',
+  /** check_violation: a CHECK constraint, or a trigger raising one by name. */
+  check: '23514',
+  /** restrict_violation: a delete of a row an ON DELETE RESTRICT key points at. */
+  restrict: '23001',
+} as const;
+
+/** A kind of constraint {@link violates} tells apart. */
+export type ConstraintKind = keyof typeof VIOLATIONS;
 
 /**
- * Whether `err` is Postgres refusing a write on one of the foreign keys `constraints` names:
- * the row it points at isn't there (a delete committed while the write waited for its key check).
+ * Whether `err` is Postgres refusing a write on a constraint of `kind`: any one, or one of
+ * `constraints` (a name, or names), by the name the error carries (pg's
+ * `DatabaseError.constraint`). How a service turns a broken constraint into its refusal.
  */
-export function violatesKey(err: unknown, constraints: readonly string[]): boolean {
-  return errorCode(err) === FOREIGN_KEY_VIOLATION && constraints.includes(errorConstraint(err) ?? '');
+export function violates(err: unknown, kind: ConstraintKind, constraints?: string | readonly string[]): boolean {
+  if (errorCode(err) !== VIOLATIONS[kind]) return false;
+  if (constraints === undefined) return true;
+  const name = errorConstraint(err);
+  return name !== undefined && (typeof constraints === 'string' ? name === constraints : constraints.includes(name));
 }

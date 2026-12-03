@@ -1,12 +1,11 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { registerTool, type ToolContext } from './helpers.js';
+import { defineTools } from './helpers.js';
 
 /**
  * The active tenant's general settings, which say how to read the other tools' amounts and
  * dates: the tools' money is in its currency, and its days are in its time zone.
  */
-export function registerSettingsTools(server: McpServer, ctx: ToolContext): void {
-  registerTool(server, ctx, {
+export const SETTINGS_TOOLS = defineTools((tool) => {
+  tool({
     name: 'get_general_settings',
     title: 'Get general settings',
     description:
@@ -19,4 +18,4 @@ export function registerSettingsTools(server: McpServer, ctx: ToolContext): void
     readOnly: true,
     handler: async (_args, { client }) => client.get('/api/settings/general'),
   });
-}
+});

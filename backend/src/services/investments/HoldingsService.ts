@@ -3,7 +3,7 @@ import type { AcquisitionMethod, DataQuality, WashSaleOutcome } from '@nuggets/s
 import { getDb } from '../../db/withTenant.js';
 import type { DB } from '../../db/schema.generated.js';
 import { createLogger } from '../../utils/logger.js';
-import { errorCode, errorConstraint } from '../../utils/errors.js';
+import { violates } from '../../utils/errors.js';
 import {
   planSell,
   lotsHeldOn,
@@ -213,7 +213,7 @@ export async function insertHoldingEvent(values: InsertObject<DB, 'holding_event
   try {
     return await getDb().insertInto('holding_events').values(values).returning(['id', 'uuid']).executeTakeFirstOrThrow();
   } catch (err) {
-    if (errorCode(err) === '23505' && errorConstraint(err) === EXTERNAL_REFERENCE_INDEX) throw referenceRecorded();
+    if (violates(err, 'unique', EXTERNAL_REFERENCE_INDEX)) throw referenceRecorded();
     throw err;
   }
 }

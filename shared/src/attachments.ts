@@ -48,5 +48,24 @@ export const attachmentUploadResponseSchema = z.object({
 });
 export type AttachmentUploadResponse = z.infer<typeof attachmentUploadResponseSchema>;
 
+/**
+ * POST /api/paychecks/:uuid/attachments/base64 and /api/w2s/:uuid/attachments/base64: a record's
+ * document for a client that can't send a form (an agent's tool). Blank notes are none, as a
+ * form's are.
+ */
+export const documentBase64Schema = z.object({
+  file_name: z.string().trim().min(1).max(255),
+  /** The file's bytes, base64; at most the upload limit once decoded (the server checks). */
+  content_base64: z.string().min(1).max(7_000_000),
+  notes: z
+    .string()
+    .trim()
+    .max(1000, 'Notes must be 1000 characters or fewer.')
+    .transform((text) => (text === '' ? null : text))
+    .nullable()
+    .optional(),
+});
+export type DocumentBase64Body = z.infer<typeof documentBase64Schema>;
+
 /** DELETE /api/attachments/:uuid. */
 export const attachmentDeletedResponseSchema = z.object({ message: z.string(), uuid: z.uuid() });

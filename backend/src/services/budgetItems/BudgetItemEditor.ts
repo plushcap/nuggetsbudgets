@@ -9,7 +9,7 @@ import { BudgetChangeError, BudgetService, type StartingBalanceChange } from '..
 import { BudgetItemTypeChange } from './BudgetItemTypeChange.js';
 import { definitionLocked, definitionLockedSql, refuseLockedDefinitionChange } from './definitionLock.js';
 import { asId, firstMissingReference, missingReferenceError, type TenantReferenceField } from '../tenantReferences.js';
-import { isLockConflict } from '../transactions/locks.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { addPeriodRows, lockedOpenPeriodIds } from '../budgetPeriods/periodRows.js';
 
 const logger = createLogger({ service: 'BudgetItemEditor' });
@@ -260,14 +260,12 @@ export async function createBudgetItem(fields: BudgetItemCreateFields, userId: n
  * waits for a sync's row today (the tag rules lock the item's transactions FOR KEY SHARE, which a
  * sync's FOR NO KEY UPDATE doesn't block).
  */
-export async function updateBudgetItem(uuid: string, updates: BudgetItemFields, userId: number): Promise<SavedBudgetItem> {
-  try {
-    return await updateLockedBudgetItem(uuid, updates, userId);
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err, uuid }, 'A budget item edit could not lock what it changes in time; nothing saved');
-    throw new BudgetChangeError(409, 'RECORD_BUSY', 'Another change to this budget item was being saved at the same time, so nothing was saved. Try again.');
-  }
+export function updateBudgetItem(uuid: string, updates: BudgetItemFields, userId: number): Promise<SavedBudgetItem> {
+  return refuseIfBusy(
+    () => updateLockedBudgetItem(uuid, updates, userId),
+    new BudgetChangeError(409, 'RECORD_BUSY', 'Another change to this budget item was being saved at the same time, so nothing was saved. Try again.'),
+    { logger, message: 'A budget item edit could not lock what it changes in time; nothing saved', fields: { uuid } }
+  );
 }
 
 /** {@link updateBudgetItem}'s work, under the item's lock. */
