@@ -37,7 +37,7 @@ import { SimulationFanChart, SimulationMethod } from './RetirementSimulation';
 import RetirementGlossary from './RetirementGlossary';
 import ScenarioComparisonTable from './ScenarioComparisonTable';
 import { RetryButton } from './WorkerFailure';
-import { DOLLAR_BASES, byYearInDollars, dollarsFileTag, dollarsNote, dollarsText, planStartYear, yearsInDollars, type DollarBasis } from './retirementDollars';
+import { DOLLAR_BASES, byYearInDollars, dollarsFileTag, dollarsNote, dollarsText, planStartYear, type DollarBasis } from './retirementDollars';
 import { TREATMENT_SHORT, addMonthsToDay, csvWholeAmount, namesText, percentText, projectedMoney } from './retirementText';
 import { keyYears, planHolds, tabWords, thingsToCheck } from './overviewFigures';
 import { OverviewBand, PlanGapSection, ThingsToCheck, type Way } from './OverviewParts';
@@ -173,7 +173,7 @@ export function yearCsvText(
       ? 'All amounts are in today’s dollars (after inflation), rounded to whole units; an age is empty after a death.'
       : `All amounts are in future dollars (each year’s own, at ${percentText(model.settings.inflation_percent)} inflation a year from ${planStartYear(model)}), rounded to whole units; an age is empty after a death.`;
   const lines = [`Retirement plan: ${planName}, projected on ${today}`, dollars, DISCLOSURE_TEXT, SCOPE_TEXT].map((line) => escapeCsvValue(line));
-  return `${lines.join('\n')}\n\n${csvOf(csvColumns, yearsInDollars(projection.years, model, basis))}`;
+  return `${lines.join('\n')}\n\n${csvOf(csvColumns, byYearInDollars(projection.years, model, basis))}`;
 }
 
 /** The CSV's file name: the plan, the household's day, and the dollars it is in. */
@@ -516,7 +516,7 @@ const Comparison: React.FC<{ planUuid: string; planName: string; otherName: stri
     );
   }
   if (!model || !other) return <PageLoader label={`Working out ${otherName}…`} />;
-  const otherYears = yearsInDollars(other.years, model, basis);
+  const otherYears = byYearInDollars(other.years, model, basis);
   const mine = balanceSeries(years);
   const theirs = balanceSeries(otherYears);
   const rows = comparedBalances(years, otherYears);
@@ -659,7 +659,7 @@ const RetirementOverview: React.FC<RetirementTabProps> = (props) => {
   const changes = usePlanChanges({ plan, base, isScenario, choosePlan });
   const fullName = useHouseholdName();
   const compared = others.find((p) => p.uuid === compareWith);
-  const years = useMemo(() => yearsInDollars(projection.years, answer.model, basis), [projection.years, answer.model, basis]);
+  const years = useMemo(() => byYearInDollars(projection.years, answer.model, basis), [projection.years, answer.model, basis]);
   const bands = useMemo(() => (run.value ? byYearInDollars(run.value.bands, answer.model, basis) : undefined), [run.value, answer.model, basis]);
   const chartDollars = dollarsNote(basis, answer.model.settings.inflation_percent);
   const dollarsLabelId = useId();

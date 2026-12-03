@@ -14,12 +14,12 @@ import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import PortfolioLineChart, { type ChartLine } from '../components/investments/PortfolioLineChart';
 import { CHART_RANGES, rangeStart, useChartRange } from '../components/investments/chartDates';
 import { GAP_DAYS, valueLine } from '../components/investments/valueSeries';
-import { counted, DAY_FORMAT } from '../components/investments/reportFigures';
+import { counted } from '../components/investments/reportFigures';
 import { useValueSeriesQuery } from '../hooks/queries/investments';
-import { formatCalendarDate, todayLocal } from '../utils/dateUtils';
+import { MEDIUM_DATE, formatCalendarDate, todayLocal } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 
-const dayText = (day: string) => formatCalendarDate(day, undefined, DAY_FORMAT);
+const dayText = (day: string) => formatCalendarDate(day, undefined, MEDIUM_DATE);
 
 /**
  * Equity curve — the daily mark-to-market portfolio value series. Snapshots are

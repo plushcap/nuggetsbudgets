@@ -3,7 +3,6 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Button } from '@radix-ui/themes';
-import { Settings } from 'lucide-react';
 import PageHeader from '../PageHeader';
 import SettingsPageHeader from '../SettingsPageHeader';
 import ReportHeader from '../ReportHeader';
@@ -86,12 +85,6 @@ describe('PageHeader', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('still takes an icon from the pages that pass one, and draws none', () => {
-    const { container } = at(<PageHeader title="Tags" icon={<Settings data-testid="icon" />} />);
-    expect(screen.queryByTestId('icon')).not.toBeInTheDocument();
-    expect(container.querySelector('svg')).toBeNull();
-  });
-
   it('puts the actions and the children on the page', () => {
     at(
       <PageHeader title="Bills" actions={<Button>Add bill</Button>}>
@@ -119,11 +112,10 @@ describe('PageHeader', () => {
 
 describe('SettingsPageHeader', () => {
   it('is a PageHeader under the "Settings" eyebrow, with no back button of its own: the shell has the settings menu', () => {
-    at(<SettingsPageHeader title="General" subtitle="Time and money." icon={<Settings data-testid="icon" />} iconBackground="blue" />);
+    at(<SettingsPageHeader title="General" subtitle="Time and money." />);
     expect(screen.getByRole('heading', { level: 1, name: 'General' })).toHaveClass('page-title');
     expect(screen.getByText('Settings')).toHaveClass('caps-label');
     expect(screen.getByText('Time and money.')).toBeInTheDocument();
-    expect(screen.queryByTestId('icon')).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
@@ -132,14 +124,11 @@ describe('SettingsPageHeader', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('takes an eyebrow, goes back to the page it is under, and can hide that button', async () => {
-    const { unmount } = at(<SettingsPageHeader title="Bank sync" eyebrow="Settings · This ledger" backPath="/settings/bank" />);
+  it('takes an eyebrow, and goes back to the page it is under', async () => {
+    at(<SettingsPageHeader title="Bank sync" eyebrow="Settings · This ledger" backPath="/settings/bank" />);
     expect(screen.getByText('Settings · This ledger')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Go back' }));
     expect(screen.getByText('The bank settings')).toBeInTheDocument();
-    unmount();
-    at(<SettingsPageHeader title="Bank sync" backPath="/settings/bank" hideBackButton />);
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('draws its two actions, the secondary before the primary, and runs them', async () => {
@@ -171,7 +160,7 @@ describe('SettingsPageHeader', () => {
 
 describe('ReportHeader', () => {
   it('is a PageHeader under the "Insights" eyebrow, with its description and the way back to Reports', async () => {
-    at(<ReportHeader icon={Settings} title="Net worth" description="Assets minus liabilities." />);
+    at(<ReportHeader title="Net worth" description="Assets minus liabilities." />);
     expect(screen.getByRole('heading', { level: 1, name: 'Net worth' })).toBeInTheDocument();
     expect(screen.getByText('Insights')).toHaveClass('caps-label');
     expect(screen.getByText('Assets minus liabilities.')).toBeInTheDocument();

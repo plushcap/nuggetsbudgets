@@ -1,4 +1,5 @@
 import { useSearchParams } from 'react-router-dom';
+import { monthIndexOf } from '@nuggets/shared';
 import { calendarDaysBetween, calendarDatePart, formatCalendarDate } from '../../utils/dateUtils';
 
 /**
@@ -86,10 +87,9 @@ export function dateTicks(first: string, last: string, most: number): DateTick[]
     return ticks;
   }
 
-  const monthIndex = (day: string) => Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1;
   // The first month whose first day is in the range.
-  const from = first.slice(8, 10) === '01' ? monthIndex(first) : monthIndex(first) + 1;
-  const to = monthIndex(last);
+  const from = first.slice(8, 10) === '01' ? monthIndexOf(first) : monthIndexOf(first) + 1;
+  const to = monthIndexOf(last);
   const step = MONTH_STEPS.find((months) => (to - from) / months + 1 <= limit) ?? 120;
   const ticks: DateTick[] = [];
   for (let index = Math.ceil(from / step) * step; index <= to; index += step) {

@@ -14,19 +14,13 @@ import StatusDot from '../components/StatusDot';
 import CopyableCode from '../components/CopyableCode';
 import { Money } from '../components/LedgerMoneyFormat';
 import { cx } from '../components/templateStyles';
+import { DESKTOP_ONLY, PHONE_ONLY, counted } from '../components/investments/reportFigures';
 import { useDataFreshnessQuery } from '../hooks/queries/investments';
 import { ageInDays, refreshPrompt } from '../utils/investmentText';
-
-/** "1 security", "3 securities". */
-const counted = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
 
 /** Stale (there is data, but it is old) or missing (there never was any), in words. */
 const Status: React.FC<{ missing: boolean }> = ({ missing }) =>
   missing ? <StatusDot tone="red">Missing</StatusDot> : <StatusDot tone="amber">Stale</StatusDot>;
-
-/** Columns a phone's table leaves out, and the line under the ticker that stands in for them. */
-const DESKTOP_ONLY = 'max-sm:hidden';
-const PHONE_ONLY = 'sm:hidden';
 
 const editPath = (uuid: string): string => `/investments/securities/${uuid}/edit`;
 

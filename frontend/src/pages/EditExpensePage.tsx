@@ -53,10 +53,6 @@ import { tagRulePaths } from '../components/tagRules/tagRulePaths';
 /** Transactions per page in the history sidebar. */
 const HISTORY_PER_PAGE = 10;
 
-/** The day of a date the API sent as 'YYYY-MM-DD' or as a timestamp ('YYYY-MM-DDT…'). */
-// split always returns a first part, so [0] is there.
-const dayPart = (value: string): string => value.split('T')[0]!;
-
 const EditExpensePage: React.FC = () => {
   const navigate = useNavigate();
   const { uuid } = useParams<{ uuid: string }>();
@@ -110,8 +106,8 @@ const EditExpensePage: React.FC = () => {
       ...(expenseItem.default_budget_amount ? { default_budget_amount: expenseItem.default_budget_amount } : {}),
       ...(expenseItem.rollover_target_amount ? { rollover_target_amount: expenseItem.rollover_target_amount } : {}),
       ...(expenseItem.rollover_starting_balance ? { rollover_starting_balance: expenseItem.rollover_starting_balance } : {}),
-      ...(expenseItem.rollover_starting_balance_date ? { rollover_starting_balance_date: dayPart(expenseItem.rollover_starting_balance_date) } : {}),
-      rollover_target_date: expenseItem.rollover_target_date ? dayPart(expenseItem.rollover_target_date) : null,
+      ...(expenseItem.rollover_starting_balance_date ? { rollover_starting_balance_date: expenseItem.rollover_starting_balance_date } : {}),
+      rollover_target_date: expenseItem.rollover_target_date || null,
       notes: expenseItem.notes || '',
       instructions: expenseItem.instructions ?? '',
       color: expenseItem.color || '#3B82F6',
@@ -328,7 +324,7 @@ const EditExpensePage: React.FC = () => {
         defaults={expenseItem.rollover
           ? {
             amount: expenseItem.rollover_target_amount ?? null,
-            dueDate: expenseItem.rollover_target_date ? dayPart(expenseItem.rollover_target_date) : null,
+            dueDate: expenseItem.rollover_target_date || null,
           }
           : { amount: expenseItem.default_budget_amount ?? null, frequency: 1 }}
       />

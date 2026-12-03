@@ -2,7 +2,7 @@ import React from 'react';
 import { toast } from 'react-hot-toast';
 import { Button, Dialog, Flex, RadioCards, Text } from '@radix-ui/themes';
 import { useBudgetItemUsageQuery, useUpdateBudgetItemMutation } from '../../hooks/queries';
-import { formatCurrency } from '../../utils/currency';
+import { ledgerMoney } from '../LedgerMoneyFormat';
 import { useSeededState } from '../../hooks/useSeededState';
 import { DEFINITION_LOCKED_REASON } from '../budget/DefinitionLock';
 import { apiErrorMessage } from '../../utils/errors';
@@ -80,7 +80,7 @@ const ConvertToExpenseDialog: React.FC<ConvertToExpenseDialogProps> = ({ open, o
           )}
           {holdsMoney && !rolloverLocked && (
             <Notice tone="warn">
-              It holds {formatCurrency(balance)}. Transfer that to another budget item from the Budget page first, or keep it an envelope.
+              It holds {ledgerMoney(balance)}. Transfer that to another budget item from the Budget page first, or keep it an envelope.
             </Notice>
           )}
           <FormActions>

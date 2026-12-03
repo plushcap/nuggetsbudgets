@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Box, Button, Flex, Link as TextLink, SegmentedControl, Table, Text } from '@radix-ui/themes';
 import { ResponsiveBar, type BarCustomLayerProps } from '@nivo/bar';
-import { budgetEventHistoryResponseSchema, budgetExpenseType, BUDGET_PRIORITY_LABELS, transactionReviewStatus, vocabularyLabel } from '@nuggets/shared';
+import { budgetEventHistoryResponseSchema, budgetExpenseType, BUDGET_PRIORITY_LABELS, monthIndexOf, transactionReviewStatus, vocabularyLabel } from '@nuggets/shared';
 import type { z } from 'zod';
 import { currentPeriodFigures, type BudgetItem, type BudgetItemHistory, type BudgetItemMatchingRule, type BudgetPeriodItem, type Transaction } from '../services/api';
 import {
@@ -55,10 +55,10 @@ import {
   PHONE_ONLY,
   TransactionRowButtons,
   WIDE_ONLY,
-  rowDay,
   transactionName,
   useTransactionRowActions,
 } from '../components/entityDetail/transactionRowActions';
+import { shortDate } from '../components/transactions/transactionRows';
 import {
   ITEM_KIND_LABELS,
   activityRows,
@@ -442,7 +442,7 @@ const ViewBudgetItemPage: React.FC = () => {
     if (!current || target === null) return null;
     if (!nextPayment) return null;
     // Whole months from the household's month to the payment's, and the money in whole cents.
-    const monthsUntil = (Number(nextPayment.slice(0, 4)) - Number(today.slice(0, 4))) * 12 + Number(nextPayment.slice(5, 7)) - Number(today.slice(5, 7));
+    const monthsUntil = monthIndexOf(nextPayment) - monthIndexOf(today);
     const cents = centsOf(saved) + centsOf(budgetItem.default_budget_amount) * monthsUntil;
     const targetCents = centsOf(target);
     const status = cents < targetCents ? 'danger' : cents * 100 < targetCents * 105 ? 'warning' : 'success';
@@ -559,7 +559,7 @@ const ViewBudgetItemPage: React.FC = () => {
   // when it left the item and green when it came in.
   const dayCell = (row: ActivityRow) => (
     <Table.Cell {...FIRST_CELL} className={`${WIDE_ONLY} whitespace-nowrap`}>
-      <Text weight="medium">{rowDay(row.day)}</Text>
+      <Text weight="medium">{shortDate(row.day)}</Text>
     </Table.Cell>
   );
   const eventCell = (row: ActivityRow) => (
@@ -586,7 +586,7 @@ const ViewBudgetItemPage: React.FC = () => {
             <Flex align="center" gap="2" wrap="wrap">
               <Text color="gray" weight="regular" className="note-text">
                 <span className={PHONE_ONLY}>
-                  {rowDay(row.day)} · {row.label}
+                  {shortDate(row.day)} · {row.label}
                   {row.transaction.account_name ? ' · ' : ''}
                 </span>
                 {row.transaction.account_name}
@@ -613,7 +613,7 @@ const ViewBudgetItemPage: React.FC = () => {
           <Text weight="medium">{row.event.description || row.label}</Text>
           <Text as="div" color="gray" weight="regular" className="note-text">
             <span className={PHONE_ONLY}>
-              {rowDay(row.day)} · {row.label}
+              {shortDate(row.day)} · {row.label}
               {row.event.periodName !== 'Unknown' ? ` · ${row.event.periodName}` : ''}
             </span>
             <span className={WIDE_ONLY}>

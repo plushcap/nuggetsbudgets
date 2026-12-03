@@ -1,5 +1,15 @@
-import { amountCents, budgetExpenseType, centsAmount, goalStatus, deriveAccountConnectionHealth, type ActualRemaining, type BillMonthView, type BillOccurrence } from '@nuggets/shared';
-import { computeAllSubtotals, deriveBudgetSections } from '../../pages/budgetPageCalcs';
+import {
+  amountCents,
+  budgetExpenseType,
+  centsAmount,
+  computeAllSubtotals,
+  deriveAccountConnectionHealth,
+  deriveBudgetSections,
+  goalStatus,
+  type ActualRemaining,
+  type BillMonthView,
+  type BillOccurrence,
+} from '@nuggets/shared';
 import type { Account, BudgetPeriodItem, Goal } from '../../services/api';
 import { calculateActualRemaining } from '../../utils/budgetRemaining';
 import { calendarDaysBetween } from '../../utils/dateUtils';

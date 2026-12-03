@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useForm, useWatch, type FieldErrors } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { withUnreadableAmounts } from '../components/forms/optionalAmount';
@@ -32,8 +32,8 @@ import FormActions from '../components/FormActions';
 import SettingsSection from '../components/SettingsSection';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import { useConfirmation } from '../hooks/useConfirmation';
-import AccountFormFields, { ACCOUNT_FIELD_LABELS, type AccountFormData } from '../components/forms/AccountFormFields';
-import { accountFormData, accountFormValues } from '../utils/accountFormData';
+import AccountFormFields, { type AccountFormData } from '../components/forms/AccountFormFields';
+import { accountFormData, accountFormInvalid, accountFormValues } from '../utils/accountFormData';
 import AccountImageField, { useAccountImage } from '../components/forms/AccountImageField';
 import AccountBankConnectionSection from '../components/accounts/AccountBankConnectionSection';
 import PageContainer, { PageStack } from '../components/PageContainer';
@@ -222,21 +222,8 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
   const liability = formType === assetType.enum.Liability;
   const budgeting = budgetingSwitches || liability || watched.is_envelope_account;
 
-  // Surface validation failures: without this, react-hook-form silently swallows
-  // a blocked submit (no onSubmit, no toast), so clicking Save appears to do
-  // nothing. This happens when a required Select holds a value the schema rejects
-  // (e.g. a legacy account whose stored type/icon drifted out of the option set).
-  const onInvalid = (formErrors: FieldErrors<AccountFormData>) => {
-    const invalid = Object.keys(formErrors)
-      .map((key) => ACCOUNT_FIELD_LABELS[key as keyof AccountFormData] || key)
-      .join(', ');
-    // Log only field→message; the raw RHF error objects carry DOM/fiber refs.
-    const messages = Object.fromEntries(
-      Object.entries(formErrors).map(([key, e]) => [key, (e as { message?: string })?.message])
-    );
-    logger.warn({ invalidFields: messages }, 'Account update blocked by validation');
-    toast.error(invalid ? `Please fix: ${invalid}` : 'Please fix the highlighted fields before saving.');
-  };
+  // Surface validation failures so a blocked submit isn't silent (no onSubmit, no toast).
+  const onInvalid = accountFormInvalid('update');
 
   /** Details' Save: its fields from the form, the rest as saved. True when it saved. */
   const saveDetails = async (): Promise<boolean> => {

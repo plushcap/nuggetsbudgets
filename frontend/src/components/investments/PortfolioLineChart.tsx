@@ -4,8 +4,7 @@ import { ResponsiveLine, type ComputedDatum, type LineCustomSvgLayerProps } from
 import { useChartTheme } from '../../hooks/useChartTheme';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { ledgerMoney } from '../LedgerMoneyFormat';
-import { calendarDaysBetween, compareCalendarDates, formatCalendarDate } from '../../utils/dateUtils';
-import { DAY_FORMAT } from './reportFigures';
+import { MEDIUM_DATE, calendarDaysBetween, compareCalendarDates, formatCalendarDate } from '../../utils/dateUtils';
 import { dateTicks } from './chartDates';
 
 /** One day's figure on a line. */
@@ -211,7 +210,7 @@ const PortfolioLineChart: React.FC<PortfolioLineChartProps> = ({ lines, level, h
         tooltip={({ point }) => (
           <Box px="3" py="2" className="whitespace-nowrap rounded-[var(--radius-3)] bg-[var(--color-panel-solid)] border border-[var(--gray-6)] text-[var(--gray-12)]">
             <Text as="div" size="1" weight="bold">
-              {formatCalendarDate(point.data.date, undefined, DAY_FORMAT)}
+              {formatCalendarDate(point.data.date, undefined, MEDIUM_DATE)}
             </Text>
             <Text as="div" size="1">
               {point.seriesId}: {ledgerMoney(point.data.y)}

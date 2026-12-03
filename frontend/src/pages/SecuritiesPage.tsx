@@ -16,6 +16,7 @@ import SharedPagination from '../components/SharedPagination';
 import { Money } from '../components/LedgerMoneyFormat';
 import { rowClick } from '../components/StretchedLink';
 import { cx } from '../components/templateStyles';
+import { DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import { useSecuritiesPaginatedQuery } from '../hooks/queries/investments';
 import { formatInstantDate } from '../utils/dateUtils';
@@ -29,10 +30,6 @@ const SMALLEST_PAGE = 25;
 
 /** The type filter's choices: every security type (the server's values), or all. */
 const TYPE_FILTERS: readonly (SecurityType | 'all')[] = ['all', ...SECURITY_TYPES];
-
-/** Columns a phone's table leaves out; the name and type move under the ticker there. */
-const DESKTOP_ONLY = 'max-sm:hidden';
-const PHONE_ONLY = 'sm:hidden';
 
 const SecuritiesPage: React.FC = () => {
   const navigate = useNavigate();

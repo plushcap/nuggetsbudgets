@@ -38,16 +38,17 @@ import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
 import AccountsBulkDialog, { accountsText } from './AccountsBulkDialog';
 import { fieldLabel } from './retirementFieldLabel';
-import { deferralsText, wholeMoney, workplacePaycheckDeferrals, type PaycheckDeferrals } from './paycheckHints';
+import { deferralsText, workplacePaycheckDeferrals, type PaycheckDeferrals } from './paycheckHints';
 import { retirementErrorText } from './retirementErrors';
 import { bodyToSend } from './scenarioBody';
 import { TaxSplitEditor, splitForm, splitFormFromFractions, splitFormProblem, splitOf } from './TaxSplitEditor';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, numberText } from './formParts';
-import { HOLDINGS_STALE_DAYS, TREATMENT_LABELS, TREATMENT_SHORT, ageOfDay, mediumDate, percentText } from './retirementText';
+import { HOLDINGS_STALE_DAYS, TREATMENT_LABELS, TREATMENT_SHORT, ageOfDay, mediumDate, percentText, projectedMoney } from './retirementText';
 import { splitIsStale } from '../accounts/accountFacts';
 import { accountEditPath, accountFactsPath } from '../../utils/accountPaths';
 import { holdsInvestments } from '../../utils/accountKinds';
 import type { RetirementTabProps } from './types';
+import { usePlanRowSelection } from './usePlanRowSelection';
 
 /** Where recording a buy (which makes a tax lot) is. */
 export const RECORD_BUY_PATH = '/investments/buy';
@@ -228,7 +229,7 @@ const PaycheckDeferralsNotice: React.FC<{ deferrals: PaycheckDeferrals; ownerNam
   return (
     <Notice tone="neutral" title={`From ${ownerName ? `${ownerName}’s` : 'the owner’s'} paychecks, ${deferrals.year} so far`}>
       Deferrals {deferralsText(deferrals)}
-      {deferrals.roth_cents > 0 && `, ${wholeMoney(deferrals.roth_cents)} of it Roth`}; the employer’s match {wholeMoney(deferrals.employer_match_cents)}. Every workplace plan of theirs counts toward the one
+      {deferrals.roth_cents > 0 && `, ${projectedMoney(deferrals.roth_cents)} of it Roth`}; the employer’s match {projectedMoney(deferrals.employer_match_cents)}. Every workplace plan of theirs counts toward the one
       limit.
     </Notice>
   );
@@ -472,8 +473,6 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
   const remove = useDeleteRetirementAccountSettingsMutation();
   const resetFields = useResetRetirementRowFieldsMutation();
   const [editing, setEditing] = useState<string | null>(null);
-  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
-  const [bulkOpen, setBulkOpen] = useState(false);
   const [busyField, setBusyField] = useState<{ account: string; field: string } | null>(null);
   const accountOf = useMemo(() => new Map(accounts.map((a) => [a.uuid, a])), [accounts]);
   const modelOf = useMemo(() => new Map(answer.model.accounts.map((a) => [a.uuid, a])), [answer.model.accounts]);
@@ -504,33 +503,18 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
     }
   };
 
-  // Another plan starts with nothing selected (the tab stays mounted while its model loads).
-  const [selectionPlan, setSelectionPlan] = useState(plan.uuid);
-  if (selectionPlan !== plan.uuid) {
-    setSelectionPlan(plan.uuid);
-    setSelected(new Set());
-    setBulkOpen(false);
-  }
-  // The selection in the table's order: only accounts the plan still lists.
-  const selectedAccounts = answer.accounts.filter((meta) => selected.has(meta.account_uuid));
-  if (bulkOpen && selectedAccounts.length === 0) setBulkOpen(false);
-  const clearSelection = () => setSelected(new Set());
+  const {
+    selected,
+    selectedRows: selectedAccounts,
+    dialogOpen: bulkOpen,
+    setDialogOpen: setBulkOpen,
+    clear: clearSelection,
+    toggle,
+    checkedOf,
+  } = usePlanRowSelection(plan.uuid, answer.accounts, (meta) => meta.account_uuid);
   const nameId = (uuid: string) => `retirement-account-name-${uuid}`;
   const allUuids = answer.accounts.map((meta) => meta.account_uuid);
-  const toggle = (uuids: readonly string[]) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      const all = uuids.every((uuid) => current.has(uuid));
-      for (const uuid of uuids) {
-        if (all) next.delete(uuid);
-        else next.add(uuid);
-      }
-      return next;
-    });
-  const allChecked = (() => {
-    const count = allUuids.filter((uuid) => selected.has(uuid)).length;
-    return count === 0 ? false : count === allUuids.length ? true : 'indeterminate';
-  })();
+  const allChecked = checkedOf(allUuids);
 
   // What the plan starts from: the balances of the accounts it includes and keeps.
   const inPlan = answer.accounts.filter((meta) => meta.in_model && modelOf.get(meta.account_uuid)?.included && meta.balance_cents !== null);
@@ -672,7 +656,7 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                   )}
                   {paid && (
                     <Text as="div" color="gray" className={SMALL_TEXT}>
-                      From paychecks, {paid.year}: {wholeMoney(paid.total_cents)} of {wholeMoney(paid.limit_cents)}
+                      From paychecks, {paid.year}: {projectedMoney(paid.total_cents)} of {projectedMoney(paid.limit_cents)}
                     </Text>
                   )}
                 </MoneyCell>
@@ -685,7 +669,7 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                   )}
                   {paid && (
                     <Text as="div" color="gray" className={SMALL_TEXT}>
-                      From paychecks, {paid.year}: {wholeMoney(paid.employer_match_cents)} match
+                      From paychecks, {paid.year}: {projectedMoney(paid.employer_match_cents)} match
                     </Text>
                   )}
                 </MoneyCell>

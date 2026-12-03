@@ -23,7 +23,6 @@ import { mockApi, type ApiRoute } from '../../../test/apiServer';
 import { uuidFor } from '../../../test/fixtures';
 import { AnsweringWorker, claimCellName, TEST_CLAIMING_WORK_BUDGET, TEST_SIMULATION_PATHS } from '../../../test/retirementWorkers';
 import '../../../test/datePicker';
-import { formatCurrency } from '../../../utils/currency';
 import { ledgerMoney } from '../../LedgerMoneyFormat';
 import RetirementPeople from '../RetirementPeople';
 import RetirementSocialSecurity from '../RetirementSocialSecurity';
@@ -220,7 +219,7 @@ const propsOf = (answer: RetirementModelAnswer): RetirementTabProps => ({
   tabHref: (tab) => `/retirement?tab=${tab}`,
 });
 
-const money = (cents: number) => formatCurrency(cents / 100);
+const money = (cents: number) => ledgerMoney(cents / 100);
 
 function serve(extra: Record<string, ApiRoute> = {}) {
   return mockApi({

@@ -50,7 +50,7 @@ import { assignableBudgetItems } from '../utils/budgetItems';
 import { isCalendarDateInRange } from '../utils/dateUtils';
 import { focusFirstError } from '../utils/focusFirstError';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { formatCurrency } from '../utils/currency';
+import { ledgerMoney } from '../components/LedgerMoneyFormat';
 import PageContainer from '../components/PageContainer';
 import { withAccountNumber } from '../utils/accountNumber';
 
@@ -269,7 +269,7 @@ const AddTransactionForm: React.FC<AddTransactionFormProps> = ({ account, budget
       });
 
       if (another) {
-        toast.success(`Added ${TRANSACTION_TYPE_LABELS[formData.type].toLowerCase()}: ${formData.merchant_name.trim()}, ${formatCurrency(formData.amount as number)}`);
+        toast.success(`Added ${TRANSACTION_TYPE_LABELS[formData.type].toLowerCase()}: ${formData.merchant_name.trim()}, ${ledgerMoney(formData.amount as number)}`);
         // The next one of a pile: the same account (the page's), date and type. Everything
         // else starts as the page opens, the budget period included: the one the kept date
         // falls in now, following the date again, whatever was picked for the last one.

@@ -25,16 +25,8 @@ import { calendarDaysBetween, formatCalendarDate } from '../../utils/dateUtils';
 import { centsToAmount } from '../../utils/currency';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 
-const pad = (n: number, width: number): string => String(n).padStart(width, '0');
-
-/** A calendar day plus whole months ('YYYY-MM-DD'), its day of the month kept or the month's last (Jan 31 + 1 is Feb 28), as the engine counts. */
-export function addMonthsToDay(day: string, months: number): string {
-  const index = Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1 + months;
-  const year = Math.floor(index / 12);
-  const month = (index % 12) + 1;
-  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  return `${pad(year, 4)}-${pad(month, 2)}-${pad(Math.min(Number(day.slice(8, 10)), last), 2)}`;
-}
+/** A calendar day plus whole months ('YYYY-MM-DD'), as the engine counts them. */
+export { addMonthsToDay } from '@nuggets/shared';
 
 /** The words the retirement pages use for the plan's values (the server's are the keys). */
 

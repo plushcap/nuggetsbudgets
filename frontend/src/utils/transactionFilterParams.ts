@@ -35,6 +35,52 @@ export const assigneeFilterParams = (
 };
 
 /**
+ * The filters both transaction requests take (the list's and an account's register's), in the
+ * order they send them.
+ */
+const commonFilterParams = (filters: TransactionFilters): Record<string, string> => {
+  const params: Record<string, string> = {};
+
+  if (filters.search) {
+    params.search = filters.search;
+  }
+
+  if (filters.reviewStatus && filters.reviewStatus !== 'all') {
+    params.review_status = filters.reviewStatus;
+  }
+
+  if (filters.dateFrom) {
+    params.date_from = filters.dateFrom;
+  }
+
+  if (filters.dateTo) {
+    params.date_to = filters.dateTo;
+  }
+
+  if (filters.transactionType && filters.transactionType !== 'all') {
+    params.type = filters.transactionType;
+  }
+
+  if (filters.budgetPeriodId) {
+    params.budget_period_id = filters.budgetPeriodId.toString();
+  }
+
+  if (filters.budgetItemId) {
+    params.budget_item_id = filters.budgetItemId.toString();
+  }
+
+  if (filters.amountMin !== undefined) {
+    params.amount_min = filters.amountMin.toString();
+  }
+
+  if (filters.amountMax !== undefined) {
+    params.amount_max = filters.amountMax.toString();
+  }
+
+  return params;
+};
+
+/**
  * Build query parameters for API filtering
  * Use this when you want to filter transactions on the backend
  */
@@ -44,42 +90,8 @@ export const buildTransactionFilterParams = (filters: TransactionFilters, curren
   if (filters.accountId) {
     params.account_id = filters.accountId.toString();
   }
-  
-  if (filters.search) {
-    params.search = filters.search;
-  }
-  
-  if (filters.reviewStatus && filters.reviewStatus !== 'all') {
-    params.review_status = filters.reviewStatus;
-  }
-  
-  if (filters.dateFrom) {
-    params.date_from = filters.dateFrom;
-  }
-  
-  if (filters.dateTo) {
-    params.date_to = filters.dateTo;
-  }
-  
-  if (filters.transactionType && filters.transactionType !== 'all') {
-    params.type = filters.transactionType;
-  }
-  
-  if (filters.budgetPeriodId) {
-    params.budget_period_id = filters.budgetPeriodId.toString();
-  }
-  
-  if (filters.budgetItemId) {
-    params.budget_item_id = filters.budgetItemId.toString();
-  }
-  
-  if (filters.amountMin !== undefined) {
-    params.amount_min = filters.amountMin.toString();
-  }
-  
-  if (filters.amountMax !== undefined) {
-    params.amount_max = filters.amountMax.toString();
-  }
+
+  Object.assign(params, commonFilterParams(filters));
 
   if (filters.closedPeriod) {
     params.closed_period = 'true';
@@ -150,50 +162,10 @@ export const parseUrlFilters = (searchParams: URLSearchParams): Partial<Transact
 };
 
 /**
- * Build query parameters for account transaction filtering
- * Similar to buildTransactionFilterParams but for account-specific API
+ * Build query parameters for account transaction filtering: the filters an account's register
+ * takes, which are the list's without the account, the assignee and the list's own flags.
  */
-export const buildAccountTransactionFilterParams = (filters: TransactionFilters): Record<string, string> => {
-  const params: Record<string, string> = {};
-  
-  if (filters.search) {
-    params.search = filters.search;
-  }
-  
-  if (filters.reviewStatus && filters.reviewStatus !== 'all') {
-    params.review_status = filters.reviewStatus;
-  }
-  
-  if (filters.dateFrom) {
-    params.date_from = filters.dateFrom;
-  }
-  
-  if (filters.dateTo) {
-    params.date_to = filters.dateTo;
-  }
-  
-  if (filters.transactionType && filters.transactionType !== 'all') {
-    params.type = filters.transactionType;
-  }
-  
-  if (filters.budgetPeriodId) {
-    params.budget_period_id = filters.budgetPeriodId.toString();
-  }
-  
-  if (filters.budgetItemId) {
-    params.budget_item_id = filters.budgetItemId.toString();
-  }
-  
-  if (filters.amountMin !== undefined) {
-    params.amount_min = filters.amountMin.toString();
-  }
-  
-  if (filters.amountMax !== undefined) {
-    params.amount_max = filters.amountMax.toString();
-  }
-  
-  return params;
-};
+export const buildAccountTransactionFilterParams = (filters: TransactionFilters): Record<string, string> => commonFilterParams(filters);
 
 /**
  * A URL amount bound as its box will show it (2 decimals, rounded as CurrencyInput's

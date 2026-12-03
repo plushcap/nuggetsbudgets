@@ -76,7 +76,6 @@ const TransactionListCard: React.FC<TransactionListCardProps> = ({
     openNotes={list.openNotes}
     toolbar={(bulkActions) => (
       <SharedTransactionFilter
-        variant="toolbar"
         filters={list.filters}
         onFiltersChange={list.setFilters}
         defaultFilters={list.defaultFilters}
@@ -85,7 +84,6 @@ const TransactionListCard: React.FC<TransactionListCardProps> = ({
         accounts={list.accounts}
         users={list.users}
         currentUserId={list.currentUserId}
-        loading={list.loading}
         showFilters={showFilters}
         {...(views ? { views } : {})}
         {...(viewKeys ? { viewKeys } : {})}

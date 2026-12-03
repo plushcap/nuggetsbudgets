@@ -16,6 +16,8 @@ import SharedPagination from '../components/SharedPagination';
 import { Money } from '../components/LedgerMoneyFormat';
 import { rowClick } from '../components/StretchedLink';
 import { cx } from '../components/templateStyles';
+import { DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
+import { INVESTMENT_EVENT_TABS } from '../components/InvestmentEventTabs';
 import { useHoldingEventsQuery, useSecuritiesQuery } from '../hooks/queries/investments';
 import { useAccountsQuery } from '../hooks/queries/accounts';
 import { DateUtils } from '../utils/dateUtils';
@@ -23,29 +25,15 @@ import { EMPTY_LIST } from '../utils/emptyList';
 import { holdingEventLabel, signedEventAmount } from '../utils/investmentText';
 import { oneOf } from '../utils/vocabularyOptions';
 import { holdsInvestments } from '../utils/accountKinds';
+import { uuidParam } from '../utils/uuidParam';
 
 const DEFAULT_PAGE_SIZE = 50;
 /** The smallest page size the pager offers: a ledger no longer than it has no size to choose. */
 const SMALLEST_PAGE = 25;
 const ALL = 'all';
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The filter's choices: every event type (the server's values), or all. */
 const EVENT_TYPE_FILTERS: readonly (HoldingEventType | typeof ALL)[] = [ALL, ...HOLDING_EVENT_TYPES];
-
-/** The six kinds of event to record, as the event pages' own tabs name them. */
-const EVENTS = [
-  { label: 'Buy', to: '/investments/buy' },
-  { label: 'Sell', to: '/investments/sell' },
-  { label: 'Dividend', to: '/investments/dividend' },
-  { label: 'Fee', to: '/investments/fee' },
-  { label: 'Price', to: '/investments/prices/add' },
-  { label: 'Corporate action', to: '/investments/corporate-action' },
-] as const;
-
-/** Columns a phone's table leaves out; the account, shares and price move under the security there. */
-const DESKTOP_ONLY = 'max-sm:hidden';
-const PHONE_ONLY = 'sm:hidden';
 
 /** A share count as recorded: up to six decimals, thousands grouped. */
 const sharesText = (shares: number | null): string => (shares === null ? '—' : shares.toLocaleString(undefined, { maximumFractionDigits: 6 }));
@@ -56,12 +44,8 @@ const InvestmentActivityPage: React.FC = () => {
   // "All activity" link and a shared link open the same view.
   const [params, setParams] = useSearchParams();
   const eventType = oneOf(EVENT_TYPE_FILTERS, params.get('event')) ?? ALL;
-  const uuidParam = (name: string): string => {
-    const value = params.get(name);
-    return value && UUID.test(value) ? value : ALL;
-  };
-  const security = uuidParam('security');
-  const account = uuidParam('account');
+  const security = uuidParam(params, 'security') ?? ALL;
+  const account = uuidParam(params, 'account') ?? ALL;
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
@@ -113,7 +97,7 @@ const InvestmentActivityPage: React.FC = () => {
               </Button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Content align="end">
-              {EVENTS.map((event) => (
+              {INVESTMENT_EVENT_TABS.map((event) => (
                 <DropdownMenu.Item key={event.to} asChild>
                   <Link to={event.to}>{event.label}</Link>
                 </DropdownMenu.Item>

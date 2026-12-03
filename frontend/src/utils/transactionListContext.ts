@@ -18,6 +18,7 @@
  * Session storage, not the address: which list someone came from is the visit's, not the
  * transaction's, and a shared link to a transaction shouldn't carry it.
  */
+import { isUuid } from '@nuggets/shared';
 import { readStoredJson, writeStored, writeStoredJson } from './storage';
 
 export const TRANSACTION_LIST_CONTEXT_KEY = 'nuggets-transaction-list-context';
@@ -99,7 +100,7 @@ export function transactionListContextFor(returnTo: string | null | undefined): 
   if (typeof params !== 'object' || params === null || Array.isArray(params)) return null;
   const entries = Object.entries(params);
   if (!entries.every(([, value]) => typeof value === 'string')) return null;
-  if (tagUuid !== undefined && (typeof tagUuid !== 'string' || !UUID.test(tagUuid))) return null;
+  if (tagUuid !== undefined && !isUuid(tagUuid)) return null;
   return {
     // The page and its size are the list's, never a filter.
     params: Object.fromEntries(entries.filter(([key]) => key !== 'page' && key !== 'limit')) as TransactionListParams,
@@ -107,8 +108,6 @@ export function transactionListContextFor(returnTo: string | null | undefined): 
     pageSize: typeof pageSize === 'number' && Number.isInteger(pageSize) && pageSize > 0 ? pageSize : null,
   };
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Where Back leads from a transaction `position` rows into the list (its neighbours' answer):

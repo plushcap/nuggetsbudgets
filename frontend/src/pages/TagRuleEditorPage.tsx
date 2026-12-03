@@ -1,9 +1,10 @@
-import React, { useEffect, useId, useMemo, useReducer, useState } from 'react';
+import React, { useId, useMemo, useReducer, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'react-hot-toast';
 import { Button, Callout, Flex, SegmentedControl, Text, TextField } from '@radix-ui/themes';
 import {
+  isUuid,
   TAG_RULE_APPLIES_TO,
   TAG_RULE_MODES,
   TAG_RULE_PROBLEM_LABELS,
@@ -23,6 +24,7 @@ import {
   useTagsQuery,
   useUpdateTagRuleMutation,
 } from '../hooks/queries';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import type { Tag } from '../services/api';
 import type { TagRule } from '../services/api/tagRules';
 import { createDefaultTagRuleForm, type TagRuleFormData } from '../types/forms';
@@ -72,20 +74,6 @@ import { sameOriginPath } from '../utils/safeUrls';
 
 /** How long the conditions rest before what they match is asked again. */
 export const PREVIEW_DEBOUNCE_MS = 400;
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** `value`, once it has stayed the same (by its JSON) for `delay` ms. */
-function useSettled<T>(value: T, delay: number): T {
-  const text = JSON.stringify(value);
-  const [settled, setSettled] = useState(text);
-  useEffect(() => {
-    if (text === settled) return undefined;
-    const timer = setTimeout(() => setSettled(text), delay);
-    return () => clearTimeout(timer);
-  }, [text, settled, delay]);
-  return useMemo(() => JSON.parse(settled) as T, [settled]);
-}
 
 /** The report root a tag is under (its top-level tag, when that is one), from the ledger's tags. */
 function reportRootOf(tagUuid: string | null, tags: readonly Tag[]): string | null {
@@ -155,7 +143,7 @@ const TagRuleEditor: React.FC<EditorProps> = ({ kind, rule, start, back }) => {
   const outside = useMemo(() => leavesOutside(root, appliesTo), [root, appliesTo]);
 
   // What the conditions match now: asked once they rest, while the server would take them.
-  const settledTest = useSettled<TagRuleTestInput | null>(check.test, PREVIEW_DEBOUNCE_MS);
+  const settledTest = useDebouncedValue<TagRuleTestInput | null>(check.test, PREVIEW_DEBOUNCE_MS);
   const preview = useTagRuleTestQuery(settledTest, { meta: { suppressErrorToast: true } });
   const waiting = check.test !== null && JSON.stringify(check.test) !== JSON.stringify(settledTest);
   const firstProblem = check.tree ?? [...check.nodes.values()][0] ?? null;
@@ -420,9 +408,9 @@ const TagRuleEditorPage: React.FC<{ kind?: RuleKind }> = ({ kind: pageKind = 'ta
 
   const start = useMemo<EditorProps['start']>(() => {
     const item = searchParams.get('budget_item');
-    if (item && UUID.test(item)) return { field: 'budget_item', uuid: item };
+    if (isUuid(item)) return { field: 'budget_item', uuid: item };
     const merchant = searchParams.get('merchant');
-    if (merchant && UUID.test(merchant)) return { field: 'merchant', uuid: merchant };
+    if (isUuid(merchant)) return { field: 'merchant', uuid: merchant };
     return null;
   }, [searchParams]);
 

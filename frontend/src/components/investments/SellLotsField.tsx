@@ -6,10 +6,11 @@ import FieldError, { fieldErrorProps } from '../forms/FieldError';
 import { Money } from '../LedgerMoneyFormat';
 import StatusDot from '../StatusDot';
 import { LABEL_INK, SMALL_TEXT, cx } from '../templateStyles';
-import { formatCalendarDate } from '../../utils/dateUtils';
+import { MEDIUM_DATE, formatCalendarDate } from '../../utils/dateUtils';
 import { decimalUnits, unitsText } from '../../utils/decimalText';
 import type { SellEventFormData } from '../../types/forms';
 import type { CustomFieldProps } from './investmentEventForm';
+import { DESKTOP_ONLY, PHONE_ONLY } from './reportFigures';
 
 /** Share counts are kept to 6 decimal places. */
 export const SHARE_PLACES = 6;
@@ -34,13 +35,6 @@ export function lotTally(values: SellEventFormData, openLots: readonly TaxLot[])
 }
 
 const acquired = (lot: TaxLot) => String(lot.acquisition_date).slice(0, 10);
-
-/** How the list writes a lot's day: "Jan 2, 2025". */
-const DAY_FORMAT: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
-
-/** A column a phone's list leaves out (its figure goes under the lot's day instead), so the list fits it. */
-const DESKTOP_ONLY = 'max-sm:hidden';
-const PHONE_ONLY = 'sm:hidden';
 
 /**
  * A specific-lots sale's lot list, across the form: each open lot's basis, per share and in
@@ -83,7 +77,7 @@ export const SellLotsField: React.FC<CustomFieldProps<SellEventFormData, SellLoo
               return (
                 <Table.Row key={lot.uuid} align="center">
                   <Table.RowHeaderCell>
-                    <Text className="whitespace-nowrap">{formatCalendarDate(acquired(lot), undefined, DAY_FORMAT)}</Text>
+                    <Text className="whitespace-nowrap">{formatCalendarDate(acquired(lot), undefined, MEDIUM_DATE)}</Text>
                     <Text as="div" color="gray" className={cx(SMALL_TEXT, PHONE_ONLY)}>
                       {lot.shares_remaining} at <Money amount={lot.cost_basis_per_share} />
                     </Text>

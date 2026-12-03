@@ -1,7 +1,15 @@
+import type { BudgetSections as SharedBudgetSections, BudgetSubtotals, ExpenseGrouped as SharedExpenseGrouped, Subtotal } from '@nuggets/shared';
 import type { BudgetPeriodItem } from '../../services/api';
-import type { BudgetSections, BudgetSubtotals, Subtotal } from '../../pages/budgetPageCalcs';
 import { BUDGET_SUBTYPE_ORDER, BUDGET_TYPE_ORDER } from './budgetFigures';
 import type { BudgetCollapse } from './useBudgetCollapse';
+
+/**
+ * The Budget page's sections (`@nuggets/shared`'s deriveBudgetSections, so the MCP server and the
+ * backend work out the same figures), of its items: expense items grouped by type -> subtype, each
+ * subtype's items sorted by name.
+ */
+export type ExpenseGrouped = SharedExpenseGrouped<BudgetPeriodItem>;
+export type BudgetSections = SharedBudgetSections<BudgetPeriodItem>;
 
 /** One of the Budget list's groups: a header with one line of totals, and its items. */
 export interface BudgetGroup {

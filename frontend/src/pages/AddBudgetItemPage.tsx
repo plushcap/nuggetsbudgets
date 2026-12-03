@@ -25,7 +25,7 @@ import { startingBalanceCorrectionText } from '../components/budget/DefinitionLo
 import IncomeFormFields, { type IncomeFormData, createDefaultIncomeForm } from '../components/forms/IncomeFormFields';
 import ExpenseFormFields, { type ExpenseFormData, createDefaultExpenseForm } from '../components/forms/ExpenseFormFields';
 import BillFormFields, { type BillFormData, createDefaultBillForm } from '../components/forms/BillFormFields';
-import { centsToAmount, perMonthRoundedUp, toCents } from '../utils/currency';
+import { perMonthToCover } from '../utils/currency';
 import PageContainer from '../components/PageContainer';
 
 /**
@@ -203,11 +203,7 @@ export const BillAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', kin
     // Derive default_budget_amount from the payment amount when not set.
     let defaultBudgetAmount = formData.default_budget_amount;
     if (!defaultBudgetAmount && formData.recurring_payment_amount) {
-      const startingBalance = formData.rollover_starting_balance || 0;
-      // In whole cents, rounded up only when the months don't divide it: Math.ceil(x * 100)
-      // asked 150.31 of a 150.30 bill.
-      const remaining = centsToAmount(Math.max(0, toCents(formData.recurring_payment_amount) - toCents(startingBalance)));
-      defaultBudgetAmount = perMonthRoundedUp(remaining, frequency);
+      defaultBudgetAmount = perMonthToCover(formData.recurring_payment_amount, formData.rollover_starting_balance || 0, frequency);
     }
 
     return submitNew(

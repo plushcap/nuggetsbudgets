@@ -24,9 +24,10 @@ import { eyebrowText } from '../components/Eyebrow';
 import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import { CARD_FLUSH, cx } from '../components/templateStyles';
 import BillForecast from '../components/bills/BillForecast';
+import { shortDate } from '../components/transactions/transactionRows';
 import { BillStatusDot, LinkPaymentDialog, MarkPaidDialog, PlacePaymentDialog, SkipDialog } from '../components/bills/BillDialogs';
 import { periodKey } from '../utils/budgetPeriods';
-import { formatCalendarDate, formatCalendarMonth } from '../utils/dateUtils';
+import { formatCalendarMonth } from '../utils/dateUtils';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { writeStored } from '../utils/storage';
@@ -36,14 +37,6 @@ const shiftMonth = (month: string, count: number) => {
   const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7)) - 1 + count;
   return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
 };
-
-/** A day as the month's page names it: "Nov 5", with its year when that isn't the month's. */
-const shortDay = (day: string, month: string) =>
-  formatCalendarDate(
-    day,
-    'en-US',
-    day.slice(0, 4) === month.slice(0, 4) ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' },
-  );
 
 const countOf = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
@@ -108,7 +101,7 @@ const Payment: React.FC<RowProps> = ({ occurrence, month, actions }) => {
       {occurrence.payments.map((payment) => (
         <Flex key={payment.transaction_uuid} direction="column" minWidth="0" maxWidth="100%">
           <Text as="div" className="note-text">
-            <Money amount={payment.amount} /> on {shortDay(payment.date, month)}
+            <Money amount={payment.amount} /> on {shortDate(payment.date, month)}
             {payment.account ? ` · ${payment.account}` : ''}
           </Text>
           <Link asChild size="1" underline="always" truncate>
@@ -118,7 +111,7 @@ const Payment: React.FC<RowProps> = ({ occurrence, month, actions }) => {
       ))}
       {byHand && (
         <Text as="div" className="note-text">
-          <Money amount={occurrence.paid} /> on {shortDay(occurrence.paid_date ?? occurrence.due_date, month)} · by hand
+          <Money amount={occurrence.paid} /> on {shortDate(occurrence.paid_date ?? occurrence.due_date, month)} · by hand
         </Text>
       )}
       {byHand && occurrence.note && (
@@ -144,7 +137,7 @@ const Payment: React.FC<RowProps> = ({ occurrence, month, actions }) => {
               variant="soft"
               color="gray"
               className={RECORD_BUTTON}
-              aria-label={`Record payment for ${occurrence.bill.name}, due ${shortDay(occurrence.due_date, month)}`}
+              aria-label={`Record payment for ${occurrence.bill.name}, due ${shortDate(occurrence.due_date, month)}`}
             >
               Record payment
             </Button>
@@ -163,7 +156,7 @@ const Payment: React.FC<RowProps> = ({ occurrence, month, actions }) => {
 const MoreMenu: React.FC<RowProps> = ({ occurrence, month, actions }) => (
   <DropdownMenu.Root>
     <DropdownMenu.Trigger>
-      <IconButton variant="ghost" color="gray" aria-label={`Actions for ${occurrence.bill.name}, due ${shortDay(occurrence.due_date, month)}`}>
+      <IconButton variant="ghost" color="gray" aria-label={`Actions for ${occurrence.bill.name}, due ${shortDate(occurrence.due_date, month)}`}>
         <MoreHorizontal size={16} />
       </IconButton>
     </DropdownMenu.Trigger>
@@ -182,7 +175,7 @@ const MoreMenu: React.FC<RowProps> = ({ occurrence, month, actions }) => (
       {occurrence.payments.length > 0 && <DropdownMenu.Separator />}
       {occurrence.payments.map((payment) => (
         <DropdownMenu.Item key={payment.transaction_uuid} onSelect={() => actions.unlink(occurrence, payment.transaction_uuid)}>
-          Unlink {ledgerMoney(payment.amount)} on {shortDay(payment.date, month)}
+          Unlink {ledgerMoney(payment.amount)} on {shortDate(payment.date, month)}
         </DropdownMenu.Item>
       ))}
       <DropdownMenu.Separator />
@@ -236,7 +229,7 @@ const BillList: React.FC<{ view: BillMonthView; actions: RowActions }> = ({ view
                 <BillName occurrence={occurrence} />
               </Table.RowHeaderCell>
               <Table.Cell className="whitespace-nowrap">
-                <Text color="gray">{shortDay(occurrence.due_date, view.month)}</Text>
+                <Text color="gray">{shortDate(occurrence.due_date, view.month)}</Text>
               </Table.Cell>
               <MoneyCell>
                 <Money amount={occurrence.expected} />
@@ -279,7 +272,7 @@ const BillList: React.FC<{ view: BillMonthView; actions: RowActions }> = ({ view
               </Flex>
               <Flex justify="between" align="center" gap="3">
                 <Text color="gray" className="note-text">
-                  Due {shortDay(occurrence.due_date, view.month)}
+                  Due {shortDate(occurrence.due_date, view.month)}
                 </Text>
                 <BillStatusDot status={occurrence.status} />
               </Flex>
@@ -412,7 +405,7 @@ const BillMonth: React.FC<{ month: string }> = ({ month }) => {
                   {payment.bill.name}
                 </Text>
                 <Text color="gray" className="note-text">
-                  {shortDay(payment.date, month)} · {ledgerMoney(payment.amount)}
+                  {shortDate(payment.date, month)} · {ledgerMoney(payment.amount)}
                   {payment.description ? ` · ${payment.description}` : ''}
                 </Text>
               </Flex>
@@ -421,7 +414,7 @@ const BillMonth: React.FC<{ month: string }> = ({ month }) => {
                 variant="soft"
                 color="gray"
                 className={ASSIGN_BUTTON}
-                aria-label={`Assign the ${shortDay(payment.date, month)} ${payment.bill.name} payment`}
+                aria-label={`Assign the ${shortDate(payment.date, month)} ${payment.bill.name} payment`}
                 onClick={() => setDialog({ kind: 'place', payment })}
               >
                 Assign

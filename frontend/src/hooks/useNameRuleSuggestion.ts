@@ -1,23 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { merchantRuleCreateSchema, ruleTextFromMerchantName, type CountedMerchantRuleMethod, type MerchantRuleMatches } from '@nuggets/shared';
 import { countMerchantRuleMatches } from '../services/api';
 import { merchantRuleMatchesKey, useMerchantRuleMatchesQuery, type UnsavedMerchantRule } from './queries';
 import { plural, takeableCount } from '../components/merchants/ruleTakeText';
+import { useDebouncedValue } from './useDebouncedValue';
 
 /** How long the typing rests before the rule is counted. */
 export const RULE_COUNT_DEBOUNCE_MS = 400;
-
-/** `value`, once it has stayed the same for `delay` ms. */
-function useDebouncedValue<T>(value: T, delay: number, same: (a: T, b: T) => boolean): T {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    if (same(value, settled)) return undefined;
-    const timer = setTimeout(() => setSettled(value), delay);
-    return () => clearTimeout(timer);
-  }, [value, settled, delay, same]);
-  return settled;
-}
 
 const sameRule = (a: UnsavedMerchantRule | null, b: UnsavedMerchantRule | null) =>
   a === b || (a !== null && b !== null && a.method === b.method && a.text === b.text);
@@ -92,7 +82,7 @@ export function useNameRuleSuggestion(name: string): NameRuleSuggestion {
   const valid = trimmed !== '' && checked.success;
 
   const current = useMemo<UnsavedMerchantRule | null>(() => (valid ? { method, text: trimmed } : null), [valid, method, trimmed]);
-  const settled = useDebouncedValue(current, RULE_COUNT_DEBOUNCE_MS, sameRule);
+  const settled = useDebouncedValue(current, RULE_COUNT_DEBOUNCE_MS);
   const query = useMerchantRuleMatchesQuery(settled);
   const count = current === null ? null : (query.data ?? null);
   const fresh = count !== null && !query.isPlaceholderData && sameRule(settled, current) && count.matching_text === trimmed && count.method === method;

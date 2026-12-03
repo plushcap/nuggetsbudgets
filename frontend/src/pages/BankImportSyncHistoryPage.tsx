@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Box, Button, Flex, IconButton, Select, Table, Text, Tooltip, VisuallyHidden } from '@radix-ui/themes';
-import { SYNC_LOG_SEARCH_MAX, type SyncLog } from '@nuggets/shared';
+import { isUuid, SYNC_LOG_SEARCH_MAX, type SyncLog } from '@nuggets/shared';
 import {
   useImportSettingsQuery,
   useImportSyncLogQuery,
@@ -15,6 +15,7 @@ import { syncFailureMessage, syncOutcomeNotice } from '../utils/importSyncMessag
 import { logger } from '../utils/logger';
 import { useAccountsQuery } from '../hooks/queries';
 import { useInstitutionsQuery } from '../hooks/queries/referenceData';
+import { usePageInRange } from '../hooks/usePageInRange';
 import { formatInstantDate } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import SettingsPageHeader from '../components/SettingsPageHeader';
@@ -37,7 +38,6 @@ const PAGE_SIZES = [25, 50, 100] as const;
 /** How long the search waits after the last keystroke before it asks the server. */
 export const SYNC_SEARCH_DEBOUNCE_MS = 300;
 const ALL = 'all';
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The URL's `page`: a whole number from 1, else 1. */
 const pageOf = (param: string | null): number => {
@@ -95,7 +95,7 @@ const BankImportSyncHistoryPage: React.FC = () => {
   const status = wordOf(params.get('status'));
   const trigger = wordOf(params.get('trigger'));
   const accountParam = params.get('account');
-  const account = accountParam && UUID.test(accountParam) ? accountParam : ALL;
+  const account = isUuid(accountParam) ? accountParam : ALL;
   const page = pageOf(params.get('page'));
   // The search box's text as typed; the address (and the request) gets it once the typing settles.
   const [searchTerm, setSearchTerm] = useState(search);
@@ -123,7 +123,7 @@ const BankImportSyncHistoryPage: React.FC = () => {
       ),
     [setSearchParams],
   );
-  const setPage = (next: number) => setParams({ page: next > 1 ? String(next) : null });
+  const setPage = useCallback((next: number) => setParams({ page: next > 1 ? String(next) : null }), [setParams]);
   /** A filter's new choice, from the first page of what it leaves. */
   const setFilter = (name: 'status' | 'trigger' | 'account') => (value: string) =>
     setParams({ [name]: value === ALL ? null : value, page: null });
@@ -158,10 +158,7 @@ const BankImportSyncHistoryPage: React.FC = () => {
   const totalPages = Math.max(1, Math.ceil(matching / pageSize));
 
   // A page past the last (a link to one, or syncs deleted since): the last page there is.
-  const pastTheEnd = data !== undefined && !isPlaceholderData && page > totalPages;
-  useEffect(() => {
-    if (pastTheEnd) setParams({ page: totalPages > 1 ? String(totalPages) : null });
-  }, [pastTheEnd, totalPages, setParams]);
+  usePageInRange(page, data !== undefined && !isPlaceholderData ? totalPages : undefined, setPage);
 
   // A log names its account and institution by id: their names, for the row's detail.
   const { data: accounts } = useAccountsQuery(true, { meta: { suppressErrorToast: true } });

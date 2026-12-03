@@ -1,13 +1,3 @@
-import { formatMoney } from '@nuggets/shared';
-
-/**
- * An amount in accounting style: a negative one in parentheses, ($12.50). The app has one money
- * formatter, formatMoney from @nuggets/shared: show an amount with it, and with
- * this for the accounting style; `npm run lint:guard` refuses an Intl currency format written by
- * hand. It never shows a negative zero: -0.004 is $0.00.
- */
-export const formatCurrency = (amount: number): string => formatMoney(amount, { negative: 'parentheses' });
-
 /**
  * A dollar amount in whole cents. Most two-decimal amounts have no exact
  * float (0.1 + 0.2 !== 0.3), but their cents are integers, which add and compare
@@ -33,3 +23,11 @@ export const centsToAmount = (cents: number): number => cents / 100 || 0;
  */
 export const perMonthRoundedUp = (amount: number, months: number): number =>
   centsToAmount(Math.ceil(toCents(amount) / Math.max(1, months)));
+
+/**
+ * What to put aside each month over `months` to have `amount` when `held` is there already: what
+ * is still missing (none when `held` covers it), spread with perMonthRoundedUp. A bill's monthly
+ * budget, from its payment and its envelope's balance.
+ */
+export const perMonthToCover = (amount: number, held: number, months: number): number =>
+  perMonthRoundedUp(centsToAmount(Math.max(0, toCents(amount) - toCents(held))), months);

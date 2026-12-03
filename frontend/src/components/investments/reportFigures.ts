@@ -25,9 +25,6 @@ export function listed(names: readonly string[]): string {
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${last}` : last;
 }
 
-/** How the reports write a day: "Oct 5, 2026". */
-export const DAY_FORMAT: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
-
 /** A column a phone's table leaves out. */
 export const DESKTOP_ONLY = 'max-sm:hidden';
 /** A line that stands in for those columns, on a phone only. */

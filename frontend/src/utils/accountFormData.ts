@@ -1,5 +1,8 @@
+import type { FieldErrors } from 'react-hook-form';
+import { toast } from 'react-hot-toast';
 import type { Account } from '../services/api';
-import type { AccountFormData } from '../components/forms/AccountFormFields';
+import { ACCOUNT_FIELD_LABELS, type AccountFormData } from '../components/forms/AccountFormFields';
+import { logger } from './logger';
 
 /**
  * An account's edit form, as values and as the PUT /api/accounts/:uuid multipart body. The
@@ -114,4 +117,22 @@ export const accountFormData = (formData: AccountFormData, image: File | null): 
     body.append('account_image', image);
   }
   return body;
+};
+
+/**
+ * The account form's refused submit, said: without it react-hook-form swallows a blocked submit
+ * (no onSubmit, no toast), so Save appears to do nothing. That happens when a required Select
+ * holds a value the schema rejects (a legacy account whose stored type or icon drifted out of
+ * the option set). `action` names the save in the log line ("create", "update").
+ */
+export const accountFormInvalid = (action: 'create' | 'update') => (formErrors: FieldErrors<AccountFormData>): void => {
+  const invalid = Object.keys(formErrors)
+    .map((key) => ACCOUNT_FIELD_LABELS[key as keyof AccountFormData] || key)
+    .join(', ');
+  // Log only field→message; the raw RHF error objects carry DOM/fiber refs.
+  const messages = Object.fromEntries(
+    Object.entries(formErrors).map(([key, e]) => [key, (e as { message?: string })?.message])
+  );
+  logger.warn({ invalidFields: messages }, `Account ${action} blocked by validation`);
+  toast.error(invalid ? `Please fix: ${invalid}` : 'Please fix the highlighted fields before saving.');
 };

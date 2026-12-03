@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { W2_TAX_YEARS } from '@nuggets/shared';
+import { isUuid, W2_TAX_YEARS } from '@nuggets/shared';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { useEmployersQuery } from '../hooks/queries';
 import PageContainer from '../components/PageContainer';
@@ -11,7 +11,6 @@ import { eyebrowText } from '../components/Eyebrow';
 import { useBreadcrumb } from '../components/shell/pageChrome';
 import { createDefaultW2Form, type W2FormData } from '../types/forms';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The address's `year`, when it is one a W-2 can be for (1970 to 2100); else null. */
 function addressYear(value: string | null): string | null {
@@ -35,7 +34,7 @@ const AddW2Page: React.FC = () => {
   const person = params.get('person');
   const year = addressYear(params.get('year'));
   const employerParam = params.get('employer');
-  const wantsEmployer = employerParam !== null && UUID.test(employerParam);
+  const wantsEmployer = isUuid(employerParam);
   // The form's own list (archived ones too), so it is asked once; waited for only when the address names an employer.
   const employersQuery = useEmployersQuery(true);
   const employersKnown = !wantsEmployer || !employersQuery.isLoading;
@@ -44,7 +43,7 @@ const AddW2Page: React.FC = () => {
     const employer = wantsEmployer ? employersQuery.data?.find((e) => e.uuid.toLowerCase() === employerParam.toLowerCase()) : undefined;
     setInitial({
       ...createDefaultW2Form(year ?? String(Number(today.slice(0, 4)) - 1), {
-        ...(person && UUID.test(person) ? { person_uuid: person } : {}),
+        ...(isUuid(person) ? { person_uuid: person } : {}),
         ...(employer ? { employer_uuid: employer.uuid } : {}),
       }),
       ...(employer?.ein ? { employer_ein: employer.ein } : {}),

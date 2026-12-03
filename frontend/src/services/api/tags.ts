@@ -30,7 +30,6 @@ import {
   transactionTagsResponseSchema,
   type ReportRoot as SharedReportRoot,
   type TagBreakdownSlice,
-  type TagReportFlowMeasure,
   type TagReportRootSet,
   type TagSummary,
   type TagTimeSeriesBucket,
@@ -325,9 +324,6 @@ export const removeTransactionTag = async (transactionUuid: string, tagId: numbe
 };
 
 // ==================== REPORT NAMESPACE OPERATIONS ====================
-
-/** tags.report_flow_measure's values (@nuggets/shared). */
-export type ReportFlowMeasure = TagReportFlowMeasure;
 
 /** A report namespace: reportRootResponseSchema. */
 export type ReportRoot = SharedReportRoot;

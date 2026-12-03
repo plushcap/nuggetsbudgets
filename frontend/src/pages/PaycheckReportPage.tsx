@@ -11,6 +11,7 @@ import { EMPTY_LIST } from '../utils/emptyList';
 import { formatCalendarMonth } from '../utils/dateUtils';
 import { csvAmount, csvOf, fileNamePart, type CsvColumn } from '../utils/reportCsv';
 import { asPrinted, categoryOrder, groupOrder, groupsInOrder, hoursText } from '../utils/paychecks';
+import { uuidParam } from '../utils/uuidParam';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageLoader from '../components/PageLoader';
 import ReportHeader from '../components/ReportHeader';
@@ -37,7 +38,6 @@ import { SMALL_TEXT } from '../components/templateStyles';
  */
 
 const ALL = 'all';
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const YEAR = /^\d{4}$/;
 const NARROW = '(max-width: 519px)';
 type By = 'month' | 'year';
@@ -174,12 +174,8 @@ const PaycheckReportPage: React.FC = () => {
   const by: By = params.get('by') === 'year' ? 'year' : 'month';
   const yearParam = params.get('year');
   const year = yearParam && YEAR.test(yearParam) ? yearParam : thisYear;
-  const uuidParam = (name: string) => {
-    const value = params.get(name);
-    return value && UUID.test(value) ? value : undefined;
-  };
-  const person = uuidParam('person');
-  const employer = uuidParam('employer');
+  const person = uuidParam(params, 'person');
+  const employer = uuidParam(params, 'employer');
   const setParam = (name: 'by' | 'year' | 'person' | 'employer', value: string | null) => {
     const next = new URLSearchParams(params);
     if (value === null) next.delete(name);

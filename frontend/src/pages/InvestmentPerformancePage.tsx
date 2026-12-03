@@ -17,17 +17,16 @@ import type { TextTone } from '../components/displayTones';
 import PortfolioLineChart, { type ChartLevel, type ChartLine, type ChartPoint } from '../components/investments/PortfolioLineChart';
 import { CHART_RANGES, rangeStart, useChartRange } from '../components/investments/chartDates';
 import { GAP_DAYS, valueLine } from '../components/investments/valueSeries';
-import { DAY_FORMAT } from '../components/investments/reportFigures';
 import { usePerformanceQuery, useValueSeriesQuery } from '../hooks/queries/investments';
 import { centsOf, centsToAmount } from '../utils/currency';
-import { calendarDaysBetween, formatCalendarDate, isCalendarDateInRange, todayLocal } from '../utils/dateUtils';
+import { MEDIUM_DATE, calendarDaysBetween, formatCalendarDate, isCalendarDateInRange, todayLocal } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 
 /** A return (0.094) as "+9.40%"; one that couldn't be worked out is a dash. */
 const returnText = (rate: number | null): string => (rate == null ? '—' : `${rate > 0 ? '+' : ''}${(rate * 100).toFixed(2)}%`);
 /** A gain green, a loss red; nothing either way keeps the surface's ink. */
 const signTone = (figure: number | null): TextTone => (figure == null || figure === 0 ? 'ink' : figure > 0 ? 'green' : 'red');
-const dayText = (day: string) => formatCalendarDate(day, undefined, DAY_FORMAT);
+const dayText = (day: string) => formatCalendarDate(day, undefined, MEDIUM_DATE);
 
 /**
  * The chart's lines. Money in is the running total of what was paid in less what was taken

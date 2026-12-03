@@ -1,10 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { BudgetPeriodItem } from '../../services/api';
-import {
-  deriveBudgetSections,
-  computeAllSubtotals,
-  getCurrentBudgetValue,
-} from '../budgetPageCalcs';
+import { computeAllSubtotals, currentBudgetValue, deriveBudgetSections } from '@nuggets/shared';
 
 // Minimal BudgetPeriodItem factory — only the fields the calc functions read.
 const item = (over: Partial<BudgetPeriodItem> & { uuid: string }): BudgetPeriodItem =>
@@ -142,12 +138,12 @@ describe('computeAllSubtotals', () => {
   });
 });
 
-describe('getCurrentBudgetValue', () => {
+describe('currentBudgetValue', () => {
   it('prefers a pending value over calculated_budget, else falls back', () => {
     const it1 = item({ uuid: 'x', calculated_budget: 500 });
-    expect(getCurrentBudgetValue(it1, {})).toBe(500);
-    expect(getCurrentBudgetValue(it1, { x: 750 })).toBe(750);
+    expect(currentBudgetValue(it1, {})).toBe(500);
+    expect(currentBudgetValue(it1, { x: 750 })).toBe(750);
     // A pending 0 is a real value (overrides), not ignored.
-    expect(getCurrentBudgetValue(it1, { x: 0 })).toBe(0);
+    expect(currentBudgetValue(it1, { x: 0 })).toBe(0);
   });
 });

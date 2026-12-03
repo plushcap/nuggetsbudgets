@@ -44,15 +44,6 @@ export const merchantFormValues = (merchant: Merchant): MerchantFormData => ({
 
 export type MerchantRuleMethod = MerchantRule['method'];
 
-/** Each matching method's name, in the order the method picker lists them. */
-export const MERCHANT_RULE_METHOD_LABELS: Record<MerchantRuleMethod, string> = {
-  exact: 'Exact Match',
-  contains: 'Contains Text',
-  starts_with: 'Starts With',
-  ends_with: 'Ends With',
-  regex: 'Regular Expression',
-};
-
 /** The methods, as the rule pickers name them (the add-rule dialog, Add merchant's suggested rule). */
 export const MERCHANT_RULE_METHOD_CHOICES: Readonly<Record<MerchantRuleMethod, string>> = {
   exact: 'Exact match',

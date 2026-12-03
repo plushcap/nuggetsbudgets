@@ -8,7 +8,6 @@ import { useTransactionTableReferenceData } from '../../hooks/useTransactionTabl
 import { useOpenTransactionEdit } from '../../hooks/useOpenTransactionEdit';
 import TransactionActionsDialog from '../transactions/TransactionActionsDialog';
 import { payeeOf, rowLabel } from '../transactions/transactionRows';
-import { formatCalendarDate, todayLocal } from '../../utils/dateUtils';
 import { EMPTY_LIST } from '../../utils/emptyList';
 
 /**
@@ -92,12 +91,6 @@ export const TransactionRowButtons: React.FC<{ transaction: Transaction; actions
 
 /** Who or what a transaction row is: the merchant's name, else the bank's description. */
 export const transactionName = (transaction: Transaction): string => payeeOf(transaction) || 'No description';
-
-/** A calendar day as a row shows it: "Nov 12", with the year when it isn't this one. */
-export function rowDay(day: string, today: string = todayLocal()): string {
-  const sameYear = day.slice(0, 4) === today.slice(0, 4);
-  return formatCalendarDate(day, 'en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
-}
 
 /** A chart's tooltip: the figure in bold over what it is. */
 export const ChartTooltip: React.FC<{ value: React.ReactNode; label?: React.ReactNode }> = ({ value, label }) => (

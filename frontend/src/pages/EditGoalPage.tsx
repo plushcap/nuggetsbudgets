@@ -91,8 +91,7 @@ const EditGoalPage: React.FC = () => {
       // A goal made as a budget item, before goals had a record of their own, may have no target or
       // date: the form asks for them.
       target_amount: goal.target_amount ?? 0,
-      // split always returns a first part, so [0] is there.
-      target_date: goal.target_date == null ? '' : goal.target_date.split('T')[0]!,
+      target_date: goal.target_date ?? '',
       estimated_monthly_contribution: goal.estimated_monthly_contribution || 0,
       status: goal.status,
     });

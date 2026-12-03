@@ -48,9 +48,9 @@ import {
   PHONE_ONLY,
   TransactionRowButtons,
   WIDE_ONLY,
-  rowDay,
   useTransactionRowActions,
 } from '../components/entityDetail/transactionRowActions';
+import { shortDate } from '../components/transactions/transactionRows';
 import { percentOf } from '../components/entityDetail/budgetItemActivity';
 import AssignBudgetItemDialog from '../components/merchants/AssignBudgetItemDialog';
 import DeleteMerchantDialog from '../components/merchants/DeleteMerchantDialog';
@@ -756,7 +756,7 @@ const ViewMerchantPage: React.FC = () => {
                   <TableRow key={transaction.uuid}>
                     <Table.RowHeaderCell {...FIRST_CELL}>
                       <span className="whitespace-nowrap">
-                        <RowLink to={transactionHref(transaction)}>{rowDay(transaction.transaction_date)}</RowLink>
+                        <RowLink to={transactionHref(transaction)}>{shortDate(transaction.transaction_date)}</RowLink>
                       </span>
                       {transaction.account_name && (
                         <Text as="div" color="gray" weight="regular" className={`note-text ${PHONE_ONLY}`}>

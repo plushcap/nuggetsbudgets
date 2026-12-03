@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button, Flex, Select, Table, Text } from '@radix-ui/themes';
-import type { PayYearListItem } from '@nuggets/shared';
+import { isUuid, type PayYearListItem } from '@nuggets/shared';
 import { useHouseholdPeopleQuery, usePayYearsQuery } from '../hooks/queries';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { closedDay, paySourceWords, payYearPath } from '../utils/payYears';
@@ -20,7 +20,6 @@ import { rowClick } from '../components/StretchedLink';
 import { cx } from '../components/templateStyles';
 
 const ALL = 'all';
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Columns a phone's table leaves out; the person moves under the year there. */
 const DESKTOP_ONLY = 'max-sm:hidden';
 const PHONE_ONLY = 'sm:hidden';
@@ -74,7 +73,7 @@ const PayYearsPage: React.FC = () => {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const personParam = params.get('person');
-  const person = personParam && UUID.test(personParam) ? personParam : undefined;
+  const person = isUuid(personParam) ? personParam : undefined;
   const setPerson = (value: string | null) => {
     const next = new URLSearchParams(params);
     if (value === null) next.delete('person');

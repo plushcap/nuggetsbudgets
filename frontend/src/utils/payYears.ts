@@ -1,4 +1,4 @@
-import { PAY_YEAR_PAY_LABEL, PAY_YEAR_TAX_YEARS, type PayYearCheck, type PayYearEmployerPaySource, type PayYearPaySource } from '@nuggets/shared';
+import { isUuid, PAY_YEAR_PAY_LABEL, PAY_YEAR_TAX_YEARS, type PayYearCheck, type PayYearEmployerPaySource, type PayYearPaySource } from '@nuggets/shared';
 import { formatInstantDate } from './dateUtils';
 import { apiErrorMessage, errorCode, errorResponseData } from './errors';
 
@@ -6,8 +6,6 @@ import { apiErrorMessage, errorCode, errorResponseData } from './errors';
  * Pay years in words and addresses, for the pay year pages and the paycheck and W-2 pages' locks.
  * A pay year is a household person's tax year: a paycheck's is its pay date's, a W-2's its tax year.
  */
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Whether a year can be a pay year (1970 to 2100: the server refuses another). */
 export const isPayYear = (year: number): boolean => Number.isInteger(year) && year >= PAY_YEAR_TAX_YEARS.min && year <= PAY_YEAR_TAX_YEARS.max;
@@ -109,7 +107,7 @@ export interface PayYearRefusal {
 export function payYearClosedRefusal(error: unknown): PayYearRefusal | null {
   if (errorCode(error) !== 'PAY_YEAR_CLOSED') return null;
   const body = errorResponseData(error);
-  const person = typeof body?.person_uuid === 'string' && UUID.test(body.person_uuid) ? body.person_uuid : null;
+  const person = isUuid(body?.person_uuid) ? body.person_uuid : null;
   const year = typeof body?.tax_year === 'number' && isPayYear(body.tax_year) ? body.tax_year : null;
   return {
     message: apiErrorMessage(error, 'This pay year is closed, so its paychecks and W-2s can’t be changed. A ledger admin can reopen it from Pay years.'),

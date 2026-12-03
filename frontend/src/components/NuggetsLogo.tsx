@@ -8,8 +8,6 @@ interface NuggetsLogoProps {
   className?: string;
   /** Show "NUGGETS / FAMILY FINANCE" beside the mark. */
   wordmark?: boolean;
-  /** With the wordmark: leave out the "FAMILY FINANCE" line (a narrow phone bar). */
-  hideTagline?: boolean;
 }
 
 /**
@@ -20,7 +18,7 @@ interface NuggetsLogoProps {
  * The mark is decorative (an empty alt): beside the wordmark the words name it, and alone it
  * sits by a heading that does.
  */
-const NuggetsLogo: React.FC<NuggetsLogoProps> = ({ size = 80, className = '', wordmark = false, hideTagline = false }) => {
+const NuggetsLogo: React.FC<NuggetsLogoProps> = ({ size = 80, className = '', wordmark = false }) => {
   const mark = (
     <img
       src={markUrl}
@@ -43,14 +41,12 @@ const NuggetsLogo: React.FC<NuggetsLogoProps> = ({ size = 80, className = '', wo
         >
           NUGGETS
         </span>
-        {!hideTagline && (
-          <span
-            className="font-medium tracking-[0.16em] whitespace-nowrap text-[var(--gold-label)]"
-            style={{ fontSize: Math.max(10, size * 0.37), lineHeight: 1.15 }}
-          >
-            FAMILY FINANCE
-          </span>
-        )}
+        <span
+          className="font-medium tracking-[0.16em] whitespace-nowrap text-[var(--gold-label)]"
+          style={{ fontSize: Math.max(10, size * 0.37), lineHeight: 1.15 }}
+        >
+          FAMILY FINANCE
+        </span>
       </Flex>
     </Flex>
   );

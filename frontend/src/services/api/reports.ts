@@ -34,7 +34,6 @@ export type SankeyFlowMeasure = TagReportFlowMeasure;
 /** The report and its parts: `@nuggets/shared`'s sankeyResponseSchema. */
 export type { SankeyResponse };
 export type SankeyNode = SankeyResponse['nodes'][number];
-export type SankeyLink = SankeyResponse['links'][number];
 export type SankeyDrilldownItem = SankeyResponse['_drilldown'][string][number];
 
 export interface SankeyParams {

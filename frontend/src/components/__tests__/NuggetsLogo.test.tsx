@@ -20,8 +20,8 @@ describe('NuggetsLogo', () => {
     expect(screen.queryByText('NUGGETS')).toBeNull();
   });
 
-  it('adds the wordmark in theme text when asked, and drops its second line for a narrow bar', () => {
-    const { rerender } = render(
+  it('adds the wordmark in theme text when asked', () => {
+    render(
       <Theme>
         <NuggetsLogo size={30} wordmark />
       </Theme>,
@@ -29,13 +29,6 @@ describe('NuggetsLogo', () => {
     // The words take their colour from the theme: the surface's text, and gold.
     expect(screen.getByText('NUGGETS')).toHaveClass('text-[var(--gray-12)]');
     expect(screen.getByText('FAMILY FINANCE')).toHaveClass('text-[var(--gold-label)]');
-    rerender(
-      <Theme>
-        <NuggetsLogo size={26} wordmark hideTagline />
-      </Theme>,
-    );
-    expect(screen.getByText('NUGGETS')).toBeInTheDocument();
-    expect(screen.queryByText('FAMILY FINANCE')).toBeNull();
   });
 
   it('the spinner is the mark in a turning ring', () => {

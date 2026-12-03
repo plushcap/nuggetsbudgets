@@ -13,16 +13,16 @@ import {
 import { logger } from '../../utils/logger';
 import { calculateNextPaymentDate } from '../../utils/billSchedule';
 import { EMPTY_LIST } from '../../utils/emptyList';
-import { centsToAmount, perMonthRoundedUp, toCents } from '../../utils/currency';
+import { perMonthToCover } from '../../utils/currency';
 import RadixDatePicker from '../RadixDatePicker';
 import CurrencyInput from '../CurrencyInput';
 import RadixMerchantSelector from '../RadixMerchantSelector';
 import FormSection, { FormField, ToggleField, fieldHintId } from '../FormSection';
 import Notice from '../Notice';
 import { ledgerMoney } from '../LedgerMoneyFormat';
-import { fieldErrorProps, fieldErrorDescribedBy } from './FieldError';
+import { fieldErrorProps } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
-import { AppearanceFields, CategoryField, InstructionsField, NotesField, OptionalDate, PriorityField, TagFields, asBudgetItemForm } from './budgetItemFormParts';
+import { AppearanceFields, CategoryField, InstructionsField, NotesField, PriorityField, StartingBalanceFields, TagFields, asBudgetItemForm } from './budgetItemFormParts';
 import type { StartingBalanceDateControl } from '../budget/DefinitionLock';
 
 /**
@@ -185,12 +185,8 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
   const monthsUntilPayment = nextPaymentDate
     ? Math.max(1, (nextPaymentDate.getFullYear() - today.getFullYear()) * 12 + (nextPaymentDate.getMonth() - today.getMonth()))
     : frequency;
-  // In whole cents, rounded up to the cent: a float's Math.ceil(x * 100) asked for $150.31 of
-  // a $150.30 bill.
   const checked = billAmount > 0 && defaultBudgetAmount > 0;
-  const requiredBudgetAmount = checked
-    ? perMonthRoundedUp(centsToAmount(Math.max(0, toCents(billAmount) - toCents(currentBalance))), monthsUntilPayment)
-    : 0;
+  const requiredBudgetAmount = checked ? perMonthToCover(billAmount, currentBalance, monthsUntilPayment) : 0;
   const tooLow = checked && defaultBudgetAmount < requiredBudgetAmount;
   const tooHigh = checked && !tooLow && defaultBudgetAmount > requiredBudgetAmount * 1.05;
 
@@ -372,58 +368,7 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
             />
           </FormField>
 
-          <FormField
-            label="Envelope starting balance"
-            htmlFor={id('starting')}
-            error={errors.rollover_starting_balance?.message}
-            {...(startingBalanceNote ? { hint: startingBalanceNote } : {})}
-          >
-            <Controller
-              control={control}
-              name="rollover_starting_balance"
-              render={({ field }) => (
-                <CurrencyInput
-                  id={id('starting')}
-                  name="rollover_starting_balance"
-                  {...optionalAmountInput(field)}
-                  {...fieldErrorProps(id('starting'), errors.rollover_starting_balance, startingBalanceNote ? fieldHintId(id('starting')) : undefined)}
-                  size="3"
-                  allowNegative
-                />
-              )}
-            />
-          </FormField>
-
-          <FormField
-            label="Starting balance date"
-            htmlFor={id('starting-date')}
-            labelId={id('starting-date-label')}
-            error={errors.rollover_starting_balance_date?.message}
-            {...(startingBalanceDate?.hint ? { hint: startingBalanceDate.hint } : {})}
-          >
-            <Controller
-              control={control}
-              name="rollover_starting_balance_date"
-              render={({ field }) => (
-                <OptionalDate
-                  id={id('starting-date')}
-                  labelId={id('starting-date-label')}
-                  value={field.value}
-                  onChange={(day) => field.onChange(day || null)}
-                  what="starting balance date"
-                  describedBy={fieldErrorDescribedBy(
-                    id('starting-date'),
-                    errors.rollover_starting_balance_date,
-                    startingBalanceDate?.hint ? fieldHintId(id('starting-date')) : undefined,
-                  )}
-                  disabled={startingBalanceDate?.disabled === true}
-                  canClear={startingBalanceDate?.canClear !== false}
-                  earliest={startingBalanceDate?.earliest ?? null}
-                  latest={startingBalanceDate?.latest ?? null}
-                />
-              )}
-            />
-          </FormField>
+          <StartingBalanceFields form={shared} idPrefix={fieldId} label="Envelope starting balance" note={startingBalanceNote} date={startingBalanceDate} />
         </FormSection>
       )}
 

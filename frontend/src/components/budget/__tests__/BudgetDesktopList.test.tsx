@@ -5,7 +5,7 @@ import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../../test/renderWithProviders';
 import { budgetPeriod, budgetPeriodItem } from '../../../test/fixtures';
 import type { BudgetPeriodItem } from '../../../services/api';
-import { computeAllSubtotals, deriveBudgetSections } from '../../../pages/budgetPageCalcs';
+import { computeAllSubtotals, deriveBudgetSections } from '@nuggets/shared';
 import BudgetDesktopList from '../BudgetDesktopList';
 import BudgetMobileList from '../BudgetMobileList';
 import { BUDGET_COLUMNS } from '../BudgetItemParts';
