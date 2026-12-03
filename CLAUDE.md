@@ -971,15 +971,29 @@ Then:
   that runs outside `getDb()`. Never write fixtures into the seeded tenant 1 or hard-code a
   `tenant_id`: files run in parallel, and shared ledgers make tenant-wide assertions flaky.
 
-### Verify the outcome, then get an adversarial review — for all work
+### Verify the outcome, then review it: three commands and an adversarial agent — for all work
 - **Verify outcomes, not just code.** Run what you changed and observe the result:
   reproduce a bug before fixing it and show it fixed; for CI, deploy or script changes,
   prove the job or script actually does what you claim (read its logs/output).
-- **Before calling any change done** — code, tests, config, CI, scripts or docs — have an
-  independent agent review it **adversarially**. Give it the diff and the claims to falsify,
-  not your reasoning; it should try to break the change by running it, not just read it.
-- Fix what it confirms, or say why not. Send substantial fixes back for another review.
-- When you report, say what was verified, how, and what wasn't.
+- **Before calling any change done** — code, tests, config, CI, scripts or docs — commit it (a
+  work-in-progress commit will do: `/security-review` reads only commits), then run the three
+  review commands on the branch's changes, in this order, fixing what each confirms (and
+  committing the fix before the next command) or saying why not:
+  1. **`/simplify origin/main...HEAD`**: reuse, simplification, efficiency and altitude. It
+     applies its own fixes, so it runs first; commit them and run the checks of "Before you
+     finish a change" again, so the other two read the code that will merge.
+  2. **`/code-review medium origin/main...HEAD`** (or `high`): correctness bugs and broken rules
+     of this file, which `low` skips. Name the range: without one the command reads from the
+     branch's upstream, which after `git push -u` is the branch itself.
+  3. **`/security-review`**: vulnerabilities the change adds (authorization, tenant isolation,
+     injection, data exposure). It leaves out denial of service, ReDoS, rate limits,
+     theoretical races, tests and Markdown; those stay with `/code-review` and the agent.
+- **Then have an independent agent review it adversarially.** Give it the diff and the claims
+  to falsify, not your reasoning; it should try to break the change by running it, not just
+  read it.
+- Fix what it confirms, or say why not. Send substantial fixes back for another round: the
+  commands again, and the agent.
+- When you report, say what was verified, how, and what wasn't, and what each review found.
 
 ---
 
