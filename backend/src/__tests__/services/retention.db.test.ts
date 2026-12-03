@@ -259,7 +259,20 @@ describe('Retention', () => {
       expect(await left()).toEqual([kept]);
     });
 
-    it('removes nothing from a directory the database names none of, and fails', async () => {
+    it('counts only the files it removes against the bound, not the ones it leaves', async () => {
+      const fresh = [];
+      for (let i = 0; i < 5; i++) fresh.push(await file(`${randomUUID()}_receipt.pdf`, false));
+      for (let i = 0; i < 5; i++) {
+        const link = `${randomUUID()}_link.pdf`;
+        await fsp.symlink(path.join(dir, kept), path.join(dir, link));
+        fresh.push(link);
+      }
+      await file(`${randomUUID()}_receipt.pdf`);
+      expect(await purgeOrphanAttachmentFiles(dir, { limits: { batchSize: 1, maxBatches: 1 } })).toBe(1);
+      expect(await left()).toEqual([kept, ...fresh].sort());
+    });
+
+    it('removes nothing from a directory the database names none of', async () => {
       const elsewhere = await fsp.mkdtemp(path.join(os.tmpdir(), 'nuggets-uploads-'));
       try {
         const old = [`${randomUUID()}_receipt.pdf`, `${randomUUID()}_paystub.pdf`];
@@ -267,7 +280,7 @@ describe('Retention', () => {
           await fsp.writeFile(path.join(elsewhere, name), 'x');
           await backdate(path.join(elsewhere, name));
         }
-        await expect(purgeOrphanAttachmentFiles(elsewhere)).rejects.toThrow(/names none of/);
+        expect(await purgeOrphanAttachmentFiles(elsewhere)).toBe(0);
         expect((await fsp.readdir(elsewhere)).sort()).toEqual(old.sort());
       } finally {
         await fsp.rm(elsewhere, { recursive: true, force: true });

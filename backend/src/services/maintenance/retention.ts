@@ -214,11 +214,12 @@ export async function purgeOldBackupRuns(fileNames: readonly string[], options: 
  * `tenantIds` says, before any file goes; a ledger that can't be read fails the job, and
  * nothing goes. A folder or a link is no file here.
  *
- * When the database names none of the directory's files, the two don't belong together (a
- * new database beside an old uploads volume, a dump restored by hand after the server
- * started): the job fails and removes nothing, rather than every file. A ledger whose last
- * attachment went keeps its last orphans until it has another. A file that can't be
- * removed fails the job too, after the rest have gone.
+ * While no row in any ledger names any of the directory's attachment files, it removes
+ * nothing and logs a warning: that is a new database beside an old uploads volume (or a
+ * deployment whose every attachment went, which keeps its last orphans until it has
+ * another). It guards only until the database names a file: a database and its uploads are
+ * restored together (the restore in the app does). A file that can't be removed fails the
+ * job, after the rest have gone.
  */
 export async function purgeOrphanAttachmentFiles(uploadDir: string, options: RetentionOptions = {}): Promise<number> {
   const opts = withDefaults(options);
@@ -240,19 +241,24 @@ export async function purgeOrphanAttachmentFiles(uploadDir: string, options: Ret
 
   const unnamed = names.filter((name) => !named.has(name));
   if (unnamed.length === names.length) {
-    throw new Error('The database names none of the attachment files in the uploads directory; is it this database’s? None was removed.');
+    logger.warn({ job: 'attachment_files', files: names.length }, 'No row names any attachment file in the uploads directory; none was removed');
+    return 0;
   }
+  // The orphans: regular files (lstat: a link isn't followed), written more than a day ago.
+  // Found before the bound applies, so what is never removed doesn't use it up.
   const writtenBefore = Date.now() - ORPHAN_GRACE_HOURS * 3_600_000;
+  const orphans: string[] = [];
+  for (const name of unnamed) {
+    const file = storedFilePath(name, uploadDir);
+    // One gone meanwhile (its attachment's delete removed it) is none.
+    const stats = file === null ? null : await fsp.lstat(file).catch(() => null);
+    if (file !== null && stats?.isFile() && stats.mtimeMs < writtenBefore) orphans.push(file);
+  }
   const failures = new Set<string>();
   let removed = 0;
   await inBatches('attachment_files', opts, async (limit) => {
-    const batch = unnamed.splice(0, limit);
-    for (const name of batch) {
-      const file = storedFilePath(name, uploadDir);
-      if (file === null) continue;
-      // lstat: a link isn't followed. One gone meanwhile (its attachment's delete removed it) is none.
-      const stats = await fsp.lstat(file).catch(() => null);
-      if (!stats?.isFile() || stats.mtimeMs >= writtenBefore) continue;
+    const batch = orphans.splice(0, limit);
+    for (const file of batch) {
       try {
         await fsp.unlink(file);
         removed++;
