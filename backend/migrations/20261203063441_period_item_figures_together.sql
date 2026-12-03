@@ -158,9 +158,12 @@ CREATE OR REPLACE FUNCTION public.calculate_remaining_for_period_items(p_budget_
         SELECT t.budget_item_id, t.start_date, NULL, NULL, true
           FROM targets t
          WHERE t.rollover AND t.start_date IS NOT NULL
-    ), running AS (
+    ), running AS MATERIALIZED (
         -- The default RANGE frame takes a period item's row with every entry of its
         -- period's start day: everything of the periods starting no later than its own.
+        -- Worked out once: with too few rows estimated for the targets (statistics taken while
+        -- the tables were nearly empty), the join below became a nested loop that sorted and
+        -- summed it again for every period item.
         SELECT DISTINCT e.budget_item_id, e.day,
                SUM(e.budget) OVER (PARTITION BY e.budget_item_id ORDER BY e.day) AS budget,
                SUM(e.actual) OVER (PARTITION BY e.budget_item_id ORDER BY e.day) AS actual,
