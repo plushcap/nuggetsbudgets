@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { NuggetsApiClient } from './client.js';
 import { registerAllTools } from './tools/index.js';
-import type { McpLogger } from './tools/helpers.js';
+import type { McpLogger, ToolAccess } from './tools/helpers.js';
 
 export interface CreateServerOptions {
   baseUrl: string;
@@ -11,6 +11,8 @@ export interface CreateServerOptions {
   logger?: McpLogger | undefined;
   /** The inbound request's id: logged with failures and sent on the tools' API calls. */
   requestId?: string | undefined;
+  /** The calling token's access: a tool that needs more than its level is refused before it runs. */
+  access?: ToolAccess | undefined;
 }
 
 export const SERVER_INSTRUCTIONS = [
@@ -27,7 +29,7 @@ export const SERVER_INSTRUCTIONS = [
   'Paychecks (each paystub’s gross-to-net detail, apart from the accounts and the budget): every line item is filed under one of the ledger’s own paycheck categories, Group › Category (use those words with the user); a group’s effect on pay decides its line items’ arithmetic. To import them, list_employers and list_household_people (every earner is a household person), list the categories with list_paycheck_categories, then read the employer’s rules with list_paycheck_category_rules and file each line item by its description’s rule, by category_uuid (a category, never a group); ask the user about a description with no rule rather than guess, and never choose a group’s effect or a category’s tax treatment on your own. Changing the categories (create, update, merge, reorder, delete, restore the defaults) needs a ledger admin’s token: with a member’s, use the categories there are and ask. Re-running an import with create_paychecks is safe: the paychecks already there come back as exists. Once the deposits have synced, link each paycheck to them (list_paychecks with unlinked: true finds those to link) and say when they don’t add up to its net pay.',
   'W-2s (create_w2, list_w2s) are kept as their boxes, apart from the paychecks: match the employer by its ein (list_employers) before its name, never enter a Social Security number, and replace a W-2’s figures with update_w2 (corrected: true) when a W-2c corrects them; a W-2 already recorded is refused W2_ALREADY_RECORDED with its uuid.',
   'Pay years (list_pay_years, get_pay_year) are a household person’s pay for a tax year: each employer’s W-2s’ box 5 where there is a W-2, else its paystubs’ gross pay, and each W-2 box compared with the paystubs on file. A person closes an ended year in the app, which makes that person’s paychecks paid in the year and W-2s of the year read-only. If a tool fails with code PAY_YEAR_CLOSED, or create_paychecks refuses a row with it (its person_uuid and tax_year say which year, in the refusal or the row), the year is closed: don’t retry, and don’t work around it (another pay date, year, person or employer, or a delete and a create): leave it as it is and tell the user which person’s year is closed; a ledger admin can reopen it in the app if the change belongs there. Linking a paycheck’s deposits and attaching documents still work in a closed year.',
-  'The token may be read-only: if a tool fails with code TOKEN_READ_ONLY, don’t retry or try other write tools; tell the user that changes need a read-and-write token from Settings → MCP Access.',
+  'Each tool needs an access level, which its description ends with, and the token has one the user sets, Off or 1 to 4. If a tool fails with code TOKEN_LEVEL_TOO_LOW (needed_level, token_level), don’t retry it or try other tools to do the same thing: tell the user the level it needs, and that they can raise the token’s level in Settings → MCP Access, for good or for a while. get_token_access tells the token’s level now, and when a raise for a while ends. Never ask the user to raise the level for something they didn’t ask for.',
 ].join(' ');
 
 /**
@@ -56,7 +58,7 @@ export function createMcpServer(opts: CreateServerOptions): McpServer {
     requestId: opts.requestId,
   });
 
-  registerAllTools(server, { client, logger: opts.logger, requestId: opts.requestId });
+  registerAllTools(server, { client, logger: opts.logger, requestId: opts.requestId, access: opts.access });
 
   return server;
 }

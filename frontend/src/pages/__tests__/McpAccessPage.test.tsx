@@ -8,10 +8,12 @@ import McpAccessPage from '../McpAccessPage';
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('react-hot-toast', () => ({ toast, default: toast }));
 
+const auth = vi.hoisted(() => ({ isDeploymentAdmin: false }));
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({
     tenants: [{ uuid: 'ledger-1', name: 'Household', organizationName: 'Family' }],
     activeTenant: { uuid: 'ledger-1', name: 'Household' },
+    isDeploymentAdmin: auth.isDeploymentAdmin,
   }),
 }));
 
@@ -19,6 +21,11 @@ const api = vi.hoisted(() => ({
   getMcpTokens: vi.fn(),
   mintMcpToken: vi.fn(),
   revokeMcpToken: vi.fn(),
+  setMcpTokenLevel: vi.fn(),
+  pauseAllMcpTokens: vi.fn(),
+  getMcpToolLevels: vi.fn(),
+  moveMcpTool: vi.fn(),
+  resetMcpToolLevel: vi.fn(),
   reauthenticateWithPassword: vi.fn(),
   reauthenticateWithPasskey: vi.fn(),
   getUserPasskeys: vi.fn(),
@@ -31,6 +38,12 @@ vi.mock('../../services/api', async (importOriginal) => {
     getMcpTokens: () => api.getMcpTokens(),
     mintMcpToken: (request: unknown) => api.mintMcpToken(request),
     revokeMcpToken: (uuid: string) => api.revokeMcpToken(uuid),
+    setMcpTokenLevel: (uuid: string, level: number, raiseFor?: string) =>
+      raiseFor === undefined ? api.setMcpTokenLevel(uuid, level) : api.setMcpTokenLevel(uuid, level, raiseFor),
+    pauseAllMcpTokens: () => api.pauseAllMcpTokens(),
+    getMcpToolLevels: () => api.getMcpToolLevels(),
+    moveMcpTool: (name: string, level: number) => api.moveMcpTool(name, level),
+    resetMcpToolLevel: (name?: string) => api.resetMcpToolLevel(name),
     reauthenticateWithPassword: (password: string) => api.reauthenticateWithPassword(password),
     reauthenticateWithPasskey: () => api.reauthenticateWithPasskey(),
     getUserPasskeys: () => api.getUserPasskeys(),
@@ -49,11 +62,37 @@ const minted = {
   jti: 'jti-1',
   label: 'claude-desktop',
   audience: 'mcp',
-  scope: 'read',
+  level: 1,
   tenantUuid: 'ledger-1',
   createdAt: '2026-10-27T00:00:00.000Z',
   expiresAt: '2027-10-27T00:00:00.000Z',
+  // As a listed token has them: no raise for a while.
+  raisedUntil: null,
+  fallbackLevel: null,
 };
+
+/** A level change's answer: the token at `level`, raised until `raisedUntil` (then `fallbackLevel`) or not. */
+const levelAnswer = (level: number, raise: { raisedUntil: string; fallbackLevel: number } | null = null) => ({
+  uuid: 'a',
+  label: 'agent',
+  level,
+  raisedUntil: raise?.raisedUntil ?? null,
+  fallbackLevel: raise?.fallbackLevel ?? null,
+});
+
+/** A tool as "What each level allows" lists it, at its own level unless `moved` says otherwise. */
+const tool = (name: string, title: string, area: string, level: number, more: Record<string, unknown> = {}) => ({
+  name,
+  title,
+  area,
+  level,
+  defaultLevel: level,
+  readOnly: level === 1,
+  movesWith: [],
+  alsoReadBy: [],
+  movedAt: null,
+  ...more,
+});
 
 const renderPage = () => renderWithProviders(<Theme><McpAccessPage /></Theme>, { route: '/settings/mcp' });
 
@@ -71,7 +110,9 @@ async function startCreating() {
 describe('McpAccessPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    auth.isDeploymentAdmin = false;
     api.getMcpTokens.mockResolvedValue([]);
+    api.getMcpToolLevels.mockResolvedValue([]);
     api.getUserPasskeys.mockResolvedValue([]);
     api.isPasskeySupported.mockReturnValue(false);
     api.reauthenticateWithPassword.mockResolvedValue({ reauthenticated: true, validForSeconds: 300 });
@@ -104,11 +145,11 @@ describe('McpAccessPage', () => {
     expect(await screen.findByRole('dialog', { name: 'Your new token' })).toBeInTheDocument();
     expect(api.reauthenticateWithPassword).toHaveBeenCalledWith('S3cret!pass');
     expect(api.mintMcpToken).toHaveBeenCalledTimes(2);
-    // Defaults: read-only, one year, the active ledger.
+    // Defaults: level 1 (it only looks), one year, the active ledger.
     expect(api.mintMcpToken).toHaveBeenLastCalledWith({
       label: 'my-ai-agent',
       tenantUuid: 'ledger-1',
-      scope: 'read',
+      level: 1,
       expiresIn: '365d',
     });
     expect(screen.queryByRole('dialog', { name: /Confirm it’s you/ })).not.toBeInTheDocument();
@@ -170,19 +211,217 @@ describe('McpAccessPage', () => {
     expect(screen.queryByRole('dialog', { name: /Confirm it’s you/ })).not.toBeInTheDocument();
   });
 
-  it('shows each token’s access', async () => {
+  it('shows each token’s access level, on its switch and on the line that stands in for it on a narrow table', async () => {
     api.getMcpTokens.mockResolvedValue([
-      { ...minted, uuid: 'a', label: 'reader', scope: 'read', tenantName: 'Household', lastUsedAt: null },
-      { ...minted, uuid: 'b', label: 'writer', scope: 'read_write', tenantName: 'Household', lastUsedAt: null },
+      { ...minted, uuid: 'a', label: 'reader', level: 1, tenantName: 'Household', lastUsedAt: null },
+      { ...minted, uuid: 'b', label: 'writer', level: 4, tenantName: 'Household', lastUsedAt: null },
+      { ...minted, uuid: 'c', label: 'paused', level: 0, tenantName: 'Household', lastUsedAt: null },
     ]);
     renderPage();
-    const reader = (await screen.findByText('reader')).closest('tr')!;
-    const writer = screen.getByText('writer').closest('tr')!;
-    // Twice in a row: its Access column, and the line under the label that stands in for it on a narrow table.
-    expect(within(reader as HTMLElement).getAllByText('Read only').length).toBeGreaterThan(0);
-    expect(within(reader as HTMLElement).queryByText('Read and write')).not.toBeInTheDocument();
-    expect(within(writer as HTMLElement).getAllByText('Read and write').length).toBeGreaterThan(0);
-    expect(within(writer as HTMLElement).queryByText('Read only')).not.toBeInTheDocument();
+    const row = (label: string) => within(screen.getByText(label).closest('tr') as HTMLElement);
+    await screen.findByText('reader');
+    const switchOf = (label: string) => row(label).getByRole('radiogroup', { name: `Access level of ${label}` });
+    const checked = (label: string) => within(switchOf(label)).getByRole('radio', { checked: true });
+    expect(checked('reader')).toHaveAccessibleName('1');
+    expect(checked('writer')).toHaveAccessibleName('4');
+    // Off is "Off", never 0.
+    expect(checked('paused')).toHaveAccessibleName('Off');
+    const labelCell = (label: string) => within(row(label).getByRole('rowheader'));
+    expect(labelCell('reader').getByText('Level 1')).toBeInTheDocument();
+    expect(labelCell('paused').getByText('Off')).toBeInTheDocument();
+    expect(screen.queryByText('Level 0')).not.toBeInTheDocument();
+  });
+
+  it('lowers a token’s level at once, without asking for the password', async () => {
+    api.getMcpTokens.mockResolvedValue([{ ...minted, uuid: 'a', label: 'agent', level: 3, tenantName: 'Household', lastUsedAt: null }]);
+    api.setMcpTokenLevel.mockResolvedValue(levelAnswer(0));
+    const user = userEvent.setup();
+    renderPage();
+    const row = within((await screen.findByText('agent')).closest('tr') as HTMLElement);
+    await user.click(within(row.getByRole('radiogroup', { name: 'Access level of agent' })).getByRole('radio', { name: 'Off' }));
+    await waitFor(() => expect(api.setMcpTokenLevel).toHaveBeenCalledWith('a', 0));
+    expect(toast.success).toHaveBeenCalledWith('Turned "agent" off');
+    expect(screen.queryByRole('dialog', { name: /Confirm it’s you/ })).not.toBeInTheDocument();
+  });
+
+  it('asks how long a raise lasts, then for the password when the server wants it, and raises it for good', async () => {
+    api.getMcpTokens.mockResolvedValue([{ ...minted, uuid: 'a', label: 'agent', level: 1, tenantName: 'Household', lastUsedAt: null }]);
+    api.setMcpTokenLevel
+      .mockRejectedValueOnce(apiError(403, 'REAUTH_REQUIRED', 'Confirm your password or passkey to continue'))
+      .mockResolvedValueOnce(levelAnswer(3));
+    const user = userEvent.setup();
+    renderPage();
+    const row = within((await screen.findByText('agent')).closest('tr') as HTMLElement);
+    await user.click(within(row.getByRole('radiogroup', { name: 'Access level of agent' })).getByRole('radio', { name: '3' }));
+
+    const raise = await screen.findByRole('dialog', { name: 'Raise "agent" to level 3' });
+    const lengths = within(raise).getByRole('radiogroup', { name: 'How long' });
+    expect(within(lengths).getByRole('radio', { checked: true })).toHaveAccessibleName('1 hour');
+    expect(api.setMcpTokenLevel).not.toHaveBeenCalled();
+    await user.click(within(lengths).getByRole('radio', { name: 'Until I change it' }));
+    await user.click(within(raise).getByRole('button', { name: 'Raise' }));
+
+    const prompt = await screen.findByRole('dialog', { name: /Confirm it’s you/ });
+    await user.type(within(prompt).getByLabelText('Password'), 'S3cret!pass');
+    await user.click(within(prompt).getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(api.setMcpTokenLevel).toHaveBeenCalledTimes(2));
+    expect(api.setMcpTokenLevel).toHaveBeenLastCalledWith('a', 3);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('"agent" is now at level 3'));
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('changes a level from the row’s menu too, where the table is too narrow for the switch', async () => {
+    api.getMcpTokens.mockResolvedValue([{ ...minted, uuid: 'a', label: 'agent', level: 2, tenantName: 'Household', lastUsedAt: null }]);
+    api.setMcpTokenLevel.mockResolvedValue(levelAnswer(1));
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Actions for agent' }));
+    expect(await screen.findByRole('menuitemradio', { name: 'Level 2' })).toHaveAttribute('aria-checked', 'true');
+    await user.click(screen.getByRole('menuitemradio', { name: 'Level 1' }));
+    await waitFor(() => expect(api.setMcpTokenLevel).toHaveBeenCalledWith('a', 1));
+  });
+
+  it('makes a token at the level chosen in the dialog', async () => {
+    api.mintMcpToken.mockResolvedValue({ ...minted, level: 2 });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('No active tokens');
+    await user.click(screen.getAllByRole('button', { name: 'Create token' })[0]);
+    const dialog = await screen.findByRole('dialog', { name: 'New MCP token' });
+    const levels = within(dialog).getByRole('radiogroup', { name: 'Access level' });
+    expect(within(levels).getByRole('radio', { checked: true })).toHaveAccessibleName('1');
+    await user.click(within(levels).getByRole('radio', { name: '2' }));
+    expect(within(dialog).getByText(/Also the day-to-day/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Create token' }));
+    await waitFor(() => expect(api.mintMcpToken).toHaveBeenCalledWith(expect.objectContaining({ level: 2 })));
+  });
+
+  it('lists what each level allows, a level at a time, by area', async () => {
+    api.getMcpToolLevels.mockResolvedValue([
+      tool('list_accounts', 'List accounts', 'Accounts', 1),
+      tool('get_account', 'Get account', 'Accounts', 1),
+      tool('accept_task', 'Accept task', 'Tasks', 2),
+      tool('delete_transaction', 'Delete a transaction', 'Transactions', 4),
+    ]);
+    const user = userEvent.setup();
+    renderPage();
+    const card = within((await screen.findByRole('heading', { name: 'What each level allows' })).closest('section') as HTMLElement);
+    expect(await card.findByText('List accounts · Get account')).toBeInTheDocument();
+    expect(card.getByText(/Level 1 adds 2 tools\./)).toBeInTheDocument();
+    expect(card.queryByText('Delete a transaction')).not.toBeInTheDocument();
+    await user.click(card.getByRole('radio', { name: 'Level 4' }));
+    expect(card.getByText('Delete a transaction')).toBeInTheDocument();
+    expect(card.getByText(/Level 4 adds 1 tool to those of level 3 and below\./)).toBeInTheDocument();
+    expect(card.queryByText('List accounts · Get account')).not.toBeInTheDocument();
+  });
+
+  it('raises a token for a while, and shows when the raise ends and the level it goes back to', async () => {
+    const until = new Date(Date.now() + 15 * 60_000).toISOString();
+    api.getMcpTokens.mockResolvedValue([{ ...minted, uuid: 'a', label: 'agent', level: 1, tenantName: 'Household', lastUsedAt: null }]);
+    api.setMcpTokenLevel.mockResolvedValue(levelAnswer(4, { raisedUntil: until, fallbackLevel: 1 }));
+    const user = userEvent.setup();
+    renderPage();
+    const row = within((await screen.findByText('agent')).closest('tr') as HTMLElement);
+    await user.click(within(row.getByRole('radiogroup', { name: 'Access level of agent' })).getByRole('radio', { name: '4' }));
+    const raise = await screen.findByRole('dialog', { name: 'Raise "agent" to level 4' });
+    expect(within(raise).getByText(/goes back to level 1 by itself/)).toBeInTheDocument();
+    await user.click(within(raise).getByRole('radio', { name: '15 minutes' }));
+    await user.click(within(raise).getByRole('button', { name: 'Raise' }));
+    await waitFor(() => expect(api.setMcpTokenLevel).toHaveBeenCalledWith('a', 4, '15m'));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/^"agent" is at level 4: until .+, then level 1$/)));
+    expect(screen.queryByRole('dialog', { name: /Raise/ })).not.toBeInTheDocument();
+  });
+
+  it('shows a raise on its token, and ends it at once when the token’s own level is chosen', async () => {
+    const until = new Date(Date.now() + 60 * 60_000).toISOString();
+    api.getMcpTokens.mockResolvedValue([
+      { ...minted, uuid: 'a', label: 'agent', level: 3, raisedUntil: until, fallbackLevel: 1, tenantName: 'Household', lastUsedAt: null },
+    ]);
+    api.setMcpTokenLevel.mockResolvedValue(levelAnswer(1));
+    const user = userEvent.setup();
+    renderPage();
+    const row = within((await screen.findByText('agent')).closest('tr') as HTMLElement);
+    expect(row.getAllByText(/Until .+, then level 1/).length).toBeGreaterThan(0);
+    await user.click(within(row.getByRole('radiogroup', { name: 'Access level of agent' })).getByRole('radio', { name: '1' }));
+    await waitFor(() => expect(api.setMcpTokenLevel).toHaveBeenCalledWith('a', 1));
+    expect(screen.queryByRole('dialog', { name: /Raise/ })).not.toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalledWith('"agent" is now at level 1');
+  });
+
+  it('turns every token off at once, after a confirmation', async () => {
+    api.getMcpTokens.mockResolvedValue([
+      { ...minted, uuid: 'a', label: 'reader', level: 1, tenantName: 'Household', lastUsedAt: null },
+      { ...minted, uuid: 'b', label: 'writer', level: 4, tenantName: 'Household', lastUsedAt: null },
+    ]);
+    api.pauseAllMcpTokens.mockResolvedValue({ paused: 2 });
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('reader');
+    await user.click(screen.getByRole('button', { name: 'Turn all off' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Turn every token off?' });
+    expect(within(confirm).getByText(/The 2 tokens that are on refuse every tool/)).toBeInTheDocument();
+    expect(api.pauseAllMcpTokens).not.toHaveBeenCalled();
+    await user.click(within(confirm).getByRole('button', { name: 'Turn all off' }));
+    await waitFor(() => expect(api.pauseAllMcpTokens).toHaveBeenCalledOnce());
+    expect(toast.success).toHaveBeenCalledWith('Turned 2 tokens off');
+  });
+
+  it('marks a tool a deployment admin moved, with the level it came from', async () => {
+    api.getMcpToolLevels.mockResolvedValue([
+      tool('list_accounts', 'List accounts', 'Accounts', 1),
+      tool('accept_task', 'Accept task', 'Tasks', 3, { defaultLevel: 2, movedAt: '2026-12-03T12:00:00.000Z' }),
+    ]);
+    const user = userEvent.setup();
+    renderPage();
+    const card = within((await screen.findByRole('heading', { name: 'What each level allows' })).closest('section') as HTMLElement);
+    await card.findByText('List accounts');
+    expect(card.getByText(/A deployment admin moved 1 tool from its own level/)).toBeInTheDocument();
+    await user.click(card.getByRole('radio', { name: 'Level 3' }));
+    expect(card.getByText('Accept task (moved from 2)')).toBeInTheDocument();
+    expect(card.queryByRole('button', { name: /Move/ })).not.toBeInTheDocument();
+    expect(card.queryByRole('button', { name: 'Put every tool back' })).not.toBeInTheDocument();
+  });
+
+  it('lets a deployment admin move a tool, with the tools it moves with, never a tool that changes data to level 1', async () => {
+    auth.isDeploymentAdmin = true;
+    const tools = [
+      tool('accept_task', 'Accept task', 'Tasks', 2, { movesWith: ['classify_transaction'] }),
+      tool('classify_transaction', 'Classify a transaction', 'Transactions', 2, { movesWith: ['accept_task'] }),
+    ];
+    api.getMcpToolLevels.mockResolvedValue(tools);
+    api.moveMcpTool.mockResolvedValue(tools.map((t) => ({ ...t, level: 3, movedAt: '2026-12-03T12:00:00.000Z' })));
+    const user = userEvent.setup();
+    renderPage();
+    const card = within((await screen.findByRole('heading', { name: 'What each level allows' })).closest('section') as HTMLElement);
+    await user.click(card.getByRole('radio', { name: 'Level 2' }));
+    await user.click(await card.findByRole('button', { name: 'Move Accept task' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Move "Accept task"' });
+    const levels = within(dialog).getByRole('radiogroup', { name: 'Level it needs' });
+    expect(within(levels).queryByRole('radio', { name: 'Level 1' })).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/always share a level: Classify a transaction/)).toBeInTheDocument();
+    await user.click(within(levels).getByRole('radio', { name: 'Level 3' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Move' }));
+    await waitFor(() => expect(api.moveMcpTool).toHaveBeenCalledWith('accept_task', 3));
+    expect(toast.success).toHaveBeenCalledWith('Moved "Accept task" to level 3, with 1 tool it moves with');
+    // The answer is the whole list: both tools are at 3 now.
+    await user.click(card.getByRole('radio', { name: 'Level 3' }));
+    expect(await card.findByRole('button', { name: 'Move Classify a transaction' })).toHaveTextContent('Classify a transaction (moved from 2)');
+  });
+
+  it('warns a deployment admin when a tool that only reads is moved above another that reads the same', async () => {
+    auth.isDeploymentAdmin = true;
+    api.getMcpToolLevels.mockResolvedValue([
+      tool('get_transaction', 'Get a transaction', 'Transactions', 1, { alsoReadBy: [{ name: 'classify_transaction', level: 2 }] }),
+      tool('classify_transaction', 'Classify a transaction', 'Transactions', 2),
+    ]);
+    api.resetMcpToolLevel.mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Move Get a transaction' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Move "Get a transaction"' });
+    expect(within(dialog).queryByText(/Still read below/)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole('radio', { name: 'Level 3' }));
+    expect(within(dialog).getByText(/Classify a transaction \(level 2\) reads what this tool reads/)).toBeInTheDocument();
   });
 
   it('shows the new token once, with the setup snippets that carry it', async () => {
@@ -203,18 +442,18 @@ describe('McpAccessPage', () => {
     expect(screen.getByText(/"AUTH_HEADER": "Bearer <token>"/)).toBeInTheDocument();
   });
 
-  it('counts the tokens: active, read and write, and expiring within 30 days', async () => {
+  it('counts the tokens: active, able to change data (level 2 and up), and expiring within 30 days', async () => {
     const inDays = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
     api.getMcpTokens.mockResolvedValue([
-      { ...minted, uuid: 'a', label: 'reader', scope: 'read', tenantName: 'Household', lastUsedAt: null, expiresAt: inDays(200) },
-      { ...minted, uuid: 'b', label: 'writer', scope: 'read_write', tenantName: 'Household', lastUsedAt: null, expiresAt: inDays(10) },
-      { ...minted, uuid: 'c', label: 'second writer', scope: 'read_write', tenantName: 'Household', lastUsedAt: null, expiresAt: inDays(29) },
+      { ...minted, uuid: 'a', label: 'reader', level: 1, tenantName: 'Household', lastUsedAt: null, expiresAt: inDays(200) },
+      { ...minted, uuid: 'b', label: 'writer', level: 4, tenantName: 'Household', lastUsedAt: null, expiresAt: inDays(10) },
+      { ...minted, uuid: 'c', label: 'second writer', level: 4, tenantName: 'Household', lastUsedAt: null, expiresAt: inDays(29) },
     ]);
     renderPage();
     await screen.findByText('reader');
     const figure = (label: string) => screen.getByText(label).closest('.kv-row')?.querySelector('dd');
     expect(figure('Active')).toHaveTextContent(/^3$/);
-    expect(figure('Read & write')).toHaveTextContent(/^2$/);
+    expect(figure('Can change data')).toHaveTextContent(/^2$/);
     expect(figure('Expiring in 30 days')).toHaveTextContent(/^2$/);
   });
 
@@ -225,8 +464,8 @@ describe('McpAccessPage', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: opened });
     try {
       api.getMcpTokens.mockResolvedValue([
-        { ...minted, uuid: 'a', label: 'just made', scope: 'read', tenantName: 'Household', lastUsedAt: null, expiresAt: new Date(opened + 30 * day + 60_000).toISOString() },
-        { ...minted, uuid: 'b', label: 'a day more', scope: 'read', tenantName: 'Household', lastUsedAt: null, expiresAt: new Date(opened + 31 * day).toISOString() },
+        { ...minted, uuid: 'a', label: 'just made', level: 1, tenantName: 'Household', lastUsedAt: null, expiresAt: new Date(opened + 30 * day + 60_000).toISOString() },
+        { ...minted, uuid: 'b', label: 'a day more', level: 1, tenantName: 'Household', lastUsedAt: null, expiresAt: new Date(opened + 31 * day).toISOString() },
       ]);
       renderPage();
       await screen.findByText('just made');
@@ -240,8 +479,8 @@ describe('McpAccessPage', () => {
   it('says when each token was last used and when it expires', async () => {
     const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
     api.getMcpTokens.mockResolvedValue([
-      { ...minted, uuid: 'a', label: 'reader', scope: 'read', tenantName: 'Household', lastUsedAt: null, expiresAt: '2031-03-05T12:00:00.000Z' },
-      { ...minted, uuid: 'b', label: 'writer', scope: 'read_write', tenantName: 'Household', lastUsedAt: daysAgo(5), expiresAt: '2031-03-05T12:00:00.000Z' },
+      { ...minted, uuid: 'a', label: 'reader', level: 1, tenantName: 'Household', lastUsedAt: null, expiresAt: '2031-03-05T12:00:00.000Z' },
+      { ...minted, uuid: 'b', label: 'writer', level: 4, tenantName: 'Household', lastUsedAt: daysAgo(5), expiresAt: '2031-03-05T12:00:00.000Z' },
     ]);
     renderPage();
     const reader = within((await screen.findByText('reader')).closest('tr') as HTMLElement);
@@ -252,7 +491,7 @@ describe('McpAccessPage', () => {
   });
 
   it('revokes a token from its row menu, after a confirmation', async () => {
-    api.getMcpTokens.mockResolvedValue([{ ...minted, uuid: 'a', label: 'reader', scope: 'read', tenantName: 'Household', lastUsedAt: null }]);
+    api.getMcpTokens.mockResolvedValue([{ ...minted, uuid: 'a', label: 'reader', level: 1, tenantName: 'Household', lastUsedAt: null }]);
     api.revokeMcpToken.mockResolvedValue({ message: 'revoked', uuid: 'a' });
     const user = userEvent.setup();
     renderPage();

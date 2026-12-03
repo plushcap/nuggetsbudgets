@@ -28,6 +28,9 @@ deploymentAdmin GET    /api/admin/database/migrations
 deploymentAdmin GET    /api/admin/database/schema
 deploymentAdmin GET    /api/admin/deployment-settings
 deploymentAdmin PUT    /api/admin/deployment-settings
+deploymentAdmin DELETE /api/admin/mcp-tool-levels
+deploymentAdmin DELETE /api/admin/mcp-tool-levels/:toolName
+deploymentAdmin PUT    /api/admin/mcp-tool-levels/:toolName
 deploymentAdmin GET    /api/admin/notifications/preview/:templateType
 deploymentAdmin POST   /api/admin/notifications/scheduler/restart
 deploymentAdmin POST   /api/admin/notifications/scheduler/start
@@ -74,6 +77,9 @@ user            POST   /api/auth/logout
 user            POST   /api/auth/mcp-token
 user            GET    /api/auth/mcp-tokens
 user            DELETE /api/auth/mcp-tokens/:uuid
+user            PUT    /api/auth/mcp-tokens/:uuid/level
+user            POST   /api/auth/mcp-tokens/pause-all
+user            GET    /api/auth/mcp-tool-levels
 user            GET    /api/auth/me
 public          GET    /api/auth/password-policy
 user            PUT    /api/auth/profile

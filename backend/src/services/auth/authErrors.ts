@@ -74,9 +74,19 @@ export class AuthError extends DomainError {
     return new AuthError(404, 'TOKEN_NOT_FOUND', 'Token not found');
   }
 
+  /** A raise for a while to a level that isn't above the token's lasting level: set that level for good instead. */
+  static raiseNotAbove(): AuthError {
+    return new AuthError(400, 'RAISE_NOT_ABOVE', 'A raise for a while must be above the token’s level. To lower it, set the level without a time.');
+  }
+
   /** Re-authentication with a password that isn't the account's. 403: the session still stands. */
   static wrongPassword(): AuthError {
     return new AuthError(403, 'REAUTH_FAILED', 'That password is not correct');
+  }
+
+  /** Something that needs this session to have confirmed its password or passkey in the last few minutes. */
+  static reauthRequired(): AuthError {
+    return new AuthError(403, 'REAUTH_REQUIRED', 'Confirm your password or passkey to continue');
   }
 
   /** The session ended between the re-authentication's check and recording it. */

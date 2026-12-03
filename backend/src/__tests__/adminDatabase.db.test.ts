@@ -99,12 +99,12 @@ describe('Deployment admin: Settings → Utilities downloads', () => {
       tokens.set(role, token);
     }
 
-    // The deployment admin's own read-and-write token: the strongest a token gets.
+    // The deployment admin's own token at level 4: the strongest a token gets.
     const tenantUuid = (await owner.query<{ uuid: string }>('SELECT uuid FROM tenants WHERE id = $1', [tenant.tenantId])).rows[0].uuid;
     const minted = await as('deploymentAdmin', request(server).post('/api/auth/mcp-token')).send({
       label: 'admin-database',
       tenantUuid,
-      scope: 'read_write',
+      level: 4,
       expiresIn: '30d',
     });
     if (minted.status !== 201) throw new Error(`Minting the admin's token failed: ${minted.status} ${JSON.stringify(minted.body)}`);

@@ -504,7 +504,7 @@ describeDb('Sessions, the active ledger, MCP tokens and passkey removal through 
       const user = await addUser('pat-lifecycle');
       const session = await login(user);
       const mint = (label: string) =>
-        withCookie(request(server).post('/api/auth/mcp-token'), session).send({ label, tenantUuid: aUuid, scope: 'read', expiresIn: '30d' });
+        withCookie(request(server).post('/api/auth/mcp-token'), session).send({ label, tenantUuid: aUuid, level: 1, expiresIn: '30d' });
       const listed = async () => {
         const res = await withCookie(request(server).get('/api/auth/mcp-tokens'), session);
         expect(res.status, JSON.stringify(res.body)).toBe(200);

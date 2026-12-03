@@ -56,7 +56,7 @@ describeDb('the MCP investments tools pass the routes query schemas', () => {
         .set('Cookie', `${sessionCookieName()}=${session.token}; ${csrfCookieName()}=${csrfTokenFor(session.token)}`)
         .set('X-CSRF-Token', csrfTokenFor(session.token))
         .send(body);
-    const minted = await post('/api/auth/mcp-token', { label: 'investments-queries', tenantUuid, scope: 'read', expiresIn: '30d' });
+    const minted = await post('/api/auth/mcp-token', { label: 'investments-queries', tenantUuid, level: 1, expiresIn: '30d' });
     expect(minted.status, JSON.stringify(minted.body)).toBe(201);
     token = minted.body.token;
 

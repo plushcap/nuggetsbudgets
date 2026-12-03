@@ -27,6 +27,7 @@ export const BUDGET_MATCHING_RULE_TOOLS = defineTools((tool) => {
       budgetItemUuid: z.string().uuid().optional().describe('Optional — filter to rules for one budget item.'),
     },
     readOnly: true,
+    routes: ['GET /api/budgets/item-matching-rules'],
     handler: async ({ budgetItemUuid }, { client }) =>
       client.get('/api/budgets/item-matching-rules', queryString(budgetItemMatchingRulesQuery, { budget_item_uuid: budgetItemUuid })),
   });
@@ -47,6 +48,8 @@ export const BUDGET_MATCHING_RULE_TOOLS = defineTools((tool) => {
       notes: z.string().optional(),
     },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/budgets/item-matching-rules'],
     handler: async (args, { client }) => {
       if (args.method === 'merchant_exact' && !args.merchantUuid) {
         throw new Error('merchantUuid is required when method is "merchant_exact".');
@@ -86,6 +89,8 @@ export const BUDGET_MATCHING_RULE_TOOLS = defineTools((tool) => {
       notes: z.string().nullable().optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['GET /api/budgets/item-matching-rules', 'PUT /api/budgets/item-matching-rules/:uuid'],
     handler: async (args, { client }) => {
       // The backend PUT requires budget_item_id + method in every call — look up
       // the current rule and merge so callers can supply just what they’re
@@ -142,6 +147,8 @@ export const BUDGET_MATCHING_RULE_TOOLS = defineTools((tool) => {
       'Remove a budget matching rule. Doesn’t retro-un-classify transactions it already matched; only stops future auto-classification on that pattern.',
     inputSchema: { ruleUuid: z.string().uuid() },
     destructive: true,
+    level: 4,
+    routes: ['DELETE /api/budgets/item-matching-rules/:uuid'],
     handler: async ({ ruleUuid }, { client }) =>
       client.request('DELETE', apiPath`/api/budgets/item-matching-rules/${ruleUuid}`),
   });

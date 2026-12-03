@@ -2,7 +2,8 @@ import express, { type Request, type Response } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createMcpServer } from './server.js';
 import { extractAuthorization } from './auth.js';
-import type { McpLogger } from './tools/helpers.js';
+import type { McpLogger, ToolAccess } from './tools/helpers.js';
+import { isMcpAccessLevel } from '@nuggets/shared';
 
 export type { McpLogger } from './tools/helpers.js';
 
@@ -31,6 +32,14 @@ export interface CreateMcpHttpHandlerOptions {
    * own answer. Without one they go unlogged.
    */
   logger?: McpLogger;
+
+  /**
+   * The calling token's access, read from the request by the host (which authenticated it): its
+   * level, a raise for a while, and the levels of tools a deployment admin moved. A tool that needs
+   * more than its level is refused before it calls the API. Without it, or with anything but a
+   * level in it, only the API's own checks refuse.
+   */
+  tokenAccessOf?: (req: unknown) => ToolAccess | undefined;
 }
 
 /** The request's id: the one the host's request logger gave it (pino-http's req.id), else x-request-id. */
@@ -57,6 +66,10 @@ function requestIdOf(req: Request): string | undefined {
  */
 export function createMcpHttpHandler(opts: CreateMcpHttpHandlerOptions): McpRequestHandler {
   const router = express.Router();
+  const tokenAccessOf = (req: Request) => {
+    const access = opts.tokenAccessOf?.(req);
+    return access && isMcpAccessLevel(access.level) ? access : undefined;
+  };
 
   router.post('/', async (req: Request, res: Response) => {
     const authorization = extractAuthorization(req);
@@ -85,6 +98,7 @@ export function createMcpHttpHandler(opts: CreateMcpHttpHandlerOptions): McpRequ
         fetchImpl: opts.fetchImpl,
         logger: opts.logger,
         requestId,
+        access: tokenAccessOf(req),
       });
       transport = new StreamableHTTPServerTransport({
         // No sessionIdGenerator: stateless mode, a fresh transport per request.

@@ -22,6 +22,7 @@ export * from './tagRules.js';
 export * from './transfers.js';
 export * from './passwordPolicy.js';
 export * from './auth.js';
+export * from './mcpAccess.js';
 export * from './users.js';
 export * from './organizations.js';
 export * from './simplefin.js';

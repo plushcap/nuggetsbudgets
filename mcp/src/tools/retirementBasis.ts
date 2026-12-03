@@ -30,6 +30,7 @@ export const RETIREMENT_BASIS_TOOLS = defineTools({ untrustedFields: BASIS_UNTRU
       'untagged_transactions: the latest of them. Find all those to tag with list_transactions (basisToTag: true); tag one with tag_transaction_basis.',
     inputSchema: { accountUuid: uuid },
     readOnly: true,
+    routes: ['GET /api/retirement-basis/accounts/:accountUuid'],
     handler: async ({ accountUuid }, { client }) => client.get(apiPath`/api/retirement-basis/accounts/${accountUuid}`),
   });
 
@@ -58,6 +59,8 @@ export const RETIREMENT_BASIS_TOOLS = defineTools({ untrustedFields: BASIS_UNTRU
         .max(BASIS_MAX_ENTRIES_PER_TRANSACTION),
     },
     destructive: true,
+    level: 2,
+    routes: ['PUT /api/retirement-basis/transactions/:transactionUuid'],
     handler: async ({ transactionUuid, entries }, { client }) => client.put(apiPath`/api/retirement-basis/transactions/${transactionUuid}`, { entries }),
   });
 
@@ -81,6 +84,11 @@ export const RETIREMENT_BASIS_TOOLS = defineTools({ untrustedFields: BASIS_UNTRU
       notes: z.string().max(1000).nullable().optional(),
     },
     destructive: false,
+    level: 2,
+    routes: [
+      'POST /api/retirement-basis/accounts/:accountUuid/conversions',
+      'POST /api/retirement-basis/accounts/:accountUuid/entries',
+    ],
     handler: async ({ accountUuid, kind, source, from_source, ...rest }, { client }) => {
       if (kind === 'conversion' && source === undefined) {
         return client.post(apiPath`/api/retirement-basis/accounts/${accountUuid}/conversions`, { ...rest, ...(from_source !== undefined ? { from_source } : {}) });

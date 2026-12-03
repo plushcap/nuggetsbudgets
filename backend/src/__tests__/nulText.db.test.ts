@@ -107,7 +107,7 @@ describe('A NUL character in a request body', () => {
   });
 
   it("refuses an MCP token's label with a NUL, and mints one without", async () => {
-    const body = { tenantUuid, scope: 'read', expiresIn: '30d' };
+    const body = { tenantUuid, level: 1, expiresIn: '30d' };
     const bad = await signedIn(request(server).post('/api/auth/mcp-token')).send({ ...body, label: 'cli\u0000' });
     expect(refusal(bad)).toEqual(refused('label'));
     const good = await signedIn(request(server).post('/api/auth/mcp-token')).send({ ...body, label: 'cli' });

@@ -29,7 +29,7 @@ import { createTestTenant, type TestTenant } from '../test/testTenant.js';
  */
 
 const pat = (jti: string = crypto.randomUUID()) =>
-  signPersonalAccessToken({ userId: 1, email: 'limit@test.local', tenantId: 1, scope: 'read' }, { expiresIn: '1h', jwtid: jti });
+  signPersonalAccessToken({ userId: 1, email: 'limit@test.local', tenantId: 1 }, { expiresIn: '1h', jwtid: jti });
 
 describe('the API rate limiter counts each personal access token on its own', () => {
   afterEach(() => {
@@ -190,7 +190,7 @@ describeDb('a request that reaches the deployment-admin toggle by accident demot
       .post('/api/auth/mcp-token')
       .set('Cookie', `${SESSION_COOKIE_NAME}=${actor.session}; csrf_token=${CSRF_TOKEN}`)
       .set('X-CSRF-Token', csrfTokenFor(actor.session))
-      .send({ label: 'mcp-hardening', tenantUuid, scope: 'read_write', expiresIn: '30d' });
+      .send({ label: 'mcp-hardening', tenantUuid, level: 4, expiresIn: '30d' });
     expect(minted.status, JSON.stringify(minted.body)).toBe(201);
     const token = minted.body.token as string;
 

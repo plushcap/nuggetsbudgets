@@ -49,6 +49,8 @@ export const TRANSFER_TOOLS = defineTools((tool) => {
         .describe('Savings move only: the budget item the destination side (the account the money reaches) is filed under, e.g. a "From savings" income line when drawing savings into checking. That side counts in the budget. Not with fromBudgetItemUuid.'),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/transfer'],
     handler: async (args, { client }) => {
       if (args.sourceAccountUuid === args.destinationAccountUuid) {
         throw new Error('sourceAccountUuid and destinationAccountUuid must differ.');

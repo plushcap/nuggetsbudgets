@@ -77,6 +77,7 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
       '.',
     inputSchema: transactionFilters,
     readOnly: true,
+    routes: ['GET /api/transactions/paginated'],
     handler: async (args, { client }) => {
       return client.get('/api/transactions/paginated', buildTxQuery(args));
     },
@@ -91,6 +92,7 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
       '.',
     inputSchema: { uuid: z.string().uuid() },
     readOnly: true,
+    routes: ['GET /api/transactions/:uuid'],
     handler: async ({ uuid }, { client }) => {
       return client.get(apiPath`/api/transactions/${uuid}`);
     },
@@ -115,6 +117,8 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
         .describe('The category to give it (list_categories), or null to take off the one a person or a rule gave it.'),
     },
     destructive: true,
+    level: 2,
+    routes: ['PUT /api/transactions/:uuid/category'],
     handler: async ({ uuid, categoryUuid }, { client }) =>
       client.put(apiPath`/api/transactions/${uuid}/category`, { category_uuid: categoryUuid }),
   });
@@ -135,6 +139,12 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
         .describe('Tags to attach to the transaction (idempotent, additive). Existing tags are left in place.'),
     },
     destructive: true,
+    level: 2,
+    routes: [
+      'PUT /api/transactions/:uuid',
+      'POST /api/transactions/:uuid/tags/:tagUuid',
+      'GET /api/transactions/:uuid',
+    ],
     handler: async (args, { client }) => {
       const body = definedFields(args, {
         budgetItemId: 'budget_item_id',
@@ -188,6 +198,8 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
         .describe('http(s) URL deep-linking to the external transaction. Pass null to clear.'),
     },
     destructive: true,
+    level: 2,
+    routes: ['PUT /api/transactions/:uuid'],
     handler: async (args, { client }) =>
       client.put(
         apiPath`/api/transactions/${args.uuid}`,
@@ -223,6 +235,8 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
       externalTransactionId: z.string().optional().describe('The source system\'s id for this transaction (statement/confirmation line id). Set it when importing so re-imports can be detected (search list_transactions first) and the row traces back to its source.'),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/transactions'],
     handler: async (args, { client }) =>
       client.post('/api/transactions', {
         account_uuid: args.accountUuid,
@@ -267,6 +281,8 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
       dryRun: z.boolean().optional(),
     },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/transactions/bulk'],
     handler: async (args, { client }) => {
       const transactions = args.transactions.map((row) => ({
         account_uuid: row.accountUuid,
@@ -313,6 +329,8 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
         .describe('At least 2 splits. Sum of amounts must equal the parent’s amount exactly.'),
     },
     destructive: true,
+    level: 2,
+    routes: ['POST /api/transactions/:uuid/split'],
     handler: async (args, { client }) => {
       const splits = args.splits.map((s) => ({
         amount: s.amount,
@@ -336,6 +354,8 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
       'Of two copies of one charge, ask the user which to keep: deleting a side of a transfer, payment or savings move deletes its other side too, and once the bank’s copy is deleted, the next sync, while the bank still sends it, links the bank’s row to the copy entered by hand, keeping what was set on it, if that copy has the same amount, is dated from 7 days before the bank copy’s date to 4 days after it, and isn’t reconciled; otherwise the bank’s copy comes back.',
     inputSchema: { uuid: z.string().uuid().describe('The transaction (list_transactions or get_transaction gives it).') },
     destructive: true,
+    level: 4,
+    routes: ['DELETE /api/transactions/:uuid'],
     handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/transactions/${uuid}`),
   });
 
@@ -352,6 +372,8 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
       reviewStatus: z.enum(REVIEW_STATUSES).optional(),
     },
     destructive: true,
+    level: 2,
+    routes: ['PUT /api/transactions/bulk'],
     handler: async (args, { client }) => {
       const updates = definedFields(args, {
         budgetItemId: 'budget_item_id',

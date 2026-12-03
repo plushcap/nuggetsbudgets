@@ -9,7 +9,7 @@ import {
   setBackupHealthSource,
   readinessCheck,
 } from './middleware/health-checks.js';
-import { authenticateToken, requireInteractiveSession } from './middleware/auth.js';
+import { authenticateToken, requireInteractiveSession, type AuthenticatedRequest } from './middleware/auth.js';
 import { resolveTenant, requireTenantMember, requireTenantAdmin, requireDeploymentAdmin } from './middleware/tenant.js';
 import { afterGuards, rejectMalformedIds as ids } from './middleware/routeParams.js';
 import { answerError, sendError } from './utils/apiError.js';
@@ -248,7 +248,13 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   const mcpBaseUrl = config.MCP_API_BASE_URL || `http://127.0.0.1:${config.PORT}`;
   // Its body is parsed here, after authenticateToken, up to 8 MB: a tool may carry a paycheck's
   // or a W-2's document as base64 (middleware/largeJsonBody.ts).
-  app.use('/api/mcp', authenticateToken, largeJsonParser, createMcpHttpHandler({ baseUrl: mcpBaseUrl, logger: logger.child({ service: 'MCP' }) }));
+  app.use('/api/mcp', authenticateToken, largeJsonParser, createMcpHttpHandler({
+    baseUrl: mcpBaseUrl,
+    logger: logger.child({ service: 'MCP' }),
+    // The token's access (its level now, and the tools' levels with a deployment admin's moves),
+    // read with its row by authenticateToken: the MCP layer refuses a tool above it.
+    tokenAccessOf: (req) => (req as AuthenticatedRequest).patAccess,
+  }));
 
   logger.info('API routes mounted successfully');
 

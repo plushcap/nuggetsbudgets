@@ -31,8 +31,11 @@ import { SessionRefusedError, REAUTH_WINDOW_MS } from '../services/SessionServic
 import {
   listActivePersonalAccessTokens,
   mintPersonalAccessToken,
+  pauseOwnPersonalAccessTokens,
   revokeOwnPersonalAccessToken,
+  setOwnPersonalAccessTokenLevel,
 } from '../services/personalAccessTokens.js';
+import { listToolLevels } from '../services/mcpToolLevels.js';
 import { isDeploymentAdminRequest, resolveTenant, type TenantRequest } from '../middleware/tenant.js';
 import { accessibleTenantByUuid, getMembershipSummary, switchActiveTenant } from '../services/MembershipService.js';
 import {
@@ -64,12 +67,14 @@ import {
   changePasswordSchema,
   loginSchema,
   mcpTokenCreateSchema,
+  mcpTokenLevelUpdateSchema,
   ownProfileUpdateSchema,
   reauthenticateSchema,
   setActiveTenantSchema,
   type ChangePasswordInput,
   type LoginInput,
   type McpTokenCreateInput,
+  type McpTokenLevelUpdateInput,
   type OwnProfileUpdateInput,
   type ReauthenticateInput,
   type SetActiveTenantInput,
@@ -488,26 +493,26 @@ export function createAuthRoutes(): Router {
   /**
    * POST /auth/mcp-token
    * Mint a personal access token for the MCP server, pinned to one ledger the caller may
-   * use, with a scope (`read` or `read_write`, default `read`) and a lifetime of 30, 90 or
+   * use, at an access `level` (0 for Off, or 1 to 4; default 1) and with a lifetime of 30, 90 or
    * 365 days (`expiresIn`: '30d' | '90d' | '365d', default 365). Needs a browser session
    * that re-authenticated in the last few minutes: a token can never mint another.
    * Inserts a row in personal_access_tokens so the token can be listed and revoked.
    */
-  const mcpTokenCodes = { expiresIn: 'INVALID_EXPIRES_IN', scope: 'INVALID_SCOPE', tenantUuid: 'TENANT_REQUIRED' };
+  const mcpTokenCodes = { expiresIn: 'INVALID_EXPIRES_IN', level: 'INVALID_LEVEL', tenantUuid: 'TENANT_REQUIRED' };
   router.post('/mcp-token', requireRecentReauth, validateBody(mcpTokenCreateSchema, { codes: mcpTokenCodes }), authHandler(async (req, res) => {
     const { userId, email } = req.user;
     // The token is scoped to one ledger (tenant): the client sends the chosen ledger's uuid
     // (defaulting to the active one); its access is checked first.
-    const { label, expiresIn, scope, tenantUuid } = req.body as McpTokenCreateInput;
+    const { label, expiresIn, level, tenantUuid } = req.body as McpTokenCreateInput;
     const tenant = await accessibleTenantByUuid(userId, tenantUuid, 'You do not have access to that tenant');
 
     // Inserted only if the session or token this request came with still stands.
     const minted = await mintPersonalAccessToken(
       { userId, email, sessionId: req.session?.id, patId: req.patId },
-      { tenantId: tenant.id, label, scope, expiresIn }
+      { tenantId: tenant.id, label, level, expiresIn }
     );
 
-    logger.info({ userId, label, jti: minted.jti, expiresIn, scope }, 'Minted MCP personal-access token');
+    logger.info({ userId, label, jti: minted.jti, expiresIn, level }, 'Minted MCP personal-access token');
     // Tell the account's owner, by email or push, in the background.
     void noticeCredentialAdded(userId, { kind: 'mcp_token', name: label });
 
@@ -517,7 +522,7 @@ export function createAuthRoutes(): Router {
       jti: minted.jti,
       label,
       audience: 'mcp',
-      scope,
+      level,
       tenantUuid,
       createdAt: minted.createdAt,
       expiresAt: minted.expiresAt,
@@ -544,6 +549,56 @@ export function createAuthRoutes(): Router {
 
     logger.info({ userId, tokenUuid: uuid, label: revoked.label }, 'Revoked MCP token');
     res.json({ message: 'Token revoked', uuid });
+  }));
+
+  /**
+   * PUT /auth/mcp-tokens/:uuid/level
+   * Set one of the caller's tokens to an access level (`{ level }`: 0 for Off, or 1 to 4), from
+   * the token's next request: for good, or with `raiseFor` ('15m', '1h' or '1d') raised for that
+   * long, then back at the level it had. Lowering it needs nothing more; a level above its lasting
+   * one needs this browser session to have re-authenticated in the last few minutes (403
+   * REAUTH_REQUIRED), as making a token does. Needs a browser session, so no token changes a
+   * level, its own or another's.
+   */
+  router.put(
+    '/mcp-tokens/:uuid/level',
+    requireInteractiveSession,
+    requireWellFormedIds,
+    validateBody(mcpTokenLevelUpdateSchema, { codes: { level: 'INVALID_LEVEL', raiseFor: 'INVALID_RAISE_FOR' } }),
+    authHandler(async (req, res) => {
+      const userId = req.user.userId;
+      const { level, raiseFor } = req.body as McpTokenLevelUpdateInput;
+      const { previous, ...changed } = await setOwnPersonalAccessTokenLevel(
+        { userId, sessionId: browserSessionId(req) },
+        String(req.params.uuid),
+        { level, raiseFor }
+      );
+      logger.info(
+        { userId, tokenUuid: changed.uuid, level, raiseFor, raisedUntil: changed.raisedUntil, previousLevel: previous.level },
+        'Changed an MCP token’s access level'
+      );
+      res.json(changed);
+    })
+  );
+
+  /**
+   * POST /auth/mcp-tokens/pause-all
+   * Turn every one of the caller's working tokens Off at once, raises included, from each one's
+   * next request: `{ paused }`, how many were on. Needs a browser session.
+   */
+  router.post('/mcp-tokens/pause-all', requireInteractiveSession, authHandler(async (req, res) => {
+    const paused = await pauseOwnPersonalAccessTokens(req.user.userId);
+    logger.info({ userId: req.user.userId, paused }, 'Paused every MCP token of a user');
+    res.json({ paused });
+  }));
+
+  /**
+   * GET /auth/mcp-tool-levels
+   * Every MCP tool with the access level it needs (a deployment admin's move, else its own), by
+   * area, as the server lists them: what Settings → MCP Access shows under "What each level allows".
+   */
+  router.get('/mcp-tool-levels', authHandler(async (_req, res) => {
+    res.json(await listToolLevels());
   }));
 
   return router;

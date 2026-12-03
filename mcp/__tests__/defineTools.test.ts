@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { NuggetsApiClient } from '../src/client.js';
+import type { McpAccessLevel, McpToolLevel } from '@nuggets/shared';
 import { UNTRUSTED_FIELDS, defineTools, registerTools, type ToolContext } from '../src/tools/helpers.js';
 import { ALL_TOOLS, registerAllTools } from '../src/tools/index.js';
 import type { RegisteredTool, ToolResult } from './harness.js';
@@ -21,7 +22,7 @@ const contextFor = (authorization: string): ToolContext => ({
   client: new NuggetsApiClient({ baseUrl: 'http://test.local', authorization, fetchImpl: (async () => ({ ok: true, status: 200, text: async () => '{}' })) as unknown as typeof fetch }),
 });
 
-const echo = { readOnly: true as const, inputSchema: {}, handler: async () => ({}) };
+const echo = { readOnly: true as const, routes: [], inputSchema: {}, handler: async () => ({}) };
 
 describe('defineTools', () => {
   it('marks a module’s fields on its tools, a tool’s own in their place, and only the shared ones for []', () => {
@@ -42,12 +43,91 @@ describe('defineTools', () => {
   it('states each tool’s effect in its annotations', () => {
     const [read, write, add] = defineTools((tool) => {
       tool({ ...echo, name: 'read', title: 'Read', description: 'r' });
-      tool({ name: 'write', title: 'Write', description: 'w', inputSchema: { id: z.string() }, destructive: true, handler: async () => ({}) });
-      tool({ name: 'add', title: 'Add', description: 'a', inputSchema: {}, destructive: false, handler: async () => ({}) });
+      tool({ name: 'write', title: 'Write', description: 'w', inputSchema: { id: z.string() }, destructive: true, level: 3, routes: ['PUT /api/x/:uuid'], handler: async () => ({}) });
+      tool({ name: 'add', title: 'Add', description: 'a', inputSchema: {}, destructive: false, level: 2, routes: ['POST /api/x'], handler: async () => ({}) });
     });
     expect(read!.config.annotations).toEqual({ title: 'Read', readOnlyHint: true });
     expect(write!.config.annotations).toEqual({ title: 'Write', readOnlyHint: false, destructiveHint: true });
     expect(add!.config.annotations).toEqual({ title: 'Add', readOnlyHint: false, destructiveHint: false });
+  });
+
+  it('gives each tool its level, 1 for one that changes nothing, and ends its description with it', () => {
+    const [read, write] = defineTools((tool) => {
+      tool({ ...echo, name: 'read', title: 'Read', description: 'Reads.', routes: ['GET /api/x'] });
+      tool({ name: 'write', title: 'Write', description: 'Writes.', inputSchema: {}, destructive: true, level: 4, routes: ['DELETE /api/x/:uuid'], handler: async () => ({}) });
+    });
+    expect([read!.level, write!.level]).toEqual([1, 4]);
+    expect([read!.routes, write!.routes]).toEqual([['GET /api/x'], ['DELETE /api/x/:uuid']]);
+    expect(read!.config.description).toBe('Reads. Needs access level 1.');
+    expect(write!.config.description).toBe('Writes. Needs access level 4.');
+  });
+
+  it('gives every tool a level that matches its effect: 1 exactly when it changes nothing', () => {
+    for (const tool of ALL_TOOLS) {
+      expect(tool.level === 1, tool.name).toBe(tool.config.annotations.readOnlyHint);
+      expect(tool.config.description.endsWith(` Needs access level ${tool.level}.`), tool.name).toBe(true);
+    }
+  });
+
+  it('refuses a tool above the token’s level before it calls the API, and runs one at or below it', async () => {
+    const calls: string[] = [];
+    const [read, write] = defineTools((tool) => {
+      tool({ ...echo, name: 'look', title: 'Look', description: 'l', handler: async (_args, { client }) => client.get('/api/look') });
+      tool({ name: 'change', title: 'Change', description: 'c', inputSchema: {}, destructive: true, level: 3, routes: ['PUT /api/change'], handler: async (_args, { client }) => client.put('/api/change', {}) });
+    });
+    const at = (level: McpAccessLevel | undefined, toolLevels?: ReadonlyMap<string, McpToolLevel>) => {
+      const { server, tools } = recorder();
+      registerTools(server, {
+        access: level === undefined ? undefined : { level, raisedUntil: null, fallbackLevel: null, toolLevels },
+        client: new NuggetsApiClient({
+          baseUrl: 'http://test.local',
+          authorization: 'Bearer t',
+          fetchImpl: (async (url: string) => {
+            calls.push(String(url));
+            return { ok: true, status: 200, text: async () => '{"ok":true}' };
+          }) as unknown as typeof fetch,
+        }),
+      }, [read!, write!]);
+      return (name: string) => tools.get(name)!.callback({}, {}) as Promise<ToolResult>;
+    };
+    const refused = await at(2)('change');
+    expect(refused.isError).toBe(true);
+    expect(JSON.parse(refused.content[0]!.text)).toMatchObject({
+      status: 403,
+      code: 'TOKEN_LEVEL_TOO_LOW',
+      body: { code: 'TOKEN_LEVEL_TOO_LOW', needed_level: 3, token_level: 2 },
+    });
+    // Off refuses even a read, and says the token is Off.
+    const off = await at(0)('look');
+    expect(JSON.parse(off.content[0]!.text)).toMatchObject({ status: 403, code: 'TOKEN_LEVEL_TOO_LOW', body: { needed_level: 1, token_level: 0 } });
+    expect(off.content[0]!.text).toContain('Off');
+    expect(calls).toEqual([]);
+    expect((await at(3)('change')).isError).toBeFalsy();
+    expect((await at(1)('look')).isError).toBeFalsy();
+    // Without a level the API's own checks decide.
+    expect((await at(undefined)('change')).isError).toBeFalsy();
+    expect(calls).toHaveLength(3);
+    // A tool a deployment admin moved needs its new level.
+    const moved = await at(3, new Map([['change', 4]]))('change');
+    expect(JSON.parse(moved.content[0]!.text)).toMatchObject({ body: { needed_level: 4, token_level: 3 } });
+    expect((await at(2, new Map([['look', 2]]))('look')).isError).toBeFalsy();
+    expect(calls).toHaveLength(4);
+  });
+
+  it('states a moved tool’s level in its description, and leaves the others as they are', () => {
+    const [read, write] = defineTools((tool) => {
+      tool({ ...echo, name: 'look', title: 'Look', description: 'Looks.' });
+      tool({ name: 'change', title: 'Change', description: 'Changes.', inputSchema: {}, destructive: true, level: 3, routes: ['PUT /api/change'], handler: async () => ({}) });
+    });
+    expect([read!.summary, read!.readOnly, write!.readOnly]).toEqual(['Looks.', true, false]);
+    const { server, tools } = recorder();
+    registerTools(
+      server,
+      { client: new NuggetsApiClient({ baseUrl: 'http://test.local', authorization: 'Bearer t' }), access: { level: 1, raisedUntil: null, fallbackLevel: null, toolLevels: new Map([['change', 4]]) } },
+      [read!, write!]
+    );
+    expect(tools.get('change')!.config.description).toBe('Changes. Needs access level 4.');
+    expect(tools.get('look')!.config).toBe(read!.config);
   });
 
   it('needs its tools', () => {

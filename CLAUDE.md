@@ -437,16 +437,31 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   (`npx vitest run <that test> -u`: the file first, since `-u` takes an optional value);
   check the level the route got in that diff, and add an `ACCESS` entry if the inherited
   one is wrong.
-- **Personal access tokens (MCP tokens) reach only what `TOKEN_ROUTES` in
-  `middleware/tokenAccess.ts` lists:** `/api/mcp` and, route by route, the ledger routes the
-  MCP tools call. Every other route answers a token 403 `INTERACTIVE_SESSION_REQUIRED`, and a
-  `read` token may only GET/HEAD the listed ones (403 `TOKEN_READ_ONLY`). So a new route
-  decides whether tokens may call it: closed by default; open it only when an MCP tool calls
-  it, by adding `METHOD /path` to `TOKEN_ROUTES` and regenerating
-  `__snapshots__/route-authorization.token-routes.txt` (same `-u` run as above; the test
-  checks every route against the list). Never open account, credential, admin or
-  cross-ledger routes to tokens. A new MCP tool calling a route that isn't listed fails
-  `personal-access-tokens.test.ts`. The API rate limiter counts a token's requests in its own
+- **Personal access tokens (MCP tokens) reach only the routes the MCP tools list, each at a
+  level:** `/api/mcp`, and the ledger routes in the tools' `routes`, from which
+  `middleware/tokenAccess.ts` derives `TOKEN_ROUTES`. A route needs the lowest level of the
+  tools that list it, at least 2 for one that changes something (but `READ_ONLY_POSTS`). A
+  token has one level (`personal_access_tokens.access_level`: 0, which the UI calls Off and
+  never 0, or 1 to 4), read from its row on every request; while a raise for a while lasts
+  (`raised_level` until `raised_until`) that level counts instead, and `access_level` stays the
+  level it goes back to, so code that reads `access_level` alone never sees more
+  (`tokenAccessOf`). Every other route answers a token
+  403 `INTERACTIVE_SESSION_REQUIRED`, and a route above its level 403 `TOKEN_LEVEL_TOO_LOW`
+  (`needed_level`, `token_level`); the MCP layer refuses a tool above it before the tool calls
+  anything, while `tools/list` lists every tool. So a route stays closed to tokens until a tool
+  lists it: list one only for a tool that calls it, and regenerate
+  `__snapshots__/route-authorization.token-routes.txt` (same `-u` run as above), which shows
+  each route's level. Tools on different levels never share a route that changes something
+  (`middleware/tokenAccess.test.ts`), or a token at the lower one could make the higher tool's
+  change by calling the route itself. A deployment admin may move a tool to another level
+  without a release (`mcp_tool_level_overrides`, `services/mcpToolLevels.ts`), read with the
+  token's row on every request: tools sharing such a route move together (`TOOL_MOVE_GROUPS`), a
+  tool that changes something never goes to 1, and a move down takes step-up. Never let a tool
+  list an account, credential, admin or cross-ledger route. Its owner changes a token's level in
+  Settings → MCP Access (`PUT /api/auth/mcp-tokens/:uuid/level`, for good or `raiseFor` a while;
+  `POST /api/auth/mcp-tokens/pause-all` turns all theirs Off; a browser session only): lowering
+  applies at once, a level above the token's lasting one takes step-up, and no token changes a
+  level (the `get_token_access` tool only reads it). The API rate limiter counts a token's requests in its own
   bucket (`apiRateLimitKey`, by `jti`), the MCP tools' calls back from 127.0.0.1 included; a
   request without a token counts by address.
 - **Step-up:** creating a credential (an MCP token, a passkey) takes `requireRecentReauth`: a
@@ -786,8 +801,16 @@ Components:
   ``apiPath`/api/annotations/${uuid}` `` (`mcp/src/client.ts`), which encodes each value as
   one segment. The client refuses a path that isn't `/api/…`, or that the URL parser would
   resolve to another route (`..`, `%2e%2e`, `\`), so `uuid: '../admin/…'` can't reach admin.
-- **Every tool states its effect:** `readOnly: true`, or `destructive: true` (it updates,
-  replaces or removes) / `false` (it only adds). The type requires one; clients read them.
+- **Every tool states its effect and level:** `readOnly: true` (level 1), or `destructive: true`
+  (it updates, replaces or removes) / `false` (it only adds) with `level: 2 | 3 | 4`: 2 for the
+  inbox's daily work and the small records it needs (merchants, tags, employers), 3 for broad
+  or structural changes (rules, budget, categories, accounts, settings), 4 for deletes and
+  merges. A level is only a number, so a tool moves between them without a rename. Its
+  description ends with "Needs access level N." The type requires them; clients read them.
+- **Every tool lists its routes** (`routes`: each `METHOD /api/…` its handler may call, as the
+  router writes the pattern; `[]` for none). They are the routes tokens reach (above), and
+  `tool-coverage.test.ts` fails when a case's request isn't one of its tool's routes, or a
+  listed route is sent by no case.
 - **Untrusted text:** results carry bank- and outsider-written fields (`description`,
   `import_payee`, `notes`, `merchant_name`, annotation `body`, …: `UNTRUSTED_FIELDS` in
   `tools/helpers.ts`, plus a tool's `untrustedFields`, else its module's, given once to

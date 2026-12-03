@@ -184,6 +184,7 @@ export const BUDGET_ITEM_TOOLS = defineTools((tool) => {
       includeArchived: z.boolean().optional().describe('Include archived budget items. Defaults to false.'),
     },
     readOnly: true,
+    routes: ['GET /api/budgets/items'],
     handler: async ({ includeArchived }, { client }) => {
       const items = await client.get<{ status?: string | null }[]>('/api/budgets/items');
       return includeArchived ? items : items.filter((item) => item.status !== budgetItemStatus.enum.archived);
@@ -196,6 +197,8 @@ export const BUDGET_ITEM_TOOLS = defineTools((tool) => {
     description: CREATE_DESCRIPTION,
     inputSchema: { name: z.string().min(1).describe('Display name of the budget item (required).'), ...budgetItemFields },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/budgets/items'],
     handler: async (args, { client }) => client.post('/api/budgets/items', args),
   });
 
@@ -216,6 +219,8 @@ export const BUDGET_ITEM_TOOLS = defineTools((tool) => {
       ...budgetItemFields,
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/budgets/items/:uuid'],
     handler: async (args, { client }) => {
       const { uuid, ...updates } = args as { uuid: string } & Record<string, unknown>;
       return client.put(apiPath`/api/budgets/items/${uuid}`, updates);
@@ -240,6 +245,7 @@ export const BUDGET_ITEM_TOOLS = defineTools((tool) => {
       'does), else its budget item’s.',
     inputSchema: {},
     readOnly: true,
+    routes: ['GET /api/categories'],
     handler: async (_args, { client }) => client.get('/api/categories'),
   });
 
@@ -298,6 +304,8 @@ export const BUDGET_ITEM_TOOLS = defineTools((tool) => {
         .describe('For a category on the income side: the expense-side category its money goes to too (from `list_categories`); null or left out for none.'),
     },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/categories'],
     handler: async (args, { client }) => client.post('/api/categories', categoryBody(args)),
   });
 
@@ -334,6 +342,8 @@ export const BUDGET_ITEM_TOOLS = defineTools((tool) => {
         .describe('For a category on the income side: the expense-side category its money goes to too, or null for none; left out, it keeps the one it has.'),
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/categories/:uuid'],
     handler: async (args, { client }) => {
       const { uuid, ...fields } = args;
       return client.put(apiPath`/api/categories/${uuid}`, categoryBody(fields));

@@ -2,8 +2,9 @@ import { randomUUID } from 'crypto';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import { globalDb } from '../db/withTenant.js';
 import type { DB } from '../db/schema.generated.js';
+import { MCP_LEVEL_RAISE_MINUTES, type McpAccessLevel, type McpLevelRaiseLength, type McpTokenAccess } from '@nuggets/shared';
 import { sessionService } from '../middleware/auth.js';
-import { toTokenScope, type TokenLifetime, type TokenScope } from '../middleware/tokenAccess.js';
+import { toAccessLevel, tokenAccessOf, type TokenLifetime } from '../middleware/tokenAccess.js';
 import { decodeTokenUnsafe, PAT_AUDIENCE, signPersonalAccessToken } from '../utils/jwt-helper.js';
 import { createLogger } from '../utils/logger.js';
 import { lockUserForAccessChange, lockUserForNewCredential } from './userCredentialLock.js';
@@ -34,12 +35,17 @@ export function withUserCredentialLock<T>(userId: number, fn: (trx: Transaction<
   });
 }
 
-/** What Settings and the admin token list show about a token: metadata, never the token. */
-export interface PersonalAccessTokenSummary {
+/** Whether a token's raise for a while lasts: its end is in the database's future. */
+const raiseActive = sql<boolean>`coalesce(raised_until > NOW(), false)`.as('raise_active');
+
+/**
+ * What Settings and the admin token list show about a token: metadata, never the token. Its level
+ * is the level now (McpTokenAccess: raised for a while or not).
+ */
+export interface PersonalAccessTokenSummary extends McpTokenAccess {
   uuid: string;
   label: string;
   audience: string;
-  scope: TokenScope;
   tenantUuid: string;
   tenantName: string;
   createdAt: Date;
@@ -53,9 +59,10 @@ export async function listActivePersonalAccessTokens(userId: number): Promise<Pe
     .selectFrom('personal_access_tokens as pat')
     .innerJoin('tenants as t', 't.id', 'pat.tenant_id')
     .select([
-      'pat.uuid', 'pat.label', 'pat.audience', 'pat.scope', 'pat.created_at', 'pat.expires_at', 'pat.last_used_at',
-      't.uuid as tenantUuid', 't.name as tenantName',
+      'pat.uuid', 'pat.label', 'pat.audience', 'pat.access_level', 'pat.raised_level', 'pat.raised_until', 'pat.created_at',
+      'pat.expires_at', 'pat.last_used_at', 't.uuid as tenantUuid', 't.name as tenantName',
     ])
+    .select(sql<boolean>`coalesce(pat.raised_until > NOW(), false)`.as('raise_active'))
     .where('pat.user_id', '=', userId)
     .where('pat.revoked_at', 'is', null)
     .where('pat.expires_at', '>', sql<Date>`NOW()`)
@@ -65,7 +72,7 @@ export async function listActivePersonalAccessTokens(userId: number): Promise<Pe
     uuid: r.uuid,
     label: r.label,
     audience: r.audience,
-    scope: toTokenScope(r.scope),
+    ...tokenAccessOf(r),
     tenantUuid: r.tenantUuid,
     tenantName: r.tenantName,
     createdAt: r.created_at,
@@ -139,7 +146,7 @@ export interface MintingCredential {
  */
 export async function insertPersonalAccessToken(
   credential: MintingCredential,
-  values: { tenantId: number; jti: string; label: string; audience: string; scope: TokenScope; expiresAt: Date }
+  values: { tenantId: number; jti: string; label: string; audience: string; level: McpAccessLevel; expiresAt: Date }
 ): Promise<{ uuid: string; created_at: Date; expires_at: Date } | null> {
   return globalDb.transaction().execute(async (trx) => {
     const user = await lockUserForNewCredential(trx, credential.userId);
@@ -164,7 +171,7 @@ export async function insertPersonalAccessToken(
         jti: values.jti,
         label: values.label,
         audience: values.audience,
-        scope: values.scope,
+        access_level: values.level,
         expires_at: values.expiresAt,
       })
       .returning(['uuid', 'created_at', 'expires_at'])
@@ -184,17 +191,17 @@ export interface MintedPersonalAccessToken {
 
 /**
  * Mint an MCP personal access token for `credential`'s user, pinned to `tenantId` (one they
- * may open: the caller checked it), with `scope` and `expiresIn`. Only the token's `jti` and
+ * may open: the caller checked it), at access `level`, for `expiresIn`. Only the token's `jti` and
  * metadata are stored (insertPersonalAccessToken, under the user's row lock): refused 401
  * INVALID_SESSION when the session or token the request came with no longer stands.
  */
 export async function mintPersonalAccessToken(
   credential: MintingCredential & { email: string },
-  values: { tenantId: number; label: string; scope: TokenScope; expiresIn: TokenLifetime }
+  values: { tenantId: number; label: string; level: McpAccessLevel; expiresIn: TokenLifetime }
 ): Promise<MintedPersonalAccessToken> {
   const jti = randomUUID();
   const token = signPersonalAccessToken(
-    { userId: credential.userId, email: credential.email, tenantId: values.tenantId, scope: values.scope },
+    { userId: credential.userId, email: credential.email, tenantId: values.tenantId },
     { expiresIn: values.expiresIn, jwtid: jti }
   );
 
@@ -211,7 +218,7 @@ export async function mintPersonalAccessToken(
   // was authenticated must not leave a fresh token behind.
   const row = await insertPersonalAccessToken(
     { userId: credential.userId, sessionId: credential.sessionId, patId: credential.patId },
-    { tenantId: values.tenantId, jti, label: values.label, audience: PAT_AUDIENCE, scope: values.scope, expiresAt }
+    { tenantId: values.tenantId, jti, label: values.label, audience: PAT_AUDIENCE, level: values.level, expiresAt }
   );
   if (!row) throw AuthError.sessionEnded();
   return { token, jti, uuid: row.uuid, createdAt: row.created_at, expiresAt: row.expires_at };
@@ -232,4 +239,71 @@ export async function revokeOwnPersonalAccessToken(userId: number, uuid: string)
     .executeTakeFirst();
   if (!revoked) throw AuthError.tokenNotFound();
   return revoked;
+}
+
+/**
+ * Set the access level of one of `userId`'s own tokens that still works (Settings → MCP Access),
+ * from its next request: 404 TOKEN_NOT_FOUND for any other uuid, another user's included.
+ *
+ * Without `raiseFor` the level is the token's lasting level, and a raise for a while ends (setting
+ * the lasting level again ends one early). With it, the token is at `level` for that long, then
+ * back at its lasting level, which must be below `level` (400 RAISE_NOT_ABOVE).
+ *
+ * A level above the token's lasting level, for good or for a while, needs `sessionId` to have
+ * confirmed its password or passkey in the last few minutes, as making a token does (403
+ * REAUTH_REQUIRED); lowering it, Off included, applies at once. The token's row is locked
+ * meanwhile, so two changes don't cross and a revocation waits. Answers the token's uuid, label
+ * and access now, and its access before.
+ */
+export async function setOwnPersonalAccessTokenLevel(
+  credential: { userId: number; sessionId: number },
+  uuid: string,
+  change: { level: McpAccessLevel; raiseFor?: McpLevelRaiseLength | undefined }
+): Promise<McpTokenAccess & { uuid: string; label: string; previous: McpTokenAccess }> {
+  return globalDb.transaction().execute(async (trx) => {
+    const token = await trx
+      .selectFrom('personal_access_tokens')
+      .select(['id', 'label', 'access_level', 'raised_level', 'raised_until', raiseActive])
+      .where('uuid', '=', uuid)
+      .where('user_id', '=', credential.userId)
+      .where('revoked_at', 'is', null)
+      .where('expires_at', '>', sql<Date>`NOW()`)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!token) throw AuthError.tokenNotFound();
+    const lasting = toAccessLevel(token.access_level);
+    const { level, raiseFor } = change;
+    if (raiseFor !== undefined && level <= lasting) throw AuthError.raiseNotAbove();
+    if (level > lasting && !(await sessionService.isRecentlyReauthenticated(credential.sessionId))) {
+      throw AuthError.reauthRequired();
+    }
+    const values =
+      raiseFor === undefined
+        ? { access_level: level, raised_level: null, raised_until: null }
+        : { raised_level: level, raised_until: sql<Date>`NOW() + make_interval(mins => ${MCP_LEVEL_RAISE_MINUTES[raiseFor]})` };
+    const updated = await trx
+      .updateTable('personal_access_tokens')
+      .set(values)
+      .where('id', '=', token.id)
+      .returning(['access_level', 'raised_level', 'raised_until', raiseActive])
+      .executeTakeFirstOrThrow();
+    return { uuid, label: token.label, ...tokenAccessOf(updated), previous: tokenAccessOf(token) };
+  });
+}
+
+/**
+ * Pause all: set every token of `userId` that still works to Off, raises included, from each
+ * one's next request (Settings → MCP Access). Answers how many were on.
+ */
+export async function pauseOwnPersonalAccessTokens(userId: number): Promise<number> {
+  const paused = await globalDb
+    .updateTable('personal_access_tokens')
+    .set({ access_level: 0, raised_level: null, raised_until: null })
+    .where('user_id', '=', userId)
+    .where('revoked_at', 'is', null)
+    .where('expires_at', '>', sql<Date>`NOW()`)
+    .where((eb) => eb.or([eb('access_level', '>', 0), eb('raised_level', 'is not', null)]))
+    .returning('id')
+    .execute();
+  return paused.length;
 }

@@ -172,7 +172,14 @@ hundred tools. They cover:
 ### Guard rails
 
 - **A token reaches only the routes the agent's tools use.** Account settings, passwords,
-  administration and other ledgers are refused. A read-only token can't change anything.
+  administration and other ledgers are refused.
+- **Each token has an access level, which you set and change at any time.** Level 1 only reads;
+  2 adds the day-to-day work (filing, categorizing and tagging transactions); 3 changes the
+  setup (rules, budget items, categories, accounts, settings); 4 deletes and merges. Off stops
+  the token without revoking it, and **Turn all off** stops every token of yours at once. A
+  change applies from the agent's next call; raising a level, for good or for 15 minutes, an hour
+  or a day, asks for your password or passkey. A deployment admin can move a tool to another
+  level for every token.
 - **Bank text is marked as untrusted.** Text written by banks, merchants or other people (a
   payee, a memo, a note) reaches the agent marked as data, and the server tells the agent never
   to act on it.

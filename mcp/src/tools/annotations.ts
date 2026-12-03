@@ -33,6 +33,7 @@ export const ANNOTATION_TOOLS = defineTools((tool) => {
       subjectUuid: z.string().uuid().describe('Public uuid of the record.'),
     },
     readOnly: true,
+    routes: ['GET /api/annotations'],
     handler: async (args, { client }) =>
       client.get('/api/annotations', queryString(annotationTimelineQuery, { subject_type: args.subjectType, subject_uuid: args.subjectUuid })),
   });
@@ -61,6 +62,8 @@ export const ANNOTATION_TOOLS = defineTools((tool) => {
       agentRunId: z.string().optional().describe('Correlate to a scheduled run (idempotency/traceability).'),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/annotations'],
     handler: async (args, { client }) =>
       client.post('/api/annotations', {
         kind: args.kind,
@@ -99,6 +102,7 @@ export const ANNOTATION_TOOLS = defineTools((tool) => {
       limit: z.coerce.number().int().min(1).max(200).optional().describe('Max threads (default 50).'),
     },
     readOnly: true,
+    routes: ['GET /api/annotations/inbox'],
     handler: async (args, { client }) =>
       client.get(
         '/api/annotations/inbox',
@@ -121,6 +125,8 @@ export const ANNOTATION_TOOLS = defineTools((tool) => {
       agentRunId: z.string().optional().describe('Correlate to a scheduled run (idempotency/traceability).'),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/annotations'],
     handler: async (args, { client }) =>
       client.post('/api/annotations', {
         parent_uuid: args.parentUuid,
@@ -143,6 +149,8 @@ export const ANNOTATION_TOOLS = defineTools((tool) => {
       agentRunId: z.string().optional(),
     },
     destructive: true,
+    level: 2,
+    routes: ['POST /api/annotations', 'PATCH /api/annotations/:uuid'],
     handler: async (args, { client }) => {
       if (args.note) {
         await client.post('/api/annotations', {
@@ -170,6 +178,8 @@ export const ANNOTATION_TOOLS = defineTools((tool) => {
       reason: z.string().optional().describe('Why — especially important for an incorrect verdict.'),
     },
     destructive: true,
+    level: 2,
+    routes: ['PATCH /api/annotations/:uuid'],
     handler: async (args, { client }) =>
       client.patch(apiPath`/api/annotations/${args.uuid}`, {
         feedback: args.feedback,
@@ -194,6 +204,8 @@ export const ANNOTATION_TOOLS = defineTools((tool) => {
       agentRunId: z.string().optional(),
     },
     destructive: true,
+    level: 2,
+    routes: ['POST /api/annotations', 'PATCH /api/annotations/:uuid'],
     handler: async (args, { client }) => {
       if (args.note) {
         await client.post('/api/annotations', {

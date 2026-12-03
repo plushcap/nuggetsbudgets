@@ -21,6 +21,7 @@ export const TASK_TOOLS = defineTools((tool) => {
       limit: z.coerce.number().int().min(1).max(200).optional(),
     },
     readOnly: true,
+    routes: ['GET /api/transactions/paginated'],
     handler: async (args, { client }) => {
       // The query GET /api/transactions/paginated reads, keyed by its own schema,
       // and checked with it: a key it doesn't name is a type error, and a value it would refuse
@@ -56,6 +57,8 @@ export const TASK_TOOLS = defineTools((tool) => {
       notes: z.string().optional(),
     },
     destructive: true,
+    level: 2,
+    routes: ['PUT /api/transactions/:uuid'],
     handler: async (args, { client }) =>
       client.put(apiPath`/api/transactions/${args.uuid}`, {
         budget_item_id: args.budgetItemId,

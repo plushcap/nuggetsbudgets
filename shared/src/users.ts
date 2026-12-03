@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { instant, nullableInstant } from './responses.js';
 import { EMAIL_MAX_LENGTH, EMAIL_TOO_LONG, membershipSummarySchema } from './organizations.js';
-import { personalAccessTokenScope } from './vocabulary.js';
+import { mcpAccessLevel } from './mcpAccess.js';
 import {
   createNewPasswordSchema,
   passwordProblem,
@@ -219,7 +219,10 @@ export const personalAccessTokenResponseSchema = z.object({
   uuid: z.uuid(),
   label: z.string(),
   audience: z.string(),
-  scope: personalAccessTokenScope,
+  level: mcpAccessLevel,
+  /** While the token is raised for a while: when the raise ends, and the level it falls back to then. */
+  raisedUntil: nullableInstant,
+  fallbackLevel: mcpAccessLevel.nullable(),
   tenantUuid: z.uuid(),
   tenantName: z.string(),
   createdAt: instant,
@@ -236,7 +239,7 @@ export const personalAccessTokenMintedResponseSchema = z.object({
   jti: z.string(),
   label: z.string(),
   audience: z.literal('mcp'),
-  scope: personalAccessTokenScope,
+  level: mcpAccessLevel,
   tenantUuid: z.uuid(),
   createdAt: instant,
   expiresAt: instant,

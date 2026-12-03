@@ -67,6 +67,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       includeInactive: z.boolean().optional().describe('Include securities flagged inactive. Defaults to false.'),
     },
     readOnly: true,
+    routes: ['GET /api/investments/securities'],
     handler: async (args, { client }) =>
       client.get('/api/investments/securities', queryString(securityListQuery, {
         include_inactive: args.includeInactive ? true : undefined,
@@ -79,6 +80,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: 'Fetch a single security by UUID.',
     inputSchema: { uuid: z.string().uuid() },
     readOnly: true,
+    routes: ['GET /api/investments/securities/:uuid'],
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/investments/securities/${uuid}`),
   });
 
@@ -101,6 +103,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       notes: z.string().optional(),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/investments/securities'],
     handler: async (args, { client }) =>
       client.post('/api/investments/securities', {
         ticker: args.ticker,
@@ -130,6 +134,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       notes: z.string().optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/investments/securities/:uuid'],
     handler: async (args, { client }) =>
       client.put(
         apiPath`/api/investments/securities/${args.uuid}`,
@@ -148,6 +154,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       limit: z.coerce.number().int().min(1).optional(),
     },
     readOnly: true,
+    routes: ['GET /api/investments/securities/cleanup/unused'],
     handler: async (args, { client }) =>
       client.get('/api/investments/securities/cleanup/unused', queryString(unusedSecuritiesQuery, {
         search: args.search,
@@ -163,6 +170,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       "Delete one or more securities by UUID (pass a single uuid in the array for one, or many for bulk). The ONLY protected securities are HELD ones (with tax lots or transaction history) — those are skipped and reported, never deleted. Everything else is removed and its prices, classifications, and underlying-holding rows cascade away — so old bulk-import stubs that are still 'attached' to superseded underlying snapshots delete cleanly. Returns {deleted, deletedUuids, skipped:[{uuid, reason}]}. Find candidates with list_unused_securities. Up to 1000 per call.",
     inputSchema: { uuids: z.array(z.string().uuid()).min(1).max(1000) },
     destructive: true,
+    level: 4,
+    routes: ['POST /api/investments/securities/bulk-delete'],
     handler: async ({ uuids }, { client }) => client.post('/api/investments/securities/bulk-delete', { uuids }),
   });
 
@@ -173,6 +182,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: 'Return the recorded price history for a security (most recent first), by security UUID.',
     inputSchema: { uuid: z.string().uuid() },
     readOnly: true,
+    routes: ['GET /api/investments/securities/:uuid/prices'],
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/investments/securities/${uuid}/prices`),
   });
 
@@ -190,6 +200,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       source: z.string().optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['POST /api/investments/prices'],
     handler: async (args, { client }) =>
       client.post('/api/investments/prices', {
         security_uuid: args.securityUuid,
@@ -220,6 +232,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
         .max(500),
     },
     destructive: true,
+    level: 3,
+    routes: ['POST /api/investments/prices/bulk'],
     handler: async (args, { client }) => {
       const prices = args.prices.map((p) => ({
         security_uuid: p.securityUuid,
@@ -256,6 +270,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       dryRun: z.boolean().optional(),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/investments/events/buy'],
     handler: async (args, { client }) =>
       client.post('/api/investments/events/buy', {
         account_uuid: args.accountUuid,
@@ -301,6 +317,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       dryRun: z.boolean().optional(),
     },
     destructive: true,
+    level: 2,
+    routes: ['POST /api/investments/events/sell'],
     handler: async (args, { client }) =>
       client.post('/api/investments/events/sell', {
         account_uuid: args.accountUuid,
@@ -347,6 +365,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       dryRun: z.boolean().optional(),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/investments/events/dividend'],
     handler: async (args, { client }) =>
       client.post('/api/investments/events/dividend', {
         account_uuid: args.accountUuid,
@@ -380,6 +400,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       accountUuid: z.string().uuid().optional().describe('Limit to a single account.'),
     },
     readOnly: true,
+    routes: ['GET /api/investments/holdings'],
     handler: async (args, { client }) =>
       client.get('/api/investments/holdings', queryString(holdingsQuery, { account: args.accountUuid })),
   });
@@ -394,6 +415,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       accountUuid: z.string().uuid().optional().describe('Limit to a single account.'),
     },
     readOnly: true,
+    routes: ['GET /api/investments/holdings/:securityUuid/lots'],
     handler: async (args, { client }) =>
       client.get(apiPath`/api/investments/holdings/${args.securityUuid}/lots`, queryString(holdingsQuery, { account: args.accountUuid })),
   });
@@ -408,6 +430,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       accountUuid: z.string().uuid().optional().describe('Limit to a single account.'),
     },
     readOnly: true,
+    routes: ['GET /api/investments/reports/unrealized-gain-loss'],
     handler: async (args, { client }) =>
       client.get('/api/investments/reports/unrealized-gain-loss', queryString(holdingsQuery, { account: args.accountUuid })),
   });
@@ -423,6 +446,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       accountUuid: z.string().uuid().optional().describe('Limit to a single account.'),
     },
     readOnly: true,
+    routes: ['GET /api/investments/reports/realized-gain-loss'],
     handler: async (args, { client }) =>
       client.get('/api/investments/reports/realized-gain-loss', queryString(investmentRangeQuery, {
         start_date: args.startDate,
@@ -444,6 +468,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       dripEnabled: z.boolean().optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['POST /api/investments/cost-basis-method'],
     handler: async (args, { client }) =>
       client.post('/api/investments/cost-basis-method', {
         account_uuid: args.accountUuid,
@@ -467,6 +493,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       dryRun: z.boolean().optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['POST /api/investments/corporate-actions/split'],
     handler: async (args, { client }) =>
       client.post('/api/investments/corporate-actions/split', {
         security_uuid: args.securityUuid,
@@ -490,6 +518,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       dryRun: z.boolean().optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['POST /api/investments/corporate-actions/return-of-capital'],
     handler: async (args, { client }) =>
       client.post('/api/investments/corporate-actions/return-of-capital', {
         security_uuid: args.securityUuid,
@@ -514,6 +544,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       limit: z.coerce.number().int().min(1).max(200).optional(),
     },
     readOnly: true,
+    routes: ['GET /api/investments/events'],
     handler: async (args, { client }) =>
       client.get('/api/investments/events', queryString(holdingEventsQuery, {
         account: args.accountUuid,
@@ -534,6 +565,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       "The agent's checklist of stale/missing reference data: securities with stale or never-recorded prices, pass-through funds with stale/missing composition, and funds missing an expense ratio. Ordered actively-held first then by holding value. Use this to discover what to refresh, then call the bulk price / composition / expense-ratio write tools.",
     inputSchema: { minHoldingValue: z.coerce.number().optional().describe('Only include holdings worth at least this much.') },
     readOnly: true,
+    routes: ['GET /api/investments/reports/data-freshness'],
     handler: async (args, { client }) => client.get('/api/investments/reports/data-freshness', queryString(dataFreshnessQuery, { min_holding_value: args.minHoldingValue })),
   });
 
@@ -553,6 +585,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       externalReference: z.string().optional().describe('Idempotency + correlation key; share it with the funding sell event.'),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/investments/events/fee'],
     handler: async (args, { client }) =>
       client.post('/api/investments/events/fee', {
         account_uuid: args.accountUuid,
@@ -569,6 +603,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: 'Aggregate explicit fees paid by fee_type over a period, optionally scoped to one account.',
     inputSchema: { startDate: calendarDay.optional(), endDate: calendarDay.optional(), accountUuid: z.string().uuid().optional() },
     readOnly: true,
+    routes: ['GET /api/investments/reports/fees'],
     handler: async (args, { client }) => client.get('/api/investments/reports/fees', queryString(investmentRangeQuery, { start_date: args.startDate, end_date: args.endDate, account: args.accountUuid })),
   });
 
@@ -578,6 +613,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: 'Combine explicit fees with imputed expense-ratio drag per holding (estimated) to show the true annual cost of ownership. Optionally scope to one account.',
     inputSchema: { accountUuid: z.string().uuid().optional() },
     readOnly: true,
+    routes: ['GET /api/investments/reports/cost-of-ownership'],
     handler: async (args, { client }) => client.get('/api/investments/reports/cost-of-ownership', queryString(holdingsQuery, { account: args.accountUuid })),
   });
 
@@ -598,6 +634,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       longTermRate: z.coerce.number().optional().describe('e.g. 0.15'),
     },
     readOnly: true,
+    routes: ['GET /api/investments/reports/sell-tax-impact'],
     handler: async (args, { client }) =>
       client.get('/api/investments/reports/sell-tax-impact', queryString(sellTaxImpactQuery, {
         account: args.accountUuid, security: args.securityUuid, shares: args.shares, date: args.date,
@@ -612,6 +649,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     // An amount, sent as given (decimalArg): the backend reads it exactly, in cents.
     inputSchema: { accountUuid: z.string().uuid().optional(), minLoss: decimalArg().optional().describe("Minimum loss, in the tenant's currency (get_general_settings), e.g. 100 or \"99.95\".") },
     readOnly: true,
+    routes: ['GET /api/investments/reports/tax-loss-harvest'],
     handler: async (args, { client }) => client.get('/api/investments/reports/tax-loss-harvest', queryString(taxLossHarvestQuery, { account: args.accountUuid, min_loss: args.minLoss })),
   });
 
@@ -627,6 +665,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       pricePerShare: z.coerce.number().optional(),
     },
     readOnly: true,
+    routes: ['GET /api/investments/reports/lot-suggestions'],
     handler: async (args, { client }) => client.get('/api/investments/reports/lot-suggestions', queryString(lotSuggestionsQuery, {
       account: args.accountUuid, security: args.securityUuid, objective: args.objective, date: args.date, price: args.pricePerShare,
     })),
@@ -638,6 +677,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: 'Per-security share of the portfolio, flagging positions above a threshold percentage (default 10%).',
     inputSchema: { thresholdPct: z.coerce.number().optional() },
     readOnly: true,
+    routes: ['GET /api/investments/reports/concentration'],
     handler: async (args, { client }) => client.get('/api/investments/reports/concentration', queryString(concentrationQuery, { threshold: args.thresholdPct })),
   });
 
@@ -647,6 +687,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: 'Return disallowed wash-sale losses for a period (security, sell date, disallowed amount) for tax reporting.',
     inputSchema: { startDate: calendarDay.optional().describe('YYYY-MM-DD'), endDate: calendarDay.optional().describe('YYYY-MM-DD') },
     readOnly: true,
+    routes: ['GET /api/investments/reports/wash-sales'],
     handler: async (args, { client }) => client.get('/api/investments/reports/wash-sales', queryString(investmentRangeQuery, { start_date: args.startDate, end_date: args.endDate })),
   });
 
@@ -663,6 +704,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       dryRun: z.boolean().optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['POST /api/investments/corporate-actions/spinoff'],
     handler: async (args, { client }) =>
       client.post('/api/investments/corporate-actions/spinoff', {
         source_security_uuid: args.sourceSecurityUuid, new_security_uuid: args.newSecurityUuid, action_date: args.actionDate,
@@ -684,6 +727,11 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       dryRun: z.boolean().optional(),
     },
     destructive: true,
+    level: 3,
+    routes: [
+      'POST /api/investments/corporate-actions/merger-cash',
+      'POST /api/investments/corporate-actions/merger-stock',
+    ],
     handler: async (args, { client }) => {
       if (args.type === 'cash') {
         return client.post('/api/investments/corporate-actions/merger-cash', { security_uuid: args.securityUuid, action_date: args.actionDate, cash_per_share: args.cashPerShare, dry_run: args.dryRun ?? false });
@@ -713,6 +761,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       dryRun: z.boolean().optional(),
     },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/investments/lots/batch-import'],
     handler: async (args, { client }) => client.post('/api/investments/lots/batch-import', { lots: args.lots, dry_run: args.dryRun ?? false }),
   });
 
@@ -726,6 +776,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       isCovered: booleanInput.describe('true: covered; false: noncovered.'),
     },
     destructive: true,
+    level: 2,
+    routes: ['PATCH /api/investments/lots/:uuid'],
     handler: async (args, { client }) => client.patch(apiPath`/api/investments/lots/${args.lotUuid}`, { is_covered: args.isCovered }),
   });
 
@@ -735,6 +787,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: 'Per investment account: holdings at their latest prices plus the account\'s cash (its balance in Nuggets, without pending) vs the balance the broker reports through the SimpleFin sync, flagging discrepancies beyond max(1%, 50 in the tenant\'s currency). An account that auto-rebalances to the imported balance has no separate cash figure and is not compared (calculated_value null, with a reason).',
     inputSchema: {},
     readOnly: true,
+    routes: ['GET /api/investments/reports/reconciliation'],
     handler: async (_args, { client }) => client.get('/api/investments/reports/reconciliation'),
   });
 
@@ -744,6 +797,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: 'Securities lacking a data category: price (never recorded), composition (pass-through funds with none), or expense_ratio (pass-through funds missing it). Use to prioritize agent refresh.',
     inputSchema: { category: z.enum(SECURITY_DATA_NEEDS).optional() },
     readOnly: true,
+    routes: ['GET /api/investments/reports/securities-needing-data'],
     handler: async (args, { client }) => client.get('/api/investments/reports/securities-needing-data', queryString(securitiesNeedingDataQuery, { category: args.category ?? 'price' })),
   });
 
@@ -753,6 +807,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: 'Date ranges within a security\'s price history where consecutive prices are more than thresholdDays apart — used to target historical backfill.',
     inputSchema: { securityUuid: z.string().uuid(), thresholdDays: z.coerce.number().int().min(1).optional() },
     readOnly: true,
+    routes: ['GET /api/investments/securities/:uuid/price-gaps'],
     handler: async (args, { client }) => client.get(apiPath`/api/investments/securities/${args.securityUuid}/price-gaps`, queryString(priceGapsQuery, { threshold_days: args.thresholdDays })),
   });
 
@@ -762,6 +817,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: 'Money-weighted (xIRR) and time-weighted (Modified Dietz) returns plus total/annualized return and current value, computed from the cash-flow stream. Optionally scope to one account and a date range.',
     inputSchema: { accountUuid: z.string().uuid().optional(), startDate: calendarDay.optional(), endDate: calendarDay.optional() },
     readOnly: true,
+    routes: ['GET /api/investments/reports/performance'],
     handler: async (args, { client }) => client.get('/api/investments/reports/performance', queryString(investmentRangeQuery, { account: args.accountUuid, start_date: args.startDate, end_date: args.endDate })),
   });
 
@@ -771,6 +827,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: 'Dividend income over a period (qualified vs ordinary split), optionally scoped to one account.',
     inputSchema: { startDate: calendarDay.optional(), endDate: calendarDay.optional(), accountUuid: z.string().uuid().optional() },
     readOnly: true,
+    routes: ['GET /api/investments/reports/dividend-history'],
     handler: async (args, { client }) => client.get('/api/investments/reports/dividend-history', queryString(investmentRangeQuery, { start_date: args.startDate, end_date: args.endDate, account: args.accountUuid })),
   });
 
@@ -798,6 +855,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       source: z.string().optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['POST /api/investments/compositions'],
     handler: async (args, { client }) =>
       client.post('/api/investments/compositions', {
         security_uuid: args.securityUuid,
@@ -813,6 +872,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: "Set a security's published net expense ratio (percentage, e.g. 0.03 for 3 bps). Stamps the expense-ratio freshness timestamp.",
     inputSchema: { securityUuid: z.string().uuid(), expenseRatioPercentage: decimalArg() },
     destructive: true,
+    level: 3,
+    routes: ['POST /api/investments/expense-ratio'],
     handler: async (args, { client }) =>
       client.post('/api/investments/expense-ratio', { security_uuid: args.securityUuid, expense_ratio_percentage: args.expenseRatioPercentage }),
   });
@@ -823,6 +884,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: "Return a fund's current composition (latest snapshot per dimension) with weights.",
     inputSchema: { securityUuid: z.string().uuid() },
     readOnly: true,
+    routes: ['GET /api/investments/securities/:uuid/composition'],
     handler: async (args, { client }) => client.get(apiPath`/api/investments/securities/${args.securityUuid}/composition`),
   });
 
@@ -836,6 +898,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       accountUuid: z.string().uuid().optional(),
     },
     readOnly: true,
+    routes: ['GET /api/investments/reports/lookthrough'],
     handler: async (args, { client }) =>
       client.get('/api/investments/reports/lookthrough', queryString(lookThroughQuery, { dimension: args.dimension ?? 'asset_class', account: args.accountUuid })),
   });
@@ -863,6 +926,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       source: z.string().optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['POST /api/investments/underlying-holdings'],
     handler: async (args, { client }) =>
       client.post('/api/investments/underlying-holdings', {
         security_uuid: args.securityUuid,
@@ -879,6 +944,8 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       "Turn holdings-level look-through on/off for a fund. When off, the fund is treated as opaque (its value lands in the 'unknown' bucket of underlying-exposure reports). Recording holdings via update_underlying_holdings turns this on automatically.",
     inputSchema: { securityUuid: z.string().uuid(), trackUnderlyingHoldings: booleanInput },
     destructive: true,
+    level: 3,
+    routes: ['POST /api/investments/underlying-tracking'],
     handler: async (args, { client }) =>
       client.post('/api/investments/underlying-tracking', {
         security_uuid: args.securityUuid,
@@ -892,6 +959,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: "Return a fund's current underlying securities (latest snapshot) with each ticker, weight, and optional share count.",
     inputSchema: { securityUuid: z.string().uuid() },
     readOnly: true,
+    routes: ['GET /api/investments/securities/:uuid/underlying-holdings'],
     handler: async (args, { client }) => client.get(apiPath`/api/investments/securities/${args.securityUuid}/underlying-holdings`),
   });
 
@@ -902,6 +970,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       "Answer 'what is my total exposure to a given stock?' — resolve every portfolio position down to its individual underlying securities (recursing through funds-of-funds) and aggregate by leaf security. Direct holdings count toward their own ticker; funds are expanded by their underlying-holdings weights (scaled to 100% when they add up to more); opaque funds and weight residuals under 100% land in unknown_value. `exposures` lists each security worth a cent or more, largest first; the securities worth less than a cent each are not listed but summed in below_a_cent (how many, amount, percentage), so a security missing from `exposures` may be among them. The exposures, below_a_cent.amount and unknown_value add up to total_value. Optionally scope to one account.",
     inputSchema: { accountUuid: z.string().uuid().optional() },
     readOnly: true,
+    routes: ['GET /api/investments/reports/underlying-exposure'],
     handler: async (args, { client }) => client.get('/api/investments/reports/underlying-exposure', queryString(holdingsQuery, { account: args.accountUuid })),
   });
 
@@ -915,6 +984,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       limit: z.coerce.number().int().min(1).optional(),
     },
     readOnly: true,
+    routes: ['GET /api/investments/reports/value-series'],
     handler: async (args, { client }) =>
       client.get('/api/investments/reports/value-series', queryString(valueSeriesQuery, { start_date: args.startDate, limit: args.limit })),
   });
