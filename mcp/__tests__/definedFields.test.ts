@@ -36,9 +36,18 @@ describe('definedFields', () => {
     expect(JSON.stringify(body)).toBe('{"name":"n","applies_to":"transactions","conditions":[]}');
   });
 
-  it('refuses a name for an argument the tool doesn’t take', () => {
-    const args = { isActive: true };
+  it('refuses a name for an argument the tool doesn’t take, written out or kept in a map', () => {
+    const args = { isActive: true, notes: 'n' };
     // @ts-expect-error: isActiv isn't one of the arguments.
     expect(definedFields(args, { isActiv: 'is_active' })).toEqual({});
+    const MISSPELT = { notes: 'notes', isActiv: 'is_active' } as const;
+    // @ts-expect-error: a map kept in a const is checked too, with a right name beside the wrong one.
+    expect(definedFields(args, MISSPELT)).toEqual({ notes: 'n' });
+    // @ts-expect-error: and spread into another.
+    expect(definedFields(args, { isActive: 'is_active', ...MISSPELT })).toEqual({ is_active: true, notes: 'n' });
+    // @ts-expect-error: an API name is text.
+    expect(definedFields(args, { isActive: 1 })).toEqual({ 1: true });
+    const FIELDS = { notes: 'notes' } as const;
+    expect(definedFields(args, { isActive: 'is_active', ...FIELDS })).toEqual({ is_active: true, notes: 'n' });
   });
 });

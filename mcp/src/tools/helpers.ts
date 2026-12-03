@@ -71,17 +71,18 @@ export const UNTRUSTED_FIELDS: readonly string[] = [
  * lists them: `definedFields(args, { isActive: 'is_active' })` is `{ is_active: true }` for
  * `isActive: true` and `{}` when it was left out. Only undefined is left out: a null is sent, as
  * it clears the field. Spread it into a body where the fields go, so the body keeps its order.
- * A value goes as it is; one the API takes in another form is written out beside it.
+ * A value goes as it is; one the API takes in another form is written out beside it. Every key
+ * of `names` must be one of the arguments, a map kept in a const and spread into another included.
  */
-export function definedFields<Args extends object>(
-  args: Args,
-  names: { readonly [K in keyof Args]?: string }
-): Record<string, unknown> {
+export function definedFields<
+  Args extends object,
+  Names extends { readonly [K in keyof Names]: K extends keyof Args ? string : never },
+>(args: Args, names: Names): Record<string, unknown> {
+  const given: Partial<Record<string, unknown>> = args;
   const fields: Record<string, unknown> = {};
-  for (const key in names) {
-    const name = names[key];
-    const value = args[key];
-    if (name !== undefined && value !== undefined) fields[name] = value;
+  for (const [key, name] of Object.entries<string>(names)) {
+    const value = given[key];
+    if (value !== undefined) fields[name] = value;
   }
   return fields;
 }
