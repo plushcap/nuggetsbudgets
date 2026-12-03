@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QueryClient, type MutationMeta } from '@tanstack/react-query';
 import { createMutationCache } from '../mutationErrors';
+import { queryClient } from '../queryClient';
 import { SessionExpiredError, apiErrorFrom } from '../../services/api/base';
 
 vi.mock('react-hot-toast', () => {
@@ -10,9 +11,8 @@ vi.mock('react-hot-toast', () => {
 
 const toastMock = async () => (await import('react-hot-toast')).default;
 
-/** Runs one mutation that fails with `error` on a client built with the app's mutation cache. */
-async function fail(error: unknown, meta?: MutationMeta) {
-  const client = new QueryClient({ mutationCache: createMutationCache(), defaultOptions: { mutations: { retry: false } } });
+/** Runs one mutation that fails with `error` on a client built with the app's mutation cache (or `client`). */
+async function fail(error: unknown, meta?: MutationMeta, client = new QueryClient({ mutationCache: createMutationCache(), defaultOptions: { mutations: { retry: false } } })) {
   const mutation = client.getMutationCache().build(client, {
     mutationFn: () => Promise.reject(error),
     ...(meta ? { meta } : {}),
@@ -38,12 +38,20 @@ describe('the mutation cache: a failure toast for a mutation with meta.errorMess
 
   it('toasts the server’s reason when it gave one, in Ledger wording', async () => {
     await fail(answered(409, { error: 'The tenant is busy', code: 'RECORD_BUSY' }), { errorMessage: 'Couldn’t save it' });
+    expect((await toastMock()).error).toHaveBeenCalledTimes(1);
     expect((await toastMock()).error).toHaveBeenCalledWith('The ledger is busy');
   });
 
   it('toasts on an expired session too, as each caller did before (its own text)', async () => {
     await fail(new SessionExpiredError(), { errorMessage: 'Couldn’t save it' });
+    expect((await toastMock()).error).toHaveBeenCalledTimes(1);
     expect((await toastMock()).error).toHaveBeenCalledWith('Your session has expired');
+  });
+
+  it('is the app’s own client’s mutation cache', async () => {
+    await fail(new TypeError('Failed to fetch'), { errorMessage: 'Couldn’t save it' }, queryClient);
+    expect((await toastMock()).error).toHaveBeenCalledTimes(1);
+    expect((await toastMock()).error).toHaveBeenCalledWith('Couldn’t save it');
   });
 
   it('toasts nothing for a mutation without the meta: its callers say it', async () => {

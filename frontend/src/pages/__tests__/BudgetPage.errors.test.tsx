@@ -139,6 +139,7 @@ describe('BudgetPage when things fail', () => {
     await typeBudget('450');
     await userEvent.keyboard('{Enter}');
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('Budget period is closed'));
+    expect(toastError).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('heading', { name: 'Budget plan' })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Edit budget for Groceries, $400.00' }).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: 'Edit budget for Groceries, $450.00' })).not.toBeInTheDocument();
