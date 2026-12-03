@@ -47,6 +47,7 @@ export function useClosePayYearMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ personUuid, year }: { personUuid: string; year: number }) => closePayYear(personUuid, year),
+    meta: { errorMessage: 'Failed to close the pay year' },
     onSuccess: (summary) => settled(queryClient, summary),
   });
 }
@@ -56,6 +57,7 @@ export function useReopenPayYearMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ personUuid, year }: { personUuid: string; year: number }) => reopenPayYear(personUuid, year),
+    meta: { errorMessage: 'Failed to reopen the pay year' },
     onSuccess: (summary) => settled(queryClient, summary),
   });
 }

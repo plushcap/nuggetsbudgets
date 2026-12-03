@@ -34,7 +34,6 @@ import { useConfirmation } from '../hooks/useConfirmation';
 import { useSeededState } from '../hooks/useSeededState';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { apiErrorMessage } from '../utils/errors';
 
 /** The two sample emails a test can send. */
 type TestTemplate = 'transaction-review' | 'budget-overspending';
@@ -139,7 +138,7 @@ const NotificationSettingsPage: React.FC = () => {
       toast.success('Settings saved successfully');
     } catch (error) {
       logger.error({ err: error }, 'Failed to save notification settings');
-      toast.error(apiErrorMessage(error, 'Failed to save settings'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -179,7 +178,7 @@ const NotificationSettingsPage: React.FC = () => {
       else toast(result.message, { duration: 8000 });
     } catch (error) {
       logger.error({ err: error }, 'Failed to retry a notification');
-      toast.error(apiErrorMessage(error, 'The email could not be retried'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

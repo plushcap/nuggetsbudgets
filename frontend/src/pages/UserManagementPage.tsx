@@ -94,9 +94,9 @@ const UserManagementPage: React.FC = () => {
     try {
       await deleteUserMutation.mutateAsync(userToDelete.uuid);
       toast.success('User deleted successfully');
-    } catch (deleteError) {
-      // The server's reason: LAST_ADMIN names what the user is the only admin of.
-      toast.error(apiErrorMessage(deleteError, 'Error deleting user'));
+    } catch {
+      // Toasted by the mutation (meta.errorMessage): the server's reason, LAST_ADMIN naming what
+      // the user is the only admin of.
     }
   };
 

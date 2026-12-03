@@ -6,7 +6,6 @@ import CategoryPicker from '../CategoryPicker';
 import { useCategoriesQuery, useSetTransactionCategoryMutation } from '../../hooks/queries';
 import type { Category } from '../../services/api';
 import { EMPTY_LIST } from '../../utils/emptyList';
-import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { FieldCaption, FieldStatus } from './TransactionFieldParts';
 
@@ -82,7 +81,7 @@ export const TransactionCategoryField: React.FC<TransactionCategoryFieldProps> =
       toast.success(categoryUuid === null ? (answer.category_name ? `Back to automatic: ${answer.category_name}` : 'Back to automatic: no category') : `Category: ${answer.category_name ?? 'saved'}`);
     } catch (error) {
       logger.error({ err: error, transactionUuid: transaction.uuid }, 'Failed to set the transaction category');
-      toast.error(apiErrorMessage(error, 'Could not change the category'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

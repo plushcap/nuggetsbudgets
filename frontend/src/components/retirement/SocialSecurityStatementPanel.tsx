@@ -34,7 +34,7 @@ import {
   useUploadSocialSecurityStatementMutation,
 } from '../../hooks/queries/retirement';
 import { centsToAmount } from '../../utils/currency';
-import { apiErrorMessage, errorCode } from '../../utils/errors';
+import { errorCode } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { ageOfDay, ageText, mediumDate, percentText } from './retirementText';
 
@@ -168,7 +168,7 @@ const SocialSecurityStatementPanel: React.FC<PanelProps & { actions?: React.Reac
       toast.success(`${person.name}’s Social Security statement added`);
     } catch (err) {
       logger.error({ err, code: errorCode(err) }, 'Failed to upload a Social Security statement');
-      toast.error(apiErrorMessage(err, 'Couldn’t read the statement'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -184,7 +184,7 @@ const SocialSecurityStatementPanel: React.FC<PanelProps & { actions?: React.Reac
       toast.success('Statement removed');
     } catch (err) {
       logger.error({ err, code: errorCode(err) }, 'Failed to remove a Social Security statement');
-      toast.error(apiErrorMessage(err, 'Couldn’t remove it'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

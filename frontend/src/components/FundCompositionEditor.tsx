@@ -17,7 +17,6 @@ import { BLOCK_GAP, cx } from './templateStyles';
 import { useFundCompositionQuery, useUpsertCompositionMutation } from '../hooks/queries/investments';
 import type { FundCompositionRow } from '../services/api/investments';
 import { logger } from '../utils/logger';
-import { apiErrorMessage } from '../utils/errors';
 import { formatCalendarDate, todayLocal } from '../utils/dateUtils';
 import { useFormReset } from '../hooks/useFormReset';
 import FieldError, { fieldErrorProps } from './forms/FieldError';
@@ -341,7 +340,7 @@ const FundCompositionEditor: React.FC<{ securityUuid: string; isPassThrough: boo
       toast.success('Classification saved');
     } catch (err) {
       logger.error({ err }, 'Failed to save fund composition');
-      toast.error(apiErrorMessage(err, 'Failed to save classification'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
   const onRefused = () => {

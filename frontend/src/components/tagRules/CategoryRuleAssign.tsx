@@ -72,8 +72,8 @@ const ReviewBody: React.FC<{ ruleUuid: string; categoryPath: string; ruleActive:
       if (data.elsewhere > listed.length) words.push('Review again for the rest.');
       toast.success(words.join(' '));
       onDone();
-    } catch (error) {
-      toast.error(apiErrorMessage(error, 'Could not put them in the category'));
+    } catch {
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

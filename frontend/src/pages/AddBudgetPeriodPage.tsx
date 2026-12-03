@@ -23,7 +23,6 @@ import FormActions from '../components/FormActions';
 import KeyValueList from '../components/KeyValueList';
 import Notice from '../components/Notice';
 import PageLoader from '../components/PageLoader';
-import { apiErrorMessage } from '../utils/errors';
 import { formatCalendarDate } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import PageContainer, { PageStack } from '../components/PageContainer';
@@ -113,7 +112,7 @@ const PeriodForm: React.FC<PeriodFormProps> = ({ taken }) => {
       navigate(PERIODS_PATH);
     } catch (error) {
       logger.error({ err: error }, 'Failed to create budget period');
-      toast.error(apiErrorMessage(error, 'Failed to create budget period'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

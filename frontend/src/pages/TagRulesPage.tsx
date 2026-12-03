@@ -203,8 +203,8 @@ export const RulesList: React.FC<{ kind: RuleKind }> = ({ kind }) => {
     try {
       await remove.mutateAsync(rule.uuid);
       toast.success(`Deleted “${rule.name}”`);
-    } catch (error) {
-      toast.error(apiErrorMessage(error, 'Could not delete the rule'));
+    } catch {
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

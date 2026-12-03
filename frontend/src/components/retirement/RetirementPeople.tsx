@@ -53,7 +53,6 @@ import {
 } from '../../hooks/queries/retirement';
 import { DEFAULT_RETIREMENT_AGE_YEARS, createDefaultPlanPersonForm, type PlanPersonFormData } from '../../types/forms';
 import { centsToAmount } from '../../utils/currency';
-import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { websiteHref } from '../../utils/safeUrls';
 import ScenarioChange from './ScenarioChange';
@@ -896,7 +895,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
       setTakingOut(null);
     } catch (err) {
       logger.error({ err }, 'Failed to remove a plan person');
-      toast.error(apiErrorMessage(err, 'Couldn’t change it'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

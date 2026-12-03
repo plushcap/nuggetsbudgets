@@ -7,7 +7,6 @@ import Notice from '../Notice';
 import ConfirmationDialog from '../ConfirmationDialog';
 import { useConfirmation } from '../../hooks/useConfirmation';
 import { useCloseOutStatusQuery, useReopenBudgetPeriodMutation } from '../../hooks/queries';
-import { apiErrorMessage } from '../../utils/errors';
 import { formatInstantDate } from '../../utils/dateUtils';
 import { logger } from '../../utils/logger';
 import { periodKey } from '../../utils/budgetPeriods';
@@ -71,7 +70,7 @@ const ClosedPeriodNotice: React.FC<{ period: ClosedPeriod | null | undefined }> 
       toast.success(`${period.name} reopened`);
     } catch (error) {
       logger.error({ err: error, periodUuid: period.uuid }, 'Failed to reopen budget period');
-      toast.error(apiErrorMessage(error, 'Failed to reopen the budget period'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

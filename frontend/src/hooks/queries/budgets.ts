@@ -146,26 +146,34 @@ export function useCreateBudgetPeriodMutation() {
 }
 export function useCreateManagedBudgetPeriodMutation() {
   const invalidate = useInvalidateBudgetsAndTransactions();
-  return useMutation({ mutationFn: (args: Parameters<typeof createManagedBudgetPeriod>) => createManagedBudgetPeriod(...args), onSuccess: invalidate });
+  return useMutation({
+    mutationFn: (args: Parameters<typeof createManagedBudgetPeriod>) => createManagedBudgetPeriod(...args),
+    meta: { errorMessage: 'Failed to create budget period' },
+    onSuccess: invalidate,
+  });
 }
 // Only a period without transactions is deleted; the transaction lists still refresh, as
 // their period filters list the periods.
 export function useDeleteBudgetPeriodMutation() {
   const invalidate = useInvalidateBudgetsAndTransactions();
-  return useMutation({ mutationFn: (uuid: string) => deleteBudgetPeriod(uuid), onSuccess: invalidate });
+  return useMutation({ mutationFn: (uuid: string) => deleteBudgetPeriod(uuid), meta: { errorMessage: 'Failed to delete budget period' }, onSuccess: invalidate });
 }
 // Archiving or restoring a period changes only which periods the pickers offer.
 export function useArchiveBudgetPeriodMutation() {
   const invalidate = useInvalidateBudgets();
-  return useMutation({ mutationFn: (uuid: string) => archiveBudgetPeriod(uuid), onSuccess: invalidate });
+  return useMutation({ mutationFn: (uuid: string) => archiveBudgetPeriod(uuid), meta: { errorMessage: 'Failed to archive budget period' }, onSuccess: invalidate });
 }
 export function useRestoreBudgetPeriodMutation() {
   const invalidate = useInvalidateBudgets();
-  return useMutation({ mutationFn: (uuid: string) => restoreBudgetPeriod(uuid), onSuccess: invalidate });
+  return useMutation({ mutationFn: (uuid: string) => restoreBudgetPeriod(uuid), meta: { errorMessage: 'Failed to restore budget period' }, onSuccess: invalidate });
 }
 export function useUpdateBudgetAmountMutation() {
   const invalidate = useInvalidateBudgets();
-  return useMutation({ mutationFn: (args: Parameters<typeof updateBudgetAmount>) => updateBudgetAmount(...args), onSuccess: invalidate });
+  return useMutation({
+    mutationFn: (args: Parameters<typeof updateBudgetAmount>) => updateBudgetAmount(...args),
+    meta: { errorMessage: "Couldn't save the budget amount" },
+    onSuccess: invalidate,
+  });
 }
 export function useCreateBudgetItemMatchingRuleMutation() {
   const invalidate = useInvalidateBudgetsAndTransactions();

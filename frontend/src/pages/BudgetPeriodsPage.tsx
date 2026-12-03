@@ -4,7 +4,6 @@ import { Archive, ArchiveRestore, MoreHorizontal, Trash2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { Badge, Button, DropdownMenu, Flex, IconButton, Table, Text } from '@radix-ui/themes';
 import { logger } from '../utils/logger';
-import { apiErrorMessage } from '../utils/errors';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { calendarMonthKey, compareCalendarDates, formatCalendarDate, isCalendarDateInRange } from '../utils/dateUtils';
 import { periodKey } from '../utils/budgetPeriods';
@@ -86,7 +85,7 @@ const BudgetPeriodsPage: React.FC = () => {
       toast.success(`"${period.name}" archived: it no longer shows in the period pickers`);
     } catch (error) {
       logger.error({ err: error, periodUuid: period.uuid }, 'Failed to archive budget period');
-      toast.error(apiErrorMessage(error, 'Failed to archive budget period'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -96,7 +95,7 @@ const BudgetPeriodsPage: React.FC = () => {
       toast.success(`"${period.name}" restored to the period pickers`);
     } catch (error) {
       logger.error({ err: error, periodUuid: period.uuid }, 'Failed to restore budget period');
-      toast.error(apiErrorMessage(error, 'Failed to restore budget period'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -154,7 +153,7 @@ const BudgetPeriodsPage: React.FC = () => {
       toast.success(`Budget period "${period.name}" deleted successfully`);
     } catch (error) {
       logger.error({ err: error, periodUuid: period.uuid }, 'Failed to delete budget period');
-      toast.error(apiErrorMessage(error, 'Failed to delete budget period'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

@@ -14,7 +14,6 @@ import { nullableAmountInput } from '../forms/optionalAmount';
 import { ruleSentence } from '../accounts/rothBasisView';
 import { usePutTransactionBasis, useTransactionBasisQuery } from '../../hooks/queries';
 import { useFormReset } from '../../hooks/useFormReset';
-import { apiErrorMessage } from '../../utils/errors';
 import { ROLLOVER_NOTE, hasRollover, newTaxSourceRow, partsFor, remainderNote, taxSourceBody, taxSourceFormOf, taxSourceTotals, taxYearChoices, type TaxSourceForm } from './taxSourceForm';
 
 const NOTE_COLOR = { green: 'green', amber: 'amber', red: 'red' } as const;
@@ -66,8 +65,8 @@ const TaxSourceCard: React.FC<{ transactionUuid: string }> = ({ transactionUuid 
     try {
       await put.mutateAsync({ transactionUuid, body: made.body });
       toast.success('Tax source saved');
-    } catch (err) {
-      toast.error(apiErrorMessage(err, 'Could not save the tax source'));
+    } catch {
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

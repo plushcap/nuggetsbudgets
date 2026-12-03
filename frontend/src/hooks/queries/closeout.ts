@@ -38,13 +38,25 @@ export function useClosedPeriodReviewCountQuery(options?: QueryOverrides) {
 // statuses and the transaction lists all refresh.
 export function useCloseBudgetPeriodMutation() {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (uuid: string) => closeBudgetPeriod(uuid), onSuccess: () => invalidateTransactionData(qc) });
+  return useMutation({
+    mutationFn: (uuid: string) => closeBudgetPeriod(uuid),
+    meta: { errorMessage: 'Failed to close the budget period' },
+    onSuccess: () => invalidateTransactionData(qc),
+  });
 }
 export function useReopenBudgetPeriodMutation() {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (uuid: string) => reopenBudgetPeriod(uuid), onSuccess: () => invalidateTransactionData(qc) });
+  return useMutation({
+    mutationFn: (uuid: string) => reopenBudgetPeriod(uuid),
+    meta: { errorMessage: 'Failed to reopen the budget period' },
+    onSuccess: () => invalidateTransactionData(qc),
+  });
 }
 export function useCloseEarlierBudgetPeriodsMutation() {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (uuid: string) => closeEarlierBudgetPeriods(uuid), onSuccess: () => invalidateTransactionData(qc) });
+  return useMutation({
+    mutationFn: (uuid: string) => closeEarlierBudgetPeriods(uuid),
+    meta: { errorMessage: 'Failed to close the earlier months' },
+    onSuccess: () => invalidateTransactionData(qc),
+  });
 }

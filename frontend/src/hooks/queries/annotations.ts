@@ -66,6 +66,7 @@ export function useManuallyResolveAnnotationsMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: ManualResolveInput) => manuallyResolveAnnotations(input),
+    meta: { errorMessage: 'Failed to resolve activity' },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: annotationKeys.all });
     },

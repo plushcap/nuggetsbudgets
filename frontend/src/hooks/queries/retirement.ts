@@ -151,19 +151,25 @@ export function useUploadSocialSecurityStatementMutation() {
   const invalidate = useInvalidateRetirementAndPayYears();
   return useMutation({
     mutationFn: ({ personUuid, file }: { personUuid: string; file: File }) => uploadSocialSecurityStatement(personUuid, file),
+    meta: { errorMessage: 'Couldn’t read the statement' },
     onSuccess: invalidate,
   });
 }
 
 export function useDeleteSocialSecurityStatementMutation() {
   const invalidate = useInvalidateRetirementAndPayYears();
-  return useMutation({ mutationFn: (personUuid: string) => deleteSocialSecurityStatement(personUuid), onSuccess: invalidate });
+  return useMutation({
+    mutationFn: (personUuid: string) => deleteSocialSecurityStatement(personUuid),
+    meta: { errorMessage: 'Couldn’t remove it' },
+    onSuccess: invalidate,
+  });
 }
 
 export function useDeleteHouseholdPersonMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (uuid: string) => deleteHouseholdPerson(uuid),
+    meta: { errorMessage: 'Couldn’t delete the person' },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: retirementKeys.all });
       // An account's owner is cleared with them.
@@ -261,6 +267,7 @@ export function useDeleteRetirementPlanPersonMutation() {
   const invalidate = useInvalidateRetirement();
   return useMutation({
     mutationFn: ({ planUuid, personUuid }: { planUuid: string; personUuid: string }) => deleteRetirementPlanPerson(planUuid, personUuid),
+    meta: { errorMessage: 'Couldn’t change it' },
     onSuccess: invalidate,
   });
 }
@@ -303,6 +310,7 @@ export function useResetRetirementSpendingItemsMutation() {
   const invalidate = useInvalidateRetirement();
   return useMutation({
     mutationFn: ({ planUuid, budgetItemUuids }: { planUuid: string; budgetItemUuids: string[] }) => resetRetirementSpendingItems(planUuid, budgetItemUuids),
+    meta: { errorMessage: 'Couldn’t reset them' },
     onSuccess: invalidate,
   });
 }
@@ -311,6 +319,7 @@ export function useDeleteRetirementSpendingItemMutation() {
   const invalidate = useInvalidateRetirement();
   return useMutation({
     mutationFn: ({ planUuid, budgetItemUuid }: { planUuid: string; budgetItemUuid: string }) => deleteRetirementSpendingItem(planUuid, budgetItemUuid),
+    meta: { errorMessage: 'Couldn’t change it' },
     onSuccess: invalidate,
   });
 }

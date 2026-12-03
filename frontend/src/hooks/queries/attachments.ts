@@ -25,6 +25,7 @@ export function useUploadAttachmentsMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ formData }: { transactionUuid: string; formData: FormData }) => uploadAttachments(formData),
+    meta: { errorMessage: 'Failed to upload attachments' },
     onSuccess: (_d, { transactionUuid }) => {
       void qc.invalidateQueries({ queryKey: attachmentKeys.byTransaction(transactionUuid) });
     },

@@ -276,7 +276,7 @@ const RuleCategoryDialog: React.FC<{ rule: PaycheckCategoryRuleResponse | null; 
       onClose();
     } catch (error) {
       logger.error({ err: error, uuid: rule.uuid }, 'Failed to update paycheck category rule');
-      toast.error(apiErrorMessage(error, 'Failed to save the rule'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
   return (
@@ -451,7 +451,7 @@ const EmployerRulesPage: React.FC = () => {
       toast.success('Rule deleted');
     } catch (error) {
       logger.error({ err: error, uuid: rule.uuid }, 'Failed to delete paycheck category rule');
-      toast.error(apiErrorMessage(error, 'Failed to delete the rule'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

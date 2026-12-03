@@ -21,7 +21,6 @@ import FormActions from '../FormActions';
 import { nullableAmountInput } from '../forms/optionalAmount';
 import { useFormReset } from '../../hooks/useFormReset';
 import { useAccountsQuery, useCreateBasisRule, usePutBasisOpening, useRecordBasisConversion, useUpdateBasisRule } from '../../hooks/queries';
-import { apiErrorMessage } from '../../utils/errors';
 import { todayLocal } from '../../utils/dateUtils';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { BASIS_KIND_LABEL, BASIS_RULE_SOURCE_LABEL, amountText } from './rothBasisWords';
@@ -102,8 +101,8 @@ export const OpeningBasisDialog: React.FC<DialogProps & { basis: RetirementBasis
       });
       toast.success('Opening basis saved');
       onOpenChange(false);
-    } catch (err) {
-      toast.error(apiErrorMessage(err, 'Could not save the opening basis'));
+    } catch {
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -218,8 +217,8 @@ export const ConversionDialog: React.FC<DialogProps> = ({ open, onOpenChange, ac
       await record.mutateAsync({ accountUuid, body: { amount: amountText(form.amount), tax_year: year, entry_date: form.entryDate, from_source: form.fromSource } });
       toast.success('Conversion recorded');
       onOpenChange(false);
-    } catch (err) {
-      toast.error(apiErrorMessage(err, 'Could not record the conversion'));
+    } catch {
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -342,8 +341,8 @@ export const BasisRuleDialog: React.FC<DialogProps & { rule: BasisRule | null }>
       else await create.mutateAsync({ accountUuid, body });
       toast.success(rule ? 'Rule saved' : 'Rule added');
       onOpenChange(false);
-    } catch (err) {
-      toast.error(apiErrorMessage(err, 'Could not save the rule'));
+    } catch {
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

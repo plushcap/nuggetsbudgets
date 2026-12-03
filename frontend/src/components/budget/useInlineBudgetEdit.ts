@@ -1,11 +1,9 @@
 import type React from 'react';
 import { useState } from 'react';
-import toast from 'react-hot-toast';
 import { formatMoney } from '@nuggets/shared';
 import type { BudgetPeriodItem } from '../../services/api';
 import { useUpdateBudgetAmountMutation } from '../../hooks/queries';
 import { useKeyedDebounce } from '../../hooks/useKeyedDebounce';
-import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 
 /** One item's inline budget edit, as a row's amount field drives it. */
@@ -49,7 +47,7 @@ export function useInlineBudgetEdit(): InlineBudgetEdit & { pending: Record<stri
         await updateBudgetAmount.mutateAsync([itemUuid, amount, `Budget updated to ${formatMoney(amount)} via UI`]);
       } catch (err) {
         logger.error({ err }, 'Failed to update budget');
-        toast.error(apiErrorMessage(err, `Couldn't save the budget amount`));
+        // Toasted by the mutation (meta.errorMessage).
       } finally {
         // Saved, the refetched item has it; refused, the server's amount shows again.
         setPending((prev) => without(prev, itemUuid));

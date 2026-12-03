@@ -51,5 +51,5 @@ export function useUpdateUserMutation() {
 }
 export function useDeleteUserMutation() {
   const invalidate = useInvalidateUsers();
-  return useMutation({ mutationFn: (uuid: Parameters<typeof deleteUser>[0]) => deleteUser(uuid), onSuccess: invalidate });
+  return useMutation({ mutationFn: (uuid: Parameters<typeof deleteUser>[0]) => deleteUser(uuid), meta: { errorMessage: 'Error deleting user' }, onSuccess: invalidate });
 }

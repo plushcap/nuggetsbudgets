@@ -93,9 +93,14 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useAccountsQuery: () => ({ data: empty }),
     useBudgetItemsQuery: () => ({ data: empty }),
     useCreateBudgetPeriodMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
-    useUpdateBudgetAmountMutation: () => ({ mutateAsync: state.updateAmount, isPending: false }),
   };
 });
+
+// The save runs through the real mutation, which toasts its failure (its meta.errorMessage).
+vi.mock('../../services/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/api')>()),
+  updateBudgetAmount: (...args: unknown[]) => state.updateAmount(args),
+}));
 
 const renderPage = () =>
   render(
@@ -146,7 +151,7 @@ describe('BudgetPage when things fail', () => {
     await userEvent.keyboard('{Enter}');
     // Leave within the 500 ms the save waits for more typing.
     unmount();
-    expect(state.updateAmount).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(state.updateAmount).toHaveBeenCalledTimes(1));
     expect(state.updateAmount.mock.calls[0][0].slice(0, 2)).toEqual(['bpi-10', 450]);
   });
 

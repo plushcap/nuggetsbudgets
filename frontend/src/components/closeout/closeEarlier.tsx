@@ -2,7 +2,6 @@ import { Lock } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useCloseEarlierBudgetPeriodsMutation } from '../../hooks/queries';
 import type { useConfirmation } from '../../hooks/useConfirmation';
-import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 
 /** "3 months" / "1 month". */
@@ -47,7 +46,7 @@ export function useCloseEarlierMonths(confirmAsync: ReturnType<typeof useConfirm
       toast.success(closed === 0 ? 'No earlier month was left to close' : `${monthsWord(closed)} closed without checks`);
     } catch (error) {
       logger.error({ err: error, periodUuid: period.uuid }, 'Failed to close the earlier budget periods');
-      toast.error(apiErrorMessage(error, 'Failed to close the earlier months'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

@@ -2,6 +2,7 @@ import { QueryClient, QueryCache } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import { logger } from '../utils/logger';
 import { isSessionExpiredError } from '../services/api/base';
+import { createMutationCache } from './mutationErrors';
 
 type ApiErrorLike = Error & { status?: number };
 
@@ -15,7 +16,8 @@ type ApiErrorLike = Error & { status?: number };
  *
  * Query errors surface a toast centrally here (opt out per-query with
  * `meta: { suppressErrorToast: true }` when the page renders its own error UI).
- * Mutations keep contextual per-hook toasts.
+ * A mutation's failure is toasted centrally when it declares `meta: { errorMessage }`
+ * (mutationErrors.ts); one without it leaves the failure to its callers.
  *
  * 401s reject with `SessionExpiredError` (`services/api/base.ts`), which also
  * dispatches `session-expired` (AuthContext logs out + toasts). Queries settle
@@ -23,6 +25,7 @@ type ApiErrorLike = Error & { status?: number };
  * duplicate toast is suppressed here and 401s/403s are not retried.
  */
 export const queryClient = new QueryClient({
+  mutationCache: createMutationCache(),
   queryCache: new QueryCache({
     onError: (error, query) => {
       logger.error({ err: error, queryKey: query.queryKey }, 'Query failed');

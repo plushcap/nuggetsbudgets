@@ -338,7 +338,7 @@ const PayYearPage: React.FC = () => {
       toast.success(`${taxYear} closed for ${name}`);
     } catch (error) {
       logger.error({ err: error, taxYear }, 'Failed to close pay year');
-      toast.error(apiErrorMessage(error, 'Failed to close the pay year'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -357,7 +357,7 @@ const PayYearPage: React.FC = () => {
       toast.success(`${taxYear} reopened for ${name}`);
     } catch (error) {
       logger.error({ err: error, taxYear }, 'Failed to reopen pay year');
-      toast.error(apiErrorMessage(error, 'Failed to reopen the pay year'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

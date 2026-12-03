@@ -139,8 +139,8 @@ const AccountBankConnectionSection: React.FC<AccountBankConnectionSectionProps> 
       await updateImportSettingsMutation.mutateAsync({ uuid, settings: { [field]: value } });
       setValue(field, (value ?? undefined) as never);
       toast.success('Import settings updated');
-    } catch (error) {
-      toast.error(apiErrorMessage(error, 'Failed to update import settings'));
+    } catch {
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

@@ -23,7 +23,7 @@ import {
   useUpdateHouseholdPersonMutation,
 } from '../../hooks/queries/retirement';
 import { createDefaultHouseholdPersonForm, type HouseholdPersonFormData } from '../../types/forms';
-import { apiErrorMessage, errorCode } from '../../utils/errors';
+import { errorCode } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { parseCalendarDate, toCalendarDateString } from '../../utils/dateUtils';
 import { subYears } from 'date-fns';
@@ -309,7 +309,7 @@ const HouseholdPeopleCard: React.FC<HouseholdPeopleCardProps> = ({ people, loadi
       toast.success(`${person.name} deleted`);
     } catch (err) {
       logger.error({ err, code: errorCode(err) }, 'Failed to delete a household person');
-      toast.error(apiErrorMessage(err, 'Couldn’t delete the person'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
