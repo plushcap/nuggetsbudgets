@@ -1,10 +1,11 @@
 import React, { useMemo } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Button, Flex, Select, Table, Text, VisuallyHidden } from '@radix-ui/themes';
 import { Paperclip } from 'lucide-react';
 import { amountCents, centsAmount, type PaycheckListItem, type PaycheckReport } from '@nuggets/shared';
 import { useEmployersQuery, useHouseholdPeopleQuery, usePaycheckSummaryQuery, usePaychecksQuery } from '../hooks/queries';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
+import { useUrlParams } from '../hooks/useUrlParams';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { mediumDate } from '../utils/dateUtils';
 import { asPrinted } from '../utils/paychecks';
@@ -58,24 +59,16 @@ const rowName = (paycheck: PaycheckListItem) =>
  */
 const PaychecksPage: React.FC = () => {
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
+  // A filter's new choice takes the list back to its first page (`page: null`).
+  const { params, set: setParams, clear, page } = useUrlParams({ replace: true });
   const { today } = useHouseholdToday();
   const thisYear = today.slice(0, 4);
   const person = uuidParam(params, 'person');
   const employer = uuidParam(params, 'employer');
   const yearParam = params.get('year');
   const year = yearParam === ALL ? null : yearParam && YEAR.test(yearParam) ? yearParam : thisYear;
-  const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);
-
-  const setParam = (name: 'person' | 'employer' | 'year' | 'page', value: string | null) => {
-    const next = new URLSearchParams(params);
-    if (value === null) next.delete(name);
-    else next.set(name, value);
-    if (name !== 'page') next.delete('page');
-    setParams(next, { replace: true });
-  };
   const filtered = person !== undefined || employer !== undefined || yearParam !== null;
-  const clearFilters = () => setParams(new URLSearchParams(), { replace: true });
+  const clearFilters = () => clear();
 
   const range = year === null ? {} : { from: `${year}-01-01`, to: `${year}-12-31` };
   const { data: peopleData } = useHouseholdPeopleQuery();
@@ -126,7 +119,7 @@ const PaychecksPage: React.FC = () => {
         : {})}
     >
       <FilterField label="Person" htmlFor="paychecks-person-filter">
-        <Select.Root size="2" value={person ?? ALL} onValueChange={(value) => setParam('person', value === ALL ? null : value)}>
+        <Select.Root size="2" value={person ?? ALL} onValueChange={(value) => setParams({ person: value === ALL ? null : value, page: null })}>
           <Select.Trigger id="paychecks-person-filter" />
           <Select.Content>
             <Select.Item value={ALL}>Everyone</Select.Item>
@@ -139,7 +132,7 @@ const PaychecksPage: React.FC = () => {
         </Select.Root>
       </FilterField>
       <FilterField label="Employer" htmlFor="paychecks-employer-filter">
-        <Select.Root size="2" value={employer ?? ALL} onValueChange={(value) => setParam('employer', value === ALL ? null : value)}>
+        <Select.Root size="2" value={employer ?? ALL} onValueChange={(value) => setParams({ employer: value === ALL ? null : value, page: null })}>
           <Select.Trigger id="paychecks-employer-filter" />
           <Select.Content>
             <Select.Item value={ALL}>All employers</Select.Item>
@@ -152,7 +145,7 @@ const PaychecksPage: React.FC = () => {
         </Select.Root>
       </FilterField>
       <FilterField label="Year" htmlFor="paychecks-year-filter">
-        <Select.Root size="2" value={year ?? ALL} onValueChange={(value) => setParam('year', value === thisYear ? null : value)}>
+        <Select.Root size="2" value={year ?? ALL} onValueChange={(value) => setParams({ year: value === thisYear ? null : value, page: null })}>
           <Select.Trigger id="paychecks-year-filter" />
           <Select.Content>
             {years.map((y) => (
@@ -242,7 +235,7 @@ const PaychecksPage: React.FC = () => {
                   totalPages={Math.max(1, Math.ceil(pagination.total / pagination.limit))}
                   totalItems={pagination.total}
                   itemsPerPage={pagination.limit}
-                  onPageChange={(next) => setParam('page', next === 1 ? null : String(next))}
+                  onPageChange={(next) => setParams({ page: next === 1 ? null : String(next) })}
                   itemLabel="paychecks"
                 />
               ) : undefined

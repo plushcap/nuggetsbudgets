@@ -1,10 +1,11 @@
 import React, { useMemo } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Badge, Button, Flex, Select, Table, Text, VisuallyHidden } from '@radix-ui/themes';
 import { Paperclip } from 'lucide-react';
 import { W2_TAX_YEARS, type W2ListItem } from '@nuggets/shared';
 import { useEmployersQuery, useHouseholdPeopleQuery, useW2sQuery } from '../hooks/queries';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
+import { useUrlParams } from '../hooks/useUrlParams';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { w2Name } from '../utils/w2s';
 import { uuidParam } from '../utils/uuidParam';
@@ -43,7 +44,8 @@ const documentsWords = (count: number) => (count === 1 ? '1 document' : `${count
  */
 const W2sPage: React.FC = () => {
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
+  // A filter's new choice takes the list back to its first page (`page: null`).
+  const { params, set: setParams, clear, page } = useUrlParams({ replace: true });
   const { today } = useHouseholdToday();
   const thisYear = Number(today.slice(0, 4));
   const person = uuidParam(params, 'person');
@@ -52,17 +54,8 @@ const W2sPage: React.FC = () => {
   // A year a W-2 can be for: another (an address typed by hand) is no filter, not a request the server refuses.
   const yearNumber = yearParam && YEAR.test(yearParam) ? Number(yearParam) : undefined;
   const year = yearNumber !== undefined && yearNumber >= W2_TAX_YEARS.min && yearNumber <= W2_TAX_YEARS.max ? yearNumber : undefined;
-  const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);
-
-  const setParam = (name: 'person' | 'employer' | 'year' | 'page', value: string | null) => {
-    const next = new URLSearchParams(params);
-    if (value === null) next.delete(name);
-    else next.set(name, value);
-    if (name !== 'page') next.delete('page');
-    setParams(next, { replace: true });
-  };
   const filtered = person !== undefined || employer !== undefined || year !== undefined;
-  const clearFilters = () => setParams(new URLSearchParams(), { replace: true });
+  const clearFilters = () => clear();
 
   const { data: peopleData } = useHouseholdPeopleQuery();
   const people = peopleData?.people ?? EMPTY_LIST;
@@ -127,7 +120,7 @@ const W2sPage: React.FC = () => {
             : {})}
         >
           <FilterField label="Person" htmlFor="w2s-person-filter">
-            <Select.Root size="2" value={person ?? ALL} onValueChange={(value) => setParam('person', value === ALL ? null : value)}>
+            <Select.Root size="2" value={person ?? ALL} onValueChange={(value) => setParams({ person: value === ALL ? null : value, page: null })}>
               <Select.Trigger id="w2s-person-filter" />
               <Select.Content>
                 <Select.Item value={ALL}>Everyone</Select.Item>
@@ -140,7 +133,7 @@ const W2sPage: React.FC = () => {
             </Select.Root>
           </FilterField>
           <FilterField label="Employer" htmlFor="w2s-employer-filter">
-            <Select.Root size="2" value={employer ?? ALL} onValueChange={(value) => setParam('employer', value === ALL ? null : value)}>
+            <Select.Root size="2" value={employer ?? ALL} onValueChange={(value) => setParams({ employer: value === ALL ? null : value, page: null })}>
               <Select.Trigger id="w2s-employer-filter" />
               <Select.Content>
                 <Select.Item value={ALL}>All employers</Select.Item>
@@ -153,7 +146,7 @@ const W2sPage: React.FC = () => {
             </Select.Root>
           </FilterField>
           <FilterField label="Tax year" htmlFor="w2s-year-filter">
-            <Select.Root size="2" value={year === undefined ? ALL : String(year)} onValueChange={(value) => setParam('year', value === ALL ? null : value)}>
+            <Select.Root size="2" value={year === undefined ? ALL : String(year)} onValueChange={(value) => setParams({ year: value === ALL ? null : value, page: null })}>
               <Select.Trigger id="w2s-year-filter" />
               <Select.Content>
                 <Select.Item value={ALL}>All years</Select.Item>
@@ -209,7 +202,7 @@ const W2sPage: React.FC = () => {
                   totalPages={Math.max(1, Math.ceil(pagination.total / pagination.limit))}
                   totalItems={pagination.total}
                   itemsPerPage={pagination.limit}
-                  onPageChange={(next) => setParam('page', next === 1 ? null : String(next))}
+                  onPageChange={(next) => setParams({ page: next === 1 ? null : String(next) })}
                   itemLabel="W-2s"
                 />
               ) : undefined

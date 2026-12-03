@@ -1,8 +1,8 @@
 import React, { useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import { Button, Flex, Table, Text } from '@radix-ui/themes';
 import { rowsToCsv } from '@nuggets/shared';
 import { useCurrentNetWorthQuery, useNetWorthHistoryQuery } from '../hooks/queries';
+import { useUrlParams } from '../hooks/useUrlParams';
 import NetWorthChart, { netWorthSteps, type NetWorthPeriod, type NetWorthStep } from '../components/NetWorthChart';
 import ReportHeader from '../components/ReportHeader';
 import ReportTabs from '../components/ReportTabs';
@@ -98,14 +98,8 @@ const owed = (liabilities: number): number => -liabilities || 0;
  * as a chart and as a table, which also exports as CSV.
  */
 const NetWorthReportPage: React.FC = () => {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { params: searchParams, set: setParams } = useUrlParams({ replace: true });
   const range: Range = RANGES.find((option) => option.value === searchParams.get(RANGE_PARAM)) ?? RANGES.find((option) => option.value === DEFAULT_RANGE) ?? RANGES[0];
-  const setParam = (name: string, value: string | null) => {
-    const next = new URLSearchParams(searchParams);
-    if (value === null) next.delete(name);
-    else next.set(name, value);
-    setSearchParams(next, { replace: true });
-  };
 
   // The page says so itself when a figure doesn't load, so neither failure needs the global toast.
   const quiet = { meta: { suppressErrorToast: true } };
@@ -208,11 +202,11 @@ const NetWorthReportPage: React.FC = () => {
           <FilterChoice
             label="Range"
             value={range.value}
-            onValueChange={(value) => setParam(RANGE_PARAM, value === DEFAULT_RANGE ? null : value)}
+            onValueChange={(value) => setParams({ [RANGE_PARAM]: value === DEFAULT_RANGE ? null : value })}
             options={RANGES}
           />
           <Flex ml="auto">
-            <FilterChip pressed={showAssets} onPressedChange={(pressed) => setParam(ASSETS_PARAM, pressed === assetsByDefault ? null : pressed ? 'on' : 'off')}>
+            <FilterChip pressed={showAssets} onPressedChange={(pressed) => setParams({ [ASSETS_PARAM]: pressed === assetsByDefault ? null : pressed ? 'on' : 'off' })}>
               Assets line
             </FilterChip>
           </Flex>

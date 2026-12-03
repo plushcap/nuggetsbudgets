@@ -1,9 +1,10 @@
 import React from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Button, Select, Table, Text } from '@radix-ui/themes';
 import type { EnvelopeBalancesResponse, ReportPeriod } from '@nuggets/shared';
 import { useBudgetPeriodsQuery, useEnvelopeBalancesQuery } from '../hooks/queries';
 import { useBudgetPeriodSelection, periodLabel } from '../hooks/useBudgetPeriodSelection';
+import { useUrlParams } from '../hooks/useUrlParams';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { centsOf } from '../utils/currency';
 import { csvAmount, csvOf, type CsvColumn } from '../utils/reportCsv';
@@ -118,14 +119,8 @@ export const envelopeCsv = (report: EnvelopeBalancesResponse): string => csvOf(B
 export const monthBalancesCsv = (report: EnvelopeBalancesResponse): string => csvOf(BY_MONTH, monthBalances(report));
 
 const EnvelopeBalancesReportPage: React.FC = () => {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { params: searchParams, set: setParams } = useUrlParams({ replace: true });
   const range = RANGES.find((option) => option.value === searchParams.get(RANGE_PARAM))?.value ?? DEFAULT_RANGE;
-  const setParam = (name: string, value: string | null) => {
-    const next = new URLSearchParams(searchParams);
-    if (value === null) next.delete(name);
-    else next.set(name, value);
-    setSearchParams(next, { replace: true });
-  };
 
   const periodsQuery = useBudgetPeriodsQuery();
   const { currentPeriod } = useBudgetPeriodSelection(periodsQuery.data ?? EMPTY_LIST);
@@ -195,9 +190,9 @@ const EnvelopeBalancesReportPage: React.FC = () => {
         </StatBand>
 
         <FilterBar label="Report options">
-          <FilterChoice label="Range" value={range} onValueChange={(value) => setParam(RANGE_PARAM, value === DEFAULT_RANGE ? null : value)} options={RANGES} />
+          <FilterChoice label="Range" value={range} onValueChange={(value) => setParams({ [RANGE_PARAM]: value === DEFAULT_RANGE ? null : value })} options={RANGES} />
           <FilterField label="Show" htmlFor="envelope-show">
-            <Select.Root size="2" value={chosen?.budget_item_uuid ?? ALL} onValueChange={(value) => setParam(ENVELOPE_PARAM, value === ALL ? null : value)}>
+            <Select.Root size="2" value={chosen?.budget_item_uuid ?? ALL} onValueChange={(value) => setParams({ [ENVELOPE_PARAM]: value === ALL ? null : value })}>
               <Select.Trigger id="envelope-show" />
               <Select.Content>
                 <Select.Item value={ALL}>All envelopes</Select.Item>

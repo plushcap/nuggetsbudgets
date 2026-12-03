@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Box, Button, Flex, IconButton, Select, Table, Text, Tooltip, VisuallyHidden } from '@radix-ui/themes';
@@ -16,6 +15,7 @@ import { logger } from '../utils/logger';
 import { useAccountsQuery } from '../hooks/queries';
 import { useInstitutionsQuery } from '../hooks/queries/referenceData';
 import { usePageInRange } from '../hooks/usePageInRange';
+import { useUrlParams } from '../hooks/useUrlParams';
 import { formatInstantDate } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import SettingsPageHeader from '../components/SettingsPageHeader';
@@ -88,7 +88,8 @@ const resultWords = (log: SyncLog): string => {
  * each left out at its default), so a filtered view can be linked to and survives a reload.
  */
 const BankImportSyncHistoryPage: React.FC = () => {
-  const [params, setSearchParams] = useSearchParams();
+  /** Sets (or, with null, removes) URL params; the list's own changes replace the URL, so Back leaves the list. */
+  const { params, set: setParams } = useUrlParams({ replace: true });
   const search = (params.get('q') ?? '').trim().slice(0, SYNC_LOG_SEARCH_MAX);
   const status = wordOf(params.get('status'));
   const trigger = wordOf(params.get('trigger'));
@@ -104,23 +105,6 @@ const BankImportSyncHistoryPage: React.FC = () => {
   /** The failed sync whose Retry is running now. */
   const [retrying, setRetrying] = useState<string | null>(null);
   useHideGlobalSearch();
-
-  /** Sets (or, with null, removes) URL params; the list's own changes replace the URL, so Back leaves the list. */
-  const setParams = useCallback(
-    (changes: Record<string, string | null>) =>
-      setSearchParams(
-        (current) => {
-          const next = new URLSearchParams(current);
-          for (const [name, value] of Object.entries(changes)) {
-            if (value === null) next.delete(name);
-            else next.set(name, value);
-          }
-          return next;
-        },
-        { replace: true },
-      ),
-    [setSearchParams],
-  );
   const setPage = useCallback((next: number) => setParams({ page: next > 1 ? String(next) : null }), [setParams]);
   /** A filter's new choice, from the first page of what it leaves. */
   const setFilter = (name: 'status' | 'trigger' | 'account') => (value: string) =>
