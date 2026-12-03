@@ -17,7 +17,7 @@ export const HOUSEHOLD_RELATIONSHIPS = ['self', 'spouse', 'partner', 'child', 'd
 export const householdRelationship = z.enum(HOUSEHOLD_RELATIONSHIPS);
 export type HouseholdRelationship = z.infer<typeof householdRelationship>;
 /** The relationships whose person is one of a plan's adults (their ages, work and deaths drive it): self, spouse and partner. */
-export const ADULT_RELATIONSHIPS: readonly HouseholdRelationship[] = ['self', 'spouse', 'partner'];
+export const ADULT_RELATIONSHIPS: readonly HouseholdRelationship[] = Object.freeze(['self', 'spouse', 'partner']);
 /** Whether `relationship` is one of a plan's adults' ({@link ADULT_RELATIONSHIPS}). */
 export const isAdultRelationship = (relationship: string): boolean => (ADULT_RELATIONSHIPS as readonly string[]).includes(relationship);
 
