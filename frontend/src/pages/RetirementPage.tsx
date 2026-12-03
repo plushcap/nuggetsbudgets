@@ -2,7 +2,7 @@ import React, { useCallback } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Button, Flex, Link as TextLink, Text } from '@radix-ui/themes';
-import { DISCLOSURE_TEXT, SCOPE_TEXT, type RetirementModelAnswer } from '@nuggets/shared';
+import { DISCLOSURE_TEXT, SCOPE_TEXT, type RetirementModelAnswer, isAdultRelationship } from '@nuggets/shared';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -21,7 +21,7 @@ import RetirementSpending from '../components/retirement/RetirementSpending';
 import RetirementCashFlows from '../components/retirement/RetirementCashFlows';
 import RetirementAccounts from '../components/retirement/RetirementAccounts';
 import RetirementAssumptions from '../components/retirement/RetirementAssumptions';
-import { HOUSEHOLD_PEOPLE_PATH, PLAN_RELATIONSHIPS } from '../components/retirement/retirementText';
+import { HOUSEHOLD_PEOPLE_PATH } from '../components/retirement/retirementText';
 import { scenarioChanges, scenarioChangesText, type ScenarioChangeLine } from '../components/retirement/scenarioChanges';
 import { ageShort } from '../components/retirement/overviewFigures';
 import { useRetirementProjection, useRetirementSimulation, useRetirementWays } from '../components/retirement/useRetirementProjection';
@@ -80,7 +80,7 @@ const StartPlan: React.FC = () => {
   const { data, isLoading } = useHouseholdPeopleQuery();
   const people = data?.people ?? EMPTY_LIST;
   const create = useCreateRetirementPlanMutation();
-  const adults = people.filter((person) => PLAN_RELATIONSHIPS.includes(person.relationship));
+  const adults = people.filter((person) => isAdultRelationship(person.relationship));
 
   const start = async () => {
     try {

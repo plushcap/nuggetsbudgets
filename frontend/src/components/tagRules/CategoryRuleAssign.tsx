@@ -1,17 +1,16 @@
 import React, { useState } from 'react';
 import { toast } from 'react-hot-toast';
 import { Box, Button, Callout, Checkbox, Dialog, Flex, Text } from '@radix-ui/themes';
-import { CATEGORY_PATH_SEPARATOR } from '@nuggets/shared';
+import { CATEGORY_PATH_SEPARATOR, counted } from '@nuggets/shared';
 import SectionCard from '../SectionCard';
 import FormActions from '../FormActions';
 import { Money } from '../LedgerMoneyFormat';
 import { categorySourceShort } from '../transactions/TransactionCategoryField';
 import { useAssignCategoryRuleMatchesMutation, useCategoryRuleReviewQuery } from '../../hooks/queries';
-import { formatCalendarDate } from '../../utils/dateUtils';
+import { mediumDate } from '../../utils/dateUtils';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 
-const count = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 /** A category's own name, from its path ("Spending › Groceries": Groceries). */
 const ownName = (path: string) => path.split(CATEGORY_PATH_SEPARATOR).pop() || path;
 
@@ -56,8 +55,8 @@ const ReviewBody: React.FC<{ ruleUuid: string; categoryPath: string; ruleActive:
     : data.matches === 0
       ? 'The rule matches no transactions now.'
       : data.elsewhere === 0
-        ? `It matches ${count(data.matches, 'transaction', 'transactions')}, and ${data.matches === 1 ? 'it is' : 'every one is'} in ${path} already.`
-        : `It matches ${count(data.matches, 'transaction', 'transactions')}: ${data.in_category.toLocaleString()} in ${path} already, ${data.elsewhere.toLocaleString()} elsewhere. ${
+        ? `It matches ${counted(data.matches, 'transaction', 'transactions')}, and ${data.matches === 1 ? 'it is' : 'every one is'} in ${path} already.`
+        : `It matches ${counted(data.matches, 'transaction', 'transactions')}: ${data.in_category.toLocaleString()} in ${path} already, ${data.elsewhere.toLocaleString()} elsewhere. ${
             ruleActive
               ? `The rule leaves ${data.elsewhere === 1 ? 'that one' : 'those'} where ${data.elsewhere === 1 ? 'it is' : 'they are'}: a category chosen by hand, one a one-way rule gave once, or an earlier rule’s.`
               : 'The rule is off, so it gives them nothing.'
@@ -67,13 +66,13 @@ const ReviewBody: React.FC<{ ruleUuid: string; categoryPath: string; ruleActive:
     if (!data) return;
     try {
       const { assigned, skipped } = await assign.mutateAsync({ uuid: ruleUuid, uuids: chosen.map((transaction) => transaction.uuid) });
-      const words = [`Put ${count(assigned, 'transaction', 'transactions')} in ${name}.`];
+      const words = [`Put ${counted(assigned, 'transaction', 'transactions')} in ${name}.`];
       if (skipped > 0) words.push(`${skipped.toLocaleString()} had changed meanwhile and ${skipped === 1 ? 'was' : 'were'} left as ${skipped === 1 ? 'it was' : 'they were'}.`);
       if (data.elsewhere > listed.length) words.push('Review again for the rest.');
       toast.success(words.join(' '));
       onDone();
-    } catch (error) {
-      toast.error(apiErrorMessage(error, 'Could not put them in the category'));
+    } catch {
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -122,7 +121,7 @@ const ReviewBody: React.FC<{ ruleUuid: string; categoryPath: string; ruleActive:
                             </Box>
                             <Box as="span" display="block">
                               <Text size="1" color="gray">
-                                {formatCalendarDate(transaction.transaction_date, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                                {mediumDate(transaction.transaction_date)}
                                 {transaction.account_name ? ` · ${transaction.account_name}` : ''}
                               </Text>
                             </Box>
@@ -153,7 +152,7 @@ const ReviewBody: React.FC<{ ruleUuid: string; categoryPath: string; ruleActive:
         </Dialog.Close>
         {data && listed.length > 0 && (
           <Button type="button" size="3" disabled={chosen.length === 0 || assign.isPending} loading={assign.isPending} onClick={() => void confirm()}>
-            Put {count(chosen.length, 'transaction', 'transactions')} in {name}
+            Put {counted(chosen.length, 'transaction', 'transactions')} in {name}
           </Button>
         )}
       </FormActions>

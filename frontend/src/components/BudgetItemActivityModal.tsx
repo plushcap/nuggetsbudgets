@@ -4,7 +4,7 @@ import { Pencil } from 'lucide-react';
 import type { BudgetPeriodItem, BudgetItemActivityEntry, BudgetItemAssignedTransaction } from '../services/api';
 import { useBudgetItemActivityQuery, useBudgetItemTransactionsQuery } from '../hooks/queries';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { formatCalendarDate, formatInstantDate } from '../utils/dateUtils';
+import { formatInstantDate, localMediumDate } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { Money } from './LedgerMoneyFormat';
 import { formatMoney, budgetEventTransactionType, budgetEventType } from '@nuggets/shared';
@@ -112,7 +112,7 @@ const BudgetItemActivityModal: React.FC<BudgetItemActivityModalProps> = ({
                         <>
                           <Text size="2" weight="medium" className="truncate">{transaction.description}</Text>
                           <Text color="gray" className="note-text">
-                            {transaction.account_name} • {formatCalendarDate(transaction.date, undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                            {transaction.account_name} • {localMediumDate(transaction.date)}
                           </Text>
                         </>,
                         <>

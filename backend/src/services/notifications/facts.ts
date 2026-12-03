@@ -30,9 +30,22 @@ export interface BudgetItemSubject {
 
 /**
  * Every active budget item in each budget period that contains `today`, with
- * its figures from the event-sourced calculate_* functions.
+ * its figures from the event-sourced calculate_* functions. Their budget, actual and remaining
+ * come from one call of calculate_figures_for_period_items: a monthly item's remaining from the
+ * budget and actual it answers, where calculate_remaining_for_period_item worked both out again,
+ * and the envelopes' from their histories summed in one pass (each answers what the per-row
+ * functions did); each row looks its own up, so the rows come in the order they always did.
  */
 export async function loadBudgetItemSubjects(today: string): Promise<BudgetItemSubject[]> {
+  const subjects = sql`
+      FROM budget_period_items bpi
+      JOIN budget_items bi ON bi.id = bpi.budget_item_id
+      JOIN budget_period bp ON bp.id = bpi.budget_period_id
+      LEFT JOIN categories c ON c.id = bi.category_id
+     WHERE bpi.tenant_id = ${currentTenant}
+       AND bp.start_date <= ${today}::date
+       AND bp.end_date >= ${today}::date
+       AND COALESCE(bi.status, ${sql.lit(budgetItemStatus.enum.active)}) = ${sql.lit(budgetItemStatus.enum.active)}`;
   // Set-returning, function-heavy: kept as raw sql.
   const { rows } = await sql<{
     period_item_uuid: string;
@@ -49,6 +62,10 @@ export async function loadBudgetItemSubjects(today: string): Promise<BudgetItemS
     actual: string;
     remaining: string;
   }>`
+    WITH figures AS MATERIALIZED (
+      SELECT f.budget_period_item_id, f.budget, f.actual, f.remaining
+        FROM calculate_figures_for_period_items(ARRAY(SELECT bpi.id ${subjects})) f
+    )
     SELECT bpi.uuid AS period_item_uuid,
            bi.uuid AS item_uuid,
            bi.name,
@@ -59,17 +76,10 @@ export async function loadBudgetItemSubjects(today: string): Promise<BudgetItemS
            bp.name AS period_name,
            to_char(bp.start_date, 'YYYY-MM-DD') AS start_date,
            to_char(bp.end_date, 'YYYY-MM-DD') AS end_date,
-           calculate_budget_for_period_item(bpi.id) AS budgeted,
-           calculate_actual_for_period_item(bpi.id) AS actual,
-           calculate_remaining_for_period_item(bpi.id) AS remaining
-      FROM budget_period_items bpi
-      JOIN budget_items bi ON bi.id = bpi.budget_item_id
-      JOIN budget_period bp ON bp.id = bpi.budget_period_id
-      LEFT JOIN categories c ON c.id = bi.category_id
-     WHERE bpi.tenant_id = ${currentTenant}
-       AND bp.start_date <= ${today}::date
-       AND bp.end_date >= ${today}::date
-       AND COALESCE(bi.status, ${sql.lit(budgetItemStatus.enum.active)}) = ${sql.lit(budgetItemStatus.enum.active)}
+           (SELECT f.budget FROM figures f WHERE f.budget_period_item_id = bpi.id) AS budgeted,
+           (SELECT f.actual FROM figures f WHERE f.budget_period_item_id = bpi.id) AS actual,
+           (SELECT f.remaining FROM figures f WHERE f.budget_period_item_id = bpi.id) AS remaining
+    ${subjects}
   `.execute(getDb());
 
   return rows.map((row) => {

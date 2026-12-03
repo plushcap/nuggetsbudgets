@@ -17,7 +17,7 @@ import { Money } from '../components/LedgerMoneyFormat';
 import { TONE_TEXT, type TextTone } from '../components/displayTones';
 import { CARD_FLUSH, CARD_PAD_X, SMALL_TEXT, cx, scaled } from '../components/templateStyles';
 import { centsToAmount, toCents } from '../utils/currency';
-import { calendarDaysBetween, formatCalendarDate } from '../utils/dateUtils';
+import { calendarDaysBetween, mediumDate } from '../utils/dateUtils';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { ownImageSrc } from '../utils/safeUrls';
@@ -76,9 +76,6 @@ const goalProgress = (goal: Goal): number | null => {
   if (goal.target_amount <= 0) return 0;
   return Math.min(Math.max(((goal.current_progress || 0) / goal.target_amount) * 100, 0), 100);
 };
-
-// target_date is a calendar day: show it and count to it as one, not as a UTC instant.
-const formatDate = (day: string): string => formatCalendarDate(day, 'en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 
 /**
  * Calendar days from today (the household's day) to the target: 0 on the day itself, negative
@@ -232,7 +229,7 @@ const GoalCard: React.FC<{ goal: Goal; today: string }> = ({ goal, today }) => {
 
             <Flex justify="between" gap="2" pt="3" className="border-t border-[var(--hairline-soft)]">
               <Text color="gray" className={SMALL_TEXT}>
-                {goal.target_date == null ? 'No target date' : `By ${formatDate(goal.target_date)}`}
+                {goal.target_date == null ? 'No target date' : `By ${mediumDate(goal.target_date)}`}
               </Text>
               {pace && (
                 <Text weight="medium" className={cx(SMALL_TEXT, 'whitespace-nowrap', TONE_TEXT[pace.tone])}>

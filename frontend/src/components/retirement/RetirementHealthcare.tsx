@@ -28,10 +28,11 @@ import { Labelled } from './OverviewParts';
 import { TextNumberField, numberText } from './formParts';
 import { storedSettings } from './planChanges';
 import { retirementErrorText } from './retirementErrors';
-import { RELATIONSHIP_LABELS, ageOn, mediumDate, projectedMoney } from './retirementText';
+import { RELATIONSHIP_LABELS, ageOn, projectedMoney } from './retirementText';
 import { coverOf, coverTotals, firstRetiredCover, healthcareAdults, healthcareChildren, medicareYear, monthsText } from './healthcareFigures';
 import { paycheckHintOf, premiumsByCategory } from './paycheckHints';
 import type { RetirementTabProps } from './types';
+import { mediumDate } from '../../utils/dateUtils';
 
 /** What the plan doesn't model about healthcare, said once on the tab. */
 export const HEALTHCARE_NOT_MODELLED =

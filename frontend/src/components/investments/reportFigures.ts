@@ -13,17 +13,8 @@ export const sumCents = (amounts: ReadonlyArray<number | string | null | undefin
 /** A loss red, by its cents (-0.004 is $0.00); a gain keeps the surface's own ink. */
 export const lossTone = (amount: number | null | undefined): TextTone => (centsOf(amount) < 0 ? 'red' : 'ink');
 
-/** "1 sale", "3 sales". */
-export const counted = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
-
 /** A percentage the API already rounded, as "2.05%". */
 export const percentText = (percentage: number): string => `${percentage.toFixed(2)}%`;
-
-/** "A", "A and B", "A, B and C". */
-export function listed(names: readonly string[]): string {
-  const last = names[names.length - 1] ?? '';
-  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${last}` : last;
-}
 
 /** A column a phone's table leaves out. */
 export const DESKTOP_ONLY = 'max-sm:hidden';

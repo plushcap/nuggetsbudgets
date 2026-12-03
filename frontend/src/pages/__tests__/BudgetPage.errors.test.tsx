@@ -93,9 +93,14 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useAccountsQuery: () => ({ data: empty }),
     useBudgetItemsQuery: () => ({ data: empty }),
     useCreateBudgetPeriodMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
-    useUpdateBudgetAmountMutation: () => ({ mutateAsync: state.updateAmount, isPending: false }),
   };
 });
+
+// The save runs through the real mutation, which toasts its failure (its meta.errorMessage).
+vi.mock('../../services/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/api')>()),
+  updateBudgetAmount: (...args: unknown[]) => state.updateAmount(args),
+}));
 
 const renderPage = () =>
   render(
@@ -134,6 +139,7 @@ describe('BudgetPage when things fail', () => {
     await typeBudget('450');
     await userEvent.keyboard('{Enter}');
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('Budget period is closed'));
+    expect(toastError).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('heading', { name: 'Budget plan' })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Edit budget for Groceries, $400.00' }).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: 'Edit budget for Groceries, $450.00' })).not.toBeInTheDocument();
@@ -146,7 +152,7 @@ describe('BudgetPage when things fail', () => {
     await userEvent.keyboard('{Enter}');
     // Leave within the 500 ms the save waits for more typing.
     unmount();
-    expect(state.updateAmount).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(state.updateAmount).toHaveBeenCalledTimes(1));
     expect(state.updateAmount.mock.calls[0][0].slice(0, 2)).toEqual(['bpi-10', 450]);
   });
 

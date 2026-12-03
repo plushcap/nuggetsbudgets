@@ -335,7 +335,11 @@ describe('Detail-page summaries', () => {
 
     it('answers 404 for another ledger\'s merchant and for none', async () => {
       expect((await request(app).get(`/api/merchant-spending/${otherMerchantUuid}`)).status).toBe(404);
-      expect((await request(app).get('/api/merchant-spending/00000000-0000-7000-8000-000000000000')).status).toBe(404);
+      const none = await request(app).get('/api/merchant-spending/00000000-0000-7000-8000-000000000000');
+      expect({ status: none.status, body: none.body }).toEqual({
+        status: 404,
+        body: { error: 'Merchant not found', code: 'NOT_FOUND', message: 'Merchant not found' },
+      });
     });
   });
 });

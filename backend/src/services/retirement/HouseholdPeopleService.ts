@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { RETIREMENT_LIMITS, adultAgeProblem, type HouseholdPersonCreateInput, type HouseholdPersonUpdateInput } from '@nuggets/shared';
+import { RETIREMENT_LIMITS, adultAgeProblem, isAdultRelationship, type HouseholdPersonCreateInput, type HouseholdPersonUpdateInput } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { appToday } from '../../utils/appDate.js';
 import { createLogger } from '../../utils/logger.js';
@@ -68,18 +68,16 @@ export function householdPersonAnswer(row: PersonRow) {
   };
 }
 
-/** The relationships a former spouse may be recorded for: the household's adults. */
-const ADULT_RELATIONSHIPS: readonly string[] = ['self', 'spouse', 'partner'];
-
 /**
  * The former spouse's columns for a write, refusing what doesn't fit: a former spouse only for an
- * adult, in_high_school only for a child, and no date after the household's today.
+ * adult (isAdultRelationship), in_high_school only for a child, and no date after the household's
+ * today.
  */
 async function familyColumns(input: HouseholdPersonUpdateInput, relationship: string) {
   if (input.in_high_school === true && relationship !== 'child') throw invalidRow({ field: 'in_high_school', message: 'Only a child can be marked still in high school.' });
   const former = input.former_spouse;
   if (former === undefined) return { ...(input.in_high_school !== undefined && { in_high_school: input.in_high_school }) };
-  if (former !== null && !ADULT_RELATIONSHIPS.includes(relationship)) {
+  if (former !== null && !isAdultRelationship(relationship)) {
     throw invalidRow({ field: 'former_spouse', message: 'A former spouse is recorded for one of the household’s adults (self, spouse or partner).' });
   }
   if (former !== null) {
@@ -206,7 +204,7 @@ export async function updateHouseholdPerson(uuid: string, input: HouseholdPerson
   const family = await familyColumns(input, relationship);
   // A former spouse is an adult's, and still in high school a child's: a change of relationship takes off what no longer fits.
   const cleared = {
-    ...(!ADULT_RELATIONSHIPS.includes(relationship) && input.former_spouse === undefined && person.former_spouse_benefit_at_fra !== null
+    ...(!isAdultRelationship(relationship) && input.former_spouse === undefined && person.former_spouse_benefit_at_fra !== null
       ? { former_spouse_benefit_at_fra: null, former_spouse_birth_date: null, former_spouse_marriage_years: null, former_spouse_divorce_date: null, former_spouse_death_date: null }
       : {}),
     ...(relationship !== 'child' && input.in_high_school === undefined && person.in_high_school ? { in_high_school: false } : {}),

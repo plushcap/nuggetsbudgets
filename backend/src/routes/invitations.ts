@@ -1,6 +1,6 @@
 import { Router, Response } from 'express';
-import rateLimit from 'express-rate-limit';
 import { invitationTokenSchema } from '@nuggets/shared';
+import { rateLimiter } from '../middleware/security.js';
 import { authHandler } from '../utils/routeHandler.js';
 import type { AuthenticatedRequest } from '../middleware/auth.js';
 import { acceptInvitation, inspectInvitation } from '../services/InvitationService.js';
@@ -18,16 +18,16 @@ const logger = createLogger({ service: 'InvitationsRoute' });
 export function createInvitationRoutes(): Router {
   const router = Router();
 
+  // On in every environment, the tests included.
   router.use(
-    rateLimit({
+    rateLimiter({
+      counts: 'always',
       windowMs: 15 * 60 * 1000,
       max: 20,
-      standardHeaders: true,
-      legacyHeaders: false,
-      keyGenerator: (req) => `user:${req.user?.userId ?? 'none'}`,
-      handler: (req, res) => {
+      key: (req) => `user:${req.user?.userId ?? 'none'}`,
+      body: { error: 'Too many attempts. Try again in a few minutes.', code: 'RATE_LIMITED' },
+      logRefusal: (req) => {
         logger.warn({ userId: req.user?.userId }, 'Invitation rate limit exceeded');
-        res.status(429).json({ error: 'Too many attempts. Try again in a few minutes.', code: 'RATE_LIMITED' });
       },
     })
   );

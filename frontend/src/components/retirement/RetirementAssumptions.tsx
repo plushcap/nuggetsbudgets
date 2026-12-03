@@ -40,9 +40,10 @@ import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { readStoredJson, writeStored } from '../../utils/storage';
 import { AmountField, SelectField, TextNumberField, amountValue, choicesOf, numberText } from './formParts';
-import { TAX_MODE_LABELS, WITHDRAWAL_ORDER_LABELS, mediumDate, percentText, returnSetLabel } from './retirementText';
+import { TAX_MODE_LABELS, WITHDRAWAL_ORDER_LABELS, percentText, returnSetLabel } from './retirementText';
 import { storedSettings } from './planChanges';
 import type { RetirementTabProps } from './types';
+import { mediumDate } from '../../utils/dateUtils';
 
 const rate = (label: string) => numberText(label, 0, 100, { decimals: 3 });
 const signed = (label: string, min: number, max: number) => numberText(label, min, max, { decimals: 3 });

@@ -1,12 +1,13 @@
 import React, { useMemo } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Button, Flex, Select, Table, Text, VisuallyHidden } from '@radix-ui/themes';
 import { Paperclip } from 'lucide-react';
 import { amountCents, centsAmount, type PaycheckListItem, type PaycheckReport } from '@nuggets/shared';
 import { useEmployersQuery, useHouseholdPeopleQuery, usePaycheckSummaryQuery, usePaychecksQuery } from '../hooks/queries';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
+import { useUrlParams } from '../hooks/useUrlParams';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { formatCalendarDate } from '../utils/dateUtils';
+import { mediumDate } from '../utils/dateUtils';
 import { asPrinted } from '../utils/paychecks';
 import { uuidParam } from '../utils/uuidParam';
 import PageContainer, { PageStack } from '../components/PageContainer';
@@ -31,8 +32,6 @@ const YEAR = /^\d{4}$/;
 const DESKTOP_ONLY = 'max-sm:hidden';
 const PHONE_ONLY = 'sm:hidden';
 
-const payDay = (day: string) => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-
 /** A year's or every year's figures from the summary, added up: what the band shows. */
 export function yearFigures(report: PaycheckReport | undefined, year: string | null) {
   const periods = (report?.periods ?? []).filter((period) => year === null || period.period === year);
@@ -48,7 +47,7 @@ export function yearFigures(report: PaycheckReport | undefined, year: string | n
 
 /** A paycheck's row in words, for its link: "Nov 15, 2026, Robin, Acme" (a day may have two checks). */
 const rowName = (paycheck: PaycheckListItem) =>
-  [payDay(paycheck.pay_date), paycheck.sequence > 1 ? `check ${paycheck.sequence}` : null, paycheck.person.name, paycheck.employer.name].filter(Boolean).join(', ');
+  [mediumDate(paycheck.pay_date), paycheck.sequence > 1 ? `check ${paycheck.sequence}` : null, paycheck.person.name, paycheck.employer.name].filter(Boolean).join(', ');
 
 /**
  * Paychecks: each paystub's record, newest pay date first, with the year's figures above them
@@ -60,24 +59,16 @@ const rowName = (paycheck: PaycheckListItem) =>
  */
 const PaychecksPage: React.FC = () => {
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
+  // A filter's new choice takes the list back to its first page (`page: null`).
+  const { params, set: setParams, clear, page } = useUrlParams({ replace: true });
   const { today } = useHouseholdToday();
   const thisYear = today.slice(0, 4);
   const person = uuidParam(params, 'person');
   const employer = uuidParam(params, 'employer');
   const yearParam = params.get('year');
   const year = yearParam === ALL ? null : yearParam && YEAR.test(yearParam) ? yearParam : thisYear;
-  const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);
-
-  const setParam = (name: 'person' | 'employer' | 'year' | 'page', value: string | null) => {
-    const next = new URLSearchParams(params);
-    if (value === null) next.delete(name);
-    else next.set(name, value);
-    if (name !== 'page') next.delete('page');
-    setParams(next, { replace: true });
-  };
   const filtered = person !== undefined || employer !== undefined || yearParam !== null;
-  const clearFilters = () => setParams(new URLSearchParams(), { replace: true });
+  const clearFilters = () => clear();
 
   const range = year === null ? {} : { from: `${year}-01-01`, to: `${year}-12-31` };
   const { data: peopleData } = useHouseholdPeopleQuery();
@@ -128,7 +119,7 @@ const PaychecksPage: React.FC = () => {
         : {})}
     >
       <FilterField label="Person" htmlFor="paychecks-person-filter">
-        <Select.Root size="2" value={person ?? ALL} onValueChange={(value) => setParam('person', value === ALL ? null : value)}>
+        <Select.Root size="2" value={person ?? ALL} onValueChange={(value) => setParams({ person: value === ALL ? null : value, page: null })}>
           <Select.Trigger id="paychecks-person-filter" />
           <Select.Content>
             <Select.Item value={ALL}>Everyone</Select.Item>
@@ -141,7 +132,7 @@ const PaychecksPage: React.FC = () => {
         </Select.Root>
       </FilterField>
       <FilterField label="Employer" htmlFor="paychecks-employer-filter">
-        <Select.Root size="2" value={employer ?? ALL} onValueChange={(value) => setParam('employer', value === ALL ? null : value)}>
+        <Select.Root size="2" value={employer ?? ALL} onValueChange={(value) => setParams({ employer: value === ALL ? null : value, page: null })}>
           <Select.Trigger id="paychecks-employer-filter" />
           <Select.Content>
             <Select.Item value={ALL}>All employers</Select.Item>
@@ -154,7 +145,7 @@ const PaychecksPage: React.FC = () => {
         </Select.Root>
       </FilterField>
       <FilterField label="Year" htmlFor="paychecks-year-filter">
-        <Select.Root size="2" value={year ?? ALL} onValueChange={(value) => setParam('year', value === thisYear ? null : value)}>
+        <Select.Root size="2" value={year ?? ALL} onValueChange={(value) => setParams({ year: value === thisYear ? null : value, page: null })}>
           <Select.Trigger id="paychecks-year-filter" />
           <Select.Content>
             {years.map((y) => (
@@ -244,7 +235,7 @@ const PaychecksPage: React.FC = () => {
                   totalPages={Math.max(1, Math.ceil(pagination.total / pagination.limit))}
                   totalItems={pagination.total}
                   itemsPerPage={pagination.limit}
-                  onPageChange={(next) => setParam('page', next === 1 ? null : String(next))}
+                  onPageChange={(next) => setParams({ page: next === 1 ? null : String(next) })}
                   itemLabel="paychecks"
                 />
               ) : undefined
@@ -273,7 +264,7 @@ const PaychecksPage: React.FC = () => {
                       <Flex direction="column">
                         <Text size="2" className="whitespace-nowrap">
                           <RowLink to={to} aria-label={rowName(paycheck)}>
-                            {payDay(paycheck.pay_date)}
+                            {mediumDate(paycheck.pay_date)}
                           </RowLink>
                           {paycheck.sequence > 1 && (
                             <Text color="gray" weight="regular">

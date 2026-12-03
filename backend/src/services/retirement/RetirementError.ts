@@ -1,4 +1,4 @@
-import type { RetirementRowProblem } from '@nuggets/shared';
+import { joinNames, type RetirementRowProblem } from '@nuggets/shared';
 import { DomainError } from '../domainErrors.js';
 import { missingReferenceError, type TenantReferenceField } from '../tenantReferences.js';
 
@@ -72,7 +72,7 @@ export const accountsPushedOut = (
 ): RetirementError => {
   const names = accounts.slice(0, 5).map((a) => `“${a.name}”`);
   const more = accounts.length > names.length ? ` and ${accounts.length - names.length} more` : '';
-  const list = names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] ?? ''}`;
+  const list = joinNames(names);
   const where = `${plan.isScenario ? 'the scenario' : 'the plan'} “${plan.name}”`;
   const what = plan.ofFacts
     ? `With this change to the account, ${where} would include more than its ${limit} accounts and leave out ${list}${more}.`

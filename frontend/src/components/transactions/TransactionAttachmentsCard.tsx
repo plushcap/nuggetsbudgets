@@ -4,7 +4,6 @@ import type { TransactionWithSplits } from '@nuggets/shared';
 import { useDeleteAttachmentMutation, useUploadAttachmentsMutation } from '../../hooks/queries';
 import type { UseConfirmationReturn } from '../../hooks/useConfirmation';
 import type { Attachment } from '../../services/api';
-import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import DocumentsCard from '../attachments/DocumentsCard';
 
@@ -37,7 +36,7 @@ export const TransactionAttachmentsCard: React.FC<TransactionAttachmentsCardProp
       toast.success(accepted.length === 1 ? '1 file uploaded' : `${accepted.length} files uploaded`);
     } catch (error) {
       logger.error({ err: error, uuid: transaction.uuid }, 'Failed to upload attachments');
-      toast.error(apiErrorMessage(error, 'Failed to upload attachments'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

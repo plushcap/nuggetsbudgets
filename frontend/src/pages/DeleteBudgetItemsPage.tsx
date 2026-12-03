@@ -7,6 +7,8 @@ import {
   BUDGET_ITEM_DELETE_CHANGED_CLOSED_MONTH,
   MAX_BUDGET_ITEMS_PER_DELETE,
   type BudgetItemDeletionReport,
+  plural,
+  joinNames,
 } from '@nuggets/shared';
 import {
   useArchiveBudgetItemMutation,
@@ -31,7 +33,7 @@ import TransactionsFixDialog from '../components/budget/deletion/TransactionsFix
 import MoveBalanceDialog from '../components/budget/deletion/MoveBalanceDialog';
 import AttachmentsFixDialog from '../components/budget/deletion/AttachmentsFixDialog';
 import MoveTransfersDialog from '../components/budget/deletion/MoveTransfersDialog';
-import { itemsFromParam, joinNames, plural, type DeletionItem } from '../components/budget/deletion/deletionParts';
+import { itemsFromParam, type DeletionItem } from '../components/budget/deletion/deletionParts';
 import { apiErrorMessage, errorCode, errorStatus } from '../utils/errors';
 import { EMPTY_LIST } from '../utils/emptyList';
 

@@ -1,8 +1,6 @@
-import { transactionType } from '@nuggets/shared';
+import { transactionType, counted } from '@nuggets/shared';
 import type { Transaction } from '../../services/api';
 import { isLockedByClosedPeriod } from '../transactions/transactionRows';
-
-const plural = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
 
 /**
  * Which of a merchant's transactions "Assign a budget item to all" files, and a sentence for
@@ -20,9 +18,9 @@ export function assignToAllTargets(transactions: readonly Transaction[]): { uuid
   const movesCount = open.length - uuids.length;
   const notes = [
     lockedCount > 0 &&
-      `${plural(lockedCount, 'transaction', 'transactions')} in a closed budget period ${lockedCount === 1 ? 'stays as it is' : 'stay as they are'}.`,
+      `${counted(lockedCount, 'transaction', 'transactions')} in a closed budget period ${lockedCount === 1 ? 'stays as it is' : 'stay as they are'}.`,
     movesCount > 0 &&
-      `${plural(movesCount, 'side of a savings move', 'sides of savings moves')} ${movesCount === 1 ? 'stays as it is' : 'stay as they are'}: only one side of each counts in the budget, so give that side its budget item on its own page.`,
+      `${counted(movesCount, 'side of a savings move', 'sides of savings moves')} ${movesCount === 1 ? 'stays as it is' : 'stay as they are'}: only one side of each counts in the budget, so give that side its budget item on its own page.`,
   ].filter((note): note is string => typeof note === 'string');
   return { uuids, lockedCount, movesCount, notes };
 }

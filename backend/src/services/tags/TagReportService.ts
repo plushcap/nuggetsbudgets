@@ -7,6 +7,7 @@ import { tagAndDescendantIds, tagIdOf } from './TagService.js';
 import { oneRow } from '../../utils/present.js';
 import { withClosedPeriodNames } from '../budgetPeriods/closedPeriods.js';
 import { transactionIdByUuid } from '../transactions/lookup.js';
+import { notFound } from '../transactions/refusal.js';
 import { withCategories } from '../transactions/categories.js';
 
 /** A report's optional range: inclusive calendar days (YYYY-MM-DD). */
@@ -316,8 +317,8 @@ export class TagReportService {
   /**
    * The rows above (`previous`) and below (`next`) a transaction in the tag's transaction list
    * ({@link transactions}: newest first by transaction_date, then id), by uuid, and how many
-   * rows of the list come before it (`position`); null at an end. Null for a transaction that
-   * isn't this ledger's; a tag that isn't is a 404.
+   * rows of the list come before it (`position`); null at an end. A transaction or a tag that
+   * isn't this ledger's is a 404.
    *
    * As the paged list's neighbours (services/transactions/list.ts), each is one keyset step
    * from the transaction's place, which it keeps when it isn't in the list (its tag removed,
@@ -331,13 +332,12 @@ export class TagReportService {
     uuid: string,
     transactionUuid: string,
     range: DateRange
-  ): Promise<{ previous: string | null; next: string | null; position: number } | null> {
+  ): Promise<{ previous: string | null; next: string | null; position: number }> {
     if (!isUuid(uuid)) throw tagNotFound();
     const tagId = await tagIdOf(uuid);
     if (tagId === null) throw tagNotFound();
-    if (!isUuid(transactionUuid)) return null;
-    const transactionId = await transactionIdByUuid(transactionUuid);
-    if (transactionId === null) return null;
+    const transactionId = isUuid(transactionUuid) ? await transactionIdByUuid(transactionUuid) : null;
+    if (transactionId === null) throw notFound('Transaction not found');
     const tagIds = await tagAndDescendantIds(tagId);
     const listed = sql`t.id IN (${taggedTransactionIds(tagIds)})
          AND t.is_split_parent = false

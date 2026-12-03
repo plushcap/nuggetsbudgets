@@ -9,8 +9,7 @@ import { fieldErrorProps } from '../forms/FieldError';
 import { SMALL_TEXT } from '../templateStyles';
 import { describeMerchantRule, testMerchantRuleText } from './merchantRuleTest';
 import { regexRuleVerdicts, type RegexVerdict } from '../../utils/userRegex';
-
-const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+import { plural } from '@nuggets/shared';
 
 /**
  * The merchant rules page's side panel: a bank description, tried against this merchant's

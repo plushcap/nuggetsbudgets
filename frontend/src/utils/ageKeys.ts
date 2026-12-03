@@ -1,4 +1,5 @@
 import type { BackupKeyKind } from '@nuggets/shared';
+import { errorMessage } from './errors';
 
 /**
  * age in the browser, for the backup keys: making a key pair, reading a private key file,
@@ -189,7 +190,7 @@ export async function fileKeyFor(header: Uint8Array, identities: readonly string
   } catch (error) {
     // Read only to tell a wrong key from a damaged header; the message itself goes nowhere. A
     // private key that unwrapped the file key and then failed the header's MAC found damage.
-    const message = error instanceof Error ? error.message : '';
+    const message = errorMessage(error, '');
     throw new BackupKeyProblem(message.includes('no identity matched') ? WRONG_KEY : DAMAGED);
   }
   const encoded = toBase64(fileKey);

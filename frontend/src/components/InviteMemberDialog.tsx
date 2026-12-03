@@ -14,6 +14,7 @@ import FormActions from './FormActions';
 import FormSection, { FormField, ToggleField } from './FormSection';
 import { fieldErrorProps } from './forms/FieldError';
 import { SMALL_TEXT } from './templateStyles';
+import { errorMessage } from '../utils/errors';
 
 /** The link an invitee opens. The token goes after the #, so it never reaches a server log. */
 export const invitationLink = (token: string): string => `${window.location.origin}/invitations/accept#${token}`;
@@ -71,7 +72,7 @@ const InviteMemberDialog: React.FC<InviteMemberDialogProps> = ({ orgUuid, orgNam
     } catch (err) {
       // The admin closed the password prompt: no invitation, and the form stays.
       if (isReauthCancelledError(err)) return;
-      toast.error(err instanceof Error && err.message ? err.message : 'Couldn’t create the invitation');
+      toast.error(errorMessage(err, 'Couldn’t create the invitation'));
     }
   };
 

@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Box, Button, Flex, IconButton, Select, Table, Text, Tooltip, VisuallyHidden } from '@radix-ui/themes';
-import { isUuid, SYNC_LOG_SEARCH_MAX, type SyncLog } from '@nuggets/shared';
+import { isUuid, SYNC_LOG_SEARCH_MAX, type SyncLog, plural, capitalize } from '@nuggets/shared';
 import {
   useImportSettingsQuery,
   useImportSyncLogQuery,
@@ -16,6 +15,7 @@ import { logger } from '../utils/logger';
 import { useAccountsQuery } from '../hooks/queries';
 import { useInstitutionsQuery } from '../hooks/queries/referenceData';
 import { usePageInRange } from '../hooks/usePageInRange';
+import { useUrlParams } from '../hooks/useUrlParams';
 import { formatInstantDate } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import SettingsPageHeader from '../components/SettingsPageHeader';
@@ -51,7 +51,6 @@ const wordOf = (param: string | null): string => (param && param.length <= 50 ? 
 // the importer writes get a plainer word, any other is shown as it is.
 const STATUS_WORDS: Record<string, string> = { completed: 'Completed', partial: 'Partial', failed: 'Failed', started: 'Running' };
 const TRIGGER_WORDS: Record<string, string> = { user: 'Manual', schedule: 'Scheduled', api: 'API' };
-const capitalize = (word: string): string => (word ? word.charAt(0).toUpperCase() + word.slice(1) : word);
 const statusWord = (log: SyncLog): string => STATUS_WORDS[log.sync_status] ?? capitalize(log.sync_status);
 const triggerWord = (trigger: string): string => TRIGGER_WORDS[trigger] ?? capitalize(trigger);
 
@@ -67,16 +66,15 @@ const formatDuration = (startTime: string | null, endTime: string | null): strin
 const formatStarted = (startTime: string | null): string =>
   startTime ? formatInstantDate(startTime, undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
 
-const counted = (count: number | null, one: string, many: string): string | null =>
-  count && count > 0 ? `${count} ${count === 1 ? one : many}` : null;
+const countIfAny = (count: number | null, one: string, many: string): string | null => (count && count > 0 ? plural(count, one, many) : null);
 
 /** What a sync did, in words: its counts that aren't zero, or that it brought nothing new. */
 const resultWords = (log: SyncLog): string => {
   const parts = [
-    counted(log.accounts_synced, 'account', 'accounts'),
-    counted(log.transactions_imported, 'imported', 'imported'),
-    counted(log.transactions_updated, 'updated', 'updated'),
-    counted(log.balance_adjustments_created, 'balance adjustment', 'balance adjustments'),
+    countIfAny(log.accounts_synced, 'account', 'accounts'),
+    countIfAny(log.transactions_imported, 'imported', 'imported'),
+    countIfAny(log.transactions_updated, 'updated', 'updated'),
+    countIfAny(log.balance_adjustments_created, 'balance adjustment', 'balance adjustments'),
   ].filter((part): part is string => part !== null);
   if (parts.length > 0) return parts.join(' · ');
   if (log.sync_status === 'started') return 'Still running';
@@ -90,7 +88,8 @@ const resultWords = (log: SyncLog): string => {
  * each left out at its default), so a filtered view can be linked to and survives a reload.
  */
 const BankImportSyncHistoryPage: React.FC = () => {
-  const [params, setSearchParams] = useSearchParams();
+  /** The list's own changes replace the URL, so Back leaves the list. */
+  const { params, set: setParams } = useUrlParams({ replace: true });
   const search = (params.get('q') ?? '').trim().slice(0, SYNC_LOG_SEARCH_MAX);
   const status = wordOf(params.get('status'));
   const trigger = wordOf(params.get('trigger'));
@@ -106,23 +105,6 @@ const BankImportSyncHistoryPage: React.FC = () => {
   /** The failed sync whose Retry is running now. */
   const [retrying, setRetrying] = useState<string | null>(null);
   useHideGlobalSearch();
-
-  /** Sets (or, with null, removes) URL params; the list's own changes replace the URL, so Back leaves the list. */
-  const setParams = useCallback(
-    (changes: Record<string, string | null>) =>
-      setSearchParams(
-        (current) => {
-          const next = new URLSearchParams(current);
-          for (const [name, value] of Object.entries(changes)) {
-            if (value === null) next.delete(name);
-            else next.set(name, value);
-          }
-          return next;
-        },
-        { replace: true },
-      ),
-    [setSearchParams],
-  );
   const setPage = useCallback((next: number) => setParams({ page: next > 1 ? String(next) : null }), [setParams]);
   /** A filter's new choice, from the first page of what it leaves. */
   const setFilter = (name: 'status' | 'trigger' | 'account') => (value: string) =>

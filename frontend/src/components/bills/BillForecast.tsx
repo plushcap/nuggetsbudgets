@@ -8,15 +8,13 @@ import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import { MoneyCell, MoneyHeaderCell } from '../TableCard';
 import { BAR_FILL } from '../displayTones';
 import { cx } from '../templateStyles';
-import { formatCalendarDate, formatCalendarMonth } from '../../utils/dateUtils';
+import { formatCalendarMonth, monthDay } from '../../utils/dateUtils';
 
 const shortMonth = (month: string) => formatCalendarMonth(month, 'en-US', { month: 'short', year: '2-digit' });
 
 const basisWords = { expected: 'Expected', paid: 'Paid', skipped: 'Skipped' } as const;
 
 type ForecastItem = BillForecastMonth['items'][number];
-
-const shortDay = (day: string) => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric' });
 
 /** What a month's figure for a bill rests on: its expected amount, a payment made, or a skip. */
 const Basis: React.FC<{ item: ForecastItem }> = ({ item }) => (
@@ -115,7 +113,7 @@ const BillForecast: React.FC<BillForecastProps> = ({ months, shownMonth, monthHr
                             <BillName item={item} />
                           </Table.RowHeaderCell>
                           <Table.Cell className="whitespace-nowrap">
-                            <Text color="gray">{shortDay(item.due_date)}</Text>
+                            <Text color="gray">{monthDay(item.due_date)}</Text>
                           </Table.Cell>
                           <MoneyCell><Money amount={item.amount} /></MoneyCell>
                           <Table.Cell className="whitespace-nowrap">
@@ -138,7 +136,7 @@ const BillForecast: React.FC<BillForecastProps> = ({ months, shownMonth, monthHr
                         </Text>
                       </Flex>
                       <Flex justify="between" align="center" gap="3">
-                        <Text color="gray" className="note-text">Due {shortDay(item.due_date)}</Text>
+                        <Text color="gray" className="note-text">Due {monthDay(item.due_date)}</Text>
                         <Basis item={item} />
                       </Flex>
                     </Flex>

@@ -1,10 +1,10 @@
 import React from 'react';
 import { Box, Flex, Text } from '@radix-ui/themes';
-import { tagRuleAppliesTo, type TagRuleAppliesTo } from '@nuggets/shared';
+import { tagRuleAppliesTo, type TagRuleAppliesTo, counted } from '@nuggets/shared';
 import SectionCard from '../SectionCard';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
 import { Money } from '../LedgerMoneyFormat';
-import { formatCalendarDate } from '../../utils/dateUtils';
+import { mediumDate } from '../../utils/dateUtils';
 import { apiErrorMessage } from '../../utils/errors';
 import type { TagRuleTestResult } from '../../services/api/tagRules';
 
@@ -18,8 +18,6 @@ interface TagRulePreviewProps {
   /** Why the conditions can't be tested as they are (unfinished, or wrong); null when they can. */
   blocked: string | null;
 }
-
-const count = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 /**
  * The editor's side panel: what the conditions match now, asked of the server as they change
@@ -63,7 +61,7 @@ const TagRulePreview: React.FC<TagRulePreviewProps> = ({ appliesTo, result, load
       </SectionCard>
 
       {!blocked && result && appliesTo === tagRuleAppliesTo.enum.budget_items && result.budget_items.length > 0 && (
-        <SectionCard label="Budget items" count={count(result.budget_items.length, 'item', 'items')} padded>
+        <SectionCard label="Budget items" count={counted(result.budget_items.length, 'item', 'items')} padded>
           <Flex direction="column" gap="1" asChild>
             <ul aria-label="Matching budget items">
               {result.budget_items.map((item) => (
@@ -93,7 +91,7 @@ const TagRulePreview: React.FC<TagRulePreviewProps> = ({ appliesTo, result, load
                     </Box>
                     <Box as="span" display="block">
                       <Text size="1" color="gray">
-                        {formatCalendarDate(transaction.transaction_date, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                        {mediumDate(transaction.transaction_date)}
                         {transaction.account_name ? ` · ${transaction.account_name}` : ''}
                         {transaction.budget_item_name ? ` · ${transaction.budget_item_name}` : ''}
                       </Text>

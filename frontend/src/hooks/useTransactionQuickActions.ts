@@ -8,6 +8,7 @@ import {
 } from './queries';
 import { logger } from '../utils/logger';
 import { transactionReviewStatus } from '@nuggets/shared';
+import { errorMessage } from '../utils/errors';
 
 /** The names the success messages show; ids that aren't found read as "None". */
 export interface QuickActionContext {
@@ -50,7 +51,7 @@ export function useTransactionQuickActions(context: QuickActionContext, onUpdate
       // An expired session has its own message (AuthContext); don't add a second.
       if (isSessionExpiredError(error)) return false;
       logger.error({ err: error, ...logContext }, failure);
-      toast.error(error instanceof Error && error.message ? error.message : failure);
+      toast.error(errorMessage(error, failure));
       return false;
     }
     toast.success(success());

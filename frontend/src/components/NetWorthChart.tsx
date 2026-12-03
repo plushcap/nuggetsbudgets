@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { Flex, Text } from '@radix-ui/themes';
 import type { NetWorthHistoryPoint } from '../services/api/networth';
 import { useChartTheme } from '../hooks/useChartTheme';
-import { formatCalendarDate } from '../utils/dateUtils';
+import { formatCalendarDate, MEDIUM_DATE, MONTH_DAY } from '../utils/dateUtils';
 import ChartFigure from './ChartFigure';
 import EmptyState from './EmptyState';
 import SectionCard from './SectionCard';
@@ -31,9 +31,9 @@ const stepLabel = (date: string, period: NetWorthPeriod, limit: number): string 
     case 'month':
       return formatCalendarDate(date, 'en-US', { month: 'short', year: 'numeric' });
     case 'week':
-      return formatCalendarDate(date, 'en-US', limit > 52 ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' });
+      return formatCalendarDate(date, 'en-US', limit > 52 ? MEDIUM_DATE : MONTH_DAY);
     default:
-      return formatCalendarDate(date, 'en-US', limit > 365 ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' });
+      return formatCalendarDate(date, 'en-US', limit > 365 ? MEDIUM_DATE : MONTH_DAY);
   }
 };
 

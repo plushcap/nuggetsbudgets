@@ -2,7 +2,7 @@ import React from 'react';
 import { Flex, Table, Text } from '@radix-ui/themes';
 import { budgetEventTransactionType, type BudgetEventType } from '@nuggets/shared';
 import type { BudgetEventHistory } from '../../services/api';
-import { formatInstantDate } from '../../utils/dateUtils';
+import { formatInstantDate, MONTH_DAY } from '../../utils/dateUtils';
 import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../TableCard';
 import EmptyState from '../EmptyState';
 import PageLoader from '../PageLoader';
@@ -71,7 +71,7 @@ const BudgetChangeHistory: React.FC<BudgetChangeHistoryProps> = ({ events, loadi
               return (
                 <TableRow key={event.eventId}>
                   <Table.Cell className="whitespace-nowrap text-[var(--gray-11)]">
-                    {formatInstantDate(event.timestamp, 'en-US', { month: 'short', day: 'numeric' })}
+                    {formatInstantDate(event.timestamp, 'en-US', MONTH_DAY)}
                   </Table.Cell>
                   <Table.RowHeaderCell maxWidth="0px" width="100%">
                     <Flex direction="column" minWidth="0">

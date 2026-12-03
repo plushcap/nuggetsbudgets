@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { SingleConnectionProvider } from 'kysely';
 import { afterAll, afterEach } from 'vitest';
+import { plural } from '@nuggets/shared';
 
 /**
  * Fails a test that sends a query on a database connection while that connection is
@@ -102,7 +103,7 @@ function failOnConcurrentQueries(when: string): void {
   const found = takeConcurrentQueries();
   if (found.length === 0) return;
   throw new Error(
-    `${found.length} quer${found.length === 1 ? 'y was' : 'ies were'} sent on a database connection that was still running one ${when}. ` +
+    `${plural(found.length, 'query was', 'queries were')} sent on a database connection that was still running one ${when}. ` +
     'Run them one after another (await each), or on separate pool connections outside a transaction:\n\n' +
     found.join('\n\n')
   );

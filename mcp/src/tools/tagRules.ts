@@ -16,7 +16,7 @@ import {
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput } from '../schemas.js';
-import { defineTools } from './helpers.js';
+import { defineTools, definedFields } from './helpers.js';
 import { CATEGORY_FIELDS } from './transactions.js';
 
 /**
@@ -203,14 +203,13 @@ function ruleBody(args: {
   if (categoryUuid !== null && args.appliesTo !== undefined && args.appliesTo !== 'transactions') {
     throw new Error('A category rule applies to transactions: send appliesTo transactions, or leave it out.');
   }
-  const body: Record<string, unknown> = { name: args.name };
-  if (tagUuid !== null) body.tag_uuid = tagUuid;
-  if (categoryUuid !== null) body.category_uuid = categoryUuid;
-  if (args.appliesTo !== undefined) body.applies_to = args.appliesTo;
-  if (args.mode !== undefined) body.mode = args.mode;
-  if (args.isActive !== undefined) body.is_active = args.isActive;
-  body.conditions = plainConditions(args.conditions);
-  return body;
+  return {
+    name: args.name,
+    ...(tagUuid !== null && { tag_uuid: tagUuid }),
+    ...(categoryUuid !== null && { category_uuid: categoryUuid }),
+    ...definedFields(args, { appliesTo: 'applies_to', mode: 'mode', isActive: 'is_active' }),
+    conditions: plainConditions(args.conditions),
+  };
 }
 
 export const TAG_RULE_TOOLS = defineTools({ untrustedFields: TAG_RULE_UNTRUSTED_FIELDS }, (tool) => {
@@ -267,12 +266,11 @@ export const TAG_RULE_TOOLS = defineTools({ untrustedFields: TAG_RULE_UNTRUSTED_
       conditions: conditionsArg,
     },
     readOnly: true,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = {};
-      if (args.appliesTo !== undefined) body.applies_to = args.appliesTo;
-      body.conditions = plainConditions(args.conditions);
-      return client.post('/api/tag-rules/test', body);
-    },
+    handler: async (args, { client }) =>
+      client.post('/api/tag-rules/test', {
+        ...definedFields(args, { appliesTo: 'applies_to' }),
+        conditions: plainConditions(args.conditions),
+      }),
   });
 
   tool({

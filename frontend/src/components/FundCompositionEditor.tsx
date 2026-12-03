@@ -17,8 +17,7 @@ import { BLOCK_GAP, cx } from './templateStyles';
 import { useFundCompositionQuery, useUpsertCompositionMutation } from '../hooks/queries/investments';
 import type { FundCompositionRow } from '../services/api/investments';
 import { logger } from '../utils/logger';
-import { apiErrorMessage } from '../utils/errors';
-import { formatCalendarDate, todayLocal } from '../utils/dateUtils';
+import { todayLocal, mediumDate } from '../utils/dateUtils';
 import { useFormReset } from '../hooks/useFormReset';
 import FieldError, { fieldErrorProps } from './forms/FieldError';
 
@@ -227,9 +226,6 @@ const dimensionLabel = (dimension: string): string => DIM_META[dimension]?.label
 /** A saved weight as the table shows it: "31.2%". */
 const weightText = (weight: number | string): string => `${Number(weight).toLocaleString('en-US', { maximumFractionDigits: 2 })}%`;
 
-/** A snapshot's day: "Oct 15, 2026". */
-const dayText = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-
 const FundCompositionEditor: React.FC<{ securityUuid: string; isPassThrough: boolean; securityType: string }> = ({ securityUuid, isPassThrough, securityType }) => {
   const { data: composition, isLoading } = useFundCompositionQuery(securityUuid);
   const upsert = useUpsertCompositionMutation();
@@ -341,7 +337,7 @@ const FundCompositionEditor: React.FC<{ securityUuid: string; isPassThrough: boo
       toast.success('Classification saved');
     } catch (err) {
       logger.error({ err }, 'Failed to save fund composition');
-      toast.error(apiErrorMessage(err, 'Failed to save classification'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
   const onRefused = () => {
@@ -415,7 +411,7 @@ const FundCompositionEditor: React.FC<{ securityUuid: string; isPassThrough: boo
                   </Text>
                   {dimensionRows[0] && (
                     <Text as="span" weight="regular" color="gray" className="note-text">
-                      As of {dayText(dimensionRows[0].snapshot_date)}
+                      As of {mediumDate(dimensionRows[0].snapshot_date)}
                     </Text>
                   )}
                   {dimensionRows.length > 1 && (

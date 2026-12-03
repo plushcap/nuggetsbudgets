@@ -10,6 +10,7 @@ import { createDefaultAddLedgerMemberForm, type AddLedgerMemberFormData } from '
 import { EMPTY_LIST } from '../utils/emptyList';
 import FormSection, { FormField, ToggleField } from './FormSection';
 import SettingsSection from './SettingsSection';
+import { errorMessage } from '../utils/errors';
 
 const candidateName = (c: MemberCandidateDto) => [c.firstName, c.lastName].filter(Boolean).join(' ') || c.email;
 
@@ -48,7 +49,7 @@ const AddLedgerMemberForm: React.FC<AddLedgerMemberFormProps> = ({ organizationN
       toast.success(`${candidateName(candidate)} added`);
       reset(createDefaultAddLedgerMemberForm());
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : 'Couldn’t add them');
+      toast.error(errorMessage(err, 'Couldn’t add them'));
     }
   };
 

@@ -14,13 +14,14 @@ import {
   merchantSearchQuery,
   merchantTakeRuleMatchesSchema,
   merchantUpdateSchema,
+  plural,
   type MerchantApplyRulesInput,
   type MerchantTakeRuleMatchesInput,
   type MerchantDeleteInput,
   type MerchantMergeInput,
 } from '@nuggets/shared';
 import { createLogger } from '../utils/logger.js';
-import { answerMalformedId, hasMalformedId } from '../middleware/routeParams.js';
+import { afterGuards } from '../middleware/routeParams.js';
 import { imageFileFilter, IMAGE_UPLOAD_LIMITS } from '../utils/imageUpload.js';
 import { answerInvalidPattern } from '../utils/userRegex.js';
 import { MerchantService } from '../services/merchants/MerchantService.js';
@@ -67,15 +68,11 @@ function answerInvalidRule(res: Response, method: unknown, matchingText: unknown
  * nothing is the 404 first, as validateBody answers it.
  */
 const ruleBody = [
-  (req: Request, res: Response, next: NextFunction): void => {
-    if (hasMalformedId(res)) {
-      answerMalformedId(res);
-      return;
-    }
+  afterGuards((req: Request, res: Response, next: NextFunction): void => {
     const { method, matching_text } = (req.body ?? {}) as { method?: unknown; matching_text?: unknown };
     if (answerInvalidRule(res, method, matching_text)) return;
     next();
-  },
+  }),
   validateBody(merchantRuleCreateSchema),
 ];
 
@@ -214,7 +211,7 @@ export function createMerchantsRoutes(): Router {
     }
 
     const skippedNote = skippedRules.length > 0
-      ? ` (${skippedRules.length} regular expression rule${skippedRules.length === 1 ? '' : 's'} couldn’t be checked: ${skippedRules.some((r) => r.reason === 'too_slow') ? 'too slow to run' : 'not a pattern the database accepts'})`
+      ? ` (${plural(skippedRules.length, 'regular expression rule', 'regular expression rules')} couldn’t be checked: ${skippedRules.some((r) => r.reason === 'too_slow') ? 'too slow to run' : 'not a pattern the database accepts'})`
       : '';
     res.json({
       matchingTransactions,

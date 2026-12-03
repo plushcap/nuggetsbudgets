@@ -41,10 +41,9 @@ import {
   type merchantCreateSchema,
   type merchantRuleCreateSchema,
 } from '@nuggets/shared';
-import { API_BASE_URL, assertOk, getAuthHeaders, handleResponse, apiPostFormData } from './base';
+import { apiDelete, apiGet, apiPost, apiPostFormData, apiPut } from './base';
 import type { Merchant, MerchantRule, Patch, RequestBody } from './types';
 import { parseAnswer } from './parseAnswer';
-import { logger } from '../../utils/logger';
 
 // ====================================================================
 // MERCHANT CRUD OPERATIONS
@@ -62,17 +61,9 @@ export function getMerchants(options: { lite: true }): Promise<MerchantLite[]>;
 export function getMerchants(options?: { lite?: false }): Promise<Merchant[]>;
 export function getMerchants(options?: { lite?: boolean }): Promise<Merchant[] | MerchantLite[]>;
 export async function getMerchants(options?: { lite?: boolean }): Promise<Merchant[] | MerchantLite[]> {
-  try {
-    const lite = options?.lite === true;
-    const response = await fetch(`${API_BASE_URL}/merchants${queryString(merchantListQuery, { fields: lite ? 'lite' : undefined })}`, {
-      headers: getAuthHeaders(),
-    });
-    const raw = await handleResponse<unknown>(response);
-    return lite ? parseAnswer(merchantLiteListResponseSchema, raw, 'merchants (lite)') : parseAnswer(merchantListResponseSchema, raw, 'merchants');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/merchants' }, 'Failed to fetch merchants');
-    throw error;
-  }
+  const lite = options?.lite === true;
+  const raw = await apiGet<unknown>(`/merchants${queryString(merchantListQuery, { fields: lite ? 'lite' : undefined })}`);
+  return lite ? parseAnswer(merchantLiteListResponseSchema, raw, 'merchants (lite)') : parseAnswer(merchantListResponseSchema, raw, 'merchants');
 }
 
 /** A merchant as `GET /merchants?fields=lite` lists it: only what a selector needs, no counts. */
@@ -88,32 +79,15 @@ export const getPaginatedMerchants = async (
   search: string = '',
   view: { sort?: MerchantSort | undefined; show?: MerchantShow | undefined } = {},
 ): Promise<MerchantPageResponse> => {
-  try {
-    const query = queryString(merchantPageQuery, { page, limit, search: search.trim(), sort: view.sort, show: view.show });
-    const response = await fetch(`${API_BASE_URL}/merchants/paginated${query}`, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(merchantPageResponseSchema, await handleResponse<unknown>(response), 'merchants page');
-  } catch (error) {
-    logger.error({ err: error, page, limit, search, ...view, endpoint: '/merchants/paginated' }, 'Failed to fetch paginated merchants');
-    throw error;
-  }
+  const query = queryString(merchantPageQuery, { page, limit, search: search.trim(), sort: view.sort, show: view.show });
+  return parseAnswer(merchantPageResponseSchema, await apiGet<unknown>(`/merchants/paginated${query}`), 'merchants page');
 };
 
 /**
  * Get a single merchant by UUID
  */
-export const getMerchant = async (uuid: string): Promise<Merchant> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/merchants/${uuid}`, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(merchantResponseSchema, await handleResponse<unknown>(response), 'merchant');
-  } catch (error) {
-    logger.error({ err: error, merchantUuid: uuid, endpoint: `/merchants/${uuid}` }, 'Failed to fetch merchant');
-    throw error;
-  }
-};
+export const getMerchant = async (uuid: string): Promise<Merchant> =>
+  parseAnswer(merchantResponseSchema, await apiGet<unknown>(`/merchants/${uuid}`), 'merchant');
 
 /**
  * What a create or an update sends: the name and website as
@@ -126,90 +100,43 @@ export type MerchantWrite = RequestBody<typeof merchantCreateSchema> &
 /**
  * Create a new merchant
  */
-export const createMerchant = async (merchantData: MerchantWrite): Promise<Merchant> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/merchants`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(merchantData),
-    });
-    return parseAnswer(merchantResponseSchema, await handleResponse<unknown>(response), 'merchant');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/merchants' }, 'Failed to create merchant');
-    throw error;
-  }
-};
+export const createMerchant = async (merchantData: MerchantWrite): Promise<Merchant> =>
+  parseAnswer(merchantResponseSchema, await apiPost<unknown>('/merchants', merchantData), 'merchant');
 
 /**
  * Update an existing merchant
  */
-export const updateMerchant = async (uuid: string, merchantData: MerchantWrite): Promise<Merchant> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/merchants/${uuid}`, {
-      method: 'PUT',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(merchantData),
-    });
-    return parseAnswer(merchantResponseSchema, await handleResponse<unknown>(response), 'merchant');
-  } catch (error) {
-    logger.error({ err: error, merchantUuid: uuid, endpoint: `/merchants/${uuid}` }, 'Failed to update merchant');
-    throw error;
-  }
-};
+export const updateMerchant = async (uuid: string, merchantData: MerchantWrite): Promise<Merchant> =>
+  parseAnswer(merchantResponseSchema, await apiPut<unknown>(`/merchants/${uuid}`, merchantData), 'merchant');
 
 /**
- * Delete a merchant with optional replacement merchant
+ * Delete a merchant with optional replacement merchant (204, no body).
  */
 export const deleteMerchant = async (uuid: string, replacementMerchantUuid?: string): Promise<void> => {
-  try {
-    const body = replacementMerchantUuid ? { replacementMerchantId: replacementMerchantUuid } : {};
-    const response = await fetch(`${API_BASE_URL}/merchants/${uuid}`, {
-      method: 'DELETE',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(body),
-    });
-    await assertOk(response);
-  } catch (error) {
-    logger.error({ err: error, merchantUuid: uuid, replacementMerchantUuid, endpoint: `/merchants/${uuid}` }, 'Failed to delete merchant');
-    throw error;
-  }
+  const body = replacementMerchantUuid ? { replacementMerchantId: replacementMerchantUuid } : {};
+  await apiDelete<void>(`/merchants/${uuid}`, { data: body, answer: 'none' });
 };
 
 /**
  * Merge two merchants (source into target)
  */
 export const mergeMerchants = async (sourceMerchantUuid: string, targetMerchantUuid: string): Promise<void> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/merchants/${sourceMerchantUuid}/merge`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ targetMerchantUuid }),
-    });
-    parseAnswer(merchantMergeResponseSchema, await handleResponse<unknown>(response), 'merchant merge');
-  } catch (error) {
-    logger.error({ err: error, sourceMerchantUuid, targetMerchantUuid, endpoint: `/merchants/${sourceMerchantUuid}/merge` }, 'Failed to merge merchants');
-    throw error;
-  }
+  parseAnswer(merchantMergeResponseSchema, await apiPost<unknown>(`/merchants/${sourceMerchantUuid}/merge`, { targetMerchantUuid }), 'merchant merge');
 };
 
 /**
  * Upload an image for a merchant
  */
 export const uploadMerchantImage = async (merchantUuid: string, file: File): Promise<{ message: string; merchant: Merchant }> => {
-  try {
-    const formData = new FormData();
-    formData.append('merchant_image', file);
+  const formData = new FormData();
+  formData.append('merchant_image', file);
 
-    // Shared FormData helper attaches the X-CSRF-Token header (and omits Content-Type).
-    return parseAnswer(
-      merchantImageResponseSchema,
-      await apiPostFormData<unknown>(`/merchants/${merchantUuid}/upload-image`, formData),
-      'merchant image'
-    );
-  } catch (error) {
-    logger.error({ err: error, merchantUuid, endpoint: `/merchants/${merchantUuid}/image` }, 'Failed to upload merchant image');
-    throw error;
-  }
+  // Shared FormData helper attaches the X-CSRF-Token header (and omits Content-Type).
+  return parseAnswer(
+    merchantImageResponseSchema,
+    await apiPostFormData<unknown>(`/merchants/${merchantUuid}/upload-image`, formData),
+    'merchant image'
+  );
 };
 
 // ====================================================================
@@ -219,17 +146,8 @@ export const uploadMerchantImage = async (merchantUuid: string, file: File): Pro
 /**
  * Get all rules for a merchant
  */
-export const getMerchantRules = async (merchantUuid: string): Promise<MerchantRule[]> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/merchants/${merchantUuid}/rules`, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(merchantRuleListResponseSchema, await handleResponse<unknown>(response), 'merchant rules');
-  } catch (error) {
-    logger.error({ err: error, merchantUuid, endpoint: `/merchants/${merchantUuid}/rules` }, 'Failed to fetch merchant rules');
-    throw error;
-  }
-};
+export const getMerchantRules = async (merchantUuid: string): Promise<MerchantRule[]> =>
+  parseAnswer(merchantRuleListResponseSchema, await apiGet<unknown>(`/merchants/${merchantUuid}/rules`), 'merchant rules');
 
 /**
  * Create a new merchant rule
@@ -237,68 +155,27 @@ export const getMerchantRules = async (merchantUuid: string): Promise<MerchantRu
 /** POST and PUT body of a merchant rule (merchantRuleCreateSchema): its method and text. */
 export type MerchantRuleWrite = RequestBody<typeof merchantRuleCreateSchema> & { method: MerchantRuleMethod };
 
-export const createMerchantRule = async (merchantUuid: string, ruleData: MerchantRuleWrite): Promise<MerchantRule> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/merchants/${merchantUuid}/rules`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(ruleData),
-    });
-    return parseAnswer(merchantRuleResponseSchema, await handleResponse<unknown>(response), 'merchant rule');
-  } catch (error) {
-    logger.error({ err: error, merchantUuid, endpoint: `/merchants/${merchantUuid}/rules` }, 'Failed to create merchant rule');
-    throw error;
-  }
-};
+export const createMerchantRule = async (merchantUuid: string, ruleData: MerchantRuleWrite): Promise<MerchantRule> =>
+  parseAnswer(merchantRuleResponseSchema, await apiPost<unknown>(`/merchants/${merchantUuid}/rules`, ruleData), 'merchant rule');
 
 /**
  * Update an existing merchant rule
  */
-export const updateMerchantRule = async (ruleUuid: string, ruleData: MerchantRuleWrite): Promise<MerchantRule> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/merchants/rules/${ruleUuid}`, {
-      method: 'PUT',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(ruleData),
-    });
-    return parseAnswer(merchantRuleResponseSchema, await handleResponse<unknown>(response), 'merchant rule');
-  } catch (error) {
-    logger.error({ err: error, ruleUuid, endpoint: `/merchants/rules/${ruleUuid}` }, 'Failed to update merchant rule');
-    throw error;
-  }
-};
+export const updateMerchantRule = async (ruleUuid: string, ruleData: MerchantRuleWrite): Promise<MerchantRule> =>
+  parseAnswer(merchantRuleResponseSchema, await apiPut<unknown>(`/merchants/rules/${ruleUuid}`, ruleData), 'merchant rule');
 
 /**
- * Delete a merchant rule
+ * Delete a merchant rule (204, no body).
  */
 export const deleteMerchantRule = async (ruleUuid: string): Promise<void> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/merchants/rules/${ruleUuid}`, {
-      method: 'DELETE',
-      headers: getAuthHeaders(),
-    });
-    await assertOk(response);
-  } catch (error) {
-    logger.error({ err: error, ruleUuid, endpoint: `/merchants/rules/${ruleUuid}` }, 'Failed to delete merchant rule');
-    throw error;
-  }
+  await apiDelete<void>(`/merchants/rules/${ruleUuid}`, { answer: 'none' });
 };
 
 /**
  * Test merchant rules to see which transactions they would match
  */
-export const testMerchantRules = async (merchantUuid: string): Promise<MerchantRulePreview> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/merchants/${merchantUuid}/test-rules`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(merchantRulePreviewResponseSchema, await handleResponse<unknown>(response), 'merchant rules preview');
-  } catch (error) {
-    logger.error({ err: error, merchantUuid, endpoint: `/merchants/${merchantUuid}/rules/test` }, 'Failed to test merchant rules');
-    throw error;
-  }
-};
+export const testMerchantRules = async (merchantUuid: string): Promise<MerchantRulePreview> =>
+  parseAnswer(merchantRulePreviewResponseSchema, await apiPost<unknown>(`/merchants/${merchantUuid}/test-rules`), 'merchant rules preview');
 
 /**
  * Apply merchant rules to specific transactions
@@ -312,33 +189,22 @@ export const applyMerchantRules = async (
   skippedAssignedCount?: number | undefined;
   merchantName: string;
   message: string;
-}> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/merchants/${merchantUuid}/apply-rules`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(options.onlyWithoutMerchant ? { transactionIds, onlyWithoutMerchant: true } : { transactionIds }),
-    });
-    return parseAnswer(merchantApplyRulesResponseSchema, await handleResponse<unknown>(response), 'merchant rules applied');
-  } catch (error) {
-    logger.error({ err: error, merchantUuid, endpoint: `/merchants/${merchantUuid}/rules/apply` }, 'Failed to apply merchant rules');
-    throw error;
-  }
-};
+}> =>
+  parseAnswer(
+    merchantApplyRulesResponseSchema,
+    await apiPost<unknown>(
+      `/merchants/${merchantUuid}/apply-rules`,
+      options.onlyWithoutMerchant ? { transactionIds, onlyWithoutMerchant: true } : { transactionIds },
+    ),
+    'merchant rules applied',
+  );
 
 /**
  * Rules that would give a merchant imported transactions without one, from bank text that
  * resembles its name or its rules, each counted by the server.
  */
-export const getMerchantRuleSuggestions = async (merchantUuid: string): Promise<MerchantRuleSuggestions> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/merchants/${merchantUuid}/rule-suggestions`, { headers: getAuthHeaders() });
-    return parseAnswer(merchantRuleSuggestionsResponseSchema, await handleResponse<unknown>(response), 'merchant rule suggestions');
-  } catch (error) {
-    logger.error({ err: error, merchantUuid, endpoint: '/merchants/:uuid/rule-suggestions' }, 'Failed to fetch merchant rule suggestions');
-    throw error;
-  }
-};
+export const getMerchantRuleSuggestions = async (merchantUuid: string): Promise<MerchantRuleSuggestions> =>
+  parseAnswer(merchantRuleSuggestionsResponseSchema, await apiGet<unknown>(`/merchants/${merchantUuid}/rule-suggestions`), 'merchant rule suggestions');
 
 /**
  * What a rule not saved yet would match among the imported transactions of the last twelve
@@ -350,14 +216,8 @@ export const countMerchantRuleMatches = async (rule: {
   text: string;
   merchantUuid?: string | undefined;
 }): Promise<MerchantRuleMatches> => {
-  try {
-    const query = queryString(merchantRuleMatchesQuery, { method: rule.method, text: rule.text, merchant_uuid: rule.merchantUuid });
-    const response = await fetch(`${API_BASE_URL}/merchants/rule-matches${query}`, { headers: getAuthHeaders() });
-    return parseAnswer(merchantRuleMatchesResponseSchema, await handleResponse<unknown>(response), 'merchant rule matches');
-  } catch (error) {
-    logger.error({ err: error, method: rule.method, endpoint: '/merchants/rule-matches' }, 'Failed to count merchant rule matches');
-    throw error;
-  }
+  const query = queryString(merchantRuleMatchesQuery, { method: rule.method, text: rule.text, merchant_uuid: rule.merchantUuid });
+  return parseAnswer(merchantRuleMatchesResponseSchema, await apiGet<unknown>(`/merchants/rule-matches${query}`), 'merchant rule matches');
 };
 
 /**
@@ -369,19 +229,12 @@ export const countMerchantRuleMatches = async (rule: {
 export const takeMerchantRuleMatches = async (
   merchantUuid: string,
   rule: { method: CountedMerchantRuleMethod; text: string; matchesToken: string },
-): Promise<MerchantTakeRuleMatches> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/merchants/${merchantUuid}/take-rule-matches`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ method: rule.method, text: rule.text, matchesToken: rule.matchesToken }),
-    });
-    return parseAnswer(merchantTakeRuleMatchesResponseSchema, await handleResponse<unknown>(response), 'merchant rule matches taken');
-  } catch (error) {
-    logger.error({ err: error, merchantUuid, endpoint: '/merchants/:uuid/take-rule-matches' }, 'Failed to take merchant rule matches');
-    throw error;
-  }
-};
+): Promise<MerchantTakeRuleMatches> =>
+  parseAnswer(
+    merchantTakeRuleMatchesResponseSchema,
+    await apiPost<unknown>(`/merchants/${merchantUuid}/take-rule-matches`, { method: rule.method, text: rule.text, matchesToken: rule.matchesToken }),
+    'merchant rule matches taken',
+  );
 
 // ====================================================================
 // MERCHANT ADMINISTRATIVE ACTIONS
@@ -395,15 +248,5 @@ export const removeUnusedMerchants = async (): Promise<{
   message: string;
   removedCount: number;
   removedMerchants: Array<{ uuid: string; name: string }>;
-}> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/merchants/admin/remove-unused`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(merchantRemoveUnusedResponseSchema, await handleResponse<unknown>(response), 'unused merchants removed');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/merchants/cleanup' }, 'Failed to remove unused merchants');
-    throw error;
-  }
-};
+}> =>
+  parseAnswer(merchantRemoveUnusedResponseSchema, await apiPost<unknown>('/merchants/admin/remove-unused'), 'unused merchants removed');

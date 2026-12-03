@@ -42,6 +42,7 @@ export * from './errors.js';
 export * from './vocabulary.js';
 export * from './formatMoney.js';
 export * from './queryString.js';
+export * from './text.js';
 export * from './savingMonths.js';
 export * from './retirementSettings.js';
 export * from './retirementModel.js';

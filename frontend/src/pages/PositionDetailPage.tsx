@@ -14,7 +14,7 @@ import SectionCard from '../components/SectionCard';
 import AllocationBar, { type AllocationSegment } from '../components/AllocationBar';
 import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/TableCard';
 import PositionAccountGroup from '../components/investments/PositionAccountGroup';
-import { DESKTOP_ONLY, PHONE_ONLY, counted } from '../components/investments/reportFigures';
+import { DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
 import { Money } from '../components/LedgerMoneyFormat';
 import type { BarTone, TextTone } from '../components/displayTones';
 import { cx } from '../components/templateStyles';
@@ -33,6 +33,7 @@ import { DateUtils } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { errorStatus } from '../utils/errors';
 import { holdingEventLabel, signedEventAmount } from '../utils/investmentText';
+import { counted, capitalize } from '@nuggets/shared';
 
 /** The history shows a position's latest events; the activity ledger has them all. */
 const HISTORY_LIMIT = 100;
@@ -45,7 +46,7 @@ const SHARE_TONES: readonly BarTone[] = ['ink', 'gold', 'blue', 'plum', 'green']
 /** "asset_class" as "Asset class". */
 const dimensionLabel = (dimension: string): string => {
   const words = dimension.replace(/_/g, ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return capitalize(words);
 };
 
 /** A share count as it is held: up to six decimals, thousands grouped. */

@@ -3,7 +3,7 @@ import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { ChevronDown, ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react';
 import { Box, Button, Card, DropdownMenu, Flex, IconButton, Link, Table, Text } from '@radix-ui/themes';
-import { billMonth, type BillMonthView, type BillOccurrence, type UnplacedBillPayment, billResolution } from '@nuggets/shared';
+import { billMonth, type BillMonthView, type BillOccurrence, type UnplacedBillPayment, billResolution, plural } from '@nuggets/shared';
 import {
   useBillForecastQuery,
   useBillMonthQuery,
@@ -31,6 +31,7 @@ import { formatCalendarMonth } from '../utils/dateUtils';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { writeStored } from '../utils/storage';
+import { toCents } from '../utils/currency';
 
 /** 'YYYY-MM' moved by `count` months. */
 const shiftMonth = (month: string, count: number) => {
@@ -38,11 +39,9 @@ const shiftMonth = (month: string, count: number) => {
   return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
 };
 
-const countOf = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-
 /** Paid, and by something other than what was expected: by how much, in whole cents. */
 const paidDifferenceCents = (occurrence: BillOccurrence) =>
-  occurrence.status === 'paid' ? Math.round(occurrence.paid * 100) - Math.round(occurrence.expected * 100) : 0;
+  occurrence.status === 'paid' ? toCents(occurrence.paid) - toCents(occurrence.expected) : 0;
 
 /** Still open: nothing paid it in full, and nobody skipped it or marked it paid by hand. */
 const awaitsPayment = (occurrence: BillOccurrence) =>
@@ -303,18 +302,18 @@ const Totals: React.FC<{ view: BillMonthView }> = ({ view }) => {
       <Stat
         label="Expected"
         value={<Money amount={view.totals.expected} />}
-        note={skipped > 0 ? `${countOf(counted.length, 'bill')}, ${skipped} skipped` : countOf(counted.length, 'bill')}
+        note={skipped > 0 ? `${plural(counted.length, 'bill', 'bills')}, ${skipped} skipped` : plural(counted.length, 'bill', 'bills')}
       />
       <Stat
         label="Paid"
         value={<Money amount={view.totals.paid} />}
         {...(view.totals.paid > 0 ? { tone: 'green' as const } : {})}
-        note={partly > 0 ? `${countOf(paid, 'bill')}, ${partly} partly paid` : paid > 0 ? countOf(paid, 'bill') : 'None yet'}
+        note={partly > 0 ? `${plural(paid, 'bill', 'bills')}, ${partly} partly paid` : paid > 0 ? plural(paid, 'bill', 'bills') : 'None yet'}
       />
       <Stat
         label="Still to pay"
         value={<Money amount={view.totals.remaining} />}
-        note={overdue > 0 ? `${overdue} overdue` : unpaid > 0 ? countOf(unpaid, 'bill') : 'Nothing left to pay'}
+        note={overdue > 0 ? `${overdue} overdue` : unpaid > 0 ? plural(unpaid, 'bill', 'bills') : 'Nothing left to pay'}
         {...(overdue > 0 ? { noteTone: 'red' as const } : {})}
       />
     </StatBand>

@@ -76,6 +76,7 @@ export function useUpdateNotificationSettingsMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (settings: Parameters<typeof updateNotificationSettings>[0]) => updateNotificationSettings(settings),
+    meta: { errorMessage: 'Failed to save settings' },
     onSuccess: () => void qc.invalidateQueries({ queryKey: notificationKeys.all }),
   });
 }
@@ -101,6 +102,7 @@ export function useRetryNotificationMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (uuid: string) => retryNotification(uuid),
+    meta: { errorMessage: 'The email could not be retried' },
     onSettled: () => void qc.invalidateQueries({ queryKey: notificationKeys.all }),
   });
 }

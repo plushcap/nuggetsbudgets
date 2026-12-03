@@ -1,11 +1,12 @@
 import React from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Button, Flex, Link as TextLink, Table, Text } from '@radix-ui/themes';
 import { REIMBURSABLE_TAG_NAME, REPORT_PAGE_LIMITS, reimbursableQuery, type ReimbursableResponse } from '@nuggets/shared';
 import { getReimbursable } from '../services/api';
 import { useReimbursableQuery, useTagsQuery } from '../hooks/queries';
+import { useUrlParams } from '../hooks/useUrlParams';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { formatCalendarDate } from '../utils/dateUtils';
+import { mediumDate } from '../utils/dateUtils';
 import { csvAmount, csvOf, everyPage, fileNamePart, type CsvColumn } from '../utils/reportCsv';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageLoader from '../components/PageLoader';
@@ -40,8 +41,6 @@ const TAG_PARAM = 'tag';
 
 type Group = ReimbursableResponse['groups'][number];
 type OwedRow = ReimbursableResponse['outstanding']['rows'][number];
-
-const day = (value: string) => formatCalendarDate(value, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 /** A group as the tables and the CSVs name it: a sub-tag by its name, the tag alone as itself without one. */
 export const groupLabel = (group: Pick<Group, 'name' | 'is_parent'>): string => (group.is_parent ? `${group.name} (no sub-tag)` : group.name);
@@ -86,20 +85,11 @@ export async function owedCsv(tag: { uuid: string; name: string }): Promise<stri
 }
 
 const ReimbursableReportPage: React.FC = () => {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { params: searchParams, set: setParams, page } = useUrlParams({ replace: true });
   // A tag the address names that the report's query refuses (not a uuid, by the shared schema's
   // own test) is no choice: the tag named Reimbursable stands.
   const tagParam = searchParams.get(TAG_PARAM);
   const chosenTag = tagParam && reimbursableQuery.shape.tag_uuid.safeParse(tagParam).success ? tagParam : undefined;
-  const page = Math.max(1, Number.parseInt(searchParams.get('page') ?? '1', 10) || 1);
-  const setParams = (values: Record<string, string | null>) => {
-    const next = new URLSearchParams(searchParams);
-    for (const [key, value] of Object.entries(values)) {
-      if (value === null) next.delete(key);
-      else next.set(key, value);
-    }
-    setSearchParams(next, { replace: true });
-  };
 
   const tagsQuery = useTagsQuery();
   const tags = tagsQuery.data ?? EMPTY_LIST;
@@ -272,7 +262,7 @@ const ReimbursableReportPage: React.FC = () => {
           <Table.Body>
             {outstanding.rows.map((row) => (
               <TableRow key={row.transaction_uuid}>
-                <Table.Cell className="whitespace-nowrap">{day(row.transaction_date)}</Table.Cell>
+                <Table.Cell className="whitespace-nowrap">{mediumDate(row.transaction_date)}</Table.Cell>
                 <Table.RowHeaderCell>
                   <RowLink to={`/transactions/${row.transaction_uuid}`}>{row.description || row.merchant_name || 'Transaction'}</RowLink>
                   {(row.merchant_name || row.account_name) && (

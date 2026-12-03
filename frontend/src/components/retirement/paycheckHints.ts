@@ -1,7 +1,8 @@
 import { contributionLimitOfSubtype, type RetirementModelAccountMeta, type RetirementModelAnswer, type RetirementPaycheckHint, type RetirementPaycheckJob } from '@nuggets/shared';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import { centsToAmount } from '../../utils/currency';
-import { mediumDate, projectedMoney } from './retirementText';
+import { projectedMoney } from './retirementText';
+import { mediumDate } from '../../utils/dateUtils';
 
 /**
  * The paycheck hints (the model answer's `paycheck_hints`) as the tabs show them: a person's pay

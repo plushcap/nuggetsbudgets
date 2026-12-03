@@ -6,7 +6,7 @@ import { addDays, daysBetween } from '../../utils/calendarDate.js';
 import { notFoundError } from '../controlPlaneErrors.js';
 import { inSharesAfter } from './splitUnits.js';
 import { CENTS, PER_SHARE, SHARES, SHARE_VALUE_SCALE, centsNumber, divRound, numericUnits, pow10, unitsToNumber } from '../../utils/decimal.js';
-import { corporateActionType, holdingEventType } from '@nuggets/shared';
+import { corporateActionType, holdingEventType, plural } from '@nuggets/shared';
 
 /**
  * External cash flows of the securities portfolio. Money in at cost:
@@ -259,7 +259,7 @@ export class PerformanceService {
       annualized_return: annualized,
       timeline,
       note: unpriced > 0
-        ? `${unpriced} held securit${unpriced === 1 ? 'y has' : 'ies have'} no price for the period's start or end, so the returns can't be computed. Add a price to see them.`
+        ? `${plural(unpriced, 'held security has', 'held securities have')} no price for the period's start or end, so the returns can't be computed. Add a price to see them.`
         : 'IRR is money-weighted; TWR is Modified Dietz. Returns are before standalone fee events. Timeline shows cumulative net invested vs current value (not daily mark-to-market).',
     };
   }

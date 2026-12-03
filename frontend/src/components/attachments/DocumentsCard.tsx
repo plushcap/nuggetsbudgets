@@ -3,7 +3,7 @@ import { Box, Button, Flex, IconButton, Text } from '@radix-ui/themes';
 import { Eye, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { API_BASE_URL, type Attachment } from '../../services/api';
-import { formatInstantDate } from '../../utils/dateUtils';
+import { formatInstantDate, MEDIUM_DATE } from '../../utils/dateUtils';
 import { eyebrowText } from '../Eyebrow';
 import FilePickerButton from '../forms/FilePickerButton';
 import LinkCard from '../LinkCard';
@@ -142,7 +142,7 @@ const DocumentsCard: React.FC<DocumentsCardProps> = ({ title, description, attac
                         <Text as="div" color="gray" className="note-text">
                           {eyebrowText(
                             attachment.file_extension?.toUpperCase(),
-                            formatInstantDate(attachment.date_uploaded, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+                            formatInstantDate(attachment.date_uploaded, 'en-US', MEDIUM_DATE),
                             attachment.file_size ? fileSize(attachment.file_size) : null,
                           )}
                         </Text>

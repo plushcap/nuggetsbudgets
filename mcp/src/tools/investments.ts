@@ -26,7 +26,7 @@ import {
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput, decimalArg } from '../schemas.js';
-import { defineTools } from './helpers.js';
+import { defineTools, definedFields } from './helpers.js';
 
 /** A buy's, sale's, reinvested dividend's or imported lot's adjusted_for_splits. */
 const adjustedForSplitsArg = () =>
@@ -40,6 +40,21 @@ const dataQualityEnum = z.enum(DATA_QUALITIES);
 
 /** A decimalArg above zero. Text that isn't a number passes, for the backend to refuse with its reason. */
 const positiveDecimalArg = (message: string) => decimalArg().refine((v) => !(Number(v) <= 0), message);
+
+/** A security's optional fields as create_security and update_security send them: argument name → API name. */
+const SECURITY_FIELDS = {
+  exchange: 'exchange',
+  currency: 'currency',
+  isActive: 'is_active',
+  isCustom: 'is_custom',
+  isPassThrough: 'is_pass_through',
+  trackUnderlyingHoldings: 'track_underlying_holdings',
+  expenseRatioPercentage: 'expense_ratio_percentage',
+  notes: 'notes',
+} as const;
+
+/** A price point's optional fields as update_security_price and update_security_prices_bulk send them. */
+const PRICE_FIELDS = { adjustedClose: 'adjusted_close', volume: 'volume', source: 'source' } as const;
 
 export const INVESTMENT_TOOLS = defineTools((tool) => {
   // ----------------------------------------------------------- securities CRUD
@@ -86,22 +101,13 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       notes: z.string().optional(),
     },
     destructive: false,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = {
+    handler: async (args, { client }) =>
+      client.post('/api/investments/securities', {
         ticker: args.ticker,
         name: args.name,
         security_type: args.securityType,
-      };
-      if (args.exchange !== undefined) body.exchange = args.exchange;
-      if (args.currency !== undefined) body.currency = args.currency;
-      if (args.isActive !== undefined) body.is_active = args.isActive;
-      if (args.isCustom !== undefined) body.is_custom = args.isCustom;
-      if (args.isPassThrough !== undefined) body.is_pass_through = args.isPassThrough;
-      if (args.trackUnderlyingHoldings !== undefined) body.track_underlying_holdings = args.trackUnderlyingHoldings;
-      if (args.expenseRatioPercentage !== undefined) body.expense_ratio_percentage = args.expenseRatioPercentage;
-      if (args.notes !== undefined) body.notes = args.notes;
-      return client.post('/api/investments/securities', body);
-    },
+        ...definedFields(args, SECURITY_FIELDS),
+      }),
   });
 
   tool({
@@ -124,21 +130,11 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       notes: z.string().optional(),
     },
     destructive: true,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = {};
-      if (args.ticker !== undefined) body.ticker = args.ticker;
-      if (args.name !== undefined) body.name = args.name;
-      if (args.securityType !== undefined) body.security_type = args.securityType;
-      if (args.exchange !== undefined) body.exchange = args.exchange;
-      if (args.currency !== undefined) body.currency = args.currency;
-      if (args.isActive !== undefined) body.is_active = args.isActive;
-      if (args.isCustom !== undefined) body.is_custom = args.isCustom;
-      if (args.isPassThrough !== undefined) body.is_pass_through = args.isPassThrough;
-      if (args.trackUnderlyingHoldings !== undefined) body.track_underlying_holdings = args.trackUnderlyingHoldings;
-      if (args.expenseRatioPercentage !== undefined) body.expense_ratio_percentage = args.expenseRatioPercentage;
-      if (args.notes !== undefined) body.notes = args.notes;
-      return client.put(apiPath`/api/investments/securities/${args.uuid}`, body);
-    },
+    handler: async (args, { client }) =>
+      client.put(
+        apiPath`/api/investments/securities/${args.uuid}`,
+        definedFields(args, { ticker: 'ticker', name: 'name', securityType: 'security_type', ...SECURITY_FIELDS })
+      ),
   });
 
   tool({
@@ -194,17 +190,13 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       source: z.string().optional(),
     },
     destructive: true,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = {
+    handler: async (args, { client }) =>
+      client.post('/api/investments/prices', {
         security_uuid: args.securityUuid,
         price_date: args.priceDate,
         close: args.close,
-      };
-      if (args.adjustedClose !== undefined) body.adjusted_close = args.adjustedClose;
-      if (args.volume !== undefined) body.volume = args.volume;
-      if (args.source !== undefined) body.source = args.source;
-      return client.post('/api/investments/prices', body);
-    },
+        ...definedFields(args, PRICE_FIELDS),
+      }),
   });
 
   tool({
@@ -229,17 +221,12 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     },
     destructive: true,
     handler: async (args, { client }) => {
-      const prices = args.prices.map((p) => {
-        const out: Record<string, unknown> = {
-          security_uuid: p.securityUuid,
-          price_date: p.priceDate,
-          close: p.close,
-        };
-        if (p.adjustedClose !== undefined) out.adjusted_close = p.adjustedClose;
-        if (p.volume !== undefined) out.volume = p.volume;
-        if (p.source !== undefined) out.source = p.source;
-        return out;
-      });
+      const prices = args.prices.map((p) => ({
+        security_uuid: p.securityUuid,
+        price_date: p.priceDate,
+        close: p.close,
+        ...definedFields(p, PRICE_FIELDS),
+      }));
       return client.post('/api/investments/prices/bulk', { prices });
     },
   });
@@ -269,25 +256,25 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       dryRun: z.boolean().optional(),
     },
     destructive: false,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = {
+    handler: async (args, { client }) =>
+      client.post('/api/investments/events/buy', {
         account_uuid: args.accountUuid,
         security_uuid: args.securityUuid,
         event_date: args.eventDate,
         shares: args.shares,
         price_per_share: args.pricePerShare,
-      };
-      if (args.fees !== undefined) body.fees = args.fees;
-      if (args.acquisitionMethod !== undefined) body.acquisition_method = args.acquisitionMethod;
-      if (args.source !== undefined) body.source = args.source;
-      if (args.description !== undefined) body.description = args.description;
-      if (args.externalReference !== undefined) body.external_reference = args.externalReference;
-      if (args.dataQuality !== undefined) body.data_quality = args.dataQuality;
-      if (args.isCovered !== undefined) body.is_covered = args.isCovered;
-      if (args.adjustedForSplits !== undefined) body.adjusted_for_splits = args.adjustedForSplits;
-      if (args.dryRun !== undefined) body.dry_run = args.dryRun;
-      return client.post('/api/investments/events/buy', body);
-    },
+        ...definedFields(args, {
+          fees: 'fees',
+          acquisitionMethod: 'acquisition_method',
+          source: 'source',
+          description: 'description',
+          externalReference: 'external_reference',
+          dataQuality: 'data_quality',
+          isCovered: 'is_covered',
+          adjustedForSplits: 'adjusted_for_splits',
+          dryRun: 'dry_run',
+        }),
+      }),
   });
 
   tool({
@@ -314,26 +301,25 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       dryRun: z.boolean().optional(),
     },
     destructive: true,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = {
+    handler: async (args, { client }) =>
+      client.post('/api/investments/events/sell', {
         account_uuid: args.accountUuid,
         security_uuid: args.securityUuid,
         event_date: args.eventDate,
         shares: args.shares,
         price_per_share: args.pricePerShare,
-      };
-      if (args.fees !== undefined) body.fees = args.fees;
-      if (args.method !== undefined) body.method = args.method;
-      if (args.specificLots !== undefined) {
-        body.specific_lots = args.specificLots.map((l) => ({ lot_uuid: l.lotUuid, shares: l.shares }));
-      }
-      if (args.source !== undefined) body.source = args.source;
-      if (args.description !== undefined) body.description = args.description;
-      if (args.externalReference !== undefined) body.external_reference = args.externalReference;
-      if (args.adjustedForSplits !== undefined) body.adjusted_for_splits = args.adjustedForSplits;
-      if (args.dryRun !== undefined) body.dry_run = args.dryRun;
-      return client.post('/api/investments/events/sell', body);
-    },
+        ...definedFields(args, { fees: 'fees', method: 'method' }),
+        ...(args.specificLots !== undefined && {
+          specific_lots: args.specificLots.map((l) => ({ lot_uuid: l.lotUuid, shares: l.shares })),
+        }),
+        ...definedFields(args, {
+          source: 'source',
+          description: 'description',
+          externalReference: 'external_reference',
+          adjustedForSplits: 'adjusted_for_splits',
+          dryRun: 'dry_run',
+        }),
+      }),
   });
 
   tool({
@@ -361,27 +347,27 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       dryRun: z.boolean().optional(),
     },
     destructive: false,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = {
+    handler: async (args, { client }) =>
+      client.post('/api/investments/events/dividend', {
         account_uuid: args.accountUuid,
         security_uuid: args.securityUuid,
         event_date: args.eventDate,
         total_amount: args.totalAmount,
-      };
-      if (args.amountPerShare !== undefined) body.amount_per_share = args.amountPerShare;
-      if (args.exDate !== undefined) body.ex_date = args.exDate;
-      if (args.recordDate !== undefined) body.record_date = args.recordDate;
-      if (args.payDate !== undefined) body.pay_date = args.payDate;
-      if (args.isQualified !== undefined) body.is_qualified = args.isQualified;
-      if (args.reinvest !== undefined) body.reinvest = args.reinvest;
-      if (args.pricePerShare !== undefined) body.price_per_share = args.pricePerShare;
-      if (args.reinvestIntoSecurityUuid !== undefined) body.reinvest_into_security_uuid = args.reinvestIntoSecurityUuid;
-      if (args.source !== undefined) body.source = args.source;
-      if (args.externalReference !== undefined) body.external_reference = args.externalReference;
-      if (args.adjustedForSplits !== undefined) body.adjusted_for_splits = args.adjustedForSplits;
-      if (args.dryRun !== undefined) body.dry_run = args.dryRun;
-      return client.post('/api/investments/events/dividend', body);
-    },
+        ...definedFields(args, {
+          amountPerShare: 'amount_per_share',
+          exDate: 'ex_date',
+          recordDate: 'record_date',
+          payDate: 'pay_date',
+          isQualified: 'is_qualified',
+          reinvest: 'reinvest',
+          pricePerShare: 'price_per_share',
+          reinvestIntoSecurityUuid: 'reinvest_into_security_uuid',
+          source: 'source',
+          externalReference: 'external_reference',
+          adjustedForSplits: 'adjusted_for_splits',
+          dryRun: 'dry_run',
+        }),
+      }),
   });
 
   // ------------------------------------------------------------------ holdings
@@ -458,15 +444,12 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       dripEnabled: z.boolean().optional(),
     },
     destructive: true,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = {
+    handler: async (args, { client }) =>
+      client.post('/api/investments/cost-basis-method', {
         account_uuid: args.accountUuid,
         method: args.method,
-      };
-      if (args.securityUuid !== undefined) body.security_uuid = args.securityUuid;
-      if (args.dripEnabled !== undefined) body.drip_enabled = args.dripEnabled;
-      return client.post('/api/investments/cost-basis-method', body);
-    },
+        ...definedFields(args, { securityUuid: 'security_uuid', dripEnabled: 'drip_enabled' }),
+      }),
   });
 
   // -------------------------------------------------------- corporate actions
@@ -570,13 +553,14 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       externalReference: z.string().optional().describe('Idempotency + correlation key; share it with the funding sell event.'),
     },
     destructive: false,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = { account_uuid: args.accountUuid, fee_type: args.feeType, amount: args.amount, event_date: args.eventDate };
-      if (args.securityUuid !== undefined) body.security_uuid = args.securityUuid;
-      if (args.description !== undefined) body.description = args.description;
-      if (args.externalReference !== undefined) body.external_reference = args.externalReference;
-      return client.post('/api/investments/events/fee', body);
-    },
+    handler: async (args, { client }) =>
+      client.post('/api/investments/events/fee', {
+        account_uuid: args.accountUuid,
+        fee_type: args.feeType,
+        amount: args.amount,
+        event_date: args.eventDate,
+        ...definedFields(args, { securityUuid: 'security_uuid', description: 'description', externalReference: 'external_reference' }),
+      }),
   });
 
   tool({

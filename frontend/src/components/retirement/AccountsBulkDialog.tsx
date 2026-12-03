@@ -5,6 +5,7 @@ import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Button, Dialog, Flex, Grid } from '@radix-ui/themes';
 import type { RetirementAccountsBulkBody, RetirementModelAccountMeta } from '@nuggets/shared';
+import { joinNames } from '@nuggets/shared';
 import FormActions from '../FormActions';
 import { FORM_GRID } from '../FormSection';
 import { useFormReset } from '../../hooks/useFormReset';
@@ -13,7 +14,6 @@ import { useBulkRetirementAccountsMutation } from '../../hooks/queries/retiremen
 import { createDefaultBulkRetirementAccountsForm, type BulkRetirementAccountsFormData } from '../../types/forms';
 import { errorResponseData } from '../../utils/errors';
 import { logger } from '../../utils/logger';
-import { listed } from '../investments/reportFigures';
 import { AmountField, SelectField, TextNumberField, amountText, amountValue, numberText, type Choice } from './formParts';
 import { retirementErrorText } from './retirementErrors';
 import { namesText } from './SpendingBulkDialog';
@@ -108,7 +108,7 @@ const AccountsBulkDialog: React.FC<AccountsBulkDialogProps> = ({ open, onOpenCha
       const refused = nameOf(data?.account_uuid);
       const pushed = (Array.isArray(data?.pushed_account_uuids) ? data.pushed_account_uuids : []).map(nameOf).filter((name): name is string => name !== undefined);
       const message = retirementErrorText(err, 'Couldn’t save them').message;
-      const pushedText = pushed.length > 0 ? ` It would leave out ${listed(pushed)}.` : '';
+      const pushedText = pushed.length > 0 ? ` It would leave out ${joinNames(pushed)}.` : '';
       toast.error(`${refused ? `${refused}: ` : ''}${message}${pushedText} Nothing was saved.`);
     }
   };

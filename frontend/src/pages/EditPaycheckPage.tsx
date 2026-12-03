@@ -1,15 +1,14 @@
 import React from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { Button } from '@radix-ui/themes';
+import { useParams } from 'react-router-dom';
 import { usePaycheckQuery } from '../hooks/queries';
-import { formatCalendarDate } from '../utils/dateUtils';
+import { mediumDate } from '../utils/dateUtils';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
 import { payDateYear } from '../utils/payYears';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
 import LoadError from '../components/LoadError';
-import EmptyState from '../components/EmptyState';
+import PayRecordNotFound from '../components/payRecords/PayRecordNotFound';
 import PaycheckForm, { paycheckFormFrom } from '../components/paychecks/PaycheckForm';
 import { PayYearLockNotice, usePayYearLock } from '../components/payYears/PayYearLock';
 import { eyebrowText } from '../components/Eyebrow';
@@ -23,7 +22,7 @@ const EditPaycheckPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
   const query = usePaycheckQuery(uuid);
   const paycheck = query.data;
-  const payDay = paycheck ? formatCalendarDate(paycheck.pay_date, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  const payDay = paycheck ? mediumDate(paycheck.pay_date) : '';
   useBreadcrumb(paycheck ? [{ label: payDay, to: `/paychecks/${paycheck.uuid}` }] : [], 'Edit');
   const lock = usePayYearLock(paycheck?.person.uuid, paycheck ? payDateYear(paycheck.pay_date) : undefined);
 
@@ -48,16 +47,7 @@ const EditPaycheckPage: React.FC = () => {
   if (!paycheck) {
     return (
       <PageContainer width="editor">
-        <PageHeader eyebrow="Ledger · Paychecks" title="Paycheck not found" backPath="/paychecks" backLabel="Back to paychecks" />
-        <EmptyState
-          title="Paycheck not found"
-          description="It may have been deleted."
-          action={
-            <Button asChild variant="soft" color="gray">
-              <Link to="/paychecks">Back to paychecks</Link>
-            </Button>
-          }
-        />
+        <PayRecordNotFound record="paycheck" />
       </PageContainer>
     );
   }

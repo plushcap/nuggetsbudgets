@@ -27,7 +27,7 @@ import {
   bulkUpdateTransactions,
   createTransaction,
   deleteTransaction,
-  getTransactionDetail,
+  transactionDetailOrRefuse,
   listTransactionAttachments,
   listTransactions,
   listTransactionsPage,
@@ -84,23 +84,13 @@ export function createTransactionsRoutes(): Router {
 
   // Get transaction by UUID
   router.get('/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const transaction = await getTransactionDetail(String(req.params.uuid));
-    if (!transaction) {
-      res.status(404).json({ error: 'Transaction not found' });
-      return;
-    }
-    res.json(transaction);
+    res.json(await transactionDetailOrRefuse(String(req.params.uuid)));
   }));
 
   // The transactions above and below one in the paged list with these filters (the detail
   // page's previous and next). The filters are /paginated's, checked the same way.
   router.get('/:uuid/neighbours', validateQuery(transactionNeighboursQuerySchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const neighbours = await transactionNeighbours(String(req.params.uuid), parsedQuery(req, transactionNeighboursQuerySchema));
-    if (!neighbours) {
-      res.status(404).json({ error: 'Transaction not found' });
-      return;
-    }
-    res.json(neighbours);
+    res.json(await transactionNeighbours(String(req.params.uuid), parsedQuery(req, transactionNeighboursQuerySchema)));
   }));
 
   // A person's category for the transaction, or (null) back to the rules and its budget item's.
@@ -160,12 +150,7 @@ export function createTransactionsRoutes(): Router {
 
   // Get attachments for a transaction
   router.get('/:uuid/attachments', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const attachments = await listTransactionAttachments(String(req.params.uuid));
-    if (!attachments) {
-      res.status(404).json({ error: 'Transaction not found' });
-      return;
-    }
-    res.json({ attachments });
+    res.json({ attachments: await listTransactionAttachments(String(req.params.uuid)) });
   }));
 
   // Split a transaction into multiple budget allocations (or re-split one). The body is

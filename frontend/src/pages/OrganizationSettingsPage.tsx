@@ -29,19 +29,14 @@ import {
   useRemoveOrgMemberMutation,
 } from '../hooks/queries/organizations';
 import type { MemberDto, OrgTenantSummary } from '@nuggets/shared';
+import { joinNames, capitalize } from '@nuggets/shared';
 import { useSeededState } from '../hooks/useSeededState';
 import { useReauth } from '../hooks/useReauth';
 import { EMPTY_LIST } from '../utils/emptyList';
 import PageContainer from '../components/PageContainer';
+import { errorMessage } from '../utils/errors';
 
 const EYEBROW = 'Settings · Organization';
-
-/** A status as the page writes it: "active" is "Active". */
-const statusWord = (status: string): string => status.charAt(0).toUpperCase() + status.slice(1);
-
-/** "A", "A and B", "A, B and C": the ledgers a removal names. */
-const listNames = (names: string[]): string =>
-  names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] ?? ''}`;
 
 /**
  * Manage one organization: rename, its ledgers (+ create), and members. Targets the
@@ -132,7 +127,7 @@ const OrganizationSettingsPage: React.FC = () => {
       await updateOrg.mutateAsync({ uuid: orgUuid, body: { name: trimmed } });
       toast.success('Organization renamed');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not rename organization');
+      toast.error(errorMessage(err, 'Could not rename organization'));
     }
   };
 
@@ -148,7 +143,7 @@ const OrganizationSettingsPage: React.FC = () => {
       setBudgetName('');
       setCreateOpen(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not create ledger');
+      toast.error(errorMessage(err, 'Could not create ledger'));
     }
   };
 
@@ -172,7 +167,7 @@ const OrganizationSettingsPage: React.FC = () => {
           <>
             <SettingsSection
               title="Organization name"
-              headerAction={org && <StatusDot tone={statusTone(org.status)}>{statusWord(org.status)}</StatusDot>}
+              headerAction={org && <StatusDot tone={statusTone(org.status)}>{capitalize(org.status)}</StatusDot>}
               actions={
                 <Button
                   type="submit"
@@ -262,7 +257,7 @@ const OrganizationSettingsPage: React.FC = () => {
                     </Flex>
                   </Table.RowHeaderCell>
                   <Table.Cell>
-                    <StatusDot tone={statusTone(ledger.status)}>{statusWord(ledger.status)}</StatusDot>
+                    <StatusDot tone={statusTone(ledger.status)}>{capitalize(ledger.status)}</StatusDot>
                   </Table.Cell>
                   <MoneyCell>{ledger.memberCount}</MoneyCell>
                   <ActionsCell>
@@ -316,7 +311,7 @@ const OrganizationSettingsPage: React.FC = () => {
           // What the server takes with the membership (removeOrgMember).
           removalDetails={[
             ledgerNames.length > 0
-              ? `They are removed from each of this organization’s ledgers they belong to (${listNames(ledgerNames)}).`
+              ? `They are removed from each of this organization’s ledgers they belong to (${joinNames(ledgerNames)}).`
               : 'They are removed from each of this organization’s ledgers they belong to.',
             'Their MCP tokens for those ledgers stop working, and open invitations to their address are withdrawn.',
           ]}

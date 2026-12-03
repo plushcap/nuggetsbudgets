@@ -1,7 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
 import type { ZodError, ZodType } from 'zod';
+import { answerError } from '../utils/apiError.js';
 import { createLogger, pathOnly } from '../utils/logger.js';
-import { answerMalformedId, hasMalformedId } from './routeParams.js';
+import { fieldProblems, validationRefusal } from '../services/domainErrors.js';
+import { afterGuards } from './routeParams.js';
 
 const logger = createLogger({ service: 'Validation' });
 
@@ -24,13 +26,9 @@ export interface ValidateBodyOptions {
 }
 
 export function validateBody<T>(schema: ZodType<T>, options: ValidateBodyOptions = {}) {
-  return (req: Request, res: Response, next: NextFunction): void => {
-    // A path that names nothing gets the 404 it would get from the handler (it runs
-    // after the route's guards, like this check).
-    if (hasMalformedId(res)) {
-      answerMalformedId(res);
-      return;
-    }
+  // A path that names nothing gets the 404 it would get from the handler (it runs
+  // after the route's guards, like this check).
+  return afterGuards((req: Request, res: Response, next: NextFunction): void => {
     const result = schema.safeParse(req.body);
     if (!result.success) {
       answerInvalid(req, res, result.error, 'body', options.codes);
@@ -38,7 +36,7 @@ export function validateBody<T>(schema: ZodType<T>, options: ValidateBodyOptions
     }
     req.body = result.data;
     next();
-  };
+  });
 }
 
 /** The query each request's validateQuery parsed, with the schema it parsed it with. */
@@ -58,11 +56,7 @@ const parsedQueries = new WeakMap<Request, { schema: ZodType; value: unknown }>(
  * VALIDATION_ERROR with each field's error, as validateBody does.
  */
 export function validateQuery<T>(schema: ZodType<T>) {
-  return (req: Request, res: Response, next: NextFunction): void => {
-    if (hasMalformedId(res)) {
-      answerMalformedId(res);
-      return;
-    }
+  return afterGuards((req: Request, res: Response, next: NextFunction): void => {
     const result = schema.safeParse(req.query);
     if (!result.success) {
       answerInvalid(req, res, result.error, 'query');
@@ -71,7 +65,7 @@ export function validateQuery<T>(schema: ZodType<T>) {
     parsedQueries.set(req, { schema, value: result.data });
     Object.defineProperty(req, 'query', { value: result.data, writable: true, configurable: true, enumerable: true });
     next();
-  };
+  });
 }
 
 /**
@@ -92,14 +86,6 @@ export function parsedQuery<T>(req: Request, schema: ZodType<T>): T {
   return parsed.value as T;
 }
 
-/**
- * Answer 400 with a failed body parse's field errors, as {@link validateBody} does. For a
- * handler whose schema depends on stored data, so it validates the body itself.
- */
-export function answerInvalidBody(req: Request, res: Response, error: ZodError): void {
-  answerInvalid(req, res, error, 'body');
-}
-
 function answerInvalid(
   req: Request,
   res: Response,
@@ -107,20 +93,10 @@ function answerInvalid(
   part: 'body' | 'query',
   codes: Readonly<Record<string, string>> = {}
 ): void {
-  const details = error.issues.map((issue) => ({
-    field: issue.path.join('.') || '(root)',
-    message: issue.message,
-  }));
+  const details = fieldProblems(error);
   const field = String(error.issues[0]?.path[0] ?? '');
-  const code = Object.prototype.hasOwnProperty.call(codes, field) ? codes[field] : 'VALIDATION_ERROR';
+  const code = (Object.prototype.hasOwnProperty.call(codes, field) ? codes[field] : undefined) ?? 'VALIDATION_ERROR';
   // The field names and Zod's messages only: never the values (a query can hold a search).
   logger.warn({ details, url: pathOnly(req.originalUrl) }, `Request ${part} validation failed`);
-  res.status(400).json({
-    error: 'Validation failed',
-    code,
-    // Surface the first issue's message at the top level so callers that
-    // read `message` (UI, older tests) get a human-readable reason.
-    message: details[0]?.message ?? 'Validation failed',
-    details,
-  });
+  answerError(validationRefusal(details, code), res);
 }

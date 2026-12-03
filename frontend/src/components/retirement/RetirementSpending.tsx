@@ -51,7 +51,6 @@ import ConfirmationDialog from '../ConfirmationDialog';
 import { createDefaultSpendingFateForm, type SpendingFateFormData } from '../../types/forms';
 import { centsToAmount } from '../../utils/currency';
 import { EMPTY_LIST } from '../../utils/emptyList';
-import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
 import { retirementErrorText } from './retirementErrors';
@@ -59,12 +58,13 @@ import { fieldLabel } from './retirementFieldLabel';
 import SpendingBulkDialog, { needsMilestone } from './SpendingBulkDialog';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberOf, numberText, personChoices } from './formParts';
-import { BASIS_LABELS, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS, mediumDate, milestoneText, monthYear, percentText } from './retirementText';
+import { BASIS_LABELS, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS, milestoneText, monthYear, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
 import { INVALID_TYPED_DATE_MESSAGE, isTypedDateValid } from '../RadixDatePicker';
 import { spendingGroups, spendingTotals, todayCents, type SpendingTotals } from './spendingGroups';
 import { annualSummary } from './paycheckHints';
 import { usePlanRowSelection } from './usePlanRowSelection';
+import { mediumDate } from '../../utils/dateUtils';
 
 const fateSchema = z.object({
   fate: z.enum(SPENDING_FATES),
@@ -554,7 +554,7 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
       toast.success(`${meta.name}: the base plan’s fate again`);
     } catch (err) {
       logger.error({ err }, 'Failed to remove a scenario spending row');
-      toast.error(apiErrorMessage(err, 'Couldn’t change it'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -607,7 +607,7 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
       clearSelection();
     } catch (err) {
       logger.error({ err }, 'Failed to reset spending fates in bulk');
-      toast.error(apiErrorMessage(err, 'Couldn’t reset them'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

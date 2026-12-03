@@ -22,7 +22,7 @@ import { useBudgetPeriodSelection, useSharedPeriodSelection, periodLabel } from 
 import { usePeriodStepper } from '../components/shell/pageChrome';
 import { useChartTheme, type ChartColors } from '../hooks/useChartTheme';
 import { oneOf } from '../utils/vocabularyOptions';
-import { formatCalendarDate, todayLocal } from '../utils/dateUtils';
+import { formatCalendarDate, todayLocal, MEDIUM_DATE, MONTH_DAY } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { periodKey } from '../utils/budgetPeriods';
 import { csvAmount, csvOf, fileNamePart, type CsvColumn } from '../utils/reportCsv';
@@ -69,7 +69,7 @@ const firstOfMonthISO = () => `${todayLocal().slice(0, 7)}-01`;
 /** A range of days as "Nov 1 – Nov 14, 2026". */
 const rangeText = (start: string | null, end: string | null): string => {
   const day = (value: string, year: boolean) =>
-    formatCalendarDate(value, 'en-US', year ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' });
+    formatCalendarDate(value, 'en-US', year ? MEDIUM_DATE : MONTH_DAY);
   if (start && end) return `${day(start, start.slice(0, 4) !== end.slice(0, 4))} – ${day(end, true)}`;
   if (start) return `From ${day(start, true)}`;
   if (end) return `Through ${day(end, true)}`;

@@ -9,6 +9,7 @@ import { createOrgBudget } from '../services/api';
 import { logger } from '../utils/logger';
 import ShellPanel from './shell/ShellPanel';
 import PageLoader from './PageLoader';
+import { errorMessage } from '../utils/errors';
 
 /** The heading and the line under it that open each state of the screen. */
 const Intro: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
@@ -104,7 +105,7 @@ const LedgerSelectionScreen: React.FC = () => {
       await switchTenant(uuid);
     } catch (err) {
       logger.error({ err }, 'Failed to create first ledger');
-      toast.error(err instanceof Error ? err.message : 'Could not create the ledger');
+      toast.error(errorMessage(err, 'Could not create the ledger'));
       setSubmitting(false);
     }
   };

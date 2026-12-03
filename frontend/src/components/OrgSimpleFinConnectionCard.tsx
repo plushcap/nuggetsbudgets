@@ -15,6 +15,7 @@ import {
 } from '../hooks/queries/organizations';
 import { formatInstantDate } from '../utils/dateUtils';
 import type { SimpleFinConnectionStatus } from '@nuggets/shared';
+import { errorMessage } from '../utils/errors';
 
 /** The connection's status in a word, and its colour. */
 const STATUS: Record<SimpleFinConnectionStatus, { word: string; tone: StatusTone }> = {
@@ -61,7 +62,7 @@ const OrgSimpleFinConnectionCard: React.FC<OrgSimpleFinConnectionCardProps> = ({
       toast.success('SimpleFin connection saved');
       setSetupToken('');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not save SimpleFin connection');
+      toast.error(errorMessage(err, 'Could not save SimpleFin connection'));
     }
   };
 
@@ -78,7 +79,7 @@ const OrgSimpleFinConnectionCard: React.FC<OrgSimpleFinConnectionCardProps> = ({
       await remove.mutateAsync(orgUuid);
       toast.success('SimpleFin connection removed');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not remove SimpleFin connection');
+      toast.error(errorMessage(err, 'Could not remove SimpleFin connection'));
     }
   };
 

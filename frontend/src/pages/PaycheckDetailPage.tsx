@@ -7,7 +7,7 @@ import { amountCents, centsAmount, paycheckEffect, treatmentAllowed, type Payche
 import { useDeletePaycheckMutation, usePaycheckAttachmentsQuery, usePaycheckQuery } from '../hooks/queries';
 import { useConfirmation } from '../hooks/useConfirmation';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { formatCalendarDate } from '../utils/dateUtils';
+import { mediumDate } from '../utils/dateUtils';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
 import { logger } from '../utils/logger';
 import { asPrinted, hoursText, rateText, treatmentLabel } from '../utils/paychecks';
@@ -16,7 +16,7 @@ import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
 import LoadError from '../components/LoadError';
-import EmptyState from '../components/EmptyState';
+import PayRecordNotFound from '../components/payRecords/PayRecordNotFound';
 import DetailLayout from '../components/DetailLayout';
 import KeyValueList, { KeyValueRow, type KeyValueItem } from '../components/KeyValueList';
 import SectionCard from '../components/SectionCard';
@@ -28,13 +28,11 @@ import { eyebrowText } from '../components/Eyebrow';
 import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import { useBreadcrumb } from '../components/shell/pageChrome';
 
-const day = (value: string) => formatCalendarDate(value, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-
 /** A pay period in words: "Nov 1 – Nov 15, 2026"; null with none recorded. */
 export function periodText(start: string | null, end: string | null): string | null {
-  if (start && end) return `${day(start)} – ${day(end)}`;
-  if (start) return `From ${day(start)}`;
-  if (end) return `To ${day(end)}`;
+  if (start && end) return `${mediumDate(start)} – ${mediumDate(end)}`;
+  if (start) return `From ${mediumDate(start)}`;
+  if (end) return `To ${mediumDate(end)}`;
   return null;
 }
 
@@ -120,7 +118,7 @@ const DepositsCard: React.FC<{ paycheck: PaycheckResponse }> = ({ paycheck }) =>
                   <Link to={`/transactions/${deposit.transaction_uuid}`}>{deposit.account_name ?? 'Deposit'}</Link>
                 </TextLink>
               ),
-              note: [day(deposit.transaction_date), deposit.description].filter(Boolean).join(' · '),
+              note: [mediumDate(deposit.transaction_date), deposit.description].filter(Boolean).join(' · '),
               value: <Money amount={deposit.amount} />,
             }))}
           >
@@ -160,7 +158,7 @@ const PaycheckDetailPage: React.FC = () => {
   const deleteMutation = useDeletePaycheckMutation();
   const { confirmAsync, dialogProps } = useConfirmation();
   const paycheck = paycheckQuery.data;
-  useBreadcrumb([], paycheck ? day(paycheck.pay_date) : undefined);
+  useBreadcrumb([], paycheck ? mediumDate(paycheck.pay_date) : undefined);
   const lock = usePayYearLock(paycheck?.person.uuid, paycheck ? payDateYear(paycheck.pay_date) : undefined);
   /** A delete the server refused because the year was closed meanwhile. */
   const [refusal, setRefusal] = useState<PayYearRefusal | null>(null);
@@ -186,16 +184,7 @@ const PaycheckDetailPage: React.FC = () => {
   if (!paycheck) {
     return (
       <PageContainer>
-        <PageHeader eyebrow="Ledger · Paychecks" title="Paycheck not found" backPath="/paychecks" backLabel="Back to paychecks" />
-        <EmptyState
-          title="Paycheck not found"
-          description="It may have been deleted."
-          action={
-            <Button asChild variant="soft" color="gray">
-              <Link to="/paychecks">Back to paychecks</Link>
-            </Button>
-          }
-        />
+        <PayRecordNotFound record="paycheck" />
       </PageContainer>
     );
   }
@@ -205,7 +194,7 @@ const PaycheckDetailPage: React.FC = () => {
   const requestDelete = async () => {
     const confirmed = await confirmAsync({
       title: 'Delete paycheck',
-      message: `Delete the ${day(paycheck.pay_date)} paycheck from ${paycheck.employer.name}, with its line items and deposit links? Its documents go too. The deposits themselves stay.`,
+      message: `Delete the ${mediumDate(paycheck.pay_date)} paycheck from ${paycheck.employer.name}, with its line items and deposit links? Its documents go too. The deposits themselves stay.`,
       confirmText: 'Delete',
       variant: 'danger',
       icon: <Trash2 size={24} />,
@@ -230,7 +219,7 @@ const PaycheckDetailPage: React.FC = () => {
   const facts: KeyValueItem[] = [
     { label: 'Person', value: paycheck.person.name },
     { label: 'Employer', value: paycheck.employer.name },
-    { label: 'Pay date', value: day(paycheck.pay_date) },
+    { label: 'Pay date', value: mediumDate(paycheck.pay_date) },
     ...(period ? [{ label: 'Pay period', value: period }] : []),
     ...(paycheck.sequence > 1 ? [{ label: 'Check', value: `${paycheck.sequence} of the day` }] : []),
   ];
@@ -239,7 +228,7 @@ const PaycheckDetailPage: React.FC = () => {
     <PageContainer>
       <PageHeader
         eyebrow={eyebrowText('Ledger', 'Paycheck')}
-        title={`${paycheck.employer.name}, ${day(paycheck.pay_date)}`}
+        title={`${paycheck.employer.name}, ${mediumDate(paycheck.pay_date)}`}
         subtitle={[paycheck.person.name, period ? `Pay period ${period}` : null].filter(Boolean).join(' · ')}
         backPath="/paychecks"
         backLabel="Back to paychecks"

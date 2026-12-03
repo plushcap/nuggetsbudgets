@@ -24,7 +24,7 @@ import { useSecuritiesQuery, useSellTaxImpactQuery, useTaxLossHarvestQuery, useC
 import type { SellTaxImpactParams } from '../services/api/investments';
 import { apiErrorMessage } from '../utils/errors';
 import { centsOf } from '../utils/currency';
-import { MEDIUM_DATE, formatCalendarDate } from '../utils/dateUtils';
+import { localMediumDate, localMonthDay } from '../utils/dateUtils';
 import { decimalTextProblem } from '../utils/decimalText';
 import { focusFirstError } from '../utils/focusFirstError';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -49,9 +49,6 @@ const METHOD_SHORT: Record<CostBasisMethod, string> = {
   average_cost: 'average cost',
 };
 
-const dayText = (day: string) => formatCalendarDate(day, undefined, MEDIUM_DATE);
-/** A day within weeks of today, without its year: "Dec 2". */
-const shortDay = (day: string) => formatCalendarDate(day, undefined, { month: 'short', day: 'numeric' });
 /** A rate typed as a fraction (0.24) as "24%". */
 const rateText = (rate: unknown): string => `${Number((Number(rate) * 100).toFixed(2))}%`;
 
@@ -348,11 +345,11 @@ const InvestmentPlanningPage: React.FC = () => {
                             )}
                           </Text>
                           <Text color="gray" className="note-text">
-                            Lot bought {dayText(candidate.acquisition_date)}
+                            Lot bought {localMediumDate(candidate.acquisition_date)}
                           </Text>
                           {wash && (
                             <Text color="amber" weight="medium" className="note-text">
-                              Wash sale until {shortDay(wash.until)}: more bought {shortDay(wash.bought)}
+                              Wash sale until {localMonthDay(wash.until)}: more bought {localMonthDay(wash.bought)}
                             </Text>
                           )}
                         </Flex>

@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { toast } from 'react-hot-toast';
-import { NOTIFICATION_SETTING_KEYS, notificationStatus, type NotificationSettingsMap } from '@nuggets/shared';
+import { NOTIFICATION_SETTING_KEYS, notificationStatus, type NotificationSettingsMap, capitalize } from '@nuggets/shared';
 import { Badge, Button, DropdownMenu, Flex, IconButton, SegmentedControl, Table, Text, TextField, Tooltip } from '@radix-ui/themes';
 import { MoreHorizontal } from 'lucide-react';
 import { logger } from '../utils/logger';
-import { formatInstantDate } from '../utils/dateUtils';
+import { formatInstantDate, MEDIUM_DATE } from '../utils/dateUtils';
 import { useAuth } from '../contexts/AuthContext';
 import {
   useNotificationStatusQuery,
@@ -34,7 +34,7 @@ import { useConfirmation } from '../hooks/useConfirmation';
 import { useSeededState } from '../hooks/useSeededState';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { apiErrorMessage } from '../utils/errors';
+import { errorMessage } from '../utils/errors';
 
 /** The two sample emails a test can send. */
 type TestTemplate = 'transaction-review' | 'budget-overspending';
@@ -45,7 +45,6 @@ const STATUS_TONE: Record<string, StatusTone> = { sent: 'green', failed: 'red', 
 /** What a scheduler action did, for its toast ("stop" + "ed" is not a word). */
 const SCHEDULER_DONE = { start: 'started', stop: 'stopped', restart: 'restarted' } as const;
 
-const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 /** A stored status as a word ("Sent"); none is "Unknown". */
 const statusWord = (status: string | null): string => (status ? capitalize(status) : 'Unknown');
 /** A notification's kind as words: "budget_item" is "Budget item". */
@@ -139,7 +138,7 @@ const NotificationSettingsPage: React.FC = () => {
       toast.success('Settings saved successfully');
     } catch (error) {
       logger.error({ err: error }, 'Failed to save notification settings');
-      toast.error(apiErrorMessage(error, 'Failed to save settings'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -164,9 +163,8 @@ const NotificationSettingsPage: React.FC = () => {
       toast.success(`Test email sent to ${testRecipient}`);
       setTestRecipient('');
     } catch (error) {
-      const message = error instanceof Error ? error.message : '';
       logger.error({ err: error }, 'Failed to send test email');
-      toast.error(message || 'Failed to send test email');
+      toast.error(errorMessage(error, 'Failed to send test email'));
     }
   };
 
@@ -179,7 +177,7 @@ const NotificationSettingsPage: React.FC = () => {
       else toast(result.message, { duration: 8000 });
     } catch (error) {
       logger.error({ err: error }, 'Failed to retry a notification');
-      toast.error(apiErrorMessage(error, 'The email could not be retried'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -481,7 +479,7 @@ const NotificationSettingsPage: React.FC = () => {
                   <Table.Cell>
                     <Tooltip content={new Date(item.created_at).toLocaleString()}>
                       <Text size="2" color="gray">
-                        {formatInstantDate(item.created_at, undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                        {formatInstantDate(item.created_at, undefined, MEDIUM_DATE)}
                       </Text>
                     </Tooltip>
                   </Table.Cell>

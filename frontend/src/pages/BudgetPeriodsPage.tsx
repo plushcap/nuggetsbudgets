@@ -4,9 +4,8 @@ import { Archive, ArchiveRestore, MoreHorizontal, Trash2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { Badge, Button, DropdownMenu, Flex, IconButton, Table, Text } from '@radix-ui/themes';
 import { logger } from '../utils/logger';
-import { apiErrorMessage } from '../utils/errors';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { calendarMonthKey, compareCalendarDates, formatCalendarDate, isCalendarDateInRange } from '../utils/dateUtils';
+import { calendarMonthKey, compareCalendarDates, isCalendarDateInRange, localMediumDate, localMonthDay } from '../utils/dateUtils';
 import { periodKey } from '../utils/budgetPeriods';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { useConfirmation } from '../hooks/useConfirmation';
@@ -31,6 +30,7 @@ import { CLOSED_UNCHECKED_LABEL } from '../components/closeout/ClosedPeriodNotic
 import { CLOSE_EARLIER_LABEL, useCloseEarlierMonths } from '../components/closeout/closeEarlier';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import { SMALL_TEXT } from '../components/templateStyles';
+import { plural } from '@nuggets/shared';
 
 /** A page of the table: under this many periods there is no pager. */
 const PAGE_SIZE = 25;
@@ -57,9 +57,7 @@ export function periodStatus(
 
 // A period's first and last days are calendar dates, not UTC instants.
 const formatDateRange = (startDate: string, endDate: string) =>
-  `${formatCalendarDate(startDate, undefined, { month: 'short', day: 'numeric' })} – ${formatCalendarDate(endDate, undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`;
-
-const countWords = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+  `${localMonthDay(startDate)} – ${localMediumDate(endDate)}`;
 
 const BudgetPeriodsPage: React.FC = () => {
   const navigate = useNavigate();
@@ -86,7 +84,7 @@ const BudgetPeriodsPage: React.FC = () => {
       toast.success(`"${period.name}" archived: it no longer shows in the period pickers`);
     } catch (error) {
       logger.error({ err: error, periodUuid: period.uuid }, 'Failed to archive budget period');
-      toast.error(apiErrorMessage(error, 'Failed to archive budget period'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -96,7 +94,7 @@ const BudgetPeriodsPage: React.FC = () => {
       toast.success(`"${period.name}" restored to the period pickers`);
     } catch (error) {
       logger.error({ err: error, periodUuid: period.uuid }, 'Failed to restore budget period');
-      toast.error(apiErrorMessage(error, 'Failed to restore budget period'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -154,7 +152,7 @@ const BudgetPeriodsPage: React.FC = () => {
       toast.success(`Budget period "${period.name}" deleted successfully`);
     } catch (error) {
       logger.error({ err: error, periodUuid: period.uuid }, 'Failed to delete budget period');
-      toast.error(apiErrorMessage(error, 'Failed to delete budget period'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -270,7 +268,7 @@ const BudgetPeriodsPage: React.FC = () => {
           label="Filter budget periods"
           actions={
             <Text color="gray" className={SMALL_TEXT}>
-              {countWords(filteredPeriods.length, 'period', 'periods')}
+              {plural(filteredPeriods.length, 'period', 'periods')}
               {span && ` · ${span}`}
             </Text>
           }
@@ -334,8 +332,8 @@ const BudgetPeriodsPage: React.FC = () => {
                         {period.closed_at && period.closed_unchecked && <Badge color="gray">{CLOSED_UNCHECKED_LABEL}</Badge>}
                       </Flex>
                       <Text color="gray" weight="regular" className={`${SMALL_TEXT} md:hidden`}>
-                        {dates} · {countWords(transactions, 'transaction', 'transactions')} · {countWords(items, 'item', 'items')} ·{' '}
-                        {countWords(events, 'event', 'events')}
+                        {dates} · {plural(transactions, 'transaction', 'transactions')} · {plural(items, 'item', 'items')} ·{' '}
+                        {plural(events, 'event', 'events')}
                       </Text>
                     </Flex>
                   </Table.RowHeaderCell>

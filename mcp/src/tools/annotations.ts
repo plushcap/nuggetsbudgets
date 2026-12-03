@@ -9,7 +9,7 @@ import {
   queryString,
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { defineTools } from './helpers.js';
+import { defineTools, definedFields } from './helpers.js';
 
 /**
  * Annotations — the agent's reasoning & discussion log on records.
@@ -61,22 +61,22 @@ export const ANNOTATION_TOOLS = defineTools((tool) => {
       agentRunId: z.string().optional().describe('Correlate to a scheduled run (idempotency/traceability).'),
     },
     destructive: false,
-    handler: async (args, { client }) => {
-      const annotationBody: Record<string, unknown> = {
+    handler: async (args, { client }) =>
+      client.post('/api/annotations', {
         kind: args.kind,
         body: args.body,
         author_kind: 'agent',
-      };
-      if (args.subjectType !== undefined) annotationBody.subject_type = args.subjectType;
-      if (args.subjectUuid !== undefined) annotationBody.subject_uuid = args.subjectUuid;
-      if (args.parentUuid !== undefined) annotationBody.parent_uuid = args.parentUuid;
-      if (args.notify !== undefined) annotationBody.notify = args.notify;
-      if (args.severity !== undefined) annotationBody.severity = args.severity;
-      if (args.meta !== undefined) annotationBody.meta = args.meta;
-      if (args.agentName !== undefined) annotationBody.agent_name = args.agentName;
-      if (args.agentRunId !== undefined) annotationBody.agent_run_id = args.agentRunId;
-      return client.post('/api/annotations', annotationBody);
-    },
+        ...definedFields(args, {
+          subjectType: 'subject_type',
+          subjectUuid: 'subject_uuid',
+          parentUuid: 'parent_uuid',
+          notify: 'notify',
+          severity: 'severity',
+          meta: 'meta',
+          agentName: 'agent_name',
+          agentRunId: 'agent_run_id',
+        }),
+      }),
   });
 
   tool({
@@ -121,18 +121,14 @@ export const ANNOTATION_TOOLS = defineTools((tool) => {
       agentRunId: z.string().optional().describe('Correlate to a scheduled run (idempotency/traceability).'),
     },
     destructive: false,
-    handler: async (args, { client }) => {
-      const replyBody: Record<string, unknown> = {
+    handler: async (args, { client }) =>
+      client.post('/api/annotations', {
         parent_uuid: args.parentUuid,
         kind: args.kind,
         body: args.body,
         author_kind: 'agent',
-      };
-      if (args.meta !== undefined) replyBody.meta = args.meta;
-      if (args.agentName !== undefined) replyBody.agent_name = args.agentName;
-      if (args.agentRunId !== undefined) replyBody.agent_run_id = args.agentRunId;
-      return client.post('/api/annotations', replyBody);
-    },
+        ...definedFields(args, { meta: 'meta', agentName: 'agent_name', agentRunId: 'agent_run_id' }),
+      }),
   });
 
   tool({
@@ -149,14 +145,13 @@ export const ANNOTATION_TOOLS = defineTools((tool) => {
     destructive: true,
     handler: async (args, { client }) => {
       if (args.note) {
-        const noteBody: Record<string, unknown> = {
+        await client.post('/api/annotations', {
           parent_uuid: args.uuid,
           kind: 'decision',
           body: args.note,
           author_kind: 'agent',
-        };
-        if (args.agentRunId !== undefined) noteBody.agent_run_id = args.agentRunId;
-        await client.post('/api/annotations', noteBody);
+          ...definedFields(args, { agentRunId: 'agent_run_id' }),
+        });
       }
       return client.patch(apiPath`/api/annotations/${args.uuid}`, { status: 'resolved' });
     },
@@ -175,11 +170,11 @@ export const ANNOTATION_TOOLS = defineTools((tool) => {
       reason: z.string().optional().describe('Why — especially important for an incorrect verdict.'),
     },
     destructive: true,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = { feedback: args.feedback };
-      if (args.reason !== undefined) body.feedback_reason = args.reason;
-      return client.patch(apiPath`/api/annotations/${args.uuid}`, body);
-    },
+    handler: async (args, { client }) =>
+      client.patch(apiPath`/api/annotations/${args.uuid}`, {
+        feedback: args.feedback,
+        ...definedFields(args, { reason: 'feedback_reason' }),
+      }),
   });
 
   tool({
@@ -201,19 +196,18 @@ export const ANNOTATION_TOOLS = defineTools((tool) => {
     destructive: true,
     handler: async (args, { client }) => {
       if (args.note) {
-        const noteBody: Record<string, unknown> = {
+        await client.post('/api/annotations', {
           parent_uuid: args.uuid,
           kind: 'correction',
           body: args.note,
           author_kind: 'agent',
-        };
-        if (args.appliedRef !== undefined) noteBody.meta = args.appliedRef;
-        if (args.agentRunId !== undefined) noteBody.agent_run_id = args.agentRunId;
-        await client.post('/api/annotations', noteBody);
+          ...definedFields(args, { appliedRef: 'meta', agentRunId: 'agent_run_id' }),
+        });
       }
-      const patch: Record<string, unknown> = { learning_status: 'applied' };
-      if (args.appliedRef !== undefined) patch.applied_ref = args.appliedRef;
-      return client.patch(apiPath`/api/annotations/${args.uuid}`, patch);
+      return client.patch(apiPath`/api/annotations/${args.uuid}`, {
+        learning_status: 'applied',
+        ...definedFields(args, { appliedRef: 'applied_ref' }),
+      });
     },
   });
 });

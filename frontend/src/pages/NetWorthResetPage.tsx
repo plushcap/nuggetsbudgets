@@ -12,11 +12,10 @@ import Notice from '../components/Notice';
 import StepList, { type Step } from '../components/StepList';
 import { MEDIUM_DATE, formatCalendarDate } from '../utils/dateUtils';
 import PageContainer, { PageStack } from '../components/PageContainer';
+import { counted } from '@nuggets/shared';
 
 /** Where a rebuild stands: not started, on one of its two requests, finished, or stopped by an error. */
 type Phase = 'idle' | 'clearing' | 'rebuilding' | 'done' | 'failed';
-
-const count = (n: number, one: string, many: string): string => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 /** How many snapshots DELETE /net-worth/clear says it removed, when its answer says. */
 const removedCount = (answer: unknown): number | null => {
@@ -27,9 +26,9 @@ const removedCount = (answer: unknown): number | null => {
 /** What a finished rebuild made: "365 daily snapshots, 52 weekly aggregates, 12 monthly aggregates from … to …". */
 const rebuiltSummary = (result: NetWorthRebuildResult): string => {
   const made = [];
-  if (result.snapshots_created) made.push(count(result.snapshots_created, 'daily snapshot', 'daily snapshots'));
-  if (result.weekly_aggregates) made.push(count(result.weekly_aggregates, 'weekly aggregate', 'weekly aggregates'));
-  if (result.monthly_aggregates) made.push(count(result.monthly_aggregates, 'monthly aggregate', 'monthly aggregates'));
+  if (result.snapshots_created) made.push(counted(result.snapshots_created, 'daily snapshot', 'daily snapshots'));
+  if (result.weekly_aggregates) made.push(counted(result.weekly_aggregates, 'weekly aggregate', 'weekly aggregates'));
+  if (result.monthly_aggregates) made.push(counted(result.monthly_aggregates, 'monthly aggregate', 'monthly aggregates'));
   const range =
     result.earliest_date && result.latest_date
       ? `, from ${formatCalendarDate(result.earliest_date, 'en-US', MEDIUM_DATE)} to ${formatCalendarDate(result.latest_date, 'en-US', MEDIUM_DATE)}`
@@ -107,7 +106,7 @@ const NetWorthResetPage: React.FC = () => {
       title: 'Rebuild history',
       status: phase === 'done' ? 'done' : reached('rebuilding') ? 'current' : 'todo',
       ...(phase === 'done' && result
-        ? { note: count(result.total_days, 'day', 'days') }
+        ? { note: counted(result.total_days, 'day', 'days') }
         : phase === 'rebuilding'
           ? { note: 'Recalculating every day…' }
           : phase === 'failed' && failedAt === 'rebuilding'

@@ -4,7 +4,7 @@ import AllocationBar from './AllocationBar';
 import { Money, ledgerMoney } from './LedgerMoneyFormat';
 import PlanCheck, { planCheck } from './PlanCheck';
 import StatBand, { Stat } from './StatBand';
-import { calendarDaysBetween, formatCalendarDate } from '../utils/dateUtils';
+import { calendarDaysBetween, formatCalendarDate, monthDay } from '../utils/dateUtils';
 import type { DashboardPaths } from './dashboard/DashboardCards';
 import { NET_WORTH_TREND_DAYS, type DashboardBudget } from './dashboard/dashboardFigures';
 import NetWorthTrend, { dayUnderPointer } from './dashboard/NetWorthTrend';
@@ -26,7 +26,6 @@ const tileLabel = (text: string, tone: 'gray' | 'gold' = 'gray'): React.ReactNod
 );
 
 const longDay = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'long', day: 'numeric' });
-const shortDay = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric' });
 
 interface DashboardSummaryProps {
   data: DashboardData;
@@ -134,7 +133,7 @@ const NetWorthStat: React.FC<{ netWorth: Loaded<NetWorthFigure>; label: React.Re
         ? {
             note: (
               <>
-                <Money amount={hovered.netWorth} /> {hovered === today ? 'today' : `on ${shortDay(hovered.day)}`}
+                <Money amount={hovered.netWorth} /> {hovered === today ? 'today' : `on ${monthDay(hovered.day)}`}
               </>
             ),
             noteTone: 'ink' as const,

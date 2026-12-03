@@ -2,11 +2,11 @@ import React from 'react';
 import { Trash2 } from 'lucide-react';
 import { Flex, IconButton, Text } from '@radix-ui/themes';
 import type { PasskeyCredential } from '../../services/api';
-import { formatInstantDate } from '../../utils/dateUtils';
+import { formatInstantDate, MEDIUM_DATE } from '../../utils/dateUtils';
 import { eyebrowText } from '../Eyebrow';
 
 /** A passkey's dates, as "Mar 2, 2026" in the reader's own locale. */
-const day = (instant: string) => formatInstantDate(instant, undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+const day = (instant: string) => formatInstantDate(instant, undefined, MEDIUM_DATE);
 
 /** A bordered row the height of a field: the design draws the passkeys as one. */
 const ROW = 'border border-[var(--gray-7)] rounded-[var(--radius-2)]';

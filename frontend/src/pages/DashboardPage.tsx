@@ -15,7 +15,7 @@ import { useBudgetPeriodsQuery } from '../hooks/queries';
 import { useBudgetPeriodSelection } from '../hooks/useBudgetPeriodSelection';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import type { Account } from '../services/api';
-import { formatCalendarDate, formatCalendarMonth, todayLocal } from '../utils/dateUtils';
+import { formatCalendarDate, formatCalendarMonth, todayLocal, monthDay } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { withAccountNumber } from '../utils/accountNumber';
 
@@ -70,7 +70,7 @@ const DashboardPage: React.FC = () => {
 
   const key = data.periodKey;
   const monthName = key ? formatCalendarMonth(key, 'en-US', { month: 'long' }) : '';
-  const monthEnd = currentPeriod ? formatCalendarDate(currentPeriod.end_date, 'en-US', { month: 'short', day: 'numeric' }) : '';
+  const monthEnd = currentPeriod ? monthDay(currentPeriod.end_date) : '';
   const paths = useMemo<DashboardPaths>(() => {
     const period = key ? `?period=${key}` : '';
     return {

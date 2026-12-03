@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { HouseholdRelationship } from './retirementModel.js';
+import { ADULT_RELATIONSHIPS, type HouseholdRelationship } from './retirementModel.js';
 
 /**
  * A household person's SSA Statement: POST/GET/DELETE /api/household-people/:uuid/social-security-statement.
@@ -9,7 +9,7 @@ import type { HouseholdRelationship } from './retirementModel.js';
  */
 
 /** Who may have a statement: the adults a plan pays Social Security to. Children's benefits aren't modelled. */
-export const SS_STATEMENT_RELATIONSHIPS: readonly HouseholdRelationship[] = ['self', 'spouse', 'partner'];
+export const SS_STATEMENT_RELATIONSHIPS: readonly HouseholdRelationship[] = ADULT_RELATIONSHIPS;
 export const takesSocialSecurityStatement = (relationship: HouseholdRelationship): boolean => SS_STATEMENT_RELATIONSHIPS.includes(relationship);
 
 /** The largest statement file taken, in bytes (a real one is about 10 KB). */

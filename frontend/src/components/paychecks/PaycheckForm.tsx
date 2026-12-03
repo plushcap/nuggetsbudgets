@@ -1,8 +1,8 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
 import { Controller, useFieldArray, useForm, useWatch, type FieldErrors, type UseFormSetValue } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Link, useNavigate } from 'react-router-dom';
-import { Box, Button, Flex, Grid, Heading, IconButton, Link as TextLink, Select, Text, TextArea, TextField } from '@radix-ui/themes';
+import { useNavigate } from 'react-router-dom';
+import { Box, Button, Flex, Grid, Heading, IconButton, Text, TextArea, TextField } from '@radix-ui/themes';
 import { Plus, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { z } from 'zod';
@@ -35,7 +35,7 @@ import { useConfirmation } from '../../hooks/useConfirmation';
 import type { PaycheckCreateInput } from '../../services/api';
 import { createDefaultPaycheckLineItem, type PaycheckFormData, type PaycheckLineItemFormData } from '../../types/forms';
 import { EMPTY_LIST } from '../../utils/emptyList';
-import { formatCalendarDate } from '../../utils/dateUtils';
+import { mediumDate } from '../../utils/dateUtils';
 import { apiErrorMessage, errorCode, errorResponseData } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { asPrinted, categoryByUuid, presigned, takesHours, treeCategories } from '../../utils/paychecks';
@@ -52,9 +52,9 @@ import PageLoader from '../PageLoader';
 import RadixDatePicker, { INVALID_TYPED_DATE_MESSAGE } from '../RadixDatePicker';
 import SectionCard from '../SectionCard';
 import { Money, ledgerMoney } from '../LedgerMoneyFormat';
-import FormSelectRoot from '../forms/FormSelectRoot';
 import { fieldErrorDescribedBy, fieldErrorProps } from '../forms/FieldError';
 import { UNREADABLE_AMOUNT_MESSAGE, nullableAmountInput } from '../forms/optionalAmount';
+import { EmployerField, NoHouseholdPeopleNotice, PersonField } from '../payRecords/PayRecordFields';
 import { PayYearRefusalNotice } from '../payYears/PayYearLock';
 import EmployerDialog from './EmployerDialog';
 import PaycheckCategoryPicker from './PaycheckCategoryPicker';
@@ -122,8 +122,6 @@ export const paycheckFormSchema = z
     message: 'The pay period must start on or before its end.',
     path: ['period_end'],
   });
-
-const day = (value: string) => formatCalendarDate(value, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 /** A saved line item as the form holds it: as printed, its category kept as chosen. The year to date only when editing (a copy's is last time's). */
 export function lineItemFormFrom(item: PaycheckLineItemResponse, keepYearToDate: boolean): PaycheckLineItemFormData {
@@ -345,7 +343,7 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
         started &&
         !(await confirmAsync({
           title: 'Replace the line items?',
-          message: `The line items and the gross and net pay of the ${day(last.pay_date)} paycheck take the place of what is in the form now.`,
+          message: `The line items and the gross and net pay of the ${mediumDate(last.pay_date)} paycheck take the place of what is in the form now.`,
           confirmText: 'Copy it',
           variant: 'warning',
         }))
@@ -355,7 +353,7 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
       lineArray.replace([...last.line_items].sort((a, b) => a.position - b.position).map((item) => lineItemFormFrom(item, false)));
       setValue('gross_pay', last.gross_pay, { shouldDirty: true });
       setValue('net_pay', last.net_pay, { shouldDirty: true });
-      setCopyNote(`Copied the ${day(last.pay_date)} paycheck. Check each amount against this stub, and enter its year-to-date figures.`);
+      setCopyNote(`Copied the ${mediumDate(last.pay_date)} paycheck. Check each amount against this stub, and enter its year-to-date figures.`);
     } catch (error) {
       logger.error({ err: error }, 'Failed to load the last paycheck');
       toast.error(apiErrorMessage(error, 'The last paycheck didn’t load. Try again.'));
@@ -503,68 +501,28 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
     <DetailLayout side={totalsCard}>
       <FormCard onSubmit={(event) => void handleSubmit(save)(event)} label={paycheck ? 'Edit paycheck' : 'Add paycheck'}>
         <FormSection title="The paycheck">
-          {people.length === 0 && (
-            <Box gridColumn="1 / -1">
-              <Notice tone="warn" title="No household people yet">
-                A paycheck is a household person&apos;s. Add the earners in{' '}
-                <TextLink asChild>
-                  <Link to="/settings/household-people">Settings → Household people</Link>
-                </TextLink>{' '}
-                first.
-              </Notice>
-            </Box>
-          )}
-          <FormField label="Person" htmlFor={id('person')} required error={errors.person_uuid?.message}>
-            <Controller
-              control={control}
-              name="person_uuid"
-              render={({ field }) => (
-                <FormSelectRoot size="3" value={field.value} onValueChange={field.onChange}>
-                  <Select.Trigger id={id('person')} placeholder="Choose a person" {...fieldErrorProps(id('person'), errors.person_uuid)} />
-                  <Select.Content>
-                    {people.map((p) => (
-                      <Select.Item key={p.uuid} value={p.uuid}>
-                        {p.name}
-                      </Select.Item>
-                    ))}
-                  </Select.Content>
-                </FormSelectRoot>
-              )}
-            />
-          </FormField>
-          <FormField
-            label="Employer"
-            htmlFor={id('employer')}
-            required
-            error={errors.employer_uuid?.message}
-            hint={
-              <Button type="button" size="1" variant="ghost" onClick={() => setAddingEmployer(true)}>
-                <Plus size={12} aria-hidden="true" />
-                Add employer
-              </Button>
-            }
-          >
-            <Controller
-              control={control}
-              name="employer_uuid"
-              render={({ field }) => (
-                <FormSelectRoot size="3" value={field.value} onValueChange={field.onChange}>
-                  <Select.Trigger
-                    id={id('employer')}
-                    placeholder={employers.length === 0 ? 'No employers yet: add one' : 'Choose an employer'}
-                    {...fieldErrorProps(id('employer'), errors.employer_uuid)}
-                  />
-                  <Select.Content>
-                    {employers.map((e) => (
-                      <Select.Item key={e.uuid} value={e.uuid}>
-                        {e.archived ? `${e.name} (archived)` : e.name}
-                      </Select.Item>
-                    ))}
-                  </Select.Content>
-                </FormSelectRoot>
-              )}
-            />
-          </FormField>
+          {people.length === 0 && <NoHouseholdPeopleNotice record="paycheck" />}
+          <Controller
+            control={control}
+            name="person_uuid"
+            render={({ field }) => (
+              <PersonField id={id('person')} label="Person" people={people} value={field.value} onValueChange={field.onChange} error={errors.person_uuid} />
+            )}
+          />
+          <Controller
+            control={control}
+            name="employer_uuid"
+            render={({ field }) => (
+              <EmployerField
+                id={id('employer')}
+                employers={employers}
+                value={field.value}
+                onValueChange={field.onChange}
+                error={errors.employer_uuid}
+                onAddEmployer={() => setAddingEmployer(true)}
+              />
+            )}
+          />
           <FormField label="Pay date" htmlFor={id('pay-date')} labelId={id('pay-date-label')} required error={errors.pay_date?.message}>
             <Controller
               control={control}

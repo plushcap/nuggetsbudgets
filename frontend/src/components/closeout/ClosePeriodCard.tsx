@@ -8,7 +8,6 @@ import SectionCard from '../SectionCard';
 import ConfirmationDialog from '../ConfirmationDialog';
 import { useConfirmation } from '../../hooks/useConfirmation';
 import { useCloseBudgetPeriodMutation } from '../../hooks/queries';
-import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { periodKey } from '../../utils/budgetPeriods';
 import { CLOSE_EARLIER_LABEL, useCloseEarlierMonths } from './closeEarlier';
@@ -65,7 +64,7 @@ const ClosePeriodCard: React.FC<ClosePeriodCardProps> = ({ periodName, month, pe
       toast.success(`${periodName} closed`);
     } catch (error) {
       logger.error({ err: error, periodUuid }, 'Failed to close budget period');
-      toast.error(apiErrorMessage(error, 'Failed to close the budget period'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

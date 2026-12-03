@@ -5,7 +5,7 @@ import { withTypedDates } from '../forms/typedDates';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Button, Dialog, Flex, Grid, Table, Text, TextField } from '@radix-ui/themes';
-import { HOUSEHOLD_RELATIONSHIPS, HOUSEHOLD_SEXES, adultAgeProblem, type HouseholdPerson } from '@nuggets/shared';
+import { HOUSEHOLD_RELATIONSHIPS, HOUSEHOLD_SEXES, adultAgeProblem, type HouseholdPerson, isAdultRelationship } from '@nuggets/shared';
 import TableCard, { ActionsCell, ActionsHeaderCell, TableRow } from '../TableCard';
 import EmptyState from '../EmptyState';
 import PageLoader from '../PageLoader';
@@ -23,12 +23,12 @@ import {
   useUpdateHouseholdPersonMutation,
 } from '../../hooks/queries/retirement';
 import { createDefaultHouseholdPersonForm, type HouseholdPersonFormData } from '../../types/forms';
-import { apiErrorMessage, errorCode } from '../../utils/errors';
+import { errorCode } from '../../utils/errors';
 import { logger } from '../../utils/logger';
-import { parseCalendarDate, toCalendarDateString } from '../../utils/dateUtils';
+import { parseCalendarDate, toCalendarDateString, mediumDate } from '../../utils/dateUtils';
 import { subYears } from 'date-fns';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberText } from '../retirement/formParts';
-import { RELATIONSHIP_LABELS, ageOn, mediumDate } from '../retirement/retirementText';
+import { RELATIONSHIP_LABELS, ageOn } from '../retirement/retirementText';
 import { retirementErrorText } from '../retirement/retirementErrors';
 
 const SEX_LABELS = { none: 'Not given', female: 'Female', male: 'Male' } as const;
@@ -61,7 +61,7 @@ const personSchema = (today: string) =>
       const adult = adultAgeProblem(values.birth_date, values.relationship, today);
       if (adult) context.addIssue({ code: 'custom', path: ['birth_date'], message: adult.message });
     }
-    if (!values.has_former_spouse || !ADULT_RELATIONSHIPS.includes(values.relationship)) return;
+    if (!values.has_former_spouse || !isAdultRelationship(values.relationship)) return;
     if (values.former_spouse_benefit === null || Number.isNaN(values.former_spouse_benefit)) context.addIssue({ code: 'custom', path: ['former_spouse_benefit'], message: 'Give their benefit at full retirement age' });
     if (!/^\d{4}-\d{2}-\d{2}$/.test(values.former_spouse_birth_date)) context.addIssue({ code: 'custom', path: ['former_spouse_birth_date'], message: 'Give their birth date' });
     if (values.former_spouse_marriage_years.trim() === '') context.addIssue({ code: 'custom', path: ['former_spouse_marriage_years'], message: 'Give how many years you were married' });
@@ -69,9 +69,6 @@ const personSchema = (today: string) =>
       if (values[field] > today) context.addIssue({ code: 'custom', path: [field], message: 'Can’t be in the future' });
     }
   });
-
-/** The relationships a former spouse is recorded for: the household's adults. */
-const ADULT_RELATIONSHIPS: readonly string[] = ['self', 'spouse', 'partner'];
 
 const formOf = (person: HouseholdPerson | null): HouseholdPersonFormData => {
   if (!person) return createDefaultHouseholdPersonForm();
@@ -93,7 +90,7 @@ const formOf = (person: HouseholdPerson | null): HouseholdPersonFormData => {
 
 /** The family facts a save sends: in_high_school for a child, the former spouse (or none) for an adult. */
 export function familyBody(values: HouseholdPersonFormData) {
-  const adult = ADULT_RELATIONSHIPS.includes(values.relationship);
+  const adult = isAdultRelationship(values.relationship);
   return {
     ...(values.relationship === 'child' ? { in_high_school: values.in_high_school } : {}),
     ...(adult
@@ -199,7 +196,7 @@ const PersonDialog: React.FC<PersonDialogProps> = ({ open, onOpenChange, person,
                 onCheckedChange={(checked) => setValue('in_high_school', checked, { shouldDirty: true })}
               />
             )}
-            {ADULT_RELATIONSHIPS.includes(relationshipNow) && (
+            {isAdultRelationship(relationshipNow) && (
               <>
                 <ToggleField
                   label="A former spouse"
@@ -309,7 +306,7 @@ const HouseholdPeopleCard: React.FC<HouseholdPeopleCardProps> = ({ people, loadi
       toast.success(`${person.name} deleted`);
     } catch (err) {
       logger.error({ err, code: errorCode(err) }, 'Failed to delete a household person');
-      toast.error(apiErrorMessage(err, 'Couldn’t delete the person'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

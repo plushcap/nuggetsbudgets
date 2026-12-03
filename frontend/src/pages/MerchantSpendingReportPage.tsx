@@ -1,5 +1,4 @@
 import React from 'react';
-import { useSearchParams } from 'react-router-dom';
 import { Box, Button, Flex, Table, Text } from '@radix-ui/themes';
 import { ResponsiveBar } from '@nivo/bar';
 import { REPORT_PAGE_LIMITS, isCalendarDay, type MerchantSpendingLine, type SpendingByMerchantResponse } from '@nuggets/shared';
@@ -7,10 +6,11 @@ import { getSpendingByMerchant } from '../services/api';
 import { useBudgetPeriodsQuery, useSpendingByMerchantQuery } from '../hooks/queries';
 import { useBudgetPeriodSelection, periodLabel } from '../hooks/useBudgetPeriodSelection';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
+import { useUrlParams } from '../hooks/useUrlParams';
 import { useChartTheme } from '../hooks/useChartTheme';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { centsOf } from '../utils/currency';
-import { formatCalendarDate } from '../utils/dateUtils';
+import { mediumDate } from '../utils/dateUtils';
 import { csvAmount, csvOf, everyPage, type CsvColumn } from '../utils/reportCsv';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageLoader from '../components/PageLoader';
@@ -88,8 +88,6 @@ export async function merchantCsv(range: { start_date: string; end_date: string 
   return csvOf(MERCHANT_COLUMNS, merchantRows(lines, totalNet, 1));
 }
 
-const day = (value: string) => formatCalendarDate(value, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-
 const TopChart: React.FC<{ report: SpendingByMerchantResponse }> = ({ report }) => {
   const chart = useChartTheme();
   // Biggest at the top: nivo draws a horizontal chart's first bar at the bottom.
@@ -134,7 +132,7 @@ const TopChart: React.FC<{ report: SpendingByMerchantResponse }> = ({ report }) 
 };
 
 const MerchantSpendingReportPage: React.FC = () => {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { params: searchParams, set: setParams, page } = useUrlParams({ replace: true });
   const periodsQuery = useBudgetPeriodsQuery();
   const { currentPeriod } = useBudgetPeriodSelection(periodsQuery.data ?? EMPTY_LIST);
   const { today } = useHouseholdToday();
@@ -146,17 +144,7 @@ const MerchantSpendingReportPage: React.FC = () => {
   const custom = !!customStart && !!customEnd && isCalendarDay(customStart) && isCalendarDay(customEnd);
   const startDate = custom ? customStart : (currentPeriod?.start_date ?? `${today.slice(0, 7)}-01`);
   const endDate = custom ? customEnd : (currentPeriod?.end_date ?? today);
-  const page = Math.max(1, Number.parseInt(searchParams.get('page') ?? '1', 10) || 1);
   const waiting = !custom && periodsQuery.isLoading;
-
-  const setParams = (values: Record<string, string | null>) => {
-    const next = new URLSearchParams(searchParams);
-    for (const [key, value] of Object.entries(values)) {
-      if (value === null || value === '') next.delete(key);
-      else next.set(key, value);
-    }
-    setSearchParams(next, { replace: true });
-  };
 
   const backwards = startDate > endDate;
   const reportQuery = useSpendingByMerchantQuery(
@@ -164,7 +152,7 @@ const MerchantSpendingReportPage: React.FC = () => {
     { meta: { suppressErrorToast: true } },
   );
   const report = reportQuery.data;
-  const rangeName = !custom && currentPeriod ? periodLabel(currentPeriod) : `${day(startDate)} – ${day(endDate)}`;
+  const rangeName = !custom && currentPeriod ? periodLabel(currentPeriod) : `${mediumDate(startDate)} – ${mediumDate(endDate)}`;
 
   const filters = (
     <FilterBar label="Report options">
@@ -276,7 +264,7 @@ const MerchantSpendingReportPage: React.FC = () => {
                 <Table.Cell justify="end" className="max-sm:hidden">
                   <Money amount={row.average} />
                 </Table.Cell>
-                <Table.Cell className="max-sm:hidden whitespace-nowrap">{day(row.last_date)}</Table.Cell>
+                <Table.Cell className="max-sm:hidden whitespace-nowrap">{mediumDate(row.last_date)}</Table.Cell>
                 <Table.Cell justify="end" className="max-sm:hidden">
                   <Text color="gray">{row.share}</Text>
                 </Table.Cell>

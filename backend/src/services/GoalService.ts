@@ -11,7 +11,7 @@ import { addMonths, daysBetween, firstOfMonth, lastOfMonth } from '../utils/cale
 import { centsToAmount, centsToNumber, invalidAmountAnswer, numericToCents, readCents } from '../utils/money.js';
 import { type GOAL_HISTORY_PERIODS, type GoalCreateInput, type GoalUpdateInput, goalStatus, monthIndexOf } from '@nuggets/shared';
 import { projectedDay } from '../utils/goalProjection.js';
-import { oneRow } from '../utils/present.js';
+import { oneRow, present } from '../utils/present.js';
 
 /** The average length of a month in days (365.25 / 12). */
 const DAYS_PER_MONTH = 30.4375;
@@ -198,6 +198,155 @@ async function closeLink(goalId: number, accountId: number): Promise<void> {
     `.execute(getDb());
 }
 
+/** A goal's progress now (GoalService.calculateCurrentProgress), in dollars. */
+interface CurrentProgress {
+    totalFromAccounts: number;
+    totalProgress: number;
+}
+
+/**
+ * One goal's points asked of the progress query: at `dates` (null for today), with the links and
+ * hiding of `linksAsOf` at every one when it is given, else each date's own.
+ */
+interface ProgressRequest {
+    goalId: number;
+    dates: ReadonlyArray<string | null>;
+    linksAsOf?: string | null | undefined;
+}
+
+/** A goal's first day (the day it was created, in the application time zone) and today. */
+interface GoalLife {
+    firstDay: string;
+    today: string;
+}
+
+/** What a goal's projection reads of its row. */
+interface ProjectionGoal {
+    target_amount: string | null;
+    estimated_monthly_contribution: string | null;
+    target_date: string | null;
+}
+
+/** A goal's projected completion (GoalService.projectCompletion). */
+export interface GoalProjection {
+    currentProgress: number;
+    targetAmount: number | null;
+    remainingAmount: number | null;
+    pastPerformanceMonths: number | null;
+    plannedContributionMonths: number | null;
+    /** Calendar dates ('YYYY-MM-DD'). */
+    pastPerformanceDate: string | null;
+    plannedContributionDate: string | null;
+}
+
+/**
+ * The days a goal's growth rate is measured at (GoalService.calculateGrowthRate): the latest
+ * `months + 1` points of its progress history over its life so far, month ends and today. Null
+ * with fewer than 3, so a goal begun this month or last has no rate yet.
+ */
+function growthDates({ firstDay, today }: GoalLife, months: number): string[] | null {
+    // Far enough back to hold `months + 1` points, and not before the goal began.
+    const earliest = addMonths(firstOfMonth(today), -(months + 1));
+    const dates = progressHistoryDates(firstDay > earliest ? firstDay : earliest, today, today).slice(-(months + 1));
+    // Not enough history to calculate growth rate
+    return dates.length < 3 ? null : dates;
+}
+
+/** The growth per month that `points` (ascending) show: the change from the oldest to the newest over the months between them. */
+function growthOf(points: readonly GoalProgressPoint[]): number | null {
+    const newest = points.at(-1);
+    const oldest = points[0];
+    if (!newest || !oldest) return null;
+    const elapsedMonths = daysBetween(oldest.snapshot_date, newest.snapshot_date) / DAYS_PER_MONTH;
+    if (elapsedMonths <= 0) return null;
+
+    const changeCents = numericToCents(newest.total_progress) - numericToCents(oldest.total_progress);
+    return centsToNumber(changeCents) / elapsedMonths;
+}
+
+/**
+ * What a goal has left to reach its target at `currentProgress`, in cents (0 or less once
+ * reached); null for a goal with no target. In cents: as floats, 160.25 - 159.95 came out as
+ * 0.30000000000001137.
+ */
+function centsToTarget(goal: ProjectionGoal, currentProgress: number): number | null {
+    return goal.target_amount == null ? null : numericToCents(goal.target_amount) - numericToCents(currentProgress);
+}
+
+/**
+ * A goal's projection from its row and its progress now. `today` and `growthRate` (its growth
+ * per month, GoalService.calculateGrowthRate) are asked for only when the projection needs them:
+ * today once it has a target, the rate while it has some of it left to reach.
+ */
+async function projectionOf(
+    goal: ProjectionGoal,
+    currentProgress: number,
+    today: () => Promise<string>,
+    growthRate: () => Promise<number | null>
+): Promise<GoalProjection> {
+    const monthlyCents = numericToCents(goal.estimated_monthly_contribution ?? 0);
+    const remainingCents = centsToTarget(goal, currentProgress);
+    // No target (a goal made as a budget item, before goals were their own): nothing to reach,
+    // so no remaining and no date. It read as reached today (NaN target, 0 - progress left).
+    if (goal.target_amount == null || remainingCents === null) {
+        return {
+            currentProgress,
+            targetAmount: null,
+            remainingAmount: null,
+            pastPerformanceMonths: null,
+            plannedContributionMonths: null,
+            pastPerformanceDate: null,
+            plannedContributionDate: null,
+        };
+    }
+    const targetAmount = centsToNumber(numericToCents(goal.target_amount));
+    const remainingAmount = centsToNumber(remainingCents);
+    const day = await today();
+
+    // If already at or over target, return immediately
+    if (remainingAmount <= 0) {
+        return {
+            currentProgress,
+            targetAmount,
+            remainingAmount,
+            pastPerformanceMonths: 0,
+            plannedContributionMonths: 0,
+            pastPerformanceDate: day,
+            plannedContributionDate: day
+        };
+    }
+
+    // Calculate based on past performance (3+ months of history)
+    const rate = await growthRate();
+    let pastPerformanceMonths: number | null = null;
+    let pastPerformanceDate: string | null = null;
+
+    if (rate !== null && rate > 0) {
+        pastPerformanceMonths = Math.ceil(remainingAmount / rate);
+        pastPerformanceDate = projectedDay(day, pastPerformanceMonths, goal.target_date);
+    }
+
+    // Calculate based on planned contributions
+    let plannedContributionMonths: number | null = null;
+    let plannedContributionDate: string | null = null;
+
+    if (monthlyCents > 0) {
+        // In whole cents: as floats, 1.10 left at 0.10 a month came out as 12 months, not 11.
+        plannedContributionMonths = Math.ceil(remainingCents / monthlyCents);
+        plannedContributionDate = projectedDay(day, plannedContributionMonths, goal.target_date);
+    }
+
+    return {
+        currentProgress,
+        targetAmount,
+        remainingAmount,
+        pastPerformanceMonths,
+        plannedContributionMonths,
+        pastPerformanceDate,
+        plannedContributionDate
+    };
+}
+
 /**
  * GoalService - Manages financial goal tracking and progress calculations
  *
@@ -219,16 +368,26 @@ export class GoalService {
      * Current progress for a goal: its progress as of today ({@link progressAt}), so this
      * figure and the last point of its history are one definition.
      */
-    async calculateCurrentProgress(goalId: number): Promise<{
-        totalFromAccounts: number;
-        totalProgress: number;
-    }> {
-        // One date asked for, one point.
-        const now = oneRow(await this.progressQuery(goalId, sql`SELECT app_today()`), 'the progress query');
-        return {
-            totalFromAccounts: centsToNumber(numericToCents(now.total_from_accounts)),
-            totalProgress: centsToNumber(numericToCents(now.total_progress))
-        };
+    async calculateCurrentProgress(goalId: number): Promise<CurrentProgress> {
+        return oneRow([...(await this.currentProgressOf([goalId])).values()], 'the progress query');
+    }
+
+    /**
+     * {@link calculateCurrentProgress} of each of the goals, in one query: each goal's progress
+     * as of today. A goal that isn't the tenant's has its progress of nothing linked, 0.
+     */
+    private async currentProgressOf(goalIds: readonly number[]): Promise<Map<number, CurrentProgress>> {
+        // One date asked for each goal (today: app_today(), in the same query), one point each.
+        const points = await this.progressQuery(goalIds.map((goalId) => ({ goalId, dates: [null] })));
+        const progress = new Map<number, CurrentProgress>();
+        for (const [goalId, [now]] of points) {
+            if (!now) continue;
+            progress.set(goalId, {
+                totalFromAccounts: centsToNumber(numericToCents(now.total_from_accounts)),
+                totalProgress: centsToNumber(numericToCents(now.total_progress))
+            });
+        }
+        return progress;
     }
 
     /**
@@ -257,34 +416,48 @@ export class GoalService {
         dates: readonly string[],
         options: { linksAsOf?: string | undefined } = {}
     ): Promise<GoalProgressPoint[]> {
-        if (dates.length === 0) return [];
-        return this.progressQuery(goalId, sql`SELECT unnest(${[...dates]}::date[])`, options.linksAsOf ?? null);
+        return (await this.progressQuery([{ goalId, dates, linksAsOf: options.linksAsOf ?? null }])).get(goalId) ?? [];
     }
 
     /**
-     * {@link progressAt}'s query, at the dates `dates` selects (one date column), with the
-     * links and hiding of `linksAsOf` (a calendar date) at every date when it is given: the
-     * current progress asks for app_today() in the same query, not in another first.
+     * {@link progressAt}'s query, for several goals at once: each request's goal at its
+     * `dates` (null for today, app_today() in the same query, not read in another first), with
+     * the links and hiding of its `linksAsOf` (a calendar date) at every date when it is given.
+     * Each goal's points, ascending, one per distinct date; a goal with no date asked for has
+     * none. A goal is asked for once.
      */
-    private async progressQuery(goalId: number, dates: RawBuilder<unknown>, linksAsOf: string | null = null): Promise<GoalProgressPoint[]> {
+    private async progressQuery(requests: readonly ProgressRequest[]): Promise<Map<number, GoalProgressPoint[]>> {
+        const goalIds: number[] = [];
+        const dates: Array<string | null> = [];
+        const linksAsOf: Array<string | null> = [];
+        for (const request of requests) {
+            for (const date of request.dates) {
+                goalIds.push(request.goalId);
+                dates.push(date);
+                linksAsOf.push(request.linksAsOf ?? null);
+            }
+        }
+        const points = new Map<number, GoalProgressPoint[]>();
+        if (goalIds.length === 0) return points;
         // Set-returning functions and range joins: raw sql.
-        const { rows } = await sql<GoalProgressPoint>`
+        const { rows } = await sql<GoalProgressPoint & { goal_id: number }>`
             WITH points AS (
-                SELECT DISTINCT d.as_of FROM (${dates}) AS d(as_of)
+                SELECT DISTINCT p.goal_id, COALESCE(p.as_of, app_today()) AS as_of, p.links_as_of
+                  FROM unnest(${goalIds}::int[], ${dates}::date[], ${linksAsOf}::date[]) AS p(goal_id, as_of, links_as_of)
             ), dates AS (
                 -- Each point, the day whose links and hiding it takes (its own, or
                 -- linksAsOf), and whether that day is today or later: then the links open
                 -- now and the hide_account flags, whatever days the ranges were stored with.
-                SELECT p.as_of, s.links_day, s.links_day >= app_today() AS is_now
+                SELECT p.goal_id, p.as_of, s.links_day, s.links_day >= app_today() AS is_now
                   FROM points p
-                  CROSS JOIN LATERAL (SELECT COALESCE(${linksAsOf}::date, p.as_of) AS links_day) s
+                  CROSS JOIN LATERAL (SELECT COALESCE(p.links_as_of, p.as_of) AS links_day) s
             ), counted_accounts AS (
                 -- On each date, the accounts the goal counts: linked to it then, and not
                 -- hidden then. DISTINCT: an account counts once, however its links fall.
-                SELECT DISTINCT d.as_of, ga.account_id
+                SELECT DISTINCT d.goal_id, d.as_of, ga.account_id
                   FROM dates d
                   JOIN goal_accounts ga
-                    ON ga.goal_id = ${goalId}
+                    ON ga.goal_id = d.goal_id
                    AND CASE WHEN d.is_now THEN ga.valid_to IS NULL
                             ELSE ga.valid_from <= d.links_day AND (ga.valid_to IS NULL OR d.links_day < ga.valid_to) END
                   JOIN accounts a ON a.id = ga.account_id
@@ -295,24 +468,30 @@ export class GoalService {
                                    AND (h.hidden_from IS NULL OR h.hidden_from <= d.links_day)
                                    AND (h.hidden_to IS NULL OR d.links_day < h.hidden_to)) END
             ), from_accounts AS (
-                SELECT ca.as_of, SUM(b.balance) AS total
+                SELECT ca.goal_id, ca.as_of, SUM(b.balance) AS total
                   FROM counted_accounts ca
-                  JOIN account_balances_as_of(ARRAY(SELECT DISTINCT account_id FROM counted_accounts), ARRAY(SELECT as_of FROM dates)) b
+                  JOIN account_balances_as_of(ARRAY(SELECT DISTINCT account_id FROM counted_accounts), ARRAY(SELECT DISTINCT as_of FROM dates)) b
                     ON b.account_id = ca.account_id AND b.as_of = ca.as_of
-                 GROUP BY ca.as_of
+                 GROUP BY ca.goal_id, ca.as_of
             )
-            SELECT d.as_of::text AS snapshot_date,
+            SELECT d.goal_id,
+                   d.as_of::text AS snapshot_date,
                    round(COALESCE(fa.total, 0), 2)::text AS total_from_accounts,
                    round(COALESCE(fa.total, 0), 2)::text AS total_progress
               FROM dates d
-              LEFT JOIN from_accounts fa ON fa.as_of = d.as_of
-             ORDER BY d.as_of
+              LEFT JOIN from_accounts fa ON fa.goal_id = d.goal_id AND fa.as_of = d.as_of
+             ORDER BY d.goal_id, d.as_of
         `.execute(getDb());
-        return rows;
+        for (const { goal_id, ...point } of rows) {
+            const goalPoints = points.get(goal_id);
+            if (goalPoints) goalPoints.push(point);
+            else points.set(goal_id, [point]);
+        }
+        return points;
     }
 
     /** The goal's first day (the day it was created, in the application time zone) and today. */
-    private async goalLife(goalId: number): Promise<{ firstDay: string; today: string }> {
+    private async goalLife(goalId: number): Promise<GoalLife> {
         const { rows } = await sql<{ first_day: string; today: string }>`
             SELECT (created_at AT TIME ZONE app_timezone())::date::text AS first_day, app_today()::text AS today
               FROM goals
@@ -337,24 +516,22 @@ export class GoalService {
      * or took away.
      */
     async calculateGrowthRate(goalId: number, months: number = 3): Promise<number | null> {
-        const { firstDay, today } = await this.goalLife(goalId);
-        // Far enough back to hold `months + 1` points, and not before the goal began.
-        const earliest = addMonths(firstOfMonth(today), -(months + 1));
-        const dates = progressHistoryDates(firstDay > earliest ? firstDay : earliest, today, today).slice(-(months + 1));
-        if (dates.length < 3) {
-            // Not enough history to calculate growth rate
-            return null;
+        const life = await this.goalLife(goalId);
+        return (await this.growthRates([{ goalId, life }], months)).get(goalId) ?? null;
+    }
+
+    /**
+     * {@link calculateGrowthRate} of each of the goals, given its life (its first day, and
+     * today), in one progress query for all of them: null for a goal with too little history.
+     */
+    private async growthRates(goals: ReadonlyArray<{ goalId: number; life: GoalLife }>, months: number): Promise<Map<number, number | null>> {
+        const requests: ProgressRequest[] = [];
+        for (const { goalId, life } of goals) {
+            const dates = growthDates(life, months);
+            if (dates) requests.push({ goalId, dates, linksAsOf: dates[dates.length - 1] ?? null });
         }
-
-        const points = await this.progressAt(goalId, dates, { linksAsOf: dates[dates.length - 1] });
-        const newest = points.at(-1);
-        const oldest = points[0];
-        if (!newest || !oldest) return null;
-        const elapsedMonths = daysBetween(oldest.snapshot_date, newest.snapshot_date) / DAYS_PER_MONTH;
-        if (elapsedMonths <= 0) return null;
-
-        const changeCents = numericToCents(newest.total_progress) - numericToCents(oldest.total_progress);
-        return centsToNumber(changeCents) / elapsedMonths;
+        const points = await this.progressQuery(requests);
+        return new Map(goals.map(({ goalId }) => [goalId, growthOf(points.get(goalId) ?? [])]));
     }
 
     /**
@@ -363,16 +540,7 @@ export class GoalService {
      * - Based on past performance (actual growth rate)
      * - Based on planned contributions (estimated_monthly_contribution)
      */
-    async projectCompletion(goalId: number, knownProgress?: { totalProgress: number }): Promise<{
-        currentProgress: number;
-        targetAmount: number | null;
-        remainingAmount: number | null;
-        pastPerformanceMonths: number | null;
-        plannedContributionMonths: number | null;
-        /** Calendar dates ('YYYY-MM-DD'). */
-        pastPerformanceDate: string | null;
-        plannedContributionDate: string | null;
-    }> {
+    async projectCompletion(goalId: number, knownProgress?: { totalProgress: number }): Promise<GoalProjection> {
         // Get goal details
         const goalRows = await getDb()
             .selectFrom('goals')
@@ -385,72 +553,10 @@ export class GoalService {
             throw new Error(`Goal not found with id: ${goalId}`);
         }
 
-        const monthlyCents = numericToCents(goal.estimated_monthly_contribution ?? 0);
-
         // Current progress: reuse the caller's when it already computed it.
         const progress = knownProgress ?? await this.calculateCurrentProgress(goalId);
-        const currentProgress = progress.totalProgress;
-        // No target (a goal made as a budget item, before goals were their own): nothing to reach,
-        // so no remaining and no date. It read as reached today (NaN target, 0 - progress left).
-        if (goal.target_amount == null) {
-            return {
-                currentProgress,
-                targetAmount: null,
-                remainingAmount: null,
-                pastPerformanceMonths: null,
-                plannedContributionMonths: null,
-                pastPerformanceDate: null,
-                plannedContributionDate: null,
-            };
-        }
-        const targetAmount = centsToNumber(numericToCents(goal.target_amount));
-        // In cents: as floats, 160.25 - 159.95 came out as 0.30000000000001137.
-        const remainingCents = numericToCents(goal.target_amount) - numericToCents(currentProgress);
-        const remainingAmount = centsToNumber(remainingCents);
-        const today = await appToday();
-
-        // If already at or over target, return immediately
-        if (remainingAmount <= 0) {
-            return {
-                currentProgress,
-                targetAmount,
-                remainingAmount,
-                pastPerformanceMonths: 0,
-                plannedContributionMonths: 0,
-                pastPerformanceDate: today,
-                plannedContributionDate: today
-            };
-        }
-
         // Calculate based on past performance (3+ months of history)
-        const growthRate = await this.calculateGrowthRate(goalId, 3);
-        let pastPerformanceMonths: number | null = null;
-        let pastPerformanceDate: string | null = null;
-
-        if (growthRate !== null && growthRate > 0) {
-            pastPerformanceMonths = Math.ceil(remainingAmount / growthRate);
-            pastPerformanceDate = projectedDay(today, pastPerformanceMonths, goal.target_date);
-        }
-
-        // Calculate based on planned contributions
-        let plannedContributionMonths: number | null = null;
-        let plannedContributionDate: string | null = null;
-
-        if (monthlyCents > 0) {
-            // In whole cents: as floats, 1.10 left at 0.10 a month came out as 12 months, not 11.
-            plannedContributionMonths = Math.ceil(remainingCents / monthlyCents);
-            plannedContributionDate = projectedDay(today, plannedContributionMonths, goal.target_date);
-        }
-
-        return {
-            currentProgress,
-            targetAmount,
-            remainingAmount,
-            pastPerformanceMonths,
-            plannedContributionMonths,
-            pastPerformanceDate,
-            plannedContributionDate
-        };
+        return projectionOf(goal, progress.totalProgress, () => appToday(), () => this.calculateGrowthRate(goalId, 3));
     }
 
     /**
@@ -584,8 +690,10 @@ export class GoalService {
     /**
      * The goals that aren't archived, by target date (then newest first), each with how many
      * accounts it links now (a closed link is history), its progress and its projected
-     * completion date. One goal at a time: every query shares the request's transaction, so a
-     * Promise.all would only queue on it.
+     * completion date: what {@link calculateCurrentProgress} and {@link projectCompletion}
+     * answer for it. The list's query reads each goal's first day and today (one day for the
+     * whole list), the progress of every goal is one query, and the growth rate of every goal
+     * still short of its target one more ({@link growthRates}), where each goal made five.
      */
     async listGoals() {
         // The links open now, counted once each (GROUP BY the goal's key).
@@ -608,16 +716,30 @@ export class GoalService {
                 'g.updated_at',
             ])
             .select((eb) => [eb.fn.count<string>('ga.id').distinct().as('account_count')])
+            .select([
+                sql<string>`(g.created_at AT TIME ZONE app_timezone())::date::text`.as('first_day'),
+                sql<string>`app_today()::text`.as('today'),
+            ])
             .where('g.status', '!=', goalStatus.enum.archived)
             .groupBy('g.id')
             .orderBy('g.target_date', 'asc')
             .orderBy('g.created_at', 'desc')
             .execute();
 
+        const progressOf = await this.currentProgressOf(rows.map((row) => row.id));
+        const progressOfGoal = (id: number) => present(progressOf.get(id), 'the progress query');
+        // The growth rate only of the goals still short of their target: a projection reads it of no other.
+        const rates = await this.growthRates(
+            rows
+                .filter((row) => (centsToTarget(row, progressOfGoal(row.id).totalProgress) ?? 0) > 0)
+                .map((row) => ({ goalId: row.id, life: { firstDay: row.first_day, today: row.today } })),
+            3
+        );
+
         const goals = [];
-        for (const { id, ...goal } of rows) {
-            const progress = await this.calculateCurrentProgress(id);
-            const projection = await this.projectCompletion(id, progress);
+        for (const { id, first_day: _firstDay, today, ...goal } of rows) {
+            const progress = progressOfGoal(id);
+            const projection = await projectionOf(goal, progress.totalProgress, async () => today, async () => rates.get(id) ?? null);
             goals.push({
                 ...goal,
                 ...this.progressFigures(goal.target_amount, progress),

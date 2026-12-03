@@ -1,4 +1,5 @@
 import type { BasisEntry, BasisRule, RetirementBasisAnswer } from '@nuggets/shared';
+import { joinNames } from '@nuggets/shared';
 import { centsOf } from '../../utils/currency';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import { BASIS_KIND_LABEL, BASIS_RULE_SOURCE_LABEL } from './rothBasisWords';
@@ -211,7 +212,7 @@ export function untaggedText(basis: RetirementBasisAnswer, formatDay: (day: stri
   const shown = basis.untagged_transactions;
   if (shown.length === 0) return '';
   const items = shown.map((d) => `${formatDay(d.transaction_date)} (${money(centsOf(d.amount))})`);
-  const list = items.length === 1 ? items[0] : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+  const list = joinNames(items);
   const more = basis.layers.untagged.count > shown.length ? `, and ${basis.layers.untagged.count - shown.length} more` : '';
   const sources = [...new Set(shown.map((d) => d.from_account_name))];
   const from = sources.length === 1 && sources[0] ? `, ${shown.length === 1 ? 'from' : shown.length === 2 ? 'both from' : 'all from'} ${sources[0]}` : '';

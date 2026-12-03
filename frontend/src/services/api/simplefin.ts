@@ -20,9 +20,8 @@ import {
   type SimpleFinAccountDetailResponse,
   type SimpleFinRawTransaction,
 } from '@nuggets/shared';
-import { API_BASE_URL, getAuthHeaders, handleResponse } from './base';
+import { apiGet, apiPatch, apiPost } from './base';
 import { parseAnswer } from './parseAnswer';
-import { logger } from '../../utils/logger';
 import type { SimpleFinAccountsResponse } from './types';
 
 export type { SimpleFinAccountDetailResponse, SimpleFinRawTransaction };
@@ -31,35 +30,20 @@ export type { SimpleFinAccountDetailResponse, SimpleFinRawTransaction };
  * Connect a Nuggets account to a SimpleFin bank account
  */
 export const connectAccountToBank = async (accountUuid: string, importAccountId: string): Promise<void> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/accounts/${accountUuid}/connect-bank`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({
-        import_account_id: importAccountId
-      }),
-    });
-    parseAnswer(bankLinkChangedResponseSchema, await handleResponse<unknown>(response), 'bank account linked');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/simplefin/connect' }, 'Failed to connect account to bank');
-    throw error;
-  }
+  parseAnswer(
+    bankLinkChangedResponseSchema,
+    await apiPost<unknown>(`/accounts/${accountUuid}/connect-bank`, {
+      import_account_id: importAccountId
+    }),
+    'bank account linked',
+  );
 };
 
 /**
  * Disconnect a bank account from SimpleFin
  */
 export const disconnectBankAccount = async (accountUuid: string): Promise<void> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/accounts/${accountUuid}/disconnect-bank`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-    });
-    parseAnswer(bankLinkChangedResponseSchema, await handleResponse<unknown>(response), 'bank account unlinked');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/simplefin/disconnect' }, 'Failed to disconnect bank account');
-    throw error;
-  }
+  parseAnswer(bankLinkChangedResponseSchema, await apiPost<unknown>(`/accounts/${accountUuid}/disconnect-bank`), 'bank account unlinked');
 };
 
 /**
@@ -74,33 +58,14 @@ export const updateAccountImportSettings = async (accountUuid: string, settings:
   import_auto_review?: boolean;
   import_default_assigned_to?: number | null;
 }): Promise<void> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/accounts/${accountUuid}/import-settings`, {
-      method: 'PATCH',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(settings),
-    });
-    parseAnswer(bankLinkChangedResponseSchema, await handleResponse<unknown>(response), 'account import settings');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/accounts/import-settings' }, 'Failed to update account import settings');
-    throw error;
-  }
+  parseAnswer(bankLinkChangedResponseSchema, await apiPatch<unknown>(`/accounts/${accountUuid}/import-settings`, settings), 'account import settings');
 };
 
 /**
  * Get all SimpleFin accounts with mapping and status info
  */
-export const getSimpleFinAccounts = async (): Promise<SimpleFinAccountsResponse> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/import/simplefin-accounts`, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(simpleFinAccountsResponseSchema, await handleResponse<unknown>(response), 'SimpleFin accounts');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/import/simplefin-accounts' }, 'Failed to fetch SimpleFin accounts');
-    throw error;
-  }
-};
+export const getSimpleFinAccounts = async (): Promise<SimpleFinAccountsResponse> =>
+  parseAnswer(simpleFinAccountsResponseSchema, await apiGet<unknown>('/import/simplefin-accounts'), 'SimpleFin accounts');
 
 /**
  * Live, read-only drill-down: pull the last `days` (default 60) of raw SimpleFin
@@ -110,14 +75,6 @@ export const getSimpleFinAccountTransactions = async (
   accountId: string,
   days = 60,
 ): Promise<SimpleFinAccountDetailResponse> => {
-  try {
-    const qs = queryString(simpleFinAccountTransactionsQuery, { account_id: accountId, days });
-    const response = await fetch(`${API_BASE_URL}/import/simplefin-account-transactions${qs}`, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(simpleFinAccountDetailResponseSchema, await handleResponse<unknown>(response), 'SimpleFin account detail');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/import/simplefin-account-transactions' }, 'Failed to fetch SimpleFin account detail');
-    throw error;
-  }
+  const qs = queryString(simpleFinAccountTransactionsQuery, { account_id: accountId, days });
+  return parseAnswer(simpleFinAccountDetailResponseSchema, await apiGet<unknown>(`/import/simplefin-account-transactions${qs}`), 'SimpleFin account detail');
 };

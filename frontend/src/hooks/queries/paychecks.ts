@@ -115,10 +115,11 @@ export function usePaycheckCategoryRulesQuery(employer: string | undefined, opti
  * write refused because its pay year was closed meanwhile fetches the pay years again too, so the
  * pages show the lock.
  */
-function usePaycheckWrite<A, R>(write: (args: A) => Promise<R>, movesPayYears = true) {
+function usePaycheckWrite<A, R>(write: (args: A) => Promise<R>, movesPayYears = true, errorMessage?: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: write,
+    ...(errorMessage === undefined ? {} : { meta: { errorMessage } }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: paycheckKeys.all });
       invalidateRetirementModels(queryClient);
@@ -188,5 +189,5 @@ export const useRestorePaycheckCategoryDefaultsMutation = () => usePaycheckWrite
 
 export const useCreatePaycheckCategoryRuleMutation = () => usePaycheckWrite((body: PaycheckCategoryRuleCreateBody) => createPaycheckCategoryRule(body), false);
 export const useUpdatePaycheckCategoryRuleMutation = () =>
-  usePaycheckWrite(({ uuid, body }: { uuid: string; body: PaycheckCategoryRuleUpdateBody }) => updatePaycheckCategoryRule(uuid, body), false);
-export const useDeletePaycheckCategoryRuleMutation = () => usePaycheckWrite((uuid: string) => deletePaycheckCategoryRule(uuid), false);
+  usePaycheckWrite(({ uuid, body }: { uuid: string; body: PaycheckCategoryRuleUpdateBody }) => updatePaycheckCategoryRule(uuid, body), false, 'Failed to save the rule');
+export const useDeletePaycheckCategoryRuleMutation = () => usePaycheckWrite((uuid: string) => deletePaycheckCategoryRule(uuid), false, 'Failed to delete the rule');

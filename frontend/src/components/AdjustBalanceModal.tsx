@@ -14,8 +14,9 @@ import { Money, ledgerMoney } from './LedgerMoneyFormat';
 import { useAdjustBalanceMutation } from '../hooks/queries';
 import { useFormReset } from '../hooks/useFormReset';
 import { centsToAmount, toCents } from '../utils/currency';
-import { formatInstantDate } from '../utils/dateUtils';
+import { formatInstantDate, MEDIUM_DATE } from '../utils/dateUtils';
 import { SMALL_TEXT } from './templateStyles';
+import { errorMessage } from '../utils/errors';
 
 interface AdjustBalanceModalProps {
   open: boolean;
@@ -135,7 +136,7 @@ const AdjustBalanceModal: React.FC<AdjustBalanceModalProps> = ({
       }
       onOpenChange(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not adjust balance');
+      toast.error(errorMessage(err, 'Could not adjust balance'));
     }
   };
 
@@ -149,7 +150,7 @@ const AdjustBalanceModal: React.FC<AdjustBalanceModalProps> = ({
   // the bank's day, until the person types another.
   const holdsBankTarget =
     bankTarget !== null && targetBalance !== null && !Number.isNaN(targetBalance) && toCents(targetBalance) === toCents(bankTarget);
-  const bankAsOf = formatInstantDate(bankBalanceDate ?? null, undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  const bankAsOf = formatInstantDate(bankBalanceDate ?? null, undefined, MEDIUM_DATE);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>

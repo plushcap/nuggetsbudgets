@@ -7,6 +7,7 @@ import type { SplitItem } from '../../services/api/transactions';
 import { toCents } from '../../utils/currency';
 import { logger } from '../../utils/logger';
 import type { Tag } from '../TagSelector';
+import { errorMessage } from '../../utils/errors';
 
 /**
  * A split's category that stays (a person's, or one a one-way rule gave, which stays as a
@@ -113,8 +114,7 @@ export function useSplitEditor({ transaction, confirmAsync, whileSaving }: Split
       setIsEditing(false);
       toast.success('Transaction split successfully');
     } catch (err) {
-      const message = err instanceof Error ? err.message : '';
-      toast.error(message || 'Failed to split transaction');
+      toast.error(errorMessage(err, 'Failed to split transaction'));
     }
   };
 

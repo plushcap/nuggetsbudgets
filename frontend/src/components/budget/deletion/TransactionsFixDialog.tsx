@@ -10,7 +10,8 @@ import FormActions from '../../FormActions';
 import { ledgerMoney } from '../../LedgerMoneyFormat';
 import { apiErrorMessage } from '../../../utils/errors';
 import { EMPTY_LIST } from '../../../utils/emptyList';
-import { kindWords, plural, sameKindTargets, type DeletionItem } from './deletionParts';
+import { kindWords, sameKindTargets, type DeletionItem } from './deletionParts';
+import { plural } from '@nuggets/shared';
 
 interface TransactionsFixDialogProps {
   item: DeletionItem;

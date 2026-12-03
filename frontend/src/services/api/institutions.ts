@@ -14,10 +14,9 @@ import {
   type InstitutionDeletedResponse,
   type institutionWriteSchema,
 } from '@nuggets/shared';
-import { API_BASE_URL, apiDelete, apiPostFormData, getAuthHeaders, handleResponse } from './base';
+import { apiDelete, apiGet, apiPost, apiPostFormData, apiPut } from './base';
 import type { Institution, RequestBody } from './types';
 import { parseAnswer } from './parseAnswer';
-import { logger } from '../../utils/logger';
 
 /**
  * POST /api/institutions and PUT /api/institutions/:uuid body (`institutionWriteSchema`): the
@@ -30,17 +29,8 @@ export type InstitutionWriteBody = RequestBody<typeof institutionWriteSchema>;
  *
  * @returns Array of institutions, each with its account count
  */
-export const getInstitutions = async (): Promise<Institution[]> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/institutions`, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(institutionListResponseSchema, await handleResponse<unknown>(response), 'institutions');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/institutions' }, 'Failed to fetch institutions');
-    throw error;
-  }
-};
+export const getInstitutions = async (): Promise<Institution[]> =>
+  parseAnswer(institutionListResponseSchema, await apiGet<unknown>('/institutions'), 'institutions');
 
 /**
  * Get a single institution by UUID
@@ -48,17 +38,8 @@ export const getInstitutions = async (): Promise<Institution[]> => {
  * @param uuid - Institution UUID
  * @returns Institution details
  */
-export const getInstitution = async (uuid: string): Promise<Institution> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/institutions/${uuid}`, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(institutionResponseSchema, await handleResponse<unknown>(response), 'institution');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/institutions' }, 'Failed to fetch institution');
-    throw error;
-  }
-};
+export const getInstitution = async (uuid: string): Promise<Institution> =>
+  parseAnswer(institutionResponseSchema, await apiGet<unknown>(`/institutions/${uuid}`), 'institution');
 
 /**
  * Create a new financial institution
@@ -66,19 +47,8 @@ export const getInstitution = async (uuid: string): Promise<Institution> => {
  * @param institutionData - Institution data (name and optional notes)
  * @returns Created institution
  */
-export const createInstitution = async (institutionData: InstitutionWriteBody): Promise<Institution> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/institutions`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(institutionData),
-    });
-    return parseAnswer(institutionResponseSchema, await handleResponse<unknown>(response), 'institution');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/institutions' }, 'Failed to create institution');
-    throw error;
-  }
-};
+export const createInstitution = async (institutionData: InstitutionWriteBody): Promise<Institution> =>
+  parseAnswer(institutionResponseSchema, await apiPost<unknown>('/institutions', institutionData), 'institution');
 
 /**
  * Update an existing financial institution
@@ -87,19 +57,8 @@ export const createInstitution = async (institutionData: InstitutionWriteBody): 
  * @param institutionData - The whole institution (a PUT replaces it): notes that are none are null
  * @returns Updated institution
  */
-export const updateInstitution = async (uuid: string, institutionData: InstitutionWriteBody): Promise<Institution> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/institutions/${uuid}`, {
-      method: 'PUT',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(institutionData),
-    });
-    return parseAnswer(institutionResponseSchema, await handleResponse<unknown>(response), 'institution');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/institutions' }, 'Failed to update institution');
-    throw error;
-  }
-};
+export const updateInstitution = async (uuid: string, institutionData: InstitutionWriteBody): Promise<Institution> =>
+  parseAnswer(institutionResponseSchema, await apiPut<unknown>(`/institutions/${uuid}`, institutionData), 'institution');
 
 /**
  * Delete a financial institution
@@ -107,18 +66,8 @@ export const updateInstitution = async (uuid: string, institutionData: Instituti
  * @param uuid - Institution UUID
  * @returns Deletion confirmation with deleted institution details
  */
-export const deleteInstitution = async (uuid: string): Promise<InstitutionDeletedResponse> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/institutions/${uuid}`, {
-      method: 'DELETE',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(institutionDeletedResponseSchema, await handleResponse<unknown>(response), 'deleted institution');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/institutions' }, 'Failed to delete institution');
-    throw error;
-  }
-};
+export const deleteInstitution = async (uuid: string): Promise<InstitutionDeletedResponse> =>
+  parseAnswer(institutionDeletedResponseSchema, await apiDelete<unknown>(`/institutions/${uuid}`), 'deleted institution');
 
 /**
  * Give an institution a logo, replacing any it had (multipart, field `logo`). The server takes

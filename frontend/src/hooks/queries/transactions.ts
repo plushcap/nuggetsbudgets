@@ -138,6 +138,7 @@ export function useSetTransactionCategoryMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ uuid, categoryUuid }: { uuid: string; categoryUuid: string | null }) => setTransactionCategory(uuid, categoryUuid),
+    meta: { errorMessage: 'Could not change the category' },
     onSuccess: (answer, { uuid }) => {
       qc.setQueryData(transactionKeys.detail(uuid), (current: unknown) => (current && typeof current === 'object' ? { ...current, ...answer } : current));
       invalidateTransactionData(qc);

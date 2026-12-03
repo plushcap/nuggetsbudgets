@@ -2,7 +2,7 @@ import React, { useId, useMemo, useState } from 'react';
 import { Controller, useFieldArray, useForm, useWatch, type Control, type FieldError, type Path } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Link, useNavigate } from 'react-router-dom';
-import { Box, Button, Flex, Grid, Heading, IconButton, Link as TextLink, Select, Text, TextArea, TextField } from '@radix-ui/themes';
+import { Box, Button, Flex, Grid, Heading, IconButton, Select, Text, TextArea, TextField } from '@radix-ui/themes';
 import { Plus, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { z } from 'zod';
@@ -26,6 +26,7 @@ import { fieldErrorProps } from '../forms/FieldError';
 import { UNREADABLE_AMOUNT_MESSAGE, nullableAmountInput, refuseAmountPastColumn } from '../forms/optionalAmount';
 import { SMALL_TEXT } from '../templateStyles';
 import EmployerDialog from '../paychecks/EmployerDialog';
+import { EmployerField, NoHouseholdPeopleNotice, PersonField } from '../payRecords/PayRecordFields';
 import { PayYearRefusalNotice } from '../payYears/PayYearLock';
 
 /** An EIN as the form takes it: blank, "12-3456789" as printed, or its nine digits. */
@@ -313,75 +314,31 @@ const W2Form: React.FC<W2FormProps> = ({ w2, cancelPath, initial, locked = false
         <Notice tone="neutral">Enter the boxes as printed. Never enter the Social Security number (box a).</Notice>
 
         <FormSection title="The W-2">
-          {people.length === 0 && (
-            <Box gridColumn="1 / -1">
-              <Notice tone="warn" title="No household people yet">
-                A W-2 is a household person&apos;s. Add the earners in{' '}
-                <TextLink asChild>
-                  <Link to="/settings/household-people">Settings → Household people</Link>
-                </TextLink>{' '}
-                first.
-              </Notice>
-            </Box>
-          )}
-          <FormField label="Person (the employee)" htmlFor={id('person')} required error={errors.person_uuid?.message}>
-            <Controller
-              control={control}
-              name="person_uuid"
-              render={({ field }) => (
-                <FormSelectRoot size="3" value={field.value} onValueChange={field.onChange}>
-                  <Select.Trigger id={id('person')} placeholder="Choose a person" {...fieldErrorProps(id('person'), errors.person_uuid)} />
-                  <Select.Content>
-                    {people.map((p) => (
-                      <Select.Item key={p.uuid} value={p.uuid}>
-                        {p.name}
-                      </Select.Item>
-                    ))}
-                  </Select.Content>
-                </FormSelectRoot>
-              )}
-            />
-          </FormField>
-          <FormField
-            label="Employer"
-            htmlFor={id('employer')}
-            required
-            error={errors.employer_uuid?.message}
-            hint={
-              <Button type="button" size="1" variant="ghost" onClick={() => setAddingEmployer(true)}>
-                <Plus size={12} aria-hidden="true" />
-                Add employer
-              </Button>
-            }
-          >
-            <Controller
-              control={control}
-              name="employer_uuid"
-              render={({ field }) => (
-                <FormSelectRoot
-                  size="3"
-                  value={field.value}
-                  onValueChange={(uuid) => {
-                    field.onChange(uuid);
-                    chooseEmployer(allEmployers.find((e) => e.uuid === uuid));
-                  }}
-                >
-                  <Select.Trigger
-                    id={id('employer')}
-                    placeholder={employers.length === 0 ? 'No employers yet: add one' : 'Choose an employer'}
-                    {...fieldErrorProps(id('employer'), errors.employer_uuid)}
-                  />
-                  <Select.Content>
-                    {employers.map((e) => (
-                      <Select.Item key={e.uuid} value={e.uuid}>
-                        {e.archived ? `${e.name} (archived)` : e.name}
-                      </Select.Item>
-                    ))}
-                  </Select.Content>
-                </FormSelectRoot>
-              )}
-            />
-          </FormField>
+          {people.length === 0 && <NoHouseholdPeopleNotice record="W-2" />}
+          <Controller
+            control={control}
+            name="person_uuid"
+            render={({ field }) => (
+              <PersonField id={id('person')} label="Person (the employee)" people={people} value={field.value} onValueChange={field.onChange} error={errors.person_uuid} />
+            )}
+          />
+          <Controller
+            control={control}
+            name="employer_uuid"
+            render={({ field }) => (
+              <EmployerField
+                id={id('employer')}
+                employers={employers}
+                value={field.value}
+                onValueChange={(uuid) => {
+                  field.onChange(uuid);
+                  chooseEmployer(allEmployers.find((e) => e.uuid === uuid));
+                }}
+                error={errors.employer_uuid}
+                onAddEmployer={() => setAddingEmployer(true)}
+              />
+            )}
+          />
           <FormField
             label="Tax year"
             htmlFor={id('tax-year')}

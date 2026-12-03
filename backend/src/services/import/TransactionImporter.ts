@@ -99,6 +99,15 @@ function periodsMadeSince(accountId: number): RawBuilder<{ id: number; budget_pe
        AND t.status IS DISTINCT FROM ${sql.lit(transactionStatus.enum.reconciled)}`;
 }
 
+/** The account's top-level rows, with what a transaction's turn reads of the row its id has. */
+const importedRows = (accountId: number) =>
+  getDb()
+    .selectFrom('transactions')
+    .select(['id', 'is_split_parent', 'budget_period_id', 'status', 'import_amount', 'import_transaction_id'])
+    .where('account_id', '=', accountId)
+    .where('parent_transaction_id', 'is', null);
+type ImportedRow = Awaited<ReturnType<ReturnType<typeof importedRows>['executeTakeFirstOrThrow']>>;
+
 /** On the `transactions` row an UPDATE writes: it is filed under a closed budget period (the value before the UPDATE). */
 const CLOSED_PERIOD_ROW =
   'EXISTS (SELECT 1 FROM budget_period closed WHERE closed.id = transactions.budget_period_id AND closed.closed_at IS NOT NULL)';
@@ -195,8 +204,9 @@ export class TransactionImporter {
     // in id order. Without the lock (it failed), each row is locked as it's written, as before.
     const assignPeriods = accountSettings.import_auto_assign_budget_period;
     let locked = false;
+    let lockedIds: number[] = [];
     try {
-      await this.periods.savepoint(() => this.lockRowsToWrite(accountId, transactions, dayOf, replacements, gone, assignPeriods));
+      lockedIds = await this.periods.savepoint(() => this.lockRowsToWrite(accountId, transactions, dayOf, replacements, gone, assignPeriods));
       locked = true;
     } catch (error) {
       // Another write held some of them past the pool's lock_timeout (Delete Transactions, a
@@ -219,6 +229,30 @@ export class TransactionImporter {
         this.logger.error({ ...rowErrorFields(error), accountId }, 'Could not give imported transactions the budget period made since they were imported');
       }
     }
+
+    // The rows locked above that have a SimpleFin id, read once, after the sweep wrote them:
+    // each one's turn below reads it from here, as its own lookup would have. Locked, it is
+    // written by nothing else until this transaction ends (a row savepoint that rolls back keeps
+    // a lock taken before it), and by nothing here before its own turn: another turn writes its
+    // own row, a pending row whose id left the feed, a manual entry (no id) or a new row. Looked
+    // up at its turn, as before: a row the lock didn't take (a reconciled one), an id with no
+    // row here, and an id's later copies in the feed, which find what its first copy wrote (its
+    // insert, the pending row or manual entry it took), and every row when the lock failed.
+    const lockedRows = new Map<string, ImportedRow>();
+    if (lockedIds.length > 0) {
+      try {
+        const rows = await this.periods.savepoint(() =>
+          importedRows(accountId)
+            .where(sql<SqlBool>`id = ANY(${lockedIds}::int[])`)
+            .where('import_transaction_id', 'is not', null)
+            .execute()
+        );
+        for (const row of rows) if (row.import_transaction_id !== null) lockedRows.set(row.import_transaction_id, row);
+      } catch (error) {
+        this.logger.error({ ...rowErrorFields(error), accountId }, "Could not read the transactions' rows at once; looking each one up");
+      }
+    }
+    const turnTaken = new Set<string>();
 
     for (const tx of transactions) {
       try {
@@ -271,13 +305,10 @@ export class TransactionImporter {
 
           // Check if transaction already exists
           // CRITICAL: Only match parent transactions (not child splits)
-          const existing = await getDb()
-            .selectFrom('transactions')
-            .select(['id', 'is_split_parent', 'budget_period_id', 'status', 'import_amount'])
-            .where('import_transaction_id', '=', importId)
-            .where('account_id', '=', accountId)
-            .where('parent_transaction_id', 'is', null)
-            .executeTakeFirst();
+          const firstTurn = !turnTaken.has(importId);
+          turnTaken.add(importId);
+          const existing = (firstTurn ? lockedRows.get(importId) : undefined)
+            ?? await importedRows(accountId).where('import_transaction_id', '=', importId).executeTakeFirst();
 
           if (existing) {
             // Skip updating reconciled transactions - they are locked
@@ -950,7 +981,7 @@ export class TransactionImporter {
    * that left the feed, which are flagged after, and each manual entry one of them can be
    * linked to (manualMatchCandidates: the matcher's own criteria, for every import's amount
    * and day), and, with `assignPeriods`, the rows that get the period made since a sync left
-   * them without one (periodsMadeSince).
+   * them without one (periodsMadeSince). The ids of the rows it locked.
    */
   private async lockRowsToWrite(
     accountId: number,
@@ -959,7 +990,7 @@ export class TransactionImporter {
     replacements: Map<string, VanishedPending>,
     gone: VanishedPending[],
     assignPeriods: boolean,
-  ): Promise<void> {
+  ): Promise<number[]> {
     const importIds: string[] = [];
     const imports: Array<{ amount: string; day: string }> = [];
     for (const tx of transactions) {
@@ -976,8 +1007,8 @@ export class TransactionImporter {
       }
     }
     const planned = [...[...replacements.values()].map((p) => p.id), ...gone.map((p) => p.id)];
-    if (importIds.length === 0 && planned.length === 0 && !assignPeriods) return;
-    await lockTransactions((eb) =>
+    if (importIds.length === 0 && planned.length === 0 && !assignPeriods) return [];
+    return lockTransactions((eb) =>
       eb.and([
         eb('account_id', '=', accountId),
         eb('status', '!=', transactionStatus.enum.reconciled),

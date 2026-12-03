@@ -16,6 +16,10 @@ import type { SsEarningsRecord } from './socialSecurityEarnings.js';
 export const HOUSEHOLD_RELATIONSHIPS = ['self', 'spouse', 'partner', 'child', 'dependent', 'other'] as const;
 export const householdRelationship = z.enum(HOUSEHOLD_RELATIONSHIPS);
 export type HouseholdRelationship = z.infer<typeof householdRelationship>;
+/** The relationships whose person is one of a plan's adults (their ages, work and deaths drive it): self, spouse and partner. */
+export const ADULT_RELATIONSHIPS: readonly HouseholdRelationship[] = Object.freeze(['self', 'spouse', 'partner']);
+/** Whether `relationship` is one of a plan's adults' ({@link ADULT_RELATIONSHIPS}). */
+export const isAdultRelationship = (relationship: string): boolean => (ADULT_RELATIONSHIPS as readonly string[]).includes(relationship);
 
 export const HOUSEHOLD_SEXES = ['female', 'male'] as const;
 export const householdSex = z.enum(HOUSEHOLD_SEXES);

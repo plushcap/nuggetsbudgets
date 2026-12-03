@@ -3,6 +3,7 @@ import { Box, Button, Flex, Separator, Text } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
 import { Lightbulb } from 'lucide-react';
 import type { MerchantRuleMatchCount } from '@nuggets/shared';
+import { counted } from '@nuggets/shared';
 import { countMerchantRuleMatches, type Merchant } from '../../services/api';
 import { useCreateMerchantRuleMutation, useMerchantRuleSuggestionsQuery } from '../../hooks/queries';
 import { useApplyRuleMatches, useConfirmedTake } from '../../hooks/useApplyRuleMatches';
@@ -15,7 +16,7 @@ import EmptyState from '../EmptyState';
 import SectionCard from '../SectionCard';
 import { SMALL_TEXT } from '../templateStyles';
 import RuleMatchCountDetails from './RuleMatchCountDetails';
-import { plural, takeableCount } from './ruleTakeText';
+import { takeableCount } from './ruleTakeText';
 import { describeMerchantRule } from './merchantRuleTest';
 
 /** Session storage: the suggestions dismissed for a merchant, for this tab only. */
@@ -70,7 +71,7 @@ const MerchantRuleSuggestions: React.FC<MerchantRuleSuggestionsProps> = ({ merch
     if (now.otherMerchantCount > 0) {
       const confirmed = await confirmAsync({
         title: 'Add a rule that matches other merchants’ transactions?',
-        message: `${described} also matches ${plural(now.otherMerchantCount, 'imported transaction', 'imported transactions')} assigned to other merchants. They keep their merchant, but future imports like them may be given to ${merchant.name} instead.`,
+        message: `${described} also matches ${counted(now.otherMerchantCount, 'imported transaction', 'imported transactions')} assigned to other merchants. They keep their merchant, but future imports like them may be given to ${merchant.name} instead.`,
         variant: 'warning',
         confirmText: 'Add rule anyway',
         cancelText: 'Cancel',
@@ -103,7 +104,7 @@ const MerchantRuleSuggestions: React.FC<MerchantRuleSuggestionsProps> = ({ merch
       if (takeableCount(now) === 0) return;
       const apply = await confirmAsync({
         title: 'Apply the rule now?',
-        message: `Give ${merchant.name} the ${count > 500 ? 'newest 500 of the ' : ''}${plural(count, 'imported transaction', 'imported transactions')} without a merchant that the rule matches? Transactions that have a merchant keep it.`,
+        message: `Give ${merchant.name} the ${count > 500 ? 'newest 500 of the ' : ''}${counted(count, 'imported transaction', 'imported transactions')} without a merchant that the rule matches? Transactions that have a merchant keep it.`,
         variant: 'info',
         confirmText: 'Apply now',
         cancelText: 'Not now',

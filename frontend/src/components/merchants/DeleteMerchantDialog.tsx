@@ -1,10 +1,10 @@
 import React from 'react';
 import { Button, Dialog, Flex } from '@radix-ui/themes';
+import { counted } from '@nuggets/shared';
 import type { Merchant } from '../../services/api';
 import FormActions from '../FormActions';
 import Notice from '../Notice';
 import MerchantPickerField from './MerchantPickerField';
-import { counted } from './merchantListView';
 
 interface DeleteMerchantDialogProps {
   merchant: Merchant;
@@ -39,7 +39,7 @@ const DeleteMerchantDialog: React.FC<DeleteMerchantDialogProps> = ({
             <>
               {used > 0 && (
                 <Notice tone="warn">
-                  {merchant.name} has {counted(used, 'transaction')}. Choose the merchant they move to.
+                  {merchant.name} has {counted(used, 'transaction', 'transactions')}. Choose the merchant they move to.
                 </Notice>
               )}
               <MerchantPickerField

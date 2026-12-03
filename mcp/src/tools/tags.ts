@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { TAG_REPORT_FLOW_MEASURES } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { defineTools } from './helpers.js';
+import { defineTools, definedFields } from './helpers.js';
 
 /**
  * Tag tools.
@@ -75,16 +75,18 @@ export const TAG_TOOLS = defineTools((tool) => {
       isActive: z.boolean().optional(),
     },
     destructive: false,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = { name: args.name };
-      if (args.color !== undefined) body.color = args.color;
-      if (args.icon !== undefined) body.icon = args.icon;
-      if (args.description !== undefined) body.description = args.description;
-      if (args.parentId !== undefined) body.parent_id = args.parentId;
-      if (args.sortOrder !== undefined) body.sort_order = args.sortOrder;
-      if (args.isActive !== undefined) body.is_active = args.isActive;
-      return client.post('/api/tags', body);
-    },
+    handler: async (args, { client }) =>
+      client.post('/api/tags', {
+        name: args.name,
+        ...definedFields(args, {
+          color: 'color',
+          icon: 'icon',
+          description: 'description',
+          parentId: 'parent_id',
+          sortOrder: 'sort_order',
+          isActive: 'is_active',
+        }),
+      }),
   });
 
   tool({
@@ -193,11 +195,11 @@ export const TAG_TOOLS = defineTools((tool) => {
         .describe('Only meaningful when isReportRoot is true: "actual" (the default) or "allocated".'),
     },
     destructive: true,
-    handler: async ({ uuid, isReportRoot, reportFlowMeasure }, { client }) => {
-      const body: Record<string, unknown> = { is_report_root: isReportRoot };
-      if (reportFlowMeasure !== undefined) body.report_flow_measure = reportFlowMeasure;
-      return client.put(apiPath`/api/tags/${uuid}/report-root`, body);
-    },
+    handler: async (args, { client }) =>
+      client.put(apiPath`/api/tags/${args.uuid}/report-root`, {
+        is_report_root: args.isReportRoot,
+        ...definedFields(args, { reportFlowMeasure: 'report_flow_measure' }),
+      }),
   });
 
   // -- Budget-item tagging --

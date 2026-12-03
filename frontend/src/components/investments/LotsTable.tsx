@@ -3,8 +3,8 @@ import { Box, Flex, Table, Text } from '@radix-ui/themes';
 import { dataQuality, type DataQuality, type TaxLot } from '@nuggets/shared';
 import { Money } from '../LedgerMoneyFormat';
 import StatusDot from '../StatusDot';
-import { centsToAmount } from '../../utils/currency';
-import { formatCalendarDate } from '../../utils/dateUtils';
+import { centsToAmount, toCents } from '../../utils/currency';
+import { localMediumDate } from '../../utils/dateUtils';
 import { isLongTermOn } from '../../utils/investmentText';
 import { cx } from '../templateStyles';
 
@@ -23,8 +23,6 @@ const qualityWords = (quality: string): string =>
 /** A share count as it is held: up to six decimals, thousands grouped. */
 export const sharesText = (shares: number): string => shares.toLocaleString(undefined, { maximumFractionDigits: 6 });
 
-const dayText = (day: string) => formatCalendarDate(day, undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-
 interface LotRow {
   lot: TaxLot;
   term: string;
@@ -35,12 +33,12 @@ interface LotRow {
 /** A lot's figures: its value and gain at the latest price (none without one), and its term. */
 function rowOf(lot: TaxLot, price: number | null): LotRow {
   const longTerm = isLongTermOn(lot.holding_period_start);
-  const valueCents = price === null ? null : Math.round(lot.shares_remaining * price * 100);
+  const valueCents = price === null ? null : toCents(lot.shares_remaining * price);
   return {
     lot,
     term: longTerm === null ? '—' : longTerm ? 'Long' : 'Short',
     valueCents,
-    gainCents: valueCents === null ? null : valueCents - Math.round(lot.total_cost_basis * 100),
+    gainCents: valueCents === null ? null : valueCents - toCents(lot.total_cost_basis),
   };
 }
 
@@ -89,7 +87,7 @@ const LotsTable: React.FC<LotsTableProps> = ({ lots, price, density, label }) =>
           <Table.Body>
             {rows.map(({ lot, term, valueCents, gainCents }) => (
               <Table.Row key={lot.uuid}>
-                <Table.RowHeaderCell className="whitespace-nowrap font-normal">{dayText(lot.acquisition_date)}</Table.RowHeaderCell>
+                <Table.RowHeaderCell className="whitespace-nowrap font-normal">{localMediumDate(lot.acquisition_date)}</Table.RowHeaderCell>
                 <Table.Cell justify="end">{sharesText(lot.shares_remaining)}</Table.Cell>
                 <Table.Cell justify="end">
                   <Money amount={lot.cost_basis_per_share} />
@@ -115,7 +113,7 @@ const LotsTable: React.FC<LotsTableProps> = ({ lots, price, density, label }) =>
               <li>
                 <Flex justify="between" gap="3">
                   <Text size="2" weight="bold">
-                    {dayText(lot.acquisition_date)} · {term}
+                    {localMediumDate(lot.acquisition_date)} · {term}
                   </Text>
                   <Text size="2" weight="bold">
                     {gain(gainCents)}

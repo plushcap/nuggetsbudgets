@@ -52,8 +52,7 @@ import {
   useResetRetirementRowFieldsMutation,
 } from '../../hooks/queries/retirement';
 import { DEFAULT_RETIREMENT_AGE_YEARS, createDefaultPlanPersonForm, type PlanPersonFormData } from '../../types/forms';
-import { centsToAmount } from '../../utils/currency';
-import { apiErrorMessage } from '../../utils/errors';
+import { centsToAmount, toCents } from '../../utils/currency';
 import { logger } from '../../utils/logger';
 import { websiteHref } from '../../utils/safeUrls';
 import ScenarioChange from './ScenarioChange';
@@ -63,10 +62,11 @@ import { retirementErrorText } from './retirementErrors';
 import { fieldLabel } from './retirementFieldLabel';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, numberText, type Choice } from './formParts';
-import { HOUSEHOLD_PEOPLE_PATH, RELATIONSHIP_LABELS, ageOn, ageText, mediumDate, monthYear, percentText, projectedMoney } from './retirementText';
+import { HOUSEHOLD_PEOPLE_PATH, RELATIONSHIP_LABELS, ageOn, ageText, monthYear, percentText, projectedMoney } from './retirementText';
 import { planHolds, workingPeople } from './overviewFigures';
 import { paycheckHintOf, salaryBasisLine, salaryFromPaychecks } from './paycheckHints';
 import type { RetirementTabProps } from './types';
+import { mediumDate } from '../../utils/dateUtils';
 
 const FRA = 'fra';
 
@@ -234,7 +234,7 @@ export const ClaimPreview: React.FC<{ birthDate: string; benefitAtFra: number | 
   const fra = fullRetirementAgeMonths(birthDate);
   const months = claim === FRA ? fra : Number(claim);
   const factor = claimFactor(birthDate, months);
-  const monthly = benefitAtFra === null || Number.isNaN(benefitAtFra) ? null : monthlyBenefitCents(Math.round(benefitAtFra * 100), birthDate, months);
+  const monthly = benefitAtFra === null || Number.isNaN(benefitAtFra) ? null : monthlyBenefitCents(toCents(benefitAtFra), birthDate, months);
   return (
     <Text as="p" color="gray" className={SMALL_TEXT} aria-live="polite">
       Claiming at {ageText(months)} pays {percentText(factor * 100)} of the full benefit
@@ -601,7 +601,7 @@ export const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({
   const asForm: RetirementModelPerson = {
     ...person,
     retirement_age_months: working && ageYears.trim() !== '' && !Number.isNaN(Number(ageYears)) ? Number(ageYears) * 12 + Number(ageMonths) : null,
-    annual_salary_cents: !working || salary === null || Number.isNaN(salary) ? 0 : Math.round(salary * 100),
+    annual_salary_cents: !working || salary === null || Number.isNaN(salary) ? 0 : toCents(salary),
   };
   const fromStatement = person.ss_earnings
     ? planBenefitAtFraCents({ people: [...(people ?? [person])].map((p) => (p.uuid === person.uuid ? asForm : p)), start_date: startDate, cash_flows: cashFlows ? [...cashFlows] : [], ...(settings && { settings }) }, asForm)
@@ -896,7 +896,7 @@ const RetirementPeople: React.FC<RetirementTabProps> = ({ answer, plan, isScenar
       setTakingOut(null);
     } catch (err) {
       logger.error({ err }, 'Failed to remove a plan person');
-      toast.error(apiErrorMessage(err, 'Couldn’t change it'));
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

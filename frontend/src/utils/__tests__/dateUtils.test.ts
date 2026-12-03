@@ -9,6 +9,12 @@ import {
   formatCalendarMonth,
   formatInstantDate,
   isCalendarDateInRange,
+  localMediumDate,
+  localMonthDay,
+  MEDIUM_DATE,
+  mediumDate,
+  MONTH_DAY,
+  monthDay,
   parseCalendarDate,
   toCalendarDateString,
   todayLocal,
@@ -66,6 +72,27 @@ describe.each(['America/Los_Angeles', 'Pacific/Kiritimati', 'UTC'])('calendar da
       expect(formatCalendarDate(null)).toBe('');
       expect(formatCalendarDate(undefined)).toBe('');
       expect(formatCalendarDate('soon')).toBe('soon');
+    });
+  });
+
+  describe('the day formatters', () => {
+    it.each(['2026-12-31', '2026-12-31T00:00:00.000Z'])('write %s on Dec 31, in US English', (value) => {
+      expect(mediumDate(value)).toBe('Dec 31, 2026');
+      expect(monthDay(value)).toBe('Dec 31');
+      expect(formatCalendarDate(value, 'en-US', MEDIUM_DATE)).toBe('Dec 31, 2026');
+      expect(formatCalendarDate(value, 'en-US', MONTH_DAY)).toBe('Dec 31');
+    });
+
+    it("write the reader's locale's form of the same options", () => {
+      expect(localMediumDate('2026-12-31')).toBe(formatCalendarDate('2026-12-31', undefined, MEDIUM_DATE));
+      expect(localMonthDay('2026-12-31')).toBe(formatCalendarDate('2026-12-31', undefined, MONTH_DAY));
+    });
+
+    it("are '' without a value and the value itself when it is not a date", () => {
+      for (const format of [mediumDate, monthDay, localMediumDate, localMonthDay]) {
+        expect(format('')).toBe('');
+        expect(format('soon')).toBe('soon');
+      }
     });
   });
 

@@ -142,6 +142,7 @@ export function useUpsertCompositionMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: upsertComposition,
+    meta: { errorMessage: 'Failed to save classification' },
     onSuccess: (_data, vars) => {
       void qc.invalidateQueries({ queryKey: investmentKeys.composition(vars.security_uuid) });
       // Look-through reports across every dimension depend on composition.

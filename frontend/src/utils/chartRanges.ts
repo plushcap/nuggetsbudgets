@@ -4,6 +4,8 @@
 // longest ranges use monthly bars. Only the selected window is fetched so the
 // pages load fast instead of pulling years of history up front.
 
+import { MONTH_DAY } from './dateUtils';
+
 export type ChartBucket = 'day' | 'week' | 'month';
 
 export interface ChartRangeOption {
@@ -50,14 +52,14 @@ export const getStartOfWeek = (date: Date): Date => {
 export const getBucketKey = (date: Date, bucket: ChartBucket): { label: string; sortKey: Date } => {
   if (bucket === 'day') {
     return {
-      label: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      label: date.toLocaleDateString('en-US', MONTH_DAY),
       sortKey: new Date(date.getFullYear(), date.getMonth(), date.getDate()),
     };
   }
   if (bucket === 'week') {
     const weekStart = getStartOfWeek(date);
     return {
-      label: weekStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      label: weekStart.toLocaleDateString('en-US', MONTH_DAY),
       sortKey: weekStart,
     };
   }

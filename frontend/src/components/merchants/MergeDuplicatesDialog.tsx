@@ -4,6 +4,7 @@ import type { Merchant } from '../../services/api';
 import FormActions from '../FormActions';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
 import Notice from '../Notice';
+import { counted } from '@nuggets/shared';
 
 /** A merchant the dialog offers to merge: its name, and its counts once the full list has loaded. */
 export interface DuplicateCandidate extends Pick<Merchant, 'id' | 'uuid' | 'name'> {
@@ -29,13 +30,11 @@ interface MergeDuplicatesDialogProps {
   merging: boolean;
 }
 
-const plural = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
-
 /** What a candidate carries: "5 transactions · 1 rule", or that it is still being counted. */
 const carries = (candidate: DuplicateCandidate): string =>
   candidate.transaction_count === undefined
     ? 'Counting its transactions…'
-    : [plural(candidate.transaction_count, 'transaction', 'transactions'), candidate.rule_count !== undefined && plural(candidate.rule_count, 'rule', 'rules')]
+    : [counted(candidate.transaction_count, 'transaction', 'transactions'), candidate.rule_count !== undefined && counted(candidate.rule_count, 'rule', 'rules')]
         .filter(Boolean)
         .join(' · ');
 
@@ -57,7 +56,7 @@ const MergeDuplicatesDialog: React.FC<MergeDuplicatesDialogProps> = ({
   merging,
 }) => {
   const chosen = candidates.filter((candidate) => selected.has(candidate.uuid));
-  const counted = chosen.every((candidate) => candidate.transaction_count !== undefined) && merchantTransactions !== undefined;
+  const allCounted = chosen.every((candidate) => candidate.transaction_count !== undefined) && merchantTransactions !== undefined;
   const moving = chosen.reduce((sum, candidate) => sum + (candidate.transaction_count ?? 0), 0);
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -97,12 +96,12 @@ const MergeDuplicatesDialog: React.FC<MergeDuplicatesDialogProps> = ({
           <KeyValueList density="compact">
             <KeyValueRow
               label={`${merchant.name} now`}
-              value={merchantTransactions === undefined ? '—' : plural(merchantTransactions, 'transaction', 'transactions')}
+              value={merchantTransactions === undefined ? '—' : counted(merchantTransactions, 'transaction', 'transactions')}
             />
             <KeyValueRow
               total
               label="After the merge"
-              value={counted ? plural((merchantTransactions ?? 0) + moving, 'transaction', 'transactions') : '—'}
+              value={allCounted ? counted((merchantTransactions ?? 0) + moving, 'transaction', 'transactions') : '—'}
             />
           </KeyValueList>
           {countsNote && (

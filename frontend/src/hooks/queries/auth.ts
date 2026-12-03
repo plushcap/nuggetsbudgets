@@ -43,5 +43,6 @@ export function useSetupStatusQuery(options?: QueryOverrides) {
 export function useSetupAdminMutation() {
   return useMutation({
     mutationFn: (payload: Parameters<typeof setupAdmin>[0]) => setupAdmin(payload),
+    meta: { errorMessage: 'Setup failed' },
   });
 }

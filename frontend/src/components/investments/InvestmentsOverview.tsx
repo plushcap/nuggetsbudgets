@@ -13,14 +13,13 @@ import { rowClick } from '../StretchedLink';
 import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../TableCard';
 import { TREATMENT_LABELS } from '../retirement/retirementText';
 import { centsOf, centsToAmount } from '../../utils/currency';
-import { formatCalendarDate } from '../../utils/dateUtils';
+import { localMonthDay } from '../../utils/dateUtils';
 
 const pct = (share: number) => `${(share * 100).toFixed(1)}%`;
-const shortDay = (day: string) => formatCalendarDate(day, undefined, { month: 'short', day: 'numeric' });
 
 /** Where an account's allocation comes from, in a word or two. */
 const sourceText = (row: Overview['accounts'][number]) =>
-  row.source === 'look_through' ? 'Look-through' : row.source === 'typed' ? `Typed${row.as_of ? `, ${shortDay(row.as_of)}` : ''}` : 'Not set';
+  row.source === 'look_through' ? 'Look-through' : row.source === 'typed' ? `Typed${row.as_of ? `, ${localMonthDay(row.as_of)}` : ''}` : 'Not set';
 
 /** The portfolio's money by class as the bar's segments, unknown last when there is some. */
 function segmentsOf(allocation: Overview['allocation']): AllocationSegment[] {

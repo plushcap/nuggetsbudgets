@@ -13,7 +13,7 @@ import { ControlPlaneError } from '../controlPlaneErrors.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { oneRow } from '../../utils/present.js';
 import { tenantMoneyText } from '../tenantMoneyFormat.js';
-import { BUDGET_ACTUAL_TYPES, budgetExpenseType, budgetItemStatus, sameBudgetItemKind, transactionType } from '@nuggets/shared';
+import { BUDGET_ACTUAL_TYPES, budgetExpenseType, budgetItemStatus, plural, sameBudgetItemKind, transactionType } from '@nuggets/shared';
 import { lockTagRulesIfNamed, repointTagRules } from '../tagRules/TagRuleService.js';
 
 const logger = createLogger({ service: 'BudgetItemArchiveService' });
@@ -354,9 +354,9 @@ export class BudgetItemArchiveService {
     const usage = await this.usage(uuid);
     if (!usage.can_delete) {
       const what = [
-        usage.transactions > 0 && `${usage.transactions} transaction${usage.transactions === 1 ? '' : 's'}`,
-        usage.budget_periods > 0 && `budgets in ${usage.budget_periods} period${usage.budget_periods === 1 ? '' : 's'}`,
-        usage.attachments > 0 && `${usage.attachments} attachment${usage.attachments === 1 ? '' : 's'}`,
+        usage.transactions > 0 && plural(usage.transactions, 'transaction', 'transactions'),
+        usage.budget_periods > 0 && `budgets in ${plural(usage.budget_periods, 'period', 'periods')}`,
+        usage.attachments > 0 && plural(usage.attachments, 'attachment', 'attachments'),
       ].filter(Boolean).join(' and ');
       throw new BudgetItemArchiveError(`This budget item has ${what}. Archive it instead, merge it into another item, or review its delete, which lists what to fix first.`, 409);
     }

@@ -27,7 +27,7 @@ import {
   startingBalanceFilingText,
   useDefinitionLock,
 } from '../components/budget/DefinitionLock';
-import { DateUtils, formatCalendarDate, toCalendarDateString, todayLocal } from '../utils/dateUtils';
+import { DateUtils, toCalendarDateString, todayLocal, monthDay } from '../utils/dateUtils';
 import { Button } from '@radix-ui/themes';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -101,9 +101,6 @@ export function billScheduleWords(bill: Pick<BudgetItem, 'recurring_payment_freq
   if (!next) return null;
   return `due ${FREQUENCY_WORDS[months] ?? `every ${months} months`}, next ${DateUtils.formatForDisplay(next)}`;
 }
-
-/** A due date as a side card shows it: "Nov 13". */
-const shortDay = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric' });
 
 /** The statuses of a due date nothing is owed on any more. */
 const SETTLED: readonly (typeof billStatuses)[number][] = ['paid', 'skipped'];
@@ -344,13 +341,13 @@ const EditBillsPage: React.FC = () => {
             {dueThisMonth ? (
               <SectionCard label="This month" viewTo="/bills" viewLabel="All bills" padded>
                 <KeyValueList>
-                  <KeyValueRow label="Due" value={shortDay(dueThisMonth.due_date)} />
+                  <KeyValueRow label="Due" value={monthDay(dueThisMonth.due_date)} />
                   <KeyValueRow label="Status" value={<BillStatusDot status={dueThisMonth.status} />} />
                   <KeyValueRow label="Expected" value={<Money amount={dueThisMonth.expected} />} />
                   <KeyValueRow
                     label="Paid"
                     value={Number(dueThisMonth.paid) > 0 ? <Money amount={dueThisMonth.paid} /> : '—'}
-                    {...(dueThisMonth.paid_date ? { note: `On ${shortDay(dueThisMonth.paid_date)}` } : {})}
+                    {...(dueThisMonth.paid_date ? { note: `On ${monthDay(dueThisMonth.paid_date)}` } : {})}
                   />
                 </KeyValueList>
               </SectionCard>

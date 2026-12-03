@@ -1,4 +1,5 @@
 import type { CloseOutStatusResponse } from '@nuggets/shared';
+import { plural } from '@nuggets/shared';
 import type { Step } from '../StepList';
 import { formatInstantDate } from '../../utils/dateUtils';
 
@@ -9,8 +10,6 @@ export type CloseOutStatusState =
   | { state: 'ready'; status: CloseOutStatusResponse };
 
 const TITLES = ['Review statement', 'Balance accounts', 'Reconcile envelopes', 'Close period'];
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
  * The four steps of closing out a period. The first three are the server's checks, as it

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { BUDGET_PRIORITIES, CATEGORY_DESIGNATIONS, CATEGORY_MAX_LEVELS, budgetItemStatus, calendarDay } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { defineTools } from './helpers.js';
+import { defineTools, definedFields } from './helpers.js';
 
 /**
  * Nuggets separates "categories" (a taxonomy with icons, four levels deep, that budget items
@@ -274,11 +274,7 @@ export const BUDGET_ITEM_TOOLS = defineTools((tool) => {
     goesToUuid?: string | null | undefined;
   }) => {
     const { parentUuid, goesToUuid, designation, ...rest } = args;
-    const body: Record<string, unknown> = { ...rest };
-    if (parentUuid !== undefined) body.parent_uuid = parentUuid;
-    if (designation !== undefined) body.designation = designation;
-    if (goesToUuid !== undefined) body.goes_to_uuid = goesToUuid;
-    return body;
+    return { ...rest, ...definedFields(args, { parentUuid: 'parent_uuid', designation: 'designation', goesToUuid: 'goes_to_uuid' }) };
   };
 
   tool({

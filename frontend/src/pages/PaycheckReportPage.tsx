@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Box, Button, Flex, Select, Table, Text } from '@radix-ui/themes';
 import { ResponsiveBar } from '@nivo/bar';
 import { amountCents, centsAmount, paycheckEffect, type PaycheckCategoryRef, type PaycheckCategoryTree, type PaycheckGroupRef, type PaycheckReport } from '@nuggets/shared';
@@ -7,6 +7,7 @@ import { useEmployersQuery, useHouseholdPeopleQuery, usePaycheckCategoriesQuery,
 import { useChartTheme } from '../hooks/useChartTheme';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { useMediaQuery } from '../hooks/useMediaQuery';
+import { useUrlParams } from '../hooks/useUrlParams';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { formatCalendarMonth } from '../utils/dateUtils';
 import { csvAmount, csvOf, fileNamePart, type CsvColumn } from '../utils/reportCsv';
@@ -168,7 +169,7 @@ export function csvRows(report: PaycheckReport, rows: readonly CategoryRow[]): C
 }
 
 const PaycheckReportPage: React.FC = () => {
-  const [params, setParams] = useSearchParams();
+  const { params, set: setParams } = useUrlParams({ replace: true });
   const { today } = useHouseholdToday();
   const thisYear = today.slice(0, 4);
   const by: By = params.get('by') === 'year' ? 'year' : 'month';
@@ -176,12 +177,6 @@ const PaycheckReportPage: React.FC = () => {
   const year = yearParam && YEAR.test(yearParam) ? yearParam : thisYear;
   const person = uuidParam(params, 'person');
   const employer = uuidParam(params, 'employer');
-  const setParam = (name: 'by' | 'year' | 'person' | 'employer', value: string | null) => {
-    const next = new URLSearchParams(params);
-    if (value === null) next.delete(name);
-    else next.set(name, value);
-    setParams(next, { replace: true });
-  };
 
   const { data: peopleData } = useHouseholdPeopleQuery();
   const people = peopleData?.people ?? EMPTY_LIST;
@@ -212,10 +207,10 @@ const PaycheckReportPage: React.FC = () => {
 
   const filters = (
     <FilterBar label="Report options">
-      <FilterChoice label="Periods" value={by} onValueChange={(value) => setParam('by', value === 'month' ? null : value)} options={BY_CHOICES} shape="square" />
+      <FilterChoice label="Periods" value={by} onValueChange={(value) => setParams({ by: value === 'month' ? null : value })} options={BY_CHOICES} shape="square" />
       {by === 'month' && (
         <FilterField label="Year" htmlFor="paycheck-report-year">
-          <Select.Root size="2" value={year} onValueChange={(value) => setParam('year', value === thisYear ? null : value)}>
+          <Select.Root size="2" value={year} onValueChange={(value) => setParams({ year: value === thisYear ? null : value })}>
             <Select.Trigger id="paycheck-report-year" />
             <Select.Content>
               {years.map((y) => (
@@ -228,7 +223,7 @@ const PaycheckReportPage: React.FC = () => {
         </FilterField>
       )}
       <FilterField label="Person" htmlFor="paycheck-report-person">
-        <Select.Root size="2" value={person ?? ALL} onValueChange={(value) => setParam('person', value === ALL ? null : value)}>
+        <Select.Root size="2" value={person ?? ALL} onValueChange={(value) => setParams({ person: value === ALL ? null : value })}>
           <Select.Trigger id="paycheck-report-person" />
           <Select.Content>
             <Select.Item value={ALL}>Everyone</Select.Item>
@@ -241,7 +236,7 @@ const PaycheckReportPage: React.FC = () => {
         </Select.Root>
       </FilterField>
       <FilterField label="Employer" htmlFor="paycheck-report-employer">
-        <Select.Root size="2" value={employer ?? ALL} onValueChange={(value) => setParam('employer', value === ALL ? null : value)}>
+        <Select.Root size="2" value={employer ?? ALL} onValueChange={(value) => setParams({ employer: value === ALL ? null : value })}>
           <Select.Trigger id="paycheck-report-employer" />
           <Select.Content>
             <Select.Item value={ALL}>All employers</Select.Item>

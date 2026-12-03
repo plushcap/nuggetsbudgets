@@ -33,10 +33,11 @@ export async function getBudgetItemHistory(uuid: string, periodCount: number): P
   if (!item) throw new BudgetItemNotFoundError();
 
   // The window is chosen from budget_period alone (ordered by start_date, id last),
-  // and the expensive calculate_* calls run only for the item's rows in it. The remaining
-  // of all of them in one call: an envelope's is its whole history up to each period, which
-  // calculate_remaining_for_period_items sums in one pass where the per-row function summed
-  // it again for every period (the two answer the same).
+  // and the expensive calculate_* calls run only for the item's rows in it. Their budget,
+  // actual and remaining in one call of calculate_figures_for_period_items: an envelope's
+  // remaining is its whole history up to each period, summed in one pass where the per-row
+  // function summed it again for every period, and a monthly item's comes from the budget and
+  // actual answered, where the per-row function worked both out again (each answers the same).
   const history = await sql<PeriodFigures>`
     WITH recent AS (
       SELECT bp.id
@@ -50,16 +51,19 @@ export async function getBudgetItemHistory(uuid: string, periodCount: number): P
     )
     SELECT bp.uuid AS period_uuid, bp.name AS period_name, bp.month, bp.month_number, bp.year,
            bp.start_date, bp.end_date, bp.status,
-           calculate_budget_for_period_item(item_rows.id) AS budget,
-           calculate_actual_for_period_item(item_rows.id) AS actual,
+           f.budget,
+           f.actual,
            calculate_transfers_for_period_item(item_rows.id) AS transfers,
-           r.remaining
+           f.remaining
       FROM item_rows
       JOIN budget_period bp ON bp.id = item_rows.budget_period_id
-      JOIN calculate_remaining_for_period_items(ARRAY(SELECT id FROM item_rows)) r ON r.budget_period_item_id = item_rows.id
+      JOIN calculate_figures_for_period_items(ARRAY(SELECT id FROM item_rows)) f ON f.budget_period_item_id = item_rows.id
      ORDER BY bp.start_date ASC, bp.id ASC
   `.execute(getDb());
 
+  // One row: the per-row functions answer it sooner than a call of
+  // calculate_figures_for_period_items does, even when a monthly item's remaining works its
+  // budget and actual out again.
   const current = await sql<PeriodFigures>`
     WITH current_period AS (
       SELECT bp.id

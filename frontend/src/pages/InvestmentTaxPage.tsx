@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Badge, Button, DropdownMenu, Flex, Select, Table, Text } from '@radix-ui/themes';
 import { ChevronDown } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { investmentRangeQuery, queryString } from '@nuggets/shared';
+import { investmentRangeQuery, queryString, counted } from '@nuggets/shared';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -15,7 +15,7 @@ import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/T
 import AdvisoryDisclaimer from '../components/AdvisoryDisclaimer';
 import { Money } from '../components/LedgerMoneyFormat';
 import { cx } from '../components/templateStyles';
-import { counted, lossTone, sumCents, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
+import { lossTone, sumCents, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
 import { sharesText } from '../components/investments/LotsTable';
 import { useRealizedGainLossQuery, useWashSalesQuery, useDividendHistoryQuery } from '../hooks/queries/investments';
 import { downloadCsv, type InvestmentDateRange } from '../services/api/investments';

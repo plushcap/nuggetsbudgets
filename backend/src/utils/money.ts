@@ -23,7 +23,12 @@ const PLAIN_DECIMAL = /^([+-])?(\d*)(?:\.(\d*))?$/;
  */
 export type AmountProblem = 'format' | 'range';
 
-/** {@link toCents}, saying why when the value isn't an amount. */
+/**
+ * {@link toCents}, saying why when the value isn't an amount. Shared `readDecimal(value, 2, 12)`
+ * reads the same (its `scale` is `format` here), but for a JSON number of 1e10 or more with
+ * more than two decimals: `range` here, since a number's size is checked first, and `scale`
+ * there. money.test.ts holds the two to that.
+ */
 export function readCents(value: unknown): { cents: number } | { problem: AmountProblem } {
   let text: string;
   if (typeof value === 'number') {

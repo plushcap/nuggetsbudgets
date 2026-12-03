@@ -15,7 +15,7 @@ import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
 import LoadError from '../components/LoadError';
-import EmptyState from '../components/EmptyState';
+import PayRecordNotFound from '../components/payRecords/PayRecordNotFound';
 import DetailLayout from '../components/DetailLayout';
 import KeyValueList, { type KeyValueItem } from '../components/KeyValueList';
 import SectionCard from '../components/SectionCard';
@@ -167,16 +167,7 @@ const W2DetailPage: React.FC = () => {
   if (!w2) {
     return (
       <PageContainer>
-        <PageHeader eyebrow="Ledger · W-2s" title="W-2 not found" backPath="/paychecks/w2s" backLabel="Back to W-2s" />
-        <EmptyState
-          title="W-2 not found"
-          description="It may have been deleted."
-          action={
-            <Button asChild variant="soft" color="gray">
-              <Link to="/paychecks/w2s">Back to W-2s</Link>
-            </Button>
-          }
-        />
+        <PayRecordNotFound record="w2" />
       </PageContainer>
     );
   }

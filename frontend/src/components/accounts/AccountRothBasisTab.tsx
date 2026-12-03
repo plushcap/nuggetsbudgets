@@ -17,9 +17,8 @@ import ConfirmationDialog from '../ConfirmationDialog';
 import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import { useDeleteBasisEntry, useRetirementBasisQuery, useUpdateBasisEntry } from '../../hooks/queries';
 import { useConfirmation } from '../../hooks/useConfirmation';
-import { apiErrorMessage } from '../../utils/errors';
 import { centsOf } from '../../utils/currency';
-import { formatCalendarDate } from '../../utils/dateUtils';
+import { formatCalendarDate, localMonthDay } from '../../utils/dateUtils';
 import { BasisRuleDialog, ConversionDialog, OpeningBasisDialog } from './RothBasisDialogs';
 import { entryRows, layerRows, nothingRecorded, reviewText, rothSummary, ruleSentence, unusedByPlan, untaggedText, type EntryFilter, type LayerTone } from './rothBasisView';
 
@@ -70,8 +69,8 @@ const AccountRothBasisTab: React.FC<AccountRothBasisTabProps> = ({ account, acco
     try {
       await updateEntry.mutateAsync({ uuid, body: { needs_confirmation: false } });
       toast.success('Confirmed');
-    } catch (err) {
-      toast.error(apiErrorMessage(err, 'Could not confirm it'));
+    } catch {
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
   const toTag = `/transactions?basisToTag=true&accountId=${account.id}`;
@@ -84,8 +83,8 @@ const AccountRothBasisTab: React.FC<AccountRothBasisTabProps> = ({ account, acco
     try {
       for (const uuid of uuids) await deleteEntry.mutateAsync(uuid);
       toast.success('Conversion removed');
-    } catch (err) {
-      toast.error(apiErrorMessage(err, 'Could not remove it'));
+    } catch {
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 
@@ -155,7 +154,7 @@ const AccountRothBasisTab: React.FC<AccountRothBasisTabProps> = ({ account, acco
             </Link>
           }
         >
-          {untaggedText(basis, (day) => formatCalendarDate(day, undefined, { month: 'short', day: 'numeric' }))} Until they’re tagged they don’t count toward the basis.
+          {untaggedText(basis, localMonthDay)} Until they’re tagged they don’t count toward the basis.
         </Notice>
       )}
       {summary.basisOverBalanceCents > 0 && (

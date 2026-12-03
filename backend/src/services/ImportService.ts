@@ -16,6 +16,7 @@
  *   savepoint every step runs in.
  */
 import { Pool } from 'pg';
+import { plural } from '@nuggets/shared';
 import { getDb, inTenantTransaction, withTenant } from '../db/withTenant.js';
 import { runInTenantScope } from '../context/requestContext.js';
 import { readTenantSetting, writeTenantSettings } from './tenantSettings.js';
@@ -46,7 +47,7 @@ const BANK_SYNC_LOCK_CLASS = 0x53594e43;
 
 /** "2 transactions could not be imported…", for a sync log's error message. */
 function failedTransactionsMessage(count: number): string {
-  return `${count} transaction${count === 1 ? '' : 's'} could not be imported; see the server log`;
+  return `${plural(count, 'transaction', 'transactions')} could not be imported; see the server log`;
 }
 
 /** How a full sync ended, as its sync-log row records it. */
@@ -70,7 +71,7 @@ function rebalanceSkippedMessage(count: number): string {
 
 /** "1 pending transaction disappeared…", for a sync log's message. */
 function flaggedPendingMessage(count: number): string {
-  return `${count} pending transaction${count === 1 ? '' : 's'} disappeared without a matching posted one; flagged for review`;
+  return `${plural(count, 'pending transaction', 'pending transactions')} disappeared without a matching posted one; flagged for review`;
 }
 
 export class ImportService {

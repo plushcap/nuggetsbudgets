@@ -9,13 +9,14 @@ import {
 import { useUserPasskeysQuery } from '../hooks/queries';
 import type { ReauthDialogProps } from '../hooks/useReauth';
 import { logger } from '../utils/logger';
+import { errorMessage, errorResponseData } from '../utils/errors';
 
 /** The server's own wording for a refused confirmation, else the error's message. */
 function messageOf(err: unknown, fallback: string): string {
-  const data = (err as { response?: { data?: { error?: unknown } } } | null)?.response?.data;
-  if (typeof data?.error === 'string' && data.error) return data.error;
+  const reason = errorResponseData(err)?.error;
+  if (typeof reason === 'string' && reason) return reason;
   if (err instanceof Error && err.name === 'NotAllowedError') return 'The passkey check was cancelled.';
-  return err instanceof Error && err.message ? err.message : fallback;
+  return errorMessage(err, fallback);
 }
 
 /**

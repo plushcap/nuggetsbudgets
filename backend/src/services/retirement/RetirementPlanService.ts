@@ -15,7 +15,7 @@ import {
   spendingFate,
   defaultAccountIncluded,
   defaultSpendingFate,
-  householdRelationship,
+  ADULT_RELATIONSHIPS,
   mergeRetirementSettings,
   layScenarioRow,
   neutralizeScenarioRow,
@@ -52,6 +52,7 @@ import { getDb } from '../../db/withTenant.js';
 import { CATEGORY_NAME_BELOW_TOP, CATEGORY_TOP_NAME } from '../categories/categoryTop.js';
 import { appToday } from '../../utils/appDate.js';
 import { present } from '../../utils/present.js';
+import { withoutUndefined } from '../../utils/withoutUndefined.js';
 import { createLogger } from '../../utils/logger.js';
 import { violates } from '../../utils/errors.js';
 import { firstMissingReference, type TenantReferenceField } from '../tenantReferences.js';
@@ -101,23 +102,15 @@ const logger = createLogger({ service: 'RetirementPlanService' });
  * DELETE of a scenario's row takes the scenario back to the base's.
  */
 
-/** The relationships the base plan starts with: the household's adults. */
-const PLAN_RELATIONSHIPS = [householdRelationship.enum.self, householdRelationship.enum.spouse, householdRelationship.enum.partner];
-
-/** The body's keys whose value isn't undefined. */
-function defined<T extends object>(body: T): Partial<T> {
-  return Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)) as Partial<T>;
-}
-
-/** `basis` with the body's sent fields over it. */
+/** `basis` with the body's sent fields (those not undefined) over it. */
 function overlay<B extends object>(basis: B, body: { [K in keyof B]?: B[K] | undefined }): B {
-  return { ...basis, ...(defined(body) as Partial<B>) };
+  return { ...basis, ...withoutUndefined(body) };
 }
 
 const asJson = (value: object): string => JSON.stringify(value);
 
 /** The body's sent keys (those not undefined). */
-const sentKeys = (body: object): string[] => Object.keys(defined(body));
+const sentKeys = (body: object): string[] => Object.keys(withoutUndefined(body));
 
 /**
  * The row a PUT lays its body over, and the fields a scenario's row overrides so far. A base plan's:
@@ -307,14 +300,15 @@ export async function createPlan(input: RetirementPlanCreateInput, userId: numbe
   }
 
   if (parentId === null) {
-    // Each starts with no salary, so as not working (no retirement age): an adult at home, or
-    // retired already, doesn't hold back the household's retirement. Giving them a salary and a
-    // retirement age makes them a working person. At most the plan's limit of people.
+    // The base plan starts with the household's adults (ADULT_RELATIONSHIPS). Each starts with
+    // no salary, so as not working (no retirement age): an adult at home, or retired already,
+    // doesn't hold back the household's retirement. Giving them a salary and a retirement age
+    // makes them a working person. At most the plan's limit of people.
     await sql`
       INSERT INTO retirement_plan_people (plan_id, person_id, retirement_age_months, created_by_user_id, updated_by_user_id)
       SELECT ${created.id}, hp.id, NULL, ${userId}, ${userId}
         FROM household_people hp
-       WHERE hp.relationship = ANY(${PLAN_RELATIONSHIPS}::text[])
+       WHERE hp.relationship = ANY(${ADULT_RELATIONSHIPS}::text[])
        ORDER BY hp.sort_order, hp.birth_date, hp.id
        LIMIT ${RETIREMENT_LIMITS.plan_people}
        -- Held until the rows are written, so a person deleted at the same time isn't half-referenced.

@@ -12,7 +12,7 @@ import { AmountText } from '../transactions/TransactionCells';
 import { payeeOf } from '../transactions/transactionRows';
 import type { BarTone, StatusTone } from '../displayTones';
 import type { Goal, Transaction } from '../../services/api';
-import { formatCalendarDate } from '../../utils/dateUtils';
+import { monthDay } from '../../utils/dateUtils';
 import { billOwed, type DashboardBudget } from './dashboardFigures';
 import type { DashboardData, Loaded } from './useDashboardData';
 
@@ -28,8 +28,6 @@ export interface DashboardPaths {
   /** Tasks, the ones of a closed month. */
   closedPeriodTasks: string;
 }
-
-const shortDay = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric' });
 
 /** A card's body while its figures load, or when they didn't. */
 const CardNote: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -160,7 +158,7 @@ export const DashboardRecentActivity: React.FC<{ recent: Loaded<Transaction[]> }
                   <RouterLink to={`/transactions/${transaction.uuid}?returnTo=%2Fdashboard`} className="link-row">
                     <Box width="52px" flexShrink="0">
                       <Text as="span" color="gray" className="note-text">
-                        {shortDay(transaction.transaction_date)}
+                        {monthDay(transaction.transaction_date)}
                       </Text>
                     </Box>
                     <Flex direction="column" flexGrow="1" minWidth="0">
@@ -236,7 +234,7 @@ export function attentionItems(data: DashboardData, paths: DashboardPaths): Atte
       to: paths.bills,
       tone: 'red',
       label: billLabel(bill.bill.name),
-      detail: `Was due ${shortDay(bill.due_date)}`,
+      detail: `Was due ${monthDay(bill.due_date)}`,
       value: <Money amount={billOwed(bill)} />,
       valueTone: 'red',
     });

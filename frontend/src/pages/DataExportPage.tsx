@@ -13,10 +13,10 @@ import {
 import { periodLabel } from '../hooks/useBudgetPeriodSelection';
 import { toast } from 'react-hot-toast';
 import { logger } from '../utils/logger';
-import { formatCalendarDate, formatInstantDate, todayLocal } from '../utils/dateUtils';
+import { formatInstantDate, todayLocal, localMediumDate } from '../utils/dateUtils';
 import { periodChoices } from '../utils/budgetPeriods';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { escapeCsvValue, isCalendarDay } from '@nuggets/shared';
+import { escapeCsvValue, isCalendarDay, counted } from '@nuggets/shared';
 import { saveBlob } from '../utils/saveBlob';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import SettingsPageHeader from '../components/SettingsPageHeader';
@@ -97,8 +97,6 @@ const KINDS: readonly { value: ExportKind; label: string; about: string; columns
 /** The account picker's value for every account: the whole ledger's transactions. */
 const ALL_ACCOUNTS = 'all';
 
-const plural = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
-const shownDay = (day: string) => formatCalendarDate(day, undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 const shownInstant = (at: string) =>
   formatInstantDate(at, undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
@@ -111,7 +109,7 @@ function shownBytes(bytes: number): string {
 
 /** The range of an export, in words. */
 const shownRange = (start: string | null, end: string | null) =>
-  start || end ? `${start ? shownDay(start) : 'The beginning'} to ${end ? shownDay(end) : 'the present'}` : 'All dates';
+  start || end ? `${start ? localMediumDate(start) : 'The beginning'} to ${end ? localMediumDate(end) : 'the present'}` : 'All dates';
 
 /** How often the progress line is redrawn while a download streams, at most. */
 const PROGRESS_EVERY_MS = 100;
@@ -475,25 +473,25 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
   /** How many rows the file will have, in words; a dash when the app couldn't say. */
   const rowsText = (): string => {
     if (missing) return missing;
-    const counted = (query: { isLoading: boolean; isError: boolean }, count: number | undefined, one: string) =>
-      query.isLoading ? 'Counting…' : query.isError || count === undefined ? '—' : plural(count, one);
+    const countText = (query: { isLoading: boolean; isError: boolean }, count: number | undefined, one: string) =>
+      query.isLoading ? 'Counting…' : query.isError || count === undefined ? '—' : counted(count, one, `${one}s`);
     switch (kind) {
       case 'transactions':
       case 'one-account':
         if (typedProblem) return INVALID_TYPED_DATE_MESSAGE;
         if (rangeBackwards) return 'The range ends before it starts';
         if (!countable) return '—';
-        return counted(transactionCount, transactionCount.data?.pagination.total, 'transaction');
+        return countText(transactionCount, transactionCount.data?.pagination.total, 'transaction');
       case 'budget-period':
-        return counted(periodItems, periodItems.data?.data.length, 'budget item');
+        return countText(periodItems, periodItems.data?.data.length, 'budget item');
       case 'budget-items':
-        return counted(budgetItems, budgetItems.data?.length, 'budget item');
+        return countText(budgetItems, budgetItems.data?.length, 'budget item');
       case 'goals': {
-        const count = counted(goals, goals.data?.goals.length, 'goal');
+        const count = countText(goals, goals.data?.goals.length, 'goal');
         return goals.data ? `${count}, plus any archived` : count;
       }
       case 'accounts':
-        return counted(everyAccount, everyAccount.data?.length, 'account');
+        return countText(everyAccount, everyAccount.data?.length, 'account');
     }
   };
   const rowsNote =
@@ -521,7 +519,7 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
             })()
           : null;
     const range = last.kind === 'transactions' || last.kind === 'one-account' ? shownRange(last.start, last.end) : null;
-    const rows = last.rows === null ? null : plural(last.rows, 'row');
+    const rows = last.rows === null ? null : counted(last.rows, 'row', 'rows');
     const by = person && last.by.uuid === person.uuid ? 'you' : last.by.name;
     return `${shownInstant(last.at)}: ${[of ? `${what}, ${of}` : what, range, rows, 'CSV'].filter(Boolean).join(' · ')}, by ${by}`;
   })();
@@ -531,8 +529,8 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
     if (!progress) return runningKind === 'budget-period' ? 'Building the file…' : 'Starting the download…';
     const size = shownBytes(progress.bytes);
     return progress.total === null
-      ? `${plural(progress.rows, 'row')} received · ${size}`
-      : `${progress.rows.toLocaleString()} of ${plural(progress.total, 'row')} received · ${size}`;
+      ? `${counted(progress.rows, 'row', 'rows')} received · ${size}`
+      : `${progress.rows.toLocaleString()} of ${counted(progress.total, 'row', 'rows')} received · ${size}`;
   })();
   const progressValue =
     progress && progress.total !== null ? (progress.total === 0 ? 100 : Math.min(100, (progress.rows / progress.total) * 100)) : undefined;

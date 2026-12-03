@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import { MERCHANT_SHOWS, MERCHANT_SORTS, type MerchantShow, type MerchantSort } from '@nuggets/shared';
+import { useUrlParams } from './useUrlParams';
 
 /** How long the search waits after the last keystroke before it asks the server. */
 export const MERCHANT_SEARCH_DEBOUNCE_MS = 500;
@@ -44,7 +44,8 @@ const choiceOf = <Choice extends string>(choices: readonly Choice[], param: stri
  * typing settles. The page goes back to 1 when the search, the order or the view changes.
  */
 export function useMerchantListPaging(): MerchantListPaging {
-  const [searchParams, setSearchParams] = useSearchParams();
+  /** The list's own changes replace the URL, as before: Back leaves the list. */
+  const { params: searchParams, set: setParams } = useUrlParams({ replace: true });
   const debouncedSearchTerm = searchParams.get('q') ?? '';
   const [searchTerm, setSearchTerm] = useState(debouncedSearchTerm);
   /** The `q` the box last agreed with: what it wrote, or what it was last filled from. */
@@ -52,23 +53,6 @@ export function useMerchantListPaging(): MerchantListPaging {
   const currentPage = pageOf(searchParams.get('page'));
   const sort = choiceOf(MERCHANT_SORTS, searchParams.get('sort'));
   const show = choiceOf(MERCHANT_SHOWS, searchParams.get('show'));
-
-  /** Sets (or, for a default, removes) URL params; the list's own changes replace the URL, as before: Back leaves the list. */
-  const setParams = useCallback(
-    (changes: Record<string, string | null>) =>
-      setSearchParams(
-        (params) => {
-          const next = new URLSearchParams(params);
-          for (const [name, value] of Object.entries(changes)) {
-            if (value === null) next.delete(name);
-            else next.set(name, value);
-          }
-          return next;
-        },
-        { replace: true },
-      ),
-    [setSearchParams],
-  );
 
   const setCurrentPage = useCallback((page: number) => setParams({ page: page > 1 ? String(page) : null }), [setParams]);
   const setSort = useCallback(

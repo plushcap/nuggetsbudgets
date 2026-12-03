@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import {
   BUDGET_ITEM_DELETE_BLOCKED,
   BUDGET_ITEM_DELETE_CHANGED_CLOSED_MONTH,
+  joinNames,
   type BudgetItemDeleted,
   type BudgetItemDeletionReport,
 } from '@nuggets/shared';
@@ -53,19 +54,16 @@ export function withoutUuids(value: unknown, uuids: readonly string[]): unknown 
   return value;
 }
 
-const listOf = (names: readonly string[]) =>
-  (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
-
 /** Something still blocks the delete: 409 BUDGET_ITEM_DELETE_BLOCKED, with the report as it stands (`report`). Nothing was deleted. */
 export function deleteBlocked(report: BudgetItemDeletionReport): DomainError {
   const blocked = report.items.filter((item) => !item.safe).map((item) => item.name);
   return new DomainError(
     409,
     BUDGET_ITEM_DELETE_BLOCKED,
-    `${listOf(blocked)} can’t be deleted yet: ${blocked.length === 1 ? 'it still has' : 'they still have'} history that needs fixing first. ` +
+    `${joinNames(blocked)} can’t be deleted yet: ${blocked.length === 1 ? 'it still has' : 'they still have'} history that needs fixing first. ` +
       'Nothing was deleted. The report shows what is left.',
     { report },
-    { heading: `${listOf(blocked)} can’t be deleted yet` },
+    { heading: `${joinNames(blocked)} can’t be deleted yet` },
   );
 }
 

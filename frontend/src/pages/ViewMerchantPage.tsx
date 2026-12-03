@@ -6,7 +6,7 @@ import { Box, Button, DropdownMenu, IconButton, Link as TextLink, Table, Text } 
 import { MoreHorizontal } from 'lucide-react';
 import { ResponsiveBar } from '@nivo/bar';
 import { toast } from 'react-hot-toast';
-import { transactionReviewStatus } from '@nuggets/shared';
+import { transactionReviewStatus, counted } from '@nuggets/shared';
 import { mergeMerchants, getTransactionsWithFilters, type BudgetItem, type Merchant, type MerchantSpending, type Transaction } from '../services/api';
 import {
   useMerchantQuery,
@@ -63,7 +63,7 @@ import { logger } from '../utils/logger';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { websiteHref } from '../utils/safeUrls';
 import { centsOf, centsToAmount } from '../utils/currency';
-import { formatCalendarMonth, formatInstantDate } from '../utils/dateUtils';
+import { formatCalendarMonth, formatInstantDate, MEDIUM_DATE } from '../utils/dateUtils';
 import { apiErrorMessage, errorMessage, errorStatus } from '../utils/errors';
 import { assignToAllTargets } from '../components/merchants/assignToAll';
 
@@ -166,9 +166,6 @@ function monthTick(label: string, bars: number, narrow = false): string {
 
 /** Where the monthly chart is too narrow for a year on each label. */
 const NARROW_CHART = '(max-width: 519px)';
-
-/** "1 transaction", "24 transactions". */
-const plural = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
 
 /** The last day of a month ('YYYY-MM'), as 'YYYY-MM-DD': counted, never parsed from a date string. */
 function monthEnd(month: string): string {
@@ -288,8 +285,8 @@ const ViewMerchantPage: React.FC = () => {
   const duplicateCandidates = useMemo<DuplicateCandidate[]>(
     () =>
       similarMerchants.map((candidate) => {
-        const counted = fullMerchants.find((m) => m.uuid === candidate.uuid);
-        return counted ? { ...candidate, transaction_count: counted.transaction_count, rule_count: counted.rule_count } : candidate;
+        const full = fullMerchants.find((m) => m.uuid === candidate.uuid);
+        return full ? { ...candidate, transaction_count: full.transaction_count, rule_count: full.rule_count } : candidate;
       }),
     [similarMerchants, fullMerchants],
   );
@@ -347,7 +344,7 @@ const ViewMerchantPage: React.FC = () => {
       // Bulk update all transactions (invalidation refreshes the lists)
       await bulkUpdateMutation.mutateAsync([transactionUuids, { budget_item_id: selectedBudgetItemId }]);
 
-      toast.success(`Assigned ${plural(transactionUuids.length, 'transaction', 'transactions')} to the budget item${left}`);
+      toast.success(`Assigned ${counted(transactionUuids.length, 'transaction', 'transactions')} to the budget item${left}`);
       setDialog(null);
       setSelectedBudgetItemId(null);
     } catch (err) {
@@ -369,7 +366,7 @@ const ViewMerchantPage: React.FC = () => {
         await mergeMerchants(sourceMerchantUuid, merchant.uuid);
       }
 
-      toast.success(`Merged ${plural(selectedMerchantsToMerge.size, 'merchant', 'merchants')} into ${merchant.name}`);
+      toast.success(`Merged ${counted(selectedMerchantsToMerge.size, 'merchant', 'merchants')} into ${merchant.name}`);
 
       // Merges change merchants and the transactions reassigned to the target.
       invalidateTransactionData(queryClient);
@@ -525,12 +522,12 @@ const ViewMerchantPage: React.FC = () => {
           label="Rules"
           value={
             <TextLink asChild underline="always">
-              <Link to={rulesHref}>{spending ? plural(spending.rule_count, 'matching rule', 'matching rules') : 'Matching rules'}</Link>
+              <Link to={rulesHref}>{spending ? counted(spending.rule_count, 'matching rule', 'matching rules') : 'Matching rules'}</Link>
             </TextLink>
           }
         />
         {transactionCount !== undefined && <KeyValueRow label="Transactions" value={transactionCount.toLocaleString()} />}
-        <KeyValueRow label="Added" value={formatInstantDate(merchant.created_at, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })} />
+        <KeyValueRow label="Added" value={formatInstantDate(merchant.created_at, 'en-US', MEDIUM_DATE)} />
       </KeyValueList>
 
       <TagRulesCard filter={{ merchant_uuid: merchant.uuid }} what="merchant" addPath={tagRulePaths.addFor({ merchant: merchant.uuid })} />
@@ -563,8 +560,8 @@ const ViewMerchantPage: React.FC = () => {
         title={merchant.name}
         subtitle={[
           website && websiteName(website),
-          transactionCount !== undefined && plural(transactionCount, 'transaction', 'transactions'),
-          spending && plural(spending.rule_count, 'matching rule', 'matching rules'),
+          transactionCount !== undefined && counted(transactionCount, 'transaction', 'transactions'),
+          spending && counted(spending.rule_count, 'matching rule', 'matching rules'),
         ]
           .filter(Boolean)
           .join(' · ')}
@@ -608,12 +605,12 @@ const ViewMerchantPage: React.FC = () => {
             lead
             label={words.total}
             value={<Money amount={spending ? centsToAmount(totalCents) : null} />}
-            note={transactionCount === undefined ? undefined : `${plural(transactionCount, 'transaction', 'transactions')} in all`}
+            note={transactionCount === undefined ? undefined : `${counted(transactionCount, 'transaction', 'transactions')} in all`}
           />
           <Stat
             label={words.month}
             value={<Money amount={monthTotal} />}
-            note={monthCount === undefined ? undefined : plural(monthCount, 'transaction', 'transactions')}
+            note={monthCount === undefined ? undefined : counted(monthCount, 'transaction', 'transactions')}
           />
           <Stat
             label="Mostly"
@@ -684,7 +681,7 @@ const ViewMerchantPage: React.FC = () => {
 
           <TableCard
             title="Transactions"
-            {...(transactionCount !== undefined ? { note: plural(transactionCount, 'transaction', 'transactions') } : {})}
+            {...(transactionCount !== undefined ? { note: counted(transactionCount, 'transaction', 'transactions') } : {})}
             minWidth="0"
             empty={
               transactionsError ? (

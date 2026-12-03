@@ -16,7 +16,6 @@ import { SetupStatusError } from '../components/SetupStatusError';
 import { fieldErrorProps } from '../components/forms/FieldError';
 import { usePasswordPolicy, useSetupStatusQuery, useSetupAdminMutation } from '../hooks/queries';
 import { loginSchema, passwordProblem, type PasswordPolicy } from '@nuggets/shared';
-import { apiErrorMessage } from '../utils/errors';
 import { createDefaultAdminSetupForm, type AdminSetupFormData } from '../types/forms';
 
 /**
@@ -115,8 +114,8 @@ const AdminSetupPage: React.FC = () => {
 
       toast.success('Admin user created successfully!');
       setAdminCreated(true);
-    } catch (error) {
-      toast.error(apiErrorMessage(error, 'Setup failed'));
+    } catch {
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

@@ -14,10 +14,10 @@ import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import PortfolioLineChart, { type ChartLine } from '../components/investments/PortfolioLineChart';
 import { CHART_RANGES, rangeStart, useChartRange } from '../components/investments/chartDates';
 import { GAP_DAYS, valueLine } from '../components/investments/valueSeries';
-import { counted } from '../components/investments/reportFigures';
 import { useValueSeriesQuery } from '../hooks/queries/investments';
 import { MEDIUM_DATE, formatCalendarDate, todayLocal } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
+import { counted } from '@nuggets/shared';
 
 const dayText = (day: string) => formatCalendarDate(day, undefined, MEDIUM_DATE);
 

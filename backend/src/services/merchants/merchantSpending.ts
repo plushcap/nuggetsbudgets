@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import type { MerchantSpendingAnswer } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { oneRow } from '../../utils/present.js';
+import { merchantNotFoundBrief } from './MerchantError.js';
 
 /**
  * A merchant's spending summary for its detail page, in one request:
@@ -35,14 +36,14 @@ export const merchantOwnTransactions = sql`t.parent_transaction_id IS NULL`;
 /** The summary as the route sends it: `@nuggets/shared`'s merchantSpendingResponseSchema. */
 export type MerchantSpending = MerchantSpendingAnswer;
 
-/** The merchant's spending summary, or null when no merchant has `uuid`. */
-export async function getMerchantSpending(uuid: string): Promise<MerchantSpending | null> {
+/** The merchant's spending summary; a 404 refusal when no merchant has `uuid`. */
+export async function getMerchantSpending(uuid: string): Promise<MerchantSpending> {
   const merchant = await getDb()
     .selectFrom('merchants')
     .select(['id', 'uuid'])
     .where('uuid', '=', uuid)
     .executeTakeFirst();
-  if (!merchant) return null;
+  if (!merchant) throw merchantNotFoundBrief();
 
   const sinceResult = await sql<{ since: string }>`
     SELECT (app_today() - make_interval(months => ${MONTHS}))::date AS since

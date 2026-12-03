@@ -5,7 +5,7 @@ import { toast } from 'react-hot-toast';
 import { Button, DropdownMenu, Flex, IconButton, Link as TextLink, Table, Text } from '@radix-ui/themes';
 import { logger } from '../utils/logger';
 import { errorMessage, errorResponseMessage } from '../utils/errors';
-import { formatInstantDate } from '../utils/dateUtils';
+import { formatInstantDate, MEDIUM_DATE } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { useInstitutionsQuery, useDeleteInstitutionMutation } from '../hooks/queries/referenceData';
 import { useConfirmation } from '../hooks/useConfirmation';
@@ -23,6 +23,7 @@ import InstitutionLogo from '../components/institutions/InstitutionLogo';
 import { rowClick } from '../components/StretchedLink';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import { SMALL_TEXT } from '../components/templateStyles';
+import { plural } from '@nuggets/shared';
 
 /** A page of the table: under this many institutions there is no pager. */
 const PAGE_SIZE = 25;
@@ -33,7 +34,7 @@ const editPath = (institution: Pick<Institution, 'uuid'>) => `/settings/institut
 const accountsPath = (institution: Pick<Institution, 'uuid'>) => `/accounts?institution=${institution.uuid}`;
 
 const accountCount = (institution: Institution): number => Number(institution.account_count ?? 0);
-const countWords = (count: number): string => `${count} ${count === 1 ? 'account' : 'accounts'}`;
+const countWords = (count: number): string => plural(count, 'account', 'accounts');
 
 const InstitutionsPage: React.FC = () => {
   const navigate = useNavigate();
@@ -250,7 +251,7 @@ const InstitutionsPage: React.FC = () => {
                   </Table.Cell>
                   <Table.Cell className="max-sm:hidden whitespace-nowrap">
                     <Text color="gray">
-                      {formatInstantDate(institution.created_at, undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+                      {formatInstantDate(institution.created_at, undefined, MEDIUM_DATE)}
                     </Text>
                   </Table.Cell>
                   <ActionsCell>

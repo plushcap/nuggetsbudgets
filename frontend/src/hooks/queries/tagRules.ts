@@ -61,7 +61,11 @@ export function useUpdateTagRuleMutation() {
 
 export function useDeleteTagRuleMutation() {
   const qc = useQueryClient();
-  return useMutation({ mutationFn: (uuid: string) => deleteTagRule(uuid), onSuccess: (_answer, uuid) => invalidateTagRuleData(qc, uuid) });
+  return useMutation({
+    mutationFn: (uuid: string) => deleteTagRule(uuid),
+    meta: { errorMessage: 'Could not delete the rule' },
+    onSuccess: (_answer, uuid) => invalidateTagRuleData(qc, uuid),
+  });
 }
 
 /**
@@ -138,6 +142,7 @@ export function useAssignCategoryRuleMatchesMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ uuid, uuids }: { uuid: string; uuids: readonly string[] }) => assignCategoryRuleMatches(uuid, uuids),
+    meta: { errorMessage: 'Could not put them in the category' },
     onSuccess: () => invalidateTransactionData(qc),
   });
 }

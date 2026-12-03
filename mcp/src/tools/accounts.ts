@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ACCOUNT_GROUPS, ACCOUNT_TYPES, ASSET_TYPES, accountBalanceHistoryQuery, queryString, uuid } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { defineTools } from './helpers.js';
+import { defineTools, definedFields } from './helpers.js';
 
 export const ACCOUNT_TOOLS = defineTools((tool) => {
   tool({
@@ -90,19 +90,19 @@ export const ACCOUNT_TOOLS = defineTools((tool) => {
       icon: z.string().optional().describe('Lucide icon name. Defaults to CreditCard.'),
     },
     destructive: false,
-    handler: async (args, { client }) => {
-      const body: Record<string, unknown> = {
+    handler: async (args, { client }) =>
+      client.post('/api/accounts', {
         name: args.name,
         account_type: args.accountType,
-      };
-      if (args.category !== undefined) body.type = args.category;
-      if (args.accountGroup !== undefined) body.account_group = args.accountGroup;
-      if (args.initialBalance !== undefined) body.initial_balance = args.initialBalance;
-      if (args.notes !== undefined) body.notes = args.notes;
-      if (args.instructions !== undefined) body.instructions = args.instructions;
-      if (args.icon !== undefined) body.icon = args.icon;
-      return client.post('/api/accounts', body);
-    },
+        ...definedFields(args, {
+          category: 'type',
+          accountGroup: 'account_group',
+          initialBalance: 'initial_balance',
+          notes: 'notes',
+          instructions: 'instructions',
+          icon: 'icon',
+        }),
+      }),
   });
 
   tool({

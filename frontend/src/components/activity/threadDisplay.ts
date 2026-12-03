@@ -7,9 +7,10 @@ import {
   annotationStatus,
   transactionReviewStatus,
   vocabularyLabel,
+  capitalize,
 } from '@nuggets/shared';
 import type { AnnotationThread } from '../../services/api/annotations';
-import { formatInstantDate } from '../../utils/dateUtils';
+import { formatInstantDate, MEDIUM_DATE } from '../../utils/dateUtils';
 import type { StatusTone } from '../displayTones';
 
 /**
@@ -89,7 +90,7 @@ export function confidenceWord(confidence: number): { label: string; tone: Statu
 
 /** The day an entry was written ("Nov 12, 2026"). */
 export const entryDay = (createdAt: string): string =>
-  formatInstantDate(createdAt, undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  formatInstantDate(createdAt, undefined, MEDIUM_DATE);
 
 /** The day and time an entry was written, for a reply and for a card's date on hover. */
 export const entryMoment = (createdAt: string): string =>
@@ -98,5 +99,5 @@ export const entryMoment = (createdAt: string): string =>
 /** A subject type as words ("budget_item" is "Budget item"). */
 export const subjectTypeLabel = (subjectType: string): string => {
   const words = subjectType.replace(/_/g, ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return capitalize(words);
 };

@@ -14,9 +14,8 @@ import {
   type AttachmentListResponse,
   type AttachmentUploadResponse,
 } from '@nuggets/shared';
-import { API_BASE_URL, getAuthHeaders, handleResponse, apiPostFormData } from './base';
+import { apiDelete, apiGet, apiPostFormData } from './base';
 import { parseAnswer } from './parseAnswer';
-import { logger } from '../../utils/logger';
 
 /** A transaction's attachments: attachmentListResponseSchema. */
 export type AttachmentsResponse = AttachmentListResponse;
@@ -32,30 +31,12 @@ export const uploadAttachments = async (formData: FormData): Promise<AttachmentU
 /**
  * Get all attachments for a specific transaction
  */
-export const getAttachmentsByTransaction = async (transactionUuid: string): Promise<AttachmentsResponse> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/transactions/${transactionUuid}/attachments`, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(attachmentListResponseSchema, await handleResponse<unknown>(response), 'attachments');
-  } catch (error) {
-    logger.error({ err: error, transactionUuid, endpoint: `/attachments/transaction/${transactionUuid}` }, 'Failed to fetch attachments');
-    throw error;
-  }
-};
+export const getAttachmentsByTransaction = async (transactionUuid: string): Promise<AttachmentsResponse> =>
+  parseAnswer(attachmentListResponseSchema, await apiGet<unknown>(`/transactions/${transactionUuid}/attachments`), 'attachments');
 
 /**
  * Delete an attachment by UUID
  */
 export const deleteAttachment = async (uuid: string): Promise<void> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/attachments/${uuid}`, {
-      method: 'DELETE',
-      headers: getAuthHeaders(),
-    });
-    parseAnswer(attachmentDeletedResponseSchema, await handleResponse<unknown>(response), 'deleted attachment');
-  } catch (error) {
-    logger.error({ err: error, attachmentUuid: uuid, endpoint: `/attachments/${uuid}` }, 'Failed to delete attachment');
-    throw error;
-  }
+  parseAnswer(attachmentDeletedResponseSchema, await apiDelete<unknown>(`/attachments/${uuid}`), 'deleted attachment');
 };

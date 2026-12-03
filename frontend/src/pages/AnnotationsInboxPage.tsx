@@ -142,8 +142,8 @@ export const AnnotationsInboxPage: React.FC = () => {
     try {
       const { resolved } = await resolveMutation.mutateAsync(input);
       toast.success(resolved === 0 ? 'Nothing open to resolve' : `Resolved ${activities(resolved)}`);
-    } catch (error) {
-      toast.error(apiErrorMessage(error, 'Failed to resolve activity'));
+    } catch {
+      // Toasted by the mutation (meta.errorMessage).
     }
   };
 

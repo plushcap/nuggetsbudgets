@@ -1,13 +1,13 @@
 import React, { useId } from 'react';
 import { Button, Checkbox, Flex, Select, Text, TextField } from '@radix-ui/themes';
-import { COUNTED_MERCHANT_RULE_METHODS, type CountedMerchantRuleMethod } from '@nuggets/shared';
+import { COUNTED_MERCHANT_RULE_METHODS, type CountedMerchantRuleMethod, counted } from '@nuggets/shared';
 import type { NameRuleSuggestion } from '../../hooks/useNameRuleSuggestion';
 import FormSelectRoot from '../forms/FormSelectRoot';
 import { fieldErrorProps } from '../forms/FieldError';
 import FormSection, { FormField, fieldHintId } from '../FormSection';
 import { SMALL_TEXT } from '../templateStyles';
 import RuleMatchCountDetails from './RuleMatchCountDetails';
-import { plural, takeableCount } from './ruleTakeText';
+import { takeableCount } from './ruleTakeText';
 import { MERCHANT_RULE_METHOD_CHOICES, MERCHANT_RULE_METHOD_DESCRIPTIONS } from './merchantFields';
 
 /**
@@ -105,8 +105,8 @@ const MerchantNameRuleField: React.FC<{ suggestion: NameRuleSuggestion; hasName:
           <Text as="label" htmlFor={applyId} size="2">
             <Checkbox id={applyId} checked={suggestion.applyNow} onCheckedChange={(checked) => suggestion.setApplyNow(checked === true)} />
             {count.autoCreatedCount > 0
-              ? `Give it the ${plural(takeableCount(count), 'match', 'matches')} without a merchant or under merchants the import created once it is saved`
-              : `Give it the ${count.unmatchedCount > 500 ? 'newest 500 of the ' : ''}${plural(count.unmatchedCount, 'match', 'matches')} without a merchant once it is saved`}
+              ? `Give it the ${counted(takeableCount(count), 'match', 'matches')} without a merchant or under merchants the import created once it is saved`
+              : `Give it the ${count.unmatchedCount > 500 ? 'newest 500 of the ' : ''}${counted(count.unmatchedCount, 'match', 'matches')} without a merchant once it is saved`}
           </Text>
         </Flex>
       )}

@@ -2,7 +2,7 @@ import React from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Flex, IconButton, Table, Text } from '@radix-ui/themes';
 import type { Transaction } from '../../services/api';
-import { calendarMonthKey, formatCalendarDate, formatCalendarMonth } from '../../utils/dateUtils';
+import { calendarMonthKey, formatCalendarMonth, monthDay } from '../../utils/dateUtils';
 import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../TableCard';
 import EmptyState from '../EmptyState';
 import Notice from '../Notice';
@@ -48,9 +48,6 @@ const merchantLabel = (tx: Transaction, fallback: string): string => {
 };
 
 // transaction_date is a calendar day ('YYYY-MM-DD' or 'YYYY-MM-DDT…'); its month heads the group.
-const formatTxDate = (raw: string): string =>
-  formatCalendarDate(raw, 'en-US', { month: 'short', day: 'numeric' });
-
 const monthLabel = (monthKey: string): string =>
   formatCalendarMonth(monthKey, 'en-US', { year: 'numeric', month: 'long' });
 
@@ -146,7 +143,7 @@ const BudgetItemTransactionHistory: React.FC<BudgetItemTransactionHistoryProps> 
             </Table.Row>
             {monthTransactions.map((transaction) => (
               <TableRow key={transaction.id}>
-                <Table.Cell className="whitespace-nowrap text-[var(--gray-11)]">{formatTxDate(transaction.transaction_date)}</Table.Cell>
+                <Table.Cell className="whitespace-nowrap text-[var(--gray-11)]">{monthDay(transaction.transaction_date)}</Table.Cell>
                 <Table.RowHeaderCell maxWidth="0px" width="100%">
                   <Flex direction="column" minWidth="0">
                     <Text truncate>

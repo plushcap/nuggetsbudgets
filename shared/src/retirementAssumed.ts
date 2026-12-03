@@ -1,6 +1,7 @@
 import type { RetirementModelAnswer } from './retirementApi.js';
 import { marriedCouple } from './retirementSocialSecurity.js';
 import { monthIndexOf } from './retirementDates.js';
+import { isAdultRelationship } from './retirementModel.js';
 import { CHILD_HEALTHCARE_RELATIONSHIPS, DEFAULT_CHILD_COVER_UNTIL_AGE } from './retirementHealthcare.js';
 import { DEFAULT_RETIREMENT_SETTINGS } from './retirementSettings.js';
 import { hasWages, personWorks } from './retirementWork.js';
@@ -22,13 +23,11 @@ export interface RetirementAssumedItem {
   tab: RetirementAssumedTab;
 }
 
-const ADULTS: ReadonlySet<string> = new Set(['self', 'spouse', 'partner']);
-
 export function assumedForYou(answer: Pick<RetirementModelAnswer, 'model' | 'accounts'>): RetirementAssumedItem[] {
   const { model } = answer;
   const { settings } = model;
   const out: RetirementAssumedItem[] = [];
-  const adults = model.people.filter((p) => p.in_plan && ADULTS.has(p.relationship));
+  const adults = model.people.filter((p) => p.in_plan && isAdultRelationship(p.relationship));
   const included = model.accounts.filter((a) => a.included);
 
   for (const meta of answer.accounts) {

@@ -23,7 +23,9 @@ exports[`Transaction routes: whole answers > answers every route as before > att
     "transactions": 3,
   },
   "body": {
+    "code": "NOT_FOUND",
     "error": "Transaction not found",
+    "message": "Transaction not found",
   },
   "status": 404,
   "truncated": null,
@@ -1424,7 +1426,9 @@ exports[`Transaction routes: whole answers > answers every route as before > get
     "transactions": 3,
   },
   "body": {
+    "code": "NOT_FOUND",
     "error": "Transaction not found",
+    "message": "Transaction not found",
   },
   "status": 404,
   "truncated": null,

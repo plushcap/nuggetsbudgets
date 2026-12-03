@@ -20,6 +20,9 @@ import {
   ONE_OFF_MIN_CENTS,
   categoryPathText,
   CHILD_HEALTHCARE_RELATIONSHIPS,
+  isAdultRelationship,
+  joinNames,
+  plural,
   ONE_OFF_MULTIPLE,
   employerContributionTreatment,
   milestoneKind,
@@ -258,9 +261,6 @@ async function baselinesOf(
   return out;
 }
 
-/** The adults: those whose healthcare the plan buys after work (to 65, then Medicare), and who may have a former spouse. */
-const ADULT_RELATIONSHIPS: ReadonlySet<string> = new Set(['self', 'spouse', 'partner']);
-
 /** A category of health insurance premiums: its path ("Health › Insurance", or its own name alone) says health (or medical) and insurance (or premium). */
 const HEALTH_INSURANCE = /^(?=.*\b(health|medical)\b)(?=.*\b(insurance|premiums?)\b)/i;
 
@@ -484,7 +484,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
       // The plan buys an adult healthcare after work, and a child or dependent cover to their
       // cover-until age once no adult works, unless they are left out (the defaults when no amount is set).
       healthcare:
-        row && (ADULT_RELATIONSHIPS.has(p.relationship) || CHILD_HEALTHCARE_RELATIONSHIPS.has(p.relationship)) && row.healthcare_included
+        row && (isAdultRelationship(p.relationship) || CHILD_HEALTHCARE_RELATIONSHIPS.has(p.relationship)) && row.healthcare_included
           ? { pre65_monthly_cents: centsOrNull(row.healthcare_pre65_monthly), medicare_monthly_cents: centsOrNull(row.healthcare_medicare_monthly) }
           : null,
       healthcare_cover_until_age: row ? row.healthcare_cover_until_age : null,
@@ -494,7 +494,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
       in_high_school: p.relationship === 'child' && p.in_high_school,
       // A former spouse is a household person's fact, the same in every plan; an adult's only.
       former_spouse:
-        ADULT_RELATIONSHIPS.has(p.relationship) && p.former_spouse_benefit_at_fra !== null && p.former_spouse_birth_date !== null && p.former_spouse_marriage_years !== null
+        isAdultRelationship(p.relationship) && p.former_spouse_benefit_at_fra !== null && p.former_spouse_birth_date !== null && p.former_spouse_marriage_years !== null
           ? {
               benefit_at_fra_cents: numericToCents(p.former_spouse_benefit_at_fra),
               birth_date: p.former_spouse_birth_date,
@@ -708,14 +708,14 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
   const spendingBasis = await spendingBasisOf(today, loans.unfiled);
   const understated: string[] = [];
   if (spendingBasis.unreviewed.count > 0) {
-    understated.push(`${spendingBasis.unreviewed.count} unreviewed ${spendingBasis.unreviewed.count === 1 ? 'transaction' : 'transactions'} (${dollarsOf(spendingBasis.unreviewed.cents)}), counted under whatever item they are filed under, or none`);
+    understated.push(`${plural(spendingBasis.unreviewed.count, 'unreviewed transaction', 'unreviewed transactions')} (${dollarsOf(spendingBasis.unreviewed.cents)}), counted under whatever item they are filed under, or none`);
   }
   if (spendingBasis.archived.count > 0) {
-    understated.push(`${dollarsOf(spendingBasis.archived.monthly_cents)} a month spent under ${spendingBasis.archived.count} archived ${spendingBasis.archived.count === 1 ? 'item' : 'items'}, no longer in the plan`);
+    understated.push(`${dollarsOf(spendingBasis.archived.monthly_cents)} a month spent under ${plural(spendingBasis.archived.count, 'archived item', 'archived items')}, no longer in the plan`);
   }
   if (spendingBasis.loan_transfers.count > 0) {
     understated.push(
-      `${dollarsOf(spendingBasis.loan_transfers.monthly_cents)} a month of loan payments booked as transfers under no expense or payment item (${spendingBasis.loan_transfers.count} ${spendingBasis.loan_transfers.count === 1 ? 'payment' : 'payments'})`,
+      `${dollarsOf(spendingBasis.loan_transfers.monthly_cents)} a month of loan payments booked as transfers under no expense or payment item (${plural(spendingBasis.loan_transfers.count, 'payment', 'payments')})`,
     );
   }
   if (understated.length > 0) {
@@ -860,9 +860,7 @@ const dollarsOf = (cents: number): string => `$${Math.round(cents / 100).toLocal
 
 /** Names as a list: "A", "A and B", "A, B and 2 more". */
 function namesList(names: readonly string[]): string {
-  if (names.length <= 1) return names[0] ?? '';
-  if (names.length <= 3) return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-  return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
+  return names.length <= 3 ? joinNames(names) : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
 }
 
 /** A merged row as the API sends it: without the merge's `source` or its numeric keys (rowAnswer), its instants as ISO text. */

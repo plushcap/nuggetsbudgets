@@ -9,7 +9,7 @@
  */
 
 import { z } from 'zod';
-import { API_BASE_URL, getAuthHeaders, handleResponse, apiGet, apiPost, apiPostFormData, apiPutFormData } from './base';
+import { apiGet, apiPost, apiPostFormData, apiPutFormData } from './base';
 import type { Account, AccountTransactionsResponse } from './types';
 import {
   accountAllocationResponseSchema,
@@ -33,8 +33,6 @@ import {
 } from '@nuggets/shared';
 import { parseAnswer } from './parseAnswer';
 
-import { logger } from '../../utils/logger';
-
 
 /**
  * Get all accounts
@@ -44,20 +42,12 @@ import { logger } from '../../utils/logger';
  * @returns Array of accounts
  */
 export const getAccounts = async (includeHidden: boolean = false, includeClosed: boolean = false): Promise<Account[]> => {
-  try {
-    // include_hidden is false and exclude_closed true when they aren't sent (accountListQuery).
-    const url = `${API_BASE_URL}/accounts${queryString(accountListQuery, {
-      include_hidden: includeHidden || undefined,
-      exclude_closed: includeClosed ? false : undefined,
-    })}`;
-    const response = await fetch(url, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(accountListResponseSchema, await handleResponse<unknown>(response), 'accounts').accounts;
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/accounts' }, 'Failed to fetch accounts');
-    throw error;
-  }
+  // include_hidden is false and exclude_closed true when they aren't sent (accountListQuery).
+  const query = queryString(accountListQuery, {
+    include_hidden: includeHidden || undefined,
+    exclude_closed: includeClosed ? false : undefined,
+  });
+  return parseAnswer(accountListResponseSchema, await apiGet<unknown>(`/accounts${query}`), 'accounts').accounts;
 };
 
 /** Result of a manual balance adjustment (accountBalanceAdjustedResponseSchema). `adjusted: false`
@@ -78,17 +68,8 @@ export const adjustAccountBalance = async (uuid: string, targetBalance: number):
  * @param uuid - Account UUID
  * @returns Account details
  */
-export const getAccount = async (uuid: string): Promise<Account> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/accounts/${uuid}`, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(accountResponseSchema, await handleResponse<unknown>(response), 'account');
-  } catch (error) {
-    logger.error({ err: error, accountUuid: uuid, endpoint: `/accounts/${uuid}` }, 'Failed to fetch account');
-    throw error;
-  }
-};
+export const getAccount = async (uuid: string): Promise<Account> =>
+  parseAnswer(accountResponseSchema, await apiGet<unknown>(`/accounts/${uuid}`), 'account');
 
 /**
  * Get account balance details
@@ -104,24 +85,16 @@ export const getAccountBalance = async (uuid: string): Promise<{
     balance_unavailable: boolean;
   };
 }> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/accounts/${uuid}/balance`, {
-      headers: getAuthHeaders(),
-    });
-    const result = parseAnswer(accountBalanceResponseSchema, await handleResponse<unknown>(response), 'account balance');
+  const result = parseAnswer(accountBalanceResponseSchema, await apiGet<unknown>(`/accounts/${uuid}/balance`), 'account balance');
 
-    const unavailable = result.balance_unavailable || result.balance === null;
-    return {
-      account_id: result.account_id,
-      balance: {
-        calculated_balance: unavailable ? null : result.balance,
-        balance_unavailable: unavailable,
-      },
-    };
-  } catch (error) {
-    logger.error({ err: error, accountUuid: uuid, endpoint: `/accounts/${uuid}/balance` }, 'Failed to fetch account balance');
-    throw error;
-  }
+  const unavailable = result.balance_unavailable || result.balance === null;
+  return {
+    account_id: result.account_id,
+    balance: {
+      calculated_balance: unavailable ? null : result.balance,
+      balance_unavailable: unavailable,
+    },
+  };
 };
 
 /**
@@ -199,20 +172,10 @@ export const getAccountTransactions = async (
     amount_max?: string;
   }
 ): Promise<AccountTransactionsResponse> => {
-  try {
-    // The route's own query schema writes and checks the query; a page or limit
-    // of 0 is left out, as before.
-    const query = queryString(accountRegisterQuery, { ...params, page: params?.page || undefined, limit: params?.limit || undefined });
-    const url = `${API_BASE_URL}/accounts/${accountUuid}/transactions${query}`;
-    
-    const response = await fetch(url, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(transactionPageResponseSchema, await handleResponse<unknown>(response), 'account register');
-  } catch (error) {
-    logger.error({ err: error, accountUuid, endpoint: `/accounts/${accountUuid}/transactions` }, 'Failed to fetch account transactions');
-    throw error;
-  }
+  // The route's own query schema writes and checks the query; a page or limit
+  // of 0 is left out, as before.
+  const query = queryString(accountRegisterQuery, { ...params, page: params?.page || undefined, limit: params?.limit || undefined });
+  return parseAnswer(transactionPageResponseSchema, await apiGet<unknown>(`/accounts/${accountUuid}/transactions${query}`), 'account register');
 };
 
 /** GET /accounts/:uuid/allocation: the account's money by class, its holdings and their gaps (the one allocation definition). */

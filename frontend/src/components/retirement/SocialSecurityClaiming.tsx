@@ -9,6 +9,7 @@ import {
   type ClaimingAnswer,
   type ClaimingStrategy,
   type RetirementModel,
+  isAdultRelationship,
 } from '@nuggets/shared';
 import SectionCard from '../SectionCard';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
@@ -178,7 +179,7 @@ const FAIRNESS_ACT_URL = 'https://www.ssa.gov/benefits/retirement/social-securit
  * elimination provision and the government pension offset.
  */
 export const CoverageNotes: React.FC<{ model: RetirementModel }> = ({ model }) => {
-  const adults = model.people.filter((p) => p.in_plan && ['self', 'spouse', 'partner'].includes(p.relationship));
+  const adults = model.people.filter((p) => p.in_plan && isAdultRelationship(p.relationship));
   if (adults.length === 0) return null;
   return (
     <SectionCard title="Social Security coverage" description="What the benefits above rest on" padded>

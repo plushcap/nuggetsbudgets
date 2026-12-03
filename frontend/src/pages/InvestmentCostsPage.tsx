@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Flex, Link as TextLink, Table, Text } from '@radix-ui/themes';
-import { FEE_TYPE_LABELS, vocabularyLabel } from '@nuggets/shared';
+import { FEE_TYPE_LABELS, vocabularyLabel, counted, joinNames } from '@nuggets/shared';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -13,7 +13,7 @@ import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/T
 import Notice from '../components/Notice';
 import { Money } from '../components/LedgerMoneyFormat';
 import { cx } from '../components/templateStyles';
-import { counted, listed, percentText, sumCents, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
+import { percentText, sumCents, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
 import { useCostOfOwnershipQuery, useDataFreshnessQuery, useFeesSummaryQuery } from '../hooks/queries/investments';
 import { centsOf } from '../utils/currency';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -95,7 +95,7 @@ const InvestmentCostsPage: React.FC = () => {
 
             {missingRatios.length > 0 && (
               <Notice tone="warn" title={`${counted(missingRatios.length, 'fund has', 'funds have')} no expense ratio`}>
-                {listed(missingRatios)} {missingRatios.length === 1 ? 'counts' : 'count'} as no drag until one is recorded, so the estimate runs low.{' '}
+                {joinNames(missingRatios)} {missingRatios.length === 1 ? 'counts' : 'count'} as no drag until one is recorded, so the estimate runs low.{' '}
                 <TextLink asChild weight="medium" underline="always">
                   <Link to="/investments/freshness">Open data health</Link>
                 </TextLink>

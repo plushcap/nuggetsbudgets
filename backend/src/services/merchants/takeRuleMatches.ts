@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import type { CountedMerchantRuleMethod } from '@nuggets/shared';
+import { counted, type CountedMerchantRuleMethod } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { closedAmong, closedPeriodNamesOfTransactions, periodsOfTransactions } from '../budgetPeriods/closedPeriods.js';
@@ -37,8 +37,6 @@ export interface TakenRuleMatches {
   mergedMerchants: Array<{ uuid: string; name: string }>;
   message: string;
 }
-
-const plural = (count: number, one: string, many: string) => `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`;
 
 /**
  * Gives the merchant `merchantUuid` names what its rule `method` / `text` matches and it may
@@ -136,9 +134,9 @@ export async function takeRuleMatches(
     'Gave a merchant its new rule’s matches'
   );
 
-  const parts = [`Gave "${merchantName}" ${plural(open.length, 'transaction', 'transactions')}`];
+  const parts = [`Gave "${merchantName}" ${counted(open.length, 'transaction', 'transactions', 'en-US')}`];
   if (merged.length > 0) parts.push(`merged away ${merged.map((m) => m.name).join(', ')}`);
-  if (closed.size > 0) parts.push(`${plural(closed.size, 'transaction', 'transactions')} in a closed budget period ${closed.size === 1 ? 'was' : 'were'} left as ${closed.size === 1 ? 'it is' : 'they are'}`);
+  if (closed.size > 0) parts.push(`${counted(closed.size, 'transaction', 'transactions', 'en-US')} in a closed budget period ${closed.size === 1 ? 'was' : 'were'} left as ${closed.size === 1 ? 'it is' : 'they are'}`);
   return {
     merchantName,
     movedCount: open.length,

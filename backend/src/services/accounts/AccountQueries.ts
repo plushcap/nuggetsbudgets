@@ -364,9 +364,9 @@ export async function accountRegister(
     sql`t.parent_transaction_id IS NULL`,
   ];
   if (search) {
-    // The term's own %, _ and \ match themselves.
+    // Its description or its merchant's name. The term's own %, _ and \ match themselves.
     const like = containsPattern(String(search));
-    conditions.push(sql`(t.description ILIKE ${like} OR m.name ILIKE ${like})`);
+    conditions.push(sql`(t.description ILIKE ${like} OR t.merchant_id IN (SELECT m.id FROM merchants m WHERE m.name ILIKE ${like}))`);
   }
   if (status) conditions.push(sql`t.status = ${status}`);
   if (type) conditions.push(sql`t.type = ${type}`);
@@ -379,11 +379,10 @@ export async function accountRegister(
   if (amount_max) conditions.push(sql`ABS(t.amount) <= ${parseFloat(amount_max as string)}`);
   const whereClause = sql.join(conditions, sql` AND `);
 
-  // kept as raw sql (multi-join + dynamic WHERE)
+  // kept as raw sql (dynamic WHERE). Every condition reads the transaction's own columns.
   const countResult = await sql<{ total: string }>`
     SELECT COUNT(*) as total
     FROM transactions t
-    LEFT JOIN merchants m ON t.merchant_id = m.id
     WHERE ${whereClause}
   `.execute(getDb());
   const total = parseInt(oneRow(countResult.rows, 'count(*)').total);
@@ -401,8 +400,21 @@ export async function accountRegister(
   // can't hang off it. The account list already excludes split children
   // (parent_transaction_id IS NULL), so every output row has a matching row in
   // the CTE.
+  //
+  // The page is chosen from the account's transactions alone (the filters read only their
+  // own columns), in the register's order with the id last; only its rows are joined to
+  // their balance and names, each a lookup of at most one row. The page and the balances are
+  // each worked out once (MATERIALIZED), whatever plan the join gets: a plan that took the
+  // account for a few rows (its statistics not yet updated after an import) chose the page
+  // again, or worked the balances out again, for each of its rows, for seconds.
   const transactionsResult = await sql<AccountTransactionRow>`
-    WITH account_running AS (
+    WITH page AS MATERIALIZED (
+      SELECT t.id
+      FROM transactions t
+      WHERE ${whereClause}
+      ORDER BY t.transaction_date DESC, t.created_at DESC, t.id DESC
+      LIMIT ${limit} OFFSET ${offset}
+    ), account_running AS MATERIALIZED (
       SELECT
         t.id,
         SUM(t.amount) OVER () - COALESCE(
@@ -439,7 +451,8 @@ export async function accountRegister(
       bi_from_bpi.name as budget_period_item_name,
       m.name as merchant_name,
       ar.running_account_balance
-    FROM transactions t
+    FROM page
+    JOIN transactions t ON t.id = page.id
     LEFT JOIN accounts a ON t.account_id = a.id
     LEFT JOIN budget_items bi ON t.budget_item_id = bi.id
     LEFT JOIN budget_period bp ON t.budget_period_id = bp.id
@@ -447,9 +460,7 @@ export async function accountRegister(
     LEFT JOIN budget_items bi_from_bpi ON bpi.budget_item_id = bi_from_bpi.id
     LEFT JOIN merchants m ON t.merchant_id = m.id
     LEFT JOIN account_running ar ON ar.id = t.id
-    WHERE ${whereClause}
     ORDER BY t.transaction_date DESC, t.created_at DESC, t.id DESC
-    LIMIT ${limit} OFFSET ${offset}
   `.execute(getDb());
 
   logger.debug({ accountId, rows: transactionsResult.rows.length, total }, 'Read an account register page');

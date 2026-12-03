@@ -22,15 +22,14 @@ import {
   useUpdateOrganizationAdminMutation,
 } from '../hooks/queries/organizations';
 import type { OrganizationListItem, OrganizationStatus } from '@nuggets/shared';
+import { capitalize } from '@nuggets/shared';
 import { EMPTY_LIST } from '../utils/emptyList';
 import PageContainer, { PageStack } from '../components/PageContainer';
+import { errorMessage } from '../utils/errors';
 
 const EYEBROW = 'Settings · Deployment';
 const TITLE = 'Organizations';
 const SUBTITLE = 'Every organization on this deployment.';
-
-/** A status as the page writes it: "suspended" is "Suspended". */
-const statusWord = (status: OrganizationStatus): string => status.charAt(0).toUpperCase() + status.slice(1);
 
 const orgPath = (org: Pick<OrganizationListItem, 'uuid'>) => `/settings/organizations/${org.uuid}`;
 
@@ -99,7 +98,7 @@ const OrganizationsConsolePage: React.FC = () => {
       setAdminEmail('');
       setCreateOpen(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not create organization');
+      toast.error(errorMessage(err, 'Could not create organization'));
     }
   };
 
@@ -110,7 +109,7 @@ const OrganizationsConsolePage: React.FC = () => {
         status === 'active' ? 'Organization restored' : status === 'suspended' ? 'Organization suspended' : 'Organization deleted',
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not update organization');
+      toast.error(errorMessage(err, 'Could not update organization'));
     }
   };
 
@@ -217,7 +216,7 @@ const OrganizationsConsolePage: React.FC = () => {
                   </Flex>
                 </Table.RowHeaderCell>
                 <Table.Cell>
-                  <StatusDot tone={statusTone(org.status)}>{statusWord(org.status)}</StatusDot>
+                  <StatusDot tone={statusTone(org.status)}>{capitalize(org.status)}</StatusDot>
                 </Table.Cell>
                 <MoneyCell className="max-sm:hidden">{org.tenantCount}</MoneyCell>
                 <MoneyCell className="max-sm:hidden">{org.memberCount}</MoneyCell>

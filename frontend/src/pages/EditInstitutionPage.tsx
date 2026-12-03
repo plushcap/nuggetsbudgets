@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { ACCOUNT_TYPE_LABELS, institutionCreateSchema, vocabularyLabel } from '@nuggets/shared';
+import { ACCOUNT_TYPE_LABELS, institutionCreateSchema, vocabularyLabel, plural } from '@nuggets/shared';
 import { logger } from '../utils/logger';
 import { errorMessage } from '../utils/errors';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
@@ -28,7 +28,7 @@ import { useInstitutionLogo } from '../hooks/useInstitutionLogo';
 const LIST_PATH = '/settings/institutions';
 const EYEBROW = eyebrowText('Settings', 'Institutions');
 
-const countWords = (count: number): string => `${count} ${count === 1 ? 'account' : 'accounts'}`;
+const countWords = (count: number): string => plural(count, 'account', 'accounts');
 
 /** The accounts held at the institution: each a link to its page. */
 const InstitutionAccounts: React.FC<{ accounts: readonly Account[]; state: 'loading' | 'failed' | 'ready' }> = ({ accounts, state }) => (

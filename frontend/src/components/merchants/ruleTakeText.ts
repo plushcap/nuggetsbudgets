@@ -1,7 +1,5 @@
 import type { MerchantRuleMatchCount } from '@nuggets/shared';
-
-/** `count` and the noun for it: "1 transaction", "1,204 transactions". */
-export const plural = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
+import { counted } from '@nuggets/shared';
 
 type AutoCreatedMerchant = MerchantRuleMatchCount['autoCreatedMerchants'][number];
 
@@ -27,8 +25,8 @@ export function autoCreatedSummary(count: MerchantRuleMatchCount): string {
   const more = count.autoCreatedMerchantCount - listed.length;
   const named = names(listed, (m) => `${m.name} (${m.count.toLocaleString()})`);
   const where = count.autoCreatedMerchantCount === 1 ? 'a merchant' : 'merchants';
-  const rest = more > 0 ? `, and ${plural(more, 'more merchant', 'more merchants')}` : '';
-  return `${plural(count.autoCreatedCount, 'match is', 'matches are')} under ${where} the import created: ${named}${rest}. They can move here; a merchant left with none is merged away.`;
+  const rest = more > 0 ? `, and ${counted(more, 'more merchant', 'more merchants')}` : '';
+  return `${counted(count.autoCreatedCount, 'match is', 'matches are')} under ${where} the import created: ${named}${rest}. They can move here; a merchant left with none is merged away.`;
 }
 
 /**
@@ -44,26 +42,26 @@ export function takeConfirmation(count: MerchantRuleMatchCount, merchantName: st
   const kept = listed.filter((m) => !mergedAway(m));
   const more = count.autoCreatedMerchantCount - listed.length;
   const from = [
-    count.unmatchedCount > 0 ? `${plural(count.unmatchedCount, 'has', 'have')} no merchant` : null,
+    count.unmatchedCount > 0 ? `${counted(count.unmatchedCount, 'has', 'have')} no merchant` : null,
     count.autoCreatedCount > 0
-      ? `${plural(count.autoCreatedCount, 'is', 'are')} under ${plural(count.autoCreatedMerchantCount, 'merchant', 'merchants')} the import created`
+      ? `${counted(count.autoCreatedCount, 'is', 'are')} under ${counted(count.autoCreatedMerchantCount, 'merchant', 'merchants')} the import created`
       : null,
   ].filter((part): part is string => part !== null);
   const sentences = [
     changed ? 'The matches changed after they were counted, so nothing moved yet. As they are now:' : null,
     `Of the imported transactions the rule matches, ${from.join(' and ')}.`,
     count.closedCount > 0
-      ? `${plural(count.closedCount, 'is', 'are')} in a closed budget period and ${count.closedCount === 1 ? 'keeps its' : 'keep their'} merchant; the other ${plural(moving, 'moves', 'move')} to ${merchantName}.`
+      ? `${counted(count.closedCount, 'is', 'are')} in a closed budget period and ${count.closedCount === 1 ? 'keeps its' : 'keep their'} merchant; the other ${counted(moving, 'moves', 'move')} to ${merchantName}.`
       : `${moving === 1 ? 'It moves' : `All ${moving.toLocaleString()} move`} to ${merchantName}.`,
     merged.length > 0 ? `Merged away into ${merchantName}, as nothing is left under them: ${names(merged, (m) => m.name)}.` : null,
     kept.length > 0
-      ? `Kept, with the transactions that stay: ${names(kept, (m) => `${m.name} (${plural(m.total - m.count + m.closedCount, 'stays', 'stay')})`)}.`
+      ? `Kept, with the transactions that stay: ${names(kept, (m) => `${m.name} (${counted(m.total - m.count + m.closedCount, 'stays', 'stay')})`)}.`
       : null,
-    more > 0 ? `${plural(more, 'more merchant', 'more merchants')} the import created ${more === 1 ? 'is' : 'are'} merged away too if nothing is left under ${more === 1 ? 'it' : 'them'}.` : null,
+    more > 0 ? `${counted(more, 'more merchant', 'more merchants')} the import created ${more === 1 ? 'is' : 'are'} merged away too if nothing is left under ${more === 1 ? 'it' : 'them'}.` : null,
     count.otherMerchantCount > 0 ? 'Transactions of other merchants keep their merchant.' : null,
   ].filter((sentence): sentence is string => sentence !== null);
   return {
-    title: `Move ${plural(moving, 'transaction', 'transactions')} to ${merchantName}?`,
+    title: `Move ${counted(moving, 'transaction', 'transactions')} to ${merchantName}?`,
     message: sentences.join(' '),
   };
 }

@@ -27,6 +27,7 @@ import { useMerchantsQuery } from '../hooks/queries/referenceData';
 import { useSeededState } from '../hooks/useSeededState';
 import { EMPTY_LIST } from '../utils/emptyList';
 import PageContainer from '../components/PageContainer';
+import { errorMessage } from '../utils/errors';
 
 const EYEBROW = 'Settings · This ledger';
 const TITLE = 'Ledger & members';
@@ -101,7 +102,7 @@ const TenantSettingsPage: React.FC = () => {
       await renameMutation.mutateAsync(trimmed);
       toast.success('Ledger renamed');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not rename ledger');
+      toast.error(errorMessage(err, 'Could not rename ledger'));
     }
   };
 
@@ -112,7 +113,7 @@ const TenantSettingsPage: React.FC = () => {
         merchantUuid ? 'Balance adjustment merchant updated' : 'Balance adjustment merchant cleared'
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not update merchant');
+      toast.error(errorMessage(err, 'Could not update merchant'));
     }
   };
 

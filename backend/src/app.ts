@@ -7,7 +7,7 @@ import { httpLogger } from './middleware/logger.js';
 import { requestScope } from './middleware/requestScope.js';
 import { refuseNulText } from './middleware/nulText.js';
 import { CSRFProtection } from './middleware/security-enhanced.js';
-import { apiRateLimiter, isApiRateLimitingEnabled } from './middleware/security.js';
+import { apiRateLimiter } from './middleware/security.js';
 import { resolveTrustProxy, warnOnUntrustedForwarding } from './utils/trustProxy.js';
 import { restoreMaintenanceGate } from './middleware/restoreMaintenance.js';
 import { takesLargeJsonBody } from './middleware/largeJsonBody.js';
@@ -159,19 +159,10 @@ export function createApp(): express.Application {
 
   logger.info('Security middleware configured: Helmet, CORS, CSP, HSTS');
 
-  // Apply rate limiting to all routes except health checks. Enabled follows
-  // isApiRateLimitingEnabled() — always on in production, opt-in elsewhere.
-  app.use('/api', (req, res, next) => {
-    if (isUncountedHealthProbe(req)) {
-      return next();
-    }
-
-    if (isApiRateLimitingEnabled()) {
-      return apiRateLimiter(req, res, next);
-    }
-    // Rate limiting disabled (dev without the flag, or test) — proceed.
-    return next();
-  });
+  // Apply rate limiting to all routes except health checks. The limiter counts as
+  // isApiRateLimitingEnabled() said when it was built (always in production, opt-in
+  // elsewhere, never in the tests), and passes every request on otherwise.
+  app.use('/api', (req, res, next) => (isUncountedHealthProbe(req) ? next() : apiRateLimiter(req, res, next)));
 
   // CSRF double-submit verification for cookie-authenticated mutations on /api.
   // Safe methods, Bearer/PAT clients, and unauthenticated requests are exempt.

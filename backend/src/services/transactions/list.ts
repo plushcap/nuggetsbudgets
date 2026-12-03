@@ -7,6 +7,7 @@ import { basisToTagSql } from '../retirementBasis/basisAccounts.js';
 // `%term%` for ILIKE, with the term's own %, _ and \ matched as themselves.
 import { containsPattern } from '../../utils/likePattern.js';
 import { transactionIdByUuid } from './lookup.js';
+import { notFound } from './refusal.js';
 import { oneRow } from '../../utils/present.js';
 import { withCategories, categoriesOfTransactions } from './categories.js';
 
@@ -355,11 +356,10 @@ export async function listTransactionsPage(
 export async function transactionNeighbours(
   uuid: string,
   query: PageOnlyQuery,
-): Promise<{ previous: string | null; next: string | null; position: number } | null> {
+): Promise<{ previous: string | null; next: string | null; position: number }> {
   // A value that isn't a uuid names no transaction (cast, it would fail the query: a 500).
-  if (!isUuid(uuid)) return null;
-  const transactionId = await transactionIdByUuid(uuid);
-  if (!transactionId) return null;
+  const transactionId = isUuid(uuid) ? await transactionIdByUuid(uuid) : null;
+  if (!transactionId) throw notFound('Transaction not found');
   const filters = sql.join(pageFilters(query), sql``);
   const place = sql`(
     SELECT p.transaction_date, p.created_at, p.id
@@ -383,6 +383,13 @@ export async function transactionNeighbours(
   `.execute(getDb());
   const { previous, next, position } = oneRow(result.rows, 'neighbours');
   return { previous, next, position: parseInt(position, 10) };
+}
+
+/** {@link getTransactionDetail} for the detail route: a 404 refusal when there is no such transaction. */
+export async function transactionDetailOrRefuse(uuid: string): Promise<TransactionDetail> {
+  const detail = await getTransactionDetail(uuid);
+  if (!detail) throw notFound('Transaction not found');
+  return detail;
 }
 
 /** One transaction with its names, tags and splits (each with its own tags), or null when there is none. */
@@ -491,10 +498,10 @@ export async function getTransactionDetail(uuid: string): Promise<TransactionDet
   return { ...row, split_children, closed_period_name: closedPeriodName, ...categories.get(transactionId) };
 }
 
-/** A transaction's attachments, newest first, or null when there is no such transaction. */
+/** A transaction's attachments, newest first; a 404 refusal when there is no such transaction. */
 export async function listTransactionAttachments(uuid: string) {
   const transactionId = await transactionIdByUuid(uuid);
-  if (!transactionId) return null;
+  if (!transactionId) throw notFound('Transaction not found');
   return getDb()
     .selectFrom('attachments')
     .select([

@@ -8,6 +8,7 @@ import {
   calendarDay,
   countsAsFor,
   employerListQuery,
+  joinNames,
   paycheckCategoryRuleListQuery,
   paycheckListQuery,
   paycheckSummaryQuery,
@@ -96,10 +97,7 @@ const PAYCHECK_ANSWER =
   '; description, amount, ytd_amount, hours, rate, position) and deposits (transaction_uuid, transaction_date, amount, account_name, description).';
 
 /** The counts_as values a group of `effect` takes, in words: "a, b or c". */
-const countsAsUnder = (effect: PaycheckEffect): string => {
-  const values = countsAsFor(effect);
-  return values.length < 2 ? values.join('') : `${values.slice(0, -1).join(', ')} or ${values.at(-1)}`;
-};
+const countsAsUnder = (effect: PaycheckEffect): string => joinNames(countsAsFor(effect), 'or');
 
 const COUNTS_AS =
   `counts_as (optional) is what a feature reads the category as, and must fit its group’s effect: ${countsAsUnder('adds_to_gross')} under adds_to_gross; ${countsAsUnder('comes_off_net')} under comes_off_net; ${countsAsUnder('no_effect')} under no_effect (400 CATEGORY_COUNTS_AS_MISMATCH otherwise). ` +

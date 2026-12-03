@@ -7,7 +7,7 @@ import { FIRST_NAME_TOO_LONG, LAST_NAME_TOO_LONG, LOGIN_PASSWORD_MAX_LENGTH, USE
 import { validateEmail } from '../utils/validation.js';
 import { checkNewPassword, hashPassword } from '../utils/passwords.js';
 import { createLogger } from '../utils/logger.js';
-import { DomainError } from './domainErrors.js';
+import { DomainError, validationRefusal } from './domainErrors.js';
 import { storeProfileImage, deleteProfileImage, imageUrl } from './ImageService.js';
 import {
   listActivePersonalAccessTokens,
@@ -69,8 +69,7 @@ const trimmedText = (value: unknown): string => (typeof value === 'string' ? val
  * 400 VALIDATION_ERROR, the reason in `message` and against its field in `details`. The
  * database refuses a longer value, which was a 500.
  */
-const fieldTooLong = (field: string, message: string) =>
-  new UserError(400, 'VALIDATION_ERROR', message, { details: [{ field, message }] }, { heading: 'Validation failed' });
+const fieldTooLong = (field: string, message: string) => validationRefusal([{ field, message }]);
 
 /** The longest icon name an account keeps: `users.icon` is varchar(100). */
 const USER_ICON_MAX_LENGTH = 100;
@@ -91,7 +90,7 @@ function assertTextFields(fields: Record<string, unknown>): void {
   for (const [field, value] of Object.entries(fields)) {
     if (value === undefined || value === null || typeof value === 'string') continue;
     const message = `${TEXT_FIELD_LABELS[field] ?? field} must be text`;
-    throw new UserError(400, 'VALIDATION_ERROR', message, { details: [{ field, message }] }, { heading: 'Validation failed' });
+    throw validationRefusal([{ field, message }]);
   }
 }
 

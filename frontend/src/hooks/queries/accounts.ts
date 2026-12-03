@@ -151,6 +151,7 @@ export function useUpdateAccountImportSettingsMutation() {
   return useMutation({
     mutationFn: ({ uuid, settings }: { uuid: string; settings: ImportSettings }) =>
       updateAccountImportSettings(uuid, settings),
+    meta: { errorMessage: 'Failed to update import settings' },
     onSuccess: (_data, { uuid }) => {
       void queryClient.invalidateQueries({ queryKey: accountKeys.lists() });
       void queryClient.invalidateQueries({ queryKey: accountKeys.detail(uuid) });

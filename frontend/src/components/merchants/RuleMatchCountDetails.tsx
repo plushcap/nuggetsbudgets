@@ -1,11 +1,12 @@
 import React from 'react';
 import { Flex, Text } from '@radix-ui/themes';
 import type { MerchantRuleMatchCount } from '@nuggets/shared';
+import { counted } from '@nuggets/shared';
 import { MEDIUM_DATE, formatCalendarDate } from '../../utils/dateUtils';
 import { Money } from '../LedgerMoneyFormat';
 import Notice from '../Notice';
 import { SMALL_TEXT } from '../templateStyles';
-import { autoCreatedSummary, plural } from './ruleTakeText';
+import { autoCreatedSummary } from './ruleTakeText';
 
 interface RuleMatchCountDetailsProps {
   count: MerchantRuleMatchCount;
@@ -28,8 +29,8 @@ const RuleMatchCountDetails: React.FC<RuleMatchCountDetailsProps> = ({ count, me
       <Text color="gray" className={SMALL_TEXT}>
         {count.unmatchedCount === 0
           ? 'Matches no imported transaction without a merchant in the last 12 months.'
-          : `Matches ${plural(count.unmatchedCount, 'imported transaction', 'imported transactions')} without a merchant in the last 12 months.`}
-        {merchantName && count.thisMerchantCount > 0 ? ` ${plural(count.thisMerchantCount, 'is', 'are')} already ${merchantName}’s.` : ''}
+          : `Matches ${counted(count.unmatchedCount, 'imported transaction', 'imported transactions')} without a merchant in the last 12 months.`}
+        {merchantName && count.thisMerchantCount > 0 ? ` ${counted(count.thisMerchantCount, 'is', 'are')} already ${merchantName}’s.` : ''}
       </Text>
       {count.autoCreatedCount > 0 && (
         <Text color="gray" className={SMALL_TEXT}>
@@ -37,9 +38,9 @@ const RuleMatchCountDetails: React.FC<RuleMatchCountDetailsProps> = ({ count, me
         </Text>
       )}
       {count.otherMerchantCount > 0 && (
-        <Notice tone="warn" title={`Also matches ${plural(count.otherMerchantCount, 'transaction', 'transactions')} of other merchants`}>
+        <Notice tone="warn" title={`Also matches ${counted(count.otherMerchantCount, 'transaction', 'transactions')} of other merchants`}>
           {others}
-          {unnamed > 0 ? `, and ${plural(unnamed, 'more', 'more')}` : ''}. They keep their merchant, but future imports like them may come here instead.
+          {unnamed > 0 ? `, and ${counted(unnamed, 'more', 'more')}` : ''}. They keep their merchant, but future imports like them may come here instead.
         </Notice>
       )}
       {count.examples.length > 0 && (
