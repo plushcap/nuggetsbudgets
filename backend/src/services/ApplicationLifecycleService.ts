@@ -10,6 +10,7 @@ import { BackupScheduler } from './BackupScheduler.js';
 import { NotificationScheduler, type NotificationSchedulerSettings } from './NotificationScheduler.js';
 import { OrgPriceSyncScheduler } from './investments/OrgPriceSyncScheduler.js';
 import { MaintenanceScheduler, type MaintenanceStatus } from './maintenance/MaintenanceScheduler.js';
+import { UPLOAD_DIR } from './attachments/AttachmentService.js';
 import { SchedulerRegistry } from './schedulers/SchedulerRegistry.js';
 import { OneDriveService } from './OneDriveService.js';
 import { createLogger } from '../utils/logger.js';
@@ -203,7 +204,10 @@ export class ApplicationLifecycleService {
         retention: {
           name: 'retention scheduler',
           lifetime: 'kept',
-          create: () => new MaintenanceScheduler({ backupFileNames: () => this.backupService.listBackupFileNames() }),
+          create: () => new MaintenanceScheduler({
+            backupFileNames: () => this.backupService.listBackupFileNames(),
+            attachmentUploadDir: UPLOAD_DIR,
+          }),
         },
       },
       () => this.isShuttingDown

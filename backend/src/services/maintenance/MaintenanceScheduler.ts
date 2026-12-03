@@ -16,6 +16,8 @@ export interface MaintenanceSchedulerOptions {
   run?: (policy: RetentionPolicy, options: RetentionOptions) => Promise<RetentionCounts>;
   /** The backup directory's file names, for the backup_runs job (RetentionOptions.backupFileNames). */
   backupFileNames?: RetentionOptions['backupFileNames'];
+  /** The attachments' uploads directory, for the attachment_files job (RetentionOptions.attachmentUploadDir). */
+  attachmentUploadDir?: RetentionOptions['attachmentUploadDir'];
 }
 
 export interface MaintenanceStatus {
@@ -48,12 +50,14 @@ export class MaintenanceScheduler implements Scheduler {
   private readonly intervalMs: number;
   private readonly run: NonNullable<MaintenanceSchedulerOptions['run']>;
   private readonly backupFileNames: RetentionOptions['backupFileNames'];
+  private readonly attachmentUploadDir: RetentionOptions['attachmentUploadDir'];
 
   constructor(options: MaintenanceSchedulerOptions = {}) {
     this.firstRunDelayMs = options.firstRunDelayMs ?? 10 * 60 * 1000;
     this.intervalMs = options.intervalMs ?? 24 * HOUR_MS;
     this.run = options.run ?? runRetention;
     this.backupFileNames = options.backupFileNames;
+    this.attachmentUploadDir = options.attachmentUploadDir;
   }
 
   /** Arm the first run. Throws, arming nothing, when the retention settings are invalid. */
@@ -113,7 +117,11 @@ export class MaintenanceScheduler implements Scheduler {
   private async runOnce(): Promise<void> {
     this.lastRunStartedAt = new Date();
     try {
-      await this.run(retentionPolicy(), { shouldStop: () => this.stopping, backupFileNames: this.backupFileNames });
+      await this.run(retentionPolicy(), {
+        shouldStop: () => this.stopping,
+        backupFileNames: this.backupFileNames,
+        attachmentUploadDir: this.attachmentUploadDir,
+      });
       this.lastRunOutcome = 'success';
     } catch (err) {
       this.lastRunOutcome = 'failed';

@@ -1,10 +1,16 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { randomBytes } from 'crypto';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { randomBytes, randomUUID } from 'crypto';
+import { promises as fsp } from 'fs';
+import os from 'os';
+import path from 'path';
 import { Pool } from 'pg';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
+import { withTenant } from '../../db/withTenant.js';
+import { deleteTransaction } from '../../services/transactions/index.js';
 import {
   purgeEndedSessions,
   purgeOldBackupRuns,
+  purgeOrphanAttachmentFiles,
   purgeTenant,
   purgeOldPriceSyncRuns,
   retentionPolicy,
@@ -15,12 +21,14 @@ import {
 /**
  * The daily retention job deletes exactly what has outlived its use:
  * ended sessions, old sent notifications and deliveries, old sync history (keeping the
- * newest), and images nothing points at. Fixtures are backdated rows in two ledgers of
- * their own; the code under test runs on the app's pool, as the scheduler does.
+ * newest), images nothing points at, and attachment files no row names. Fixtures are
+ * backdated rows in two ledgers of their own, and files in a directory of the test's own;
+ * the code under test runs on the app's pool, as the scheduler does.
  *
  * Other files run in parallel on the same database, so nothing here reaches their rows:
  * the ledger jobs run for these two ledgers only, and the deployment-wide ones (sessions,
- * price-sync runs) with a ten-year period, on fixtures older than that.
+ * price-sync runs) with a ten-year period, on fixtures older than that. The attachment
+ * files' sweep reads every ledger's rows, and removes files only in the test's directory.
  */
 describe('Retention', () => {
   let a: TestTenant;
@@ -140,6 +148,116 @@ describe('Retention', () => {
 
     expect(await purgeOldPriceSyncRuns(farBack)).toBeGreaterThanOrEqual(2);
     expect(await idsIn('organization_price_sync_runs', [oldA, oldFailedA, recentA, onlyB])).toEqual([recentA, onlyB]);
+  });
+
+  describe('attachment files', () => {
+    let dir: string;
+    let outside: string;
+    const twoDaysAgo = () => new Date(Date.now() - 48 * 3_600_000);
+    /** A file in the uploads directory, last written two days ago (`old`) or just now. */
+    const file = async (name: string, old = true) => {
+      const at = path.join(dir, name);
+      await fsp.writeFile(at, '%PDF-1.4 fake');
+      if (old) await fsp.utimes(at, twoDaysAgo(), twoDaysAgo());
+      return name;
+    };
+    const left = async () => (await fsp.readdir(dir)).sort();
+    const one = async <T>(t: TestTenant, text: string, values: unknown[]) => (await t.pool.query(text, values)).rows[0] as T;
+    /** An attachment row of ledger `t` on `owner` (its column and id); answers the file name the database gave it. */
+    const attachment = async (t: TestTenant, owner: { column: 'merchant_id' | 'transaction_id'; id: number }, fileName = 'receipt.pdf') =>
+      (
+        await one<{ safe_filename: string }>(
+          t,
+          `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, ${owner.column})
+           VALUES ($1, $1, '', '', '', $2) RETURNING safe_filename`,
+          [fileName, owner.id]
+        )
+      ).safe_filename;
+    const merchant = async (t: TestTenant) =>
+      ({ column: 'merchant_id' as const, id: (await one<{ id: number }>(t, 'INSERT INTO merchants (name) VALUES ($1) RETURNING id', [`Retention files ${randomUUID()}`])).id });
+
+    beforeEach(async () => {
+      dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'nuggets-uploads-'));
+      outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'nuggets-outside-'));
+    });
+
+    afterEach(async () => {
+      await fsp.rm(dir, { recursive: true, force: true });
+      await fsp.rm(outside, { recursive: true, force: true });
+    });
+
+    it("removes the files no ledger's row names, a day after they were written, and nothing else", async () => {
+      const namedByA = await file(await attachment(a, await merchant(a)));
+      // Named by the other ledger's row: every ledger's rows are read, not one's.
+      const namedByB = await file(await attachment(b, await merchant(b), 'w2 form.pdf'));
+      await file(`${randomUUID()}_receipt.pdf`);
+      await file(`temp_${randomUUID()}_scan.pdf`); // an upload a crash left behind
+      // Written within the day: an upload's file takes its row's name before the row commits.
+      const justWritten = await file(`${randomUUID()}_receipt.pdf`, false);
+      const uploading = await file(`temp_${randomUUID()}_scan.pdf`, false);
+      // Not an attachment's: another name, a folder (the old image folders), a link.
+      const notOurs = await file('README.txt');
+      const folder = `${randomUUID()}_folder`;
+      await fsp.mkdir(path.join(dir, folder));
+      await fsp.writeFile(path.join(dir, folder, `${randomUUID()}_inside.pdf`), 'x');
+      await fsp.utimes(path.join(dir, folder), twoDaysAgo(), twoDaysAgo());
+      const legacyImages = 'merchant-images';
+      await fsp.mkdir(path.join(dir, legacyImages));
+      // To an old file: followed, the link would be one.
+      const target = path.join(outside, 'kept.pdf');
+      await fsp.writeFile(target, 'x');
+      await fsp.utimes(target, twoDaysAgo(), twoDaysAgo());
+      const link = `${randomUUID()}_link.pdf`;
+      await fsp.symlink(target, path.join(dir, link));
+      await fsp.lutimes(path.join(dir, link), twoDaysAgo(), twoDaysAgo());
+
+      expect(await purgeOrphanAttachmentFiles(dir)).toBe(2);
+      expect(await left()).toEqual([namedByA, namedByB, justWritten, uploading, notOurs, folder, legacyImages, link].sort());
+      expect(await fsp.readdir(path.join(dir, folder))).toHaveLength(1);
+      await expect(fsp.readFile(target, 'utf8')).resolves.toBe('x');
+      expect(await purgeOrphanAttachmentFiles(dir)).toBe(0);
+    });
+
+    it("removes a deleted transaction's attachment file, which the delete left (ON DELETE CASCADE)", async () => {
+      const account = await one<{ id: number }>(a, `INSERT INTO accounts (name, account_type, account_group) VALUES ($1, 'checking', 'cash') RETURNING id`, [`Retention files ${randomUUID()}`]);
+      const transaction = await one<{ id: number; uuid: string }>(
+        a,
+        `INSERT INTO transactions (account_id, amount, transaction_date, type, description) VALUES ($1, -12.34, app_today() - 3, 'expense', 'Receipt') RETURNING id, uuid`,
+        [account.id]
+      );
+      const receipt = await file(await attachment(a, { column: 'transaction_id', id: transaction.id }));
+      expect(await purgeOrphanAttachmentFiles(dir)).toBe(0);
+
+      await withTenant(a.tenantId, () => deleteTransaction(transaction.uuid));
+      expect((await a.pool.query('SELECT 1 FROM attachments WHERE safe_filename = $1', [receipt])).rowCount).toBe(0);
+      expect(await left()).toEqual([receipt]);
+
+      expect(await purgeOrphanAttachmentFiles(dir)).toBe(1);
+      expect(await left()).toEqual([]);
+    });
+
+    it('removes at most batchSize * maxBatches a run, and stops when asked to', async () => {
+      for (let i = 0; i < 3; i++) await file(`${randomUUID()}_receipt.pdf`);
+      expect(await purgeOrphanAttachmentFiles(dir, { shouldStop: () => true })).toBe(0);
+      expect(await left()).toHaveLength(3);
+      expect(await purgeOrphanAttachmentFiles(dir, { limits: { batchSize: 1, maxBatches: 2 } })).toBe(2);
+      expect(await left()).toHaveLength(1);
+      expect(await purgeOrphanAttachmentFiles(dir, { limits: { batchSize: 1, maxBatches: 2 } })).toBe(1);
+      expect(await left()).toEqual([]);
+    });
+
+    it("runs in runRetention given the directory; a directory that isn't there has none, one that can't be read fails the job", async () => {
+      await file(`${randomUUID()}_receipt.pdf`);
+      const counts = await runRetention(farBack, { tenantIds: [], organizationIds: [], attachmentUploadDir: dir });
+      expect(counts.attachment_files).toBe(1);
+      expect(await left()).toEqual([]);
+
+      expect(await purgeOrphanAttachmentFiles(path.join(dir, 'missing'))).toBe(0);
+      const notADirectory = await file('not-a-directory.txt');
+      await expect(
+        runRetention(farBack, { tenantIds: [], organizationIds: [], attachmentUploadDir: path.join(dir, notADirectory) })
+      ).rejects.toThrow(/attachment_files/);
+    });
   });
 
   describe("a ledger's rows", () => {

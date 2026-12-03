@@ -19,7 +19,8 @@ describe('MaintenanceScheduler', () => {
   it('runs 10 minutes after it starts, then every 24 hours', async () => {
     vi.useFakeTimers();
     const run = vi.fn(async (_policy: unknown, _options: RetentionOptions) => ({ sessions: 2 }));
-    const scheduler = new MaintenanceScheduler({ run });
+    const backupFileNames = async () => [];
+    const scheduler = new MaintenanceScheduler({ run, backupFileNames, attachmentUploadDir: '/app/uploads' });
     await scheduler.startScheduler();
     expect(scheduler.getStatus().nextRunAt?.getTime()).toBe(Date.now() + 10 * MIN);
 
@@ -28,6 +29,8 @@ describe('MaintenanceScheduler', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(run).toHaveBeenCalledTimes(1);
     expect(run.mock.calls[0][0]).toEqual({ sessionDays: 30, notificationDays: 90, notificationDeliveryDays: 365, syncLogDays: 180 });
+    // The jobs that need them get the backup directory's names and the uploads directory.
+    expect(run.mock.calls[0][1]).toMatchObject({ backupFileNames, attachmentUploadDir: '/app/uploads' });
     expect(scheduler.getStatus()).toMatchObject({ lastRunOutcome: 'success', running: false });
     expect(scheduler.getStatus()).not.toHaveProperty('lastRunDeleted');
 
