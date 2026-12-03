@@ -62,10 +62,11 @@ import { retirementErrorText } from './retirementErrors';
 import { fieldLabel } from './retirementFieldLabel';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, numberText, type Choice } from './formParts';
-import { HOUSEHOLD_PEOPLE_PATH, RELATIONSHIP_LABELS, ageOn, ageText, mediumDate, monthYear, percentText, projectedMoney } from './retirementText';
+import { HOUSEHOLD_PEOPLE_PATH, RELATIONSHIP_LABELS, ageOn, ageText, monthYear, percentText, projectedMoney } from './retirementText';
 import { planHolds, workingPeople } from './overviewFigures';
 import { paycheckHintOf, salaryBasisLine, salaryFromPaychecks } from './paycheckHints';
 import type { RetirementTabProps } from './types';
+import { mediumDate } from '../../utils/dateUtils';
 
 const FRA = 'fra';
 

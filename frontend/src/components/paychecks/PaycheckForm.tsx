@@ -35,7 +35,7 @@ import { useConfirmation } from '../../hooks/useConfirmation';
 import type { PaycheckCreateInput } from '../../services/api';
 import { createDefaultPaycheckLineItem, type PaycheckFormData, type PaycheckLineItemFormData } from '../../types/forms';
 import { EMPTY_LIST } from '../../utils/emptyList';
-import { formatCalendarDate } from '../../utils/dateUtils';
+import { mediumDate } from '../../utils/dateUtils';
 import { apiErrorMessage, errorCode, errorResponseData } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { asPrinted, categoryByUuid, presigned, takesHours, treeCategories } from '../../utils/paychecks';
@@ -122,8 +122,6 @@ export const paycheckFormSchema = z
     message: 'The pay period must start on or before its end.',
     path: ['period_end'],
   });
-
-const day = (value: string) => formatCalendarDate(value, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 /** A saved line item as the form holds it: as printed, its category kept as chosen. The year to date only when editing (a copy's is last time's). */
 export function lineItemFormFrom(item: PaycheckLineItemResponse, keepYearToDate: boolean): PaycheckLineItemFormData {
@@ -345,7 +343,7 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
         started &&
         !(await confirmAsync({
           title: 'Replace the line items?',
-          message: `The line items and the gross and net pay of the ${day(last.pay_date)} paycheck take the place of what is in the form now.`,
+          message: `The line items and the gross and net pay of the ${mediumDate(last.pay_date)} paycheck take the place of what is in the form now.`,
           confirmText: 'Copy it',
           variant: 'warning',
         }))
@@ -355,7 +353,7 @@ const PaycheckForm: React.FC<PaycheckFormProps> = ({ paycheck, cancelPath, initi
       lineArray.replace([...last.line_items].sort((a, b) => a.position - b.position).map((item) => lineItemFormFrom(item, false)));
       setValue('gross_pay', last.gross_pay, { shouldDirty: true });
       setValue('net_pay', last.net_pay, { shouldDirty: true });
-      setCopyNote(`Copied the ${day(last.pay_date)} paycheck. Check each amount against this stub, and enter its year-to-date figures.`);
+      setCopyNote(`Copied the ${mediumDate(last.pay_date)} paycheck. Check each amount against this stub, and enter its year-to-date figures.`);
     } catch (error) {
       logger.error({ err: error }, 'Failed to load the last paycheck');
       toast.error(apiErrorMessage(error, 'The last paycheck didn’t load. Try again.'));

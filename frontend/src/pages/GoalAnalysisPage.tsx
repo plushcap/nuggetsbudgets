@@ -6,7 +6,7 @@ import { ACCOUNT_TYPE_LABELS, BUDGET_ITEM_STATUS_LABELS, goalStatus, vocabularyL
 import { type Goal } from '../services/api';
 import { useGoalQuery, useGoalBalanceHistoryQuery, useGoalAccountBalanceHistoryQuery } from '../hooks/queries';
 import { useChartTheme } from '../hooks/useChartTheme';
-import { calendarDatePart, calendarDaysBetween, formatCalendarDate } from '../utils/dateUtils';
+import { calendarDatePart, calendarDaysBetween, formatCalendarDate, MONTH_DAY, mediumDate } from '../utils/dateUtils';
 import { centsOf, centsToAmount, toCents } from '../utils/currency';
 import { EMPTY_LIST } from '../utils/emptyList';
 import PageContainer, { PageStack } from '../components/PageContainer';
@@ -42,12 +42,11 @@ interface Range {
   dateFormat: Intl.DateTimeFormatOptions;
 }
 
-const DAY: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
 const MONTH: Intl.DateTimeFormatOptions = { month: 'short', year: '2-digit' };
 
 const RANGES = [
-  { value: '1m', label: '1 month', period: 'day', limit: 30, dateFormat: DAY },
-  { value: '3m', label: '3 months', period: 'week', limit: 13, dateFormat: DAY },
+  { value: '1m', label: '1 month', period: 'day', limit: 30, dateFormat: MONTH_DAY },
+  { value: '3m', label: '3 months', period: 'week', limit: 13, dateFormat: MONTH_DAY },
   { value: '6m', label: '6 months', period: 'month', limit: 6, dateFormat: MONTH },
   { value: '1y', label: '1 year', period: 'month', limit: 12, dateFormat: MONTH },
   { value: '3y', label: '3 years', period: 'month', limit: 36, dateFormat: { month: 'short', year: 'numeric' } },
@@ -67,7 +66,6 @@ const MIN_CHART_POINTS = 2;
 const TWO_UP = `repeat(auto-fit, minmax(min(100%, ${scaled(360)}), 1fr))`;
 
 // The goal's target date is a calendar day, not an instant.
-const formatDay = (day: string): string => formatCalendarDate(day, 'en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 
 interface Verdict {
   value: React.ReactNode;
@@ -93,7 +91,7 @@ const goalVerdict = (goal: Goal, plan: MonthlyToTarget): Verdict => {
     return { value: BUDGET_ITEM_STATUS_LABELS[goal.status], note: 'Its pace is not tracked while it is not active.', tone: 'amber' };
   }
   if (plan.state === 'no-date') return { value: 'No target date', note: 'Add a date to see whether it is on pace.', tone: 'ink' };
-  if (plan.state === 'past') return { value: 'Overdue', note: `The target date was ${formatDay(plan.targetDate)}.`, tone: 'red' };
+  if (plan.state === 'past') return { value: 'Overdue', note: `The target date was ${mediumDate(plan.targetDate)}.`, tone: 'red' };
 
   const monthlyCents = toCents(goal.estimated_monthly_contribution ?? 0);
   const planned = monthlyCents > 0;
@@ -106,12 +104,12 @@ const goalVerdict = (goal: Goal, plan: MonthlyToTarget): Verdict => {
   if (onPace) {
     // The server's day is on or before the target date when it counted from the same today.
     const by = projected && projected <= plan.targetDate ? projected : plan.targetDate;
-    return { value: 'On pace', note: `Reached by ${formatDay(by)} ${basis}.`, tone: 'green' };
+    return { value: 'On pace', note: `Reached by ${mediumDate(by)} ${basis}.`, tone: 'green' };
   }
 
   // What the plan still adds over the months left, against what is left to save.
   const shortCents = planned ? toCents(plan.remaining) - monthlyCents * plan.months : 0;
-  const reached = projected && projected > plan.targetDate ? `Reached ${formatDay(projected)} ${basis}. ` : '';
+  const reached = projected && projected > plan.targetDate ? `Reached ${mediumDate(projected)} ${basis}. ` : '';
   return {
     // In whole dollars, but for less than a dollar: "Short by $0" says nothing is missing.
     value: shortCents > 0 ? `Short by ${ledgerMoney(centsToAmount(shortCents), { wholeUnits: shortCents >= 100 })}` : 'Behind',
@@ -279,7 +277,7 @@ const GoalAnalysisPage: React.FC = () => {
   const subtitle =
     [
       progress != null && targetAmount != null ? `${progress.toFixed(1)}% of ${ledgerMoney(targetAmount)}` : null,
-      targetDay ? `target ${formatDay(targetDay)}` : null,
+      targetDay ? `target ${mediumDate(targetDay)}` : null,
       daysText,
     ]
       .filter(Boolean)
@@ -315,7 +313,7 @@ const GoalAnalysisPage: React.FC = () => {
           targetAmount == null ? 'the goal has no target' : `the target is ${ledgerMoney(targetAmount)}`
         }.${
           pace && targetDay
-            ? ` The dashed line is an even pace from ${firstPoint.x} to the target on ${formatDay(targetDay)}.`
+            ? ` The dashed line is an even pace from ${firstPoint.x} to the target on ${mediumDate(targetDay)}.`
             : ''
         }`
       : 'No balance history for this period.';
@@ -414,13 +412,13 @@ const GoalAnalysisPage: React.FC = () => {
     { label: 'Target', value: targetAmount == null ? NONE : <Money amount={targetAmount} /> },
     { label: 'Saved', value: <Money amount={saved} tone="negative" /> },
     { label: 'Remaining', value: remainingAmount == null ? NONE : <Money amount={remainingAmount} /> },
-    { label: 'Target date', value: targetDay ? formatDay(targetDay) : NONE },
+    { label: 'Target date', value: targetDay ? mediumDate(targetDay) : NONE },
     ...(toCents(monthly) > 0 ? [{ label: 'Monthly contribution', value: <Money amount={monthly} /> }] : []),
     ...(goal.projection?.plannedContributionDate && toCents(remainingAmount ?? 0) > 0
-      ? [{ label: 'Reached at the planned amount', value: formatDay(goal.projection.plannedContributionDate) }]
+      ? [{ label: 'Reached at the planned amount', value: mediumDate(goal.projection.plannedContributionDate) }]
       : []),
     ...(goal.projection?.pastPerformanceDate && toCents(remainingAmount ?? 0) > 0
-      ? [{ label: 'Reached at the recent pace', value: formatDay(goal.projection.pastPerformanceDate) }]
+      ? [{ label: 'Reached at the recent pace', value: mediumDate(goal.projection.pastPerformanceDate) }]
       : []),
     { label: 'Status', value: <StatusDot tone={STATUS_TONE[goal.status]}>{BUDGET_ITEM_STATUS_LABELS[goal.status]}</StatusDot> },
   ];

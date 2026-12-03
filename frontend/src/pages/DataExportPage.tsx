@@ -13,7 +13,7 @@ import {
 import { periodLabel } from '../hooks/useBudgetPeriodSelection';
 import { toast } from 'react-hot-toast';
 import { logger } from '../utils/logger';
-import { formatCalendarDate, formatInstantDate, todayLocal } from '../utils/dateUtils';
+import { formatInstantDate, todayLocal, localMediumDate } from '../utils/dateUtils';
 import { periodChoices } from '../utils/budgetPeriods';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { escapeCsvValue, isCalendarDay, counted } from '@nuggets/shared';
@@ -97,7 +97,6 @@ const KINDS: readonly { value: ExportKind; label: string; about: string; columns
 /** The account picker's value for every account: the whole ledger's transactions. */
 const ALL_ACCOUNTS = 'all';
 
-const shownDay = (day: string) => formatCalendarDate(day, undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 const shownInstant = (at: string) =>
   formatInstantDate(at, undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
@@ -110,7 +109,7 @@ function shownBytes(bytes: number): string {
 
 /** The range of an export, in words. */
 const shownRange = (start: string | null, end: string | null) =>
-  start || end ? `${start ? shownDay(start) : 'The beginning'} to ${end ? shownDay(end) : 'the present'}` : 'All dates';
+  start || end ? `${start ? localMediumDate(start) : 'The beginning'} to ${end ? localMediumDate(end) : 'the present'}` : 'All dates';
 
 /** How often the progress line is redrawn while a download streams, at most. */
 const PROGRESS_EVERY_MS = 100;

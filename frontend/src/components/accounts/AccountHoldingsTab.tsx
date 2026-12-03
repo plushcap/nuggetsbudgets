@@ -23,7 +23,7 @@ import { useLotsQuery } from '../../hooks/queries/investments';
 import { useHouseholdPeopleQuery } from '../../hooks/queries/retirement';
 import type { Account } from '../../services/api';
 import { centsOf } from '../../utils/currency';
-import { calendarDaysBetween, formatCalendarDate } from '../../utils/dateUtils';
+import { calendarDaysBetween, localMediumDate, localMonthDay } from '../../utils/dateUtils';
 import { accountEditPath } from '../../utils/accountPaths';
 import { treatmentOf } from './AccountInvestmentsTab';
 import { kindLabel } from './AccountTaxesTab';
@@ -36,14 +36,12 @@ const HOLDINGS_PAGE_SIZE = 25;
 const LOTS_SHOWN = 10;
 const LOTS_SHOWN_PHONE = 4;
 
-const day = (value: string) => formatCalendarDate(value, undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-const shortDay = (value: string) => formatCalendarDate(value, undefined, { month: 'short', day: 'numeric' });
 const pct = (value: number) => `${Number(value.toFixed(2))}%`;
 
 /** The allocation's source, and its as-of date, in words. */
 function allocationSourceText(allocation: Pick<AccountAllocation, 'source' | 'as_of' | 'prices_as_of'>): string {
-  if (allocation.source === 'look_through') return `Look-through of holdings${allocation.prices_as_of ? ` · prices as of ${day(allocation.prices_as_of)}` : ''}`;
-  if (allocation.source === 'typed') return `Typed from a statement${allocation.as_of ? ` · as of ${day(allocation.as_of)}` : ''}`;
+  if (allocation.source === 'look_through') return `Look-through of holdings${allocation.prices_as_of ? ` · prices as of ${localMediumDate(allocation.prices_as_of)}` : ''}`;
+  if (allocation.source === 'typed') return `Typed from a statement${allocation.as_of ? ` · as of ${localMediumDate(allocation.as_of)}` : ''}`;
   return 'Not set';
 }
 
@@ -68,7 +66,7 @@ function gapText(holding: AccountAllocationHolding, today: string): string {
   const parts: string[] = [];
   if (holding.gaps.includes('no_composition') && holding.market_value !== null) parts.push(`${holding.ticker} has no composition, so its ${ledgerMoney(holding.market_value)} counts as Unknown.`);
   if (holding.gaps.includes('stale_price') && holding.price_date)
-    parts.push(`${holding.ticker}’s price is ${calendarDaysBetween(holding.price_date, today)} days old (${shortDay(holding.price_date)}), so its value may be off.`);
+    parts.push(`${holding.ticker}’s price is ${calendarDaysBetween(holding.price_date, today)} days old (${localMonthDay(holding.price_date)}), so its value may be off.`);
   return parts.join(' ');
 }
 
@@ -172,7 +170,7 @@ const AccountHoldingsTab: React.FC<AccountHoldingsTabProps> = ({ account, alloca
           <Flex direction="column" gap="1" pt="3" className="border-t border-[var(--gray-4)]">
             {allocation.source === 'typed' && (
               <Text size="2" color="gray">
-                ✎ Typed from the {allocation.as_of ? `${day(allocation.as_of)} ` : ''}statement. Change it on{' '}
+                ✎ Typed from the {allocation.as_of ? `${localMediumDate(allocation.as_of)} ` : ''}statement. Change it on{' '}
                 <Link asChild underline="always">
                   <RouterLink to={accountEditPath(account.uuid, 'investments')}>Edit account → Investments</RouterLink>
                 </Link>
@@ -433,7 +431,7 @@ const AccountFacts: React.FC<{ account: Account; allocation: AccountAllocation }
     { label: 'Cost-basis method', value: !isTaxAdvantaged(account) ? methodLabel(allocation.method) : 'None (not taxed on sale)' },
     {
       label: 'Allocation',
-      value: allocation.source === 'look_through' ? 'Look-through' : allocation.source === 'typed' ? `Typed${allocation.as_of ? `, ${day(allocation.as_of)}` : ''}` : 'Not set',
+      value: allocation.source === 'look_through' ? 'Look-through' : allocation.source === 'typed' ? `Typed${allocation.as_of ? `, ${localMediumDate(allocation.as_of)}` : ''}` : 'Not set',
     },
     { label: 'Connection', value: account.import_account_id ? 'Connected via SimpleFin' : 'Not connected' },
   ];

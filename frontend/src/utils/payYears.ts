@@ -1,5 +1,5 @@
 import { isUuid, PAY_YEAR_PAY_LABEL, PAY_YEAR_TAX_YEARS, type PayYearCheck, type PayYearEmployerPaySource, type PayYearPaySource } from '@nuggets/shared';
-import { formatInstantDate } from './dateUtils';
+import { formatInstantDate, MEDIUM_DATE } from './dateUtils';
 import { apiErrorMessage, errorCode, errorResponseData } from './errors';
 
 /**
@@ -14,7 +14,7 @@ export const isPayYear = (year: number): boolean => Number.isInteger(year) && ye
 export const payYearPath = (personUuid: string, year: number): string => `/paychecks/pay-years/${encodeURIComponent(personUuid)}/${year}`;
 
 /** The day a year was closed (an instant, in the browser's day): "Feb 1, 2026". */
-export const closedDay = (closedAt: string): string => formatInstantDate(closedAt, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+export const closedDay = (closedAt: string): string => formatInstantDate(closedAt, 'en-US', MEDIUM_DATE);
 
 /** "Closed on Feb 1, 2026 by Sam Lee.", with what is known of it. */
 export const closedText = (closedAt: string | null, closedBy: string | null): string =>

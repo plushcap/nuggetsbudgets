@@ -36,7 +36,8 @@ import {
 import { centsToAmount } from '../../utils/currency';
 import { errorCode } from '../../utils/errors';
 import { logger } from '../../utils/logger';
-import { ageOfDay, ageText, mediumDate, percentText } from './retirementText';
+import { ageOfDay, ageText, percentText } from './retirementText';
+import { mediumDate } from '../../utils/dateUtils';
 
 const SSA_ACCOUNT_URL = 'https://www.ssa.gov/myaccount/';
 const ACCEPT = '.xml,text/xml,application/xml';

@@ -16,7 +16,7 @@ import { SMALL_TEXT, cx } from '../components/templateStyles';
 import { Money } from '../components/LedgerMoneyFormat';
 import type { TextTone } from '../components/displayTones';
 import { centsOf, centsToAmount } from '../utils/currency';
-import { calendarDatePart, formatCalendarDate, parseCalendarDate, toCalendarDateString } from '../utils/dateUtils';
+import { calendarDatePart, parseCalendarDate, toCalendarDateString, mediumDate, monthDay } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import ExportCsvButton from '../components/reports/ExportCsvButton';
 
@@ -134,7 +134,7 @@ const NetWorthReportPage: React.FC = () => {
 
   const monthEnd = current ? previousMonthEnd(current.snapshot_date) : null;
   const atMonthEnd = monthEnd ? recentQuery.data?.history.find((point) => calendarDatePart(point.snapshot_date) === monthEnd) : undefined;
-  const since = monthEnd && atMonthEnd ? formatCalendarDate(monthEnd, 'en-US', { month: 'short', day: 'numeric' }) : null;
+  const since = monthEnd && atMonthEnd ? monthDay(monthEnd) : null;
   const sinceNote = (change: number) => (
     <>
       <Money amount={change} plusSign /> since {since}
@@ -189,7 +189,7 @@ const NetWorthReportPage: React.FC = () => {
             value={<Money amount={current.net_worth} />}
             {...(netWorthChange !== null
               ? { note: sinceNote(netWorthChange), noteTone: changeTone(netWorthChange) }
-              : { note: `As of ${formatCalendarDate(current.snapshot_date, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })}` })}
+              : { note: `As of ${mediumDate(current.snapshot_date)}` })}
           />
           <Stat
             label="Assets"

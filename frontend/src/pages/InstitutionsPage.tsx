@@ -5,7 +5,7 @@ import { toast } from 'react-hot-toast';
 import { Button, DropdownMenu, Flex, IconButton, Link as TextLink, Table, Text } from '@radix-ui/themes';
 import { logger } from '../utils/logger';
 import { errorMessage, errorResponseMessage } from '../utils/errors';
-import { formatInstantDate } from '../utils/dateUtils';
+import { formatInstantDate, MEDIUM_DATE } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { useInstitutionsQuery, useDeleteInstitutionMutation } from '../hooks/queries/referenceData';
 import { useConfirmation } from '../hooks/useConfirmation';
@@ -251,7 +251,7 @@ const InstitutionsPage: React.FC = () => {
                   </Table.Cell>
                   <Table.Cell className="max-sm:hidden whitespace-nowrap">
                     <Text color="gray">
-                      {formatInstantDate(institution.created_at, undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+                      {formatInstantDate(institution.created_at, undefined, MEDIUM_DATE)}
                     </Text>
                   </Table.Cell>
                   <ActionsCell>

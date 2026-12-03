@@ -4,7 +4,7 @@ import { NOTIFICATION_SETTING_KEYS, notificationStatus, type NotificationSetting
 import { Badge, Button, DropdownMenu, Flex, IconButton, SegmentedControl, Table, Text, TextField, Tooltip } from '@radix-ui/themes';
 import { MoreHorizontal } from 'lucide-react';
 import { logger } from '../utils/logger';
-import { formatInstantDate } from '../utils/dateUtils';
+import { formatInstantDate, MEDIUM_DATE } from '../utils/dateUtils';
 import { useAuth } from '../contexts/AuthContext';
 import {
   useNotificationStatusQuery,
@@ -479,7 +479,7 @@ const NotificationSettingsPage: React.FC = () => {
                   <Table.Cell>
                     <Tooltip content={new Date(item.created_at).toLocaleString()}>
                       <Text size="2" color="gray">
-                        {formatInstantDate(item.created_at, undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                        {formatInstantDate(item.created_at, undefined, MEDIUM_DATE)}
                       </Text>
                     </Tooltip>
                   </Table.Cell>

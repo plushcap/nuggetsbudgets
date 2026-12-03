@@ -21,7 +21,7 @@ import {
   type CashFlowEnd,
   RETIREMENT_RETURN_SETS,
 } from '@nuggets/shared';
-import { calendarDaysBetween, formatCalendarDate } from '../../utils/dateUtils';
+import { calendarDaysBetween, formatCalendarDate, mediumDate } from '../../utils/dateUtils';
 import { centsToAmount } from '../../utils/currency';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 
@@ -129,9 +129,6 @@ export function ageText(months: number): string {
 
 /** A calendar day as "Jun 2041". */
 export const monthYear = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', year: 'numeric' });
-
-/** A calendar day as "Jun 3, 2041". */
-export const mediumDate = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 /** A person's age in whole years on `day`, from their birth date. */
 export function ageOn(birthDate: string, day: string): number {

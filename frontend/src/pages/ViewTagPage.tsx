@@ -29,7 +29,7 @@ import { usePageInRange } from '../hooks/usePageInRange';
 import { SMALLEST_TRANSACTION_PAGE_SIZE, TRANSACTION_PAGE_SIZES, useTransactionPageSize } from '../hooks/useTransactionPageSize';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { CHART_RANGE_OPTIONS, getBucketAxisLegend, getChartRangeOption, getStartOfWeek, type ChartRangeOption } from '../utils/chartRanges';
-import { formatCalendarDate, formatInstantDate, parseCalendarDate, toCalendarDateString } from '../utils/dateUtils';
+import { formatCalendarDate, formatInstantDate, parseCalendarDate, toCalendarDateString, MEDIUM_DATE, MONTH_DAY } from '../utils/dateUtils';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
 import { logger } from '../utils/logger';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -196,11 +196,11 @@ const ViewTagPage: React.FC = () => {
       const row = byStart.get(start);
       return {
         key: start,
-        label: formatCalendarDate(start, 'en-US', monthly ? { month: 'short', year: 'numeric' } : { month: 'short', day: 'numeric' }),
+        label: formatCalendarDate(start, 'en-US', monthly ? { month: 'short', year: 'numeric' } : MONTH_DAY),
         tick: formatCalendarDate(
           start,
           'en-US',
-          monthly ? (withYear ? { month: 'short', year: '2-digit' } : { month: 'short' }) : { month: 'short', day: 'numeric' },
+          monthly ? (withYear ? { month: 'short', year: '2-digit' } : { month: 'short' }) : MONTH_DAY,
         ),
         spent: row?.expenses ?? 0,
         received: row?.income ?? 0,
@@ -490,7 +490,7 @@ const ViewTagPage: React.FC = () => {
                         },
                       ]
                     : []),
-                  { label: 'Created', value: formatInstantDate(tag.created_at, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }) || '—' },
+                  { label: 'Created', value: formatInstantDate(tag.created_at, 'en-US', MEDIUM_DATE) || '—' },
                 ]}
               />
               <KeyValueList

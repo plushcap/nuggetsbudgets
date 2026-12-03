@@ -9,7 +9,7 @@ import Notice from '../../Notice';
 import FormActions from '../../FormActions';
 import { eyebrowText } from '../../Eyebrow';
 import { apiErrorMessage } from '../../../utils/errors';
-import { formatInstantDate } from '../../../utils/dateUtils';
+import { formatInstantDate, MEDIUM_DATE } from '../../../utils/dateUtils';
 import { EMPTY_LIST } from '../../../utils/emptyList';
 import { attachmentHref, attachmentTargets, type DeletionItem } from './deletionParts';
 import { plural } from '@nuggets/shared';
@@ -127,7 +127,7 @@ const AttachmentsFixDialog: React.FC<AttachmentsFixDialogProps> = ({ item, exclu
                         <Text as="div" color="gray" className="note-text">
                           {eyebrowText(
                             name !== attachment.original_filename && attachment.original_filename,
-                            attachment.date_uploaded && formatInstantDate(attachment.date_uploaded, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+                            attachment.date_uploaded && formatInstantDate(attachment.date_uploaded, 'en-US', MEDIUM_DATE),
                             attachment.file_size !== null && fileSize(attachment.file_size),
                           )}
                         </Text>

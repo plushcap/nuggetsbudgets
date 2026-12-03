@@ -4,7 +4,7 @@ import type { BudgetItemMatchingRuleCount, BudgetItemMatchingRuleCounts } from '
 import { counted } from '@nuggets/shared';
 import type { BudgetItemMatchingRule } from '../../services/api';
 import { byMatchOrder, useBudgetItemMatchingRuleCountsQuery } from '../../hooks/queries/budgetRuleOrder';
-import { formatCalendarDate } from '../../utils/dateUtils';
+import { localMediumDate } from '../../utils/dateUtils';
 import CurrencyInput from '../CurrencyInput';
 import FormSection, { FormField, fieldHintId } from '../FormSection';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
@@ -41,8 +41,7 @@ function ruleCountText(count: BudgetItemMatchingRuleCount | undefined): string {
 
 /** The window's dates and what the counts leave out, under them. */
 function countsNote(counts: BudgetItemMatchingRuleCounts): string {
-  const day = (value: string) => formatCalendarDate(value, undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-  const parts = [`Transactions dated ${day(counts.window.start_date)} to ${day(counts.window.end_date)}, read as an import reads them.`];
+  const parts = [`Transactions dated ${localMediumDate(counts.window.start_date)} to ${localMediumDate(counts.window.end_date)}, read as an import reads them.`];
   if (counts.truncated) parts.push(`Only the latest ${counts.limit.toLocaleString()} are counted.`);
   if (counts.incomplete) parts.push('A regex rule too slow to count is left out, as an import would skip it.');
   parts.push('A rule can match a transaction another rule takes first: “filed” counts the ones it would win.');

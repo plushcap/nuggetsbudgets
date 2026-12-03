@@ -23,7 +23,7 @@ import FormActions from '../components/FormActions';
 import KeyValueList from '../components/KeyValueList';
 import Notice from '../components/Notice';
 import PageLoader from '../components/PageLoader';
-import { formatCalendarDate } from '../utils/dateUtils';
+import { mediumDate, monthDay } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import PageContainer, { PageStack } from '../components/PageContainer';
 
@@ -59,8 +59,8 @@ const monthDates = (year: number, month: number): string => {
   const pad = (n: number) => String(n).padStart(2, '0');
   // Day 0 of the next month is this month's last day.
   const lastDay = new Date(year, month, 0).getDate();
-  const first = formatCalendarDate(`${year}-${pad(month)}-01`, 'en-US', { month: 'short', day: 'numeric' });
-  const last = formatCalendarDate(`${year}-${pad(month)}-${pad(lastDay)}`, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const first = monthDay(`${year}-${pad(month)}-01`);
+  const last = mediumDate(`${year}-${pad(month)}-${pad(lastDay)}`);
   return `${first} – ${last}`;
 };
 

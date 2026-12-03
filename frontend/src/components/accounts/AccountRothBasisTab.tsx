@@ -18,7 +18,7 @@ import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import { useDeleteBasisEntry, useRetirementBasisQuery, useUpdateBasisEntry } from '../../hooks/queries';
 import { useConfirmation } from '../../hooks/useConfirmation';
 import { centsOf } from '../../utils/currency';
-import { formatCalendarDate } from '../../utils/dateUtils';
+import { formatCalendarDate, localMonthDay } from '../../utils/dateUtils';
 import { BasisRuleDialog, ConversionDialog, OpeningBasisDialog } from './RothBasisDialogs';
 import { entryRows, layerRows, nothingRecorded, reviewText, rothSummary, ruleSentence, unusedByPlan, untaggedText, type EntryFilter, type LayerTone } from './rothBasisView';
 
@@ -154,7 +154,7 @@ const AccountRothBasisTab: React.FC<AccountRothBasisTabProps> = ({ account, acco
             </Link>
           }
         >
-          {untaggedText(basis, (day) => formatCalendarDate(day, undefined, { month: 'short', day: 'numeric' }))} Until they’re tagged they don’t count toward the basis.
+          {untaggedText(basis, localMonthDay)} Until they’re tagged they don’t count toward the basis.
         </Notice>
       )}
       {summary.basisOverBalanceCents > 0 && (

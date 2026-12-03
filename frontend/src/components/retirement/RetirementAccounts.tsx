@@ -43,12 +43,13 @@ import { retirementErrorText } from './retirementErrors';
 import { bodyToSend } from './scenarioBody';
 import { TaxSplitEditor, splitForm, splitFormFromFractions, splitFormProblem, splitOf } from './TaxSplitEditor';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, numberText } from './formParts';
-import { HOLDINGS_STALE_DAYS, TREATMENT_LABELS, TREATMENT_SHORT, ageOfDay, mediumDate, percentText, projectedMoney } from './retirementText';
+import { HOLDINGS_STALE_DAYS, TREATMENT_LABELS, TREATMENT_SHORT, ageOfDay, percentText, projectedMoney } from './retirementText';
 import { splitIsStale } from '../accounts/accountFacts';
 import { accountEditPath, accountFactsPath } from '../../utils/accountPaths';
 import { holdsInvestments } from '../../utils/accountKinds';
 import type { RetirementTabProps } from './types';
 import { usePlanRowSelection } from './usePlanRowSelection';
+import { mediumDate } from '../../utils/dateUtils';
 
 /** Where recording a buy (which makes a tax lot) is. */
 export const RECORD_BUY_PATH = '/investments/buy';

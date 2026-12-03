@@ -1,3 +1,4 @@
+import { MONTH_DAY } from './dateUtils';
 // Shared bar-graph time-range options + bucketing helpers used by the tag and
 // budget item detail pages. The shortest range uses daily bars (fast to load
 // and useful for recent day-by-day detail); mid ranges use weekly bars and the
@@ -50,14 +51,14 @@ export const getStartOfWeek = (date: Date): Date => {
 export const getBucketKey = (date: Date, bucket: ChartBucket): { label: string; sortKey: Date } => {
   if (bucket === 'day') {
     return {
-      label: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      label: date.toLocaleDateString('en-US', MONTH_DAY),
       sortKey: new Date(date.getFullYear(), date.getMonth(), date.getDate()),
     };
   }
   if (bucket === 'week') {
     const weekStart = getStartOfWeek(date);
     return {
-      label: weekStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      label: weekStart.toLocaleDateString('en-US', MONTH_DAY),
       sortKey: weekStart,
     };
   }

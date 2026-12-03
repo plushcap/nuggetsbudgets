@@ -4,7 +4,7 @@ import { dataQuality, type DataQuality, type TaxLot } from '@nuggets/shared';
 import { Money } from '../LedgerMoneyFormat';
 import StatusDot from '../StatusDot';
 import { centsToAmount } from '../../utils/currency';
-import { formatCalendarDate } from '../../utils/dateUtils';
+import { localMediumDate } from '../../utils/dateUtils';
 import { isLongTermOn } from '../../utils/investmentText';
 import { cx } from '../templateStyles';
 
@@ -22,8 +22,6 @@ const qualityWords = (quality: string): string =>
 
 /** A share count as it is held: up to six decimals, thousands grouped. */
 export const sharesText = (shares: number): string => shares.toLocaleString(undefined, { maximumFractionDigits: 6 });
-
-const dayText = (day: string) => formatCalendarDate(day, undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
 interface LotRow {
   lot: TaxLot;
@@ -89,7 +87,7 @@ const LotsTable: React.FC<LotsTableProps> = ({ lots, price, density, label }) =>
           <Table.Body>
             {rows.map(({ lot, term, valueCents, gainCents }) => (
               <Table.Row key={lot.uuid}>
-                <Table.RowHeaderCell className="whitespace-nowrap font-normal">{dayText(lot.acquisition_date)}</Table.RowHeaderCell>
+                <Table.RowHeaderCell className="whitespace-nowrap font-normal">{localMediumDate(lot.acquisition_date)}</Table.RowHeaderCell>
                 <Table.Cell justify="end">{sharesText(lot.shares_remaining)}</Table.Cell>
                 <Table.Cell justify="end">
                   <Money amount={lot.cost_basis_per_share} />
@@ -115,7 +113,7 @@ const LotsTable: React.FC<LotsTableProps> = ({ lots, price, density, label }) =>
               <li>
                 <Flex justify="between" gap="3">
                   <Text size="2" weight="bold">
-                    {dayText(lot.acquisition_date)} · {term}
+                    {localMediumDate(lot.acquisition_date)} · {term}
                   </Text>
                   <Text size="2" weight="bold">
                     {gain(gainCents)}

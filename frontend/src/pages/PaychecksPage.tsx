@@ -6,7 +6,7 @@ import { amountCents, centsAmount, type PaycheckListItem, type PaycheckReport } 
 import { useEmployersQuery, useHouseholdPeopleQuery, usePaycheckSummaryQuery, usePaychecksQuery } from '../hooks/queries';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { formatCalendarDate } from '../utils/dateUtils';
+import { mediumDate } from '../utils/dateUtils';
 import { asPrinted } from '../utils/paychecks';
 import { uuidParam } from '../utils/uuidParam';
 import PageContainer, { PageStack } from '../components/PageContainer';
@@ -31,8 +31,6 @@ const YEAR = /^\d{4}$/;
 const DESKTOP_ONLY = 'max-sm:hidden';
 const PHONE_ONLY = 'sm:hidden';
 
-const payDay = (day: string) => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-
 /** A year's or every year's figures from the summary, added up: what the band shows. */
 export function yearFigures(report: PaycheckReport | undefined, year: string | null) {
   const periods = (report?.periods ?? []).filter((period) => year === null || period.period === year);
@@ -48,7 +46,7 @@ export function yearFigures(report: PaycheckReport | undefined, year: string | n
 
 /** A paycheck's row in words, for its link: "Nov 15, 2026, Robin, Acme" (a day may have two checks). */
 const rowName = (paycheck: PaycheckListItem) =>
-  [payDay(paycheck.pay_date), paycheck.sequence > 1 ? `check ${paycheck.sequence}` : null, paycheck.person.name, paycheck.employer.name].filter(Boolean).join(', ');
+  [mediumDate(paycheck.pay_date), paycheck.sequence > 1 ? `check ${paycheck.sequence}` : null, paycheck.person.name, paycheck.employer.name].filter(Boolean).join(', ');
 
 /**
  * Paychecks: each paystub's record, newest pay date first, with the year's figures above them
@@ -273,7 +271,7 @@ const PaychecksPage: React.FC = () => {
                       <Flex direction="column">
                         <Text size="2" className="whitespace-nowrap">
                           <RowLink to={to} aria-label={rowName(paycheck)}>
-                            {payDay(paycheck.pay_date)}
+                            {mediumDate(paycheck.pay_date)}
                           </RowLink>
                           {paycheck.sequence > 1 && (
                             <Text color="gray" weight="regular">

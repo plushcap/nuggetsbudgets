@@ -63,7 +63,7 @@ import { logger } from '../utils/logger';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { websiteHref } from '../utils/safeUrls';
 import { centsOf, centsToAmount } from '../utils/currency';
-import { formatCalendarMonth, formatInstantDate } from '../utils/dateUtils';
+import { formatCalendarMonth, formatInstantDate, MEDIUM_DATE } from '../utils/dateUtils';
 import { apiErrorMessage, errorMessage, errorStatus } from '../utils/errors';
 import { assignToAllTargets } from '../components/merchants/assignToAll';
 
@@ -527,7 +527,7 @@ const ViewMerchantPage: React.FC = () => {
           }
         />
         {transactionCount !== undefined && <KeyValueRow label="Transactions" value={transactionCount.toLocaleString()} />}
-        <KeyValueRow label="Added" value={formatInstantDate(merchant.created_at, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })} />
+        <KeyValueRow label="Added" value={formatInstantDate(merchant.created_at, 'en-US', MEDIUM_DATE)} />
       </KeyValueList>
 
       <TagRulesCard filter={{ merchant_uuid: merchant.uuid }} what="merchant" addPath={tagRulePaths.addFor({ merchant: merchant.uuid })} />

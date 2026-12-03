@@ -8,7 +8,7 @@ import { useConfirmation } from '../hooks/useConfirmation';
 import { useAdminUsersQuery, useDeleteUserMutation, useUpdateUserMutation } from '../hooks/queries/settings';
 import { type AdminUser } from '../services/api';
 import { apiErrorMessage } from '../utils/errors';
-import { formatInstantDate } from '../utils/dateUtils';
+import { formatInstantDate, MEDIUM_DATE } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { personName } from '../utils/personName';
 import { profileImageUrl } from '../utils/profileImage';
@@ -316,7 +316,7 @@ const UserManagementPage: React.FC = () => {
                   </Table.Cell>
                   <Table.Cell className="max-md:hidden whitespace-nowrap">
                     <Text color="gray">
-                      {formatInstantDate(person.created_at, undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+                      {formatInstantDate(person.created_at, undefined, MEDIUM_DATE)}
                     </Text>
                   </Table.Cell>
                   <ActionsCell>

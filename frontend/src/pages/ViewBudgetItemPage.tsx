@@ -76,7 +76,7 @@ import { EMPTY_LIST } from '../utils/emptyList';
 import { centsOf, centsToAmount } from '../utils/currency';
 import { amountSpent } from '../utils/budgetRemaining';
 import { nextDueDate } from '../utils/billSchedule';
-import { formatCalendarDate, formatInstantDate, parseCalendarDate, toCalendarDateString } from '../utils/dateUtils';
+import { formatCalendarDate, formatInstantDate, parseCalendarDate, toCalendarDateString, MEDIUM_DATE, mediumDate } from '../utils/dateUtils';
 import {
   CHART_RANGE_OPTIONS,
   bucketsBetween,
@@ -221,9 +221,6 @@ const ACTIVITY_VIEWS = [
 type ActivityView = (typeof ACTIVITY_VIEWS)[number]['value'];
 
 const RANGE_CHOICES = RANGE_OPTIONS.map((option) => ({ value: option.key, label: option.label }));
-
-/** A calendar date (a target, a payment): its own day, not a UTC instant. */
-const longDay = (day: string): string => formatCalendarDate(day, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 /** A status word's colour in the band. */
 const STATUS_TONES: Record<BudgetStatus, TextTone> = {
@@ -446,7 +443,7 @@ const ViewBudgetItemPage: React.FC = () => {
     const cents = centsOf(saved) + centsOf(budgetItem.default_budget_amount) * monthsUntil;
     const targetCents = centsOf(target);
     const status = cents < targetCents ? 'danger' : cents * 100 < targetCents * 105 ? 'warning' : 'success';
-    return { amount: centsToAmount(cents), day: longDay(nextPayment), status };
+    return { amount: centsToAmount(cents), day: mediumDate(nextPayment), status };
   })();
 
   // ---- The band: this month's figures, worded for the kind of item -------------------------
@@ -465,7 +462,7 @@ const ViewBudgetItemPage: React.FC = () => {
       : '';
   const targetNote = target === null
     ? 'No target set'
-    : `Target ${ledgerMoney(target)}${budgetItem.rollover_target_date ? ` by ${longDay(budgetItem.rollover_target_date)}` : pace ? ` by ${pace.day}` : ''}`;
+    : `Target ${ledgerMoney(target)}${budgetItem.rollover_target_date ? ` by ${mediumDate(budgetItem.rollover_target_date)}` : pace ? ` by ${pace.day}` : ''}`;
 
   const band = (() => {
     if (kind === 'income') {
@@ -619,7 +616,7 @@ const ViewBudgetItemPage: React.FC = () => {
             <span className={WIDE_ONLY}>
               {[
                 row.event.periodName !== 'Unknown' && row.event.periodName,
-                `recorded ${formatInstantDate(row.event.timestamp, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })} by ${row.event.userName}`,
+                `recorded ${formatInstantDate(row.event.timestamp, 'en-US', MEDIUM_DATE)} by ${row.event.userName}`,
               ]
                 .filter(Boolean)
                 .join(' · ')}
@@ -668,22 +665,22 @@ const ViewBudgetItemPage: React.FC = () => {
         ) : null}
         {/* The schedule's next due day, not its anchor (which may be long past). */}
         {budgetItem.recurring_next_payment_date && (
-          <KeyValueRow label="Next payment" value={longDay(nextPayment ?? budgetItem.recurring_next_payment_date)} />
+          <KeyValueRow label="Next payment" value={mediumDate(nextPayment ?? budgetItem.recurring_next_payment_date)} />
         )}
-        {budgetItem.recurring_last_payment_date && <KeyValueRow label="Last payment" value={longDay(budgetItem.recurring_last_payment_date)} />}
+        {budgetItem.recurring_last_payment_date && <KeyValueRow label="Last payment" value={mediumDate(budgetItem.recurring_last_payment_date)} />}
         {budgetItem.rollover && budgetItem.rollover_starting_balance !== null && (
           <KeyValueRow
             label="Starting balance"
             value={
               <>
                 <Money amount={budgetItem.rollover_starting_balance} />
-                {budgetItem.rollover_starting_balance_date && ` (${longDay(budgetItem.rollover_starting_balance_date)})`}
+                {budgetItem.rollover_starting_balance_date && ` (${mediumDate(budgetItem.rollover_starting_balance_date)})`}
               </>
             }
           />
         )}
         {budgetItem.rollover && target !== null && <KeyValueRow label="Target" value={<Money amount={target} />} />}
-        {budgetItem.rollover && budgetItem.rollover_target_date && <KeyValueRow label="Target date" value={longDay(budgetItem.rollover_target_date)} />}
+        {budgetItem.rollover && budgetItem.rollover_target_date && <KeyValueRow label="Target date" value={mediumDate(budgetItem.rollover_target_date)} />}
         {(icon || budgetItem.color) && (
           <KeyValueRow
             label="Icon and colour"

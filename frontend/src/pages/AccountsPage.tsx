@@ -30,7 +30,7 @@ import { TONE_TEXT } from '../components/displayTones';
 import { ownImageSrc } from '../utils/safeUrls';
 import { centsOf, centsToAmount, toCents } from '../utils/currency';
 import { bankTotalIncludesHoldings } from '../utils/accountBankComparison';
-import { formatInstantDate } from '../utils/dateUtils';
+import { formatInstantDate, MEDIUM_DATE } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 
 /** The class net worth gives an account, and the order the page lists the two in. */
@@ -347,7 +347,7 @@ const AccountsPage: React.FC = () => {
   // A line in every state, the loading one included, so the header keeps its height (and its
   // buttons their place) when the list arrives.
   const subtitle = lastReported
-    ? `Balances in Nuggets beside the banks’ own, last reported ${formatInstantDate(lastReported, undefined, { month: 'short', day: 'numeric', year: 'numeric' })}.`
+    ? `Balances in Nuggets beside the banks’ own, last reported ${formatInstantDate(lastReported, undefined, MEDIUM_DATE)}.`
     : 'Balances from the transactions recorded in Nuggets.';
 
   return (

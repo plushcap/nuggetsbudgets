@@ -2,7 +2,7 @@ import React from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Button } from '@radix-ui/themes';
 import { usePaycheckQuery } from '../hooks/queries';
-import { formatCalendarDate } from '../utils/dateUtils';
+import { mediumDate } from '../utils/dateUtils';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
 import { payDateYear } from '../utils/payYears';
 import PageContainer, { PageStack } from '../components/PageContainer';
@@ -23,7 +23,7 @@ const EditPaycheckPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
   const query = usePaycheckQuery(uuid);
   const paycheck = query.data;
-  const payDay = paycheck ? formatCalendarDate(paycheck.pay_date, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  const payDay = paycheck ? mediumDate(paycheck.pay_date) : '';
   useBreadcrumb(paycheck ? [{ label: payDay, to: `/paychecks/${paycheck.uuid}` }] : [], 'Edit');
   const lock = usePayYearLock(paycheck?.person.uuid, paycheck ? payDateYear(paycheck.pay_date) : undefined);
 

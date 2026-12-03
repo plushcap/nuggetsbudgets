@@ -10,7 +10,7 @@ import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { useChartTheme } from '../hooks/useChartTheme';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { centsOf } from '../utils/currency';
-import { formatCalendarDate } from '../utils/dateUtils';
+import { mediumDate } from '../utils/dateUtils';
 import { csvAmount, csvOf, everyPage, type CsvColumn } from '../utils/reportCsv';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageLoader from '../components/PageLoader';
@@ -88,8 +88,6 @@ export async function merchantCsv(range: { start_date: string; end_date: string 
   return csvOf(MERCHANT_COLUMNS, merchantRows(lines, totalNet, 1));
 }
 
-const day = (value: string) => formatCalendarDate(value, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-
 const TopChart: React.FC<{ report: SpendingByMerchantResponse }> = ({ report }) => {
   const chart = useChartTheme();
   // Biggest at the top: nivo draws a horizontal chart's first bar at the bottom.
@@ -164,7 +162,7 @@ const MerchantSpendingReportPage: React.FC = () => {
     { meta: { suppressErrorToast: true } },
   );
   const report = reportQuery.data;
-  const rangeName = !custom && currentPeriod ? periodLabel(currentPeriod) : `${day(startDate)} – ${day(endDate)}`;
+  const rangeName = !custom && currentPeriod ? periodLabel(currentPeriod) : `${mediumDate(startDate)} – ${mediumDate(endDate)}`;
 
   const filters = (
     <FilterBar label="Report options">
@@ -276,7 +274,7 @@ const MerchantSpendingReportPage: React.FC = () => {
                 <Table.Cell justify="end" className="max-sm:hidden">
                   <Money amount={row.average} />
                 </Table.Cell>
-                <Table.Cell className="max-sm:hidden whitespace-nowrap">{day(row.last_date)}</Table.Cell>
+                <Table.Cell className="max-sm:hidden whitespace-nowrap">{mediumDate(row.last_date)}</Table.Cell>
                 <Table.Cell justify="end" className="max-sm:hidden">
                   <Text color="gray">{row.share}</Text>
                 </Table.Cell>

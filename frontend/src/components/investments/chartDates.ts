@@ -1,6 +1,6 @@
 import { useSearchParams } from 'react-router-dom';
 import { monthIndexOf } from '@nuggets/shared';
-import { calendarDaysBetween, calendarDatePart, formatCalendarDate } from '../../utils/dateUtils';
+import { calendarDaysBetween, calendarDatePart, formatCalendarDate, localMonthDay } from '../../utils/dateUtils';
 
 /**
  * What the investment charts (performance, value over time) share: the range chips above them
@@ -73,8 +73,7 @@ const MONTH_STEPS = [1, 2, 3, 6, 12, 24, 60, 120];
 export function dateTicks(first: string, last: string, most: number): DateTick[] {
   const span = calendarDaysBetween(first, last);
   const limit = Math.max(2, most);
-  const dayLabel = (day: string) => formatCalendarDate(day, undefined, { month: 'short', day: 'numeric' });
-  if (!Number.isFinite(span) || span <= 0) return [{ day: 0, label: dayLabel(first) }];
+  if (!Number.isFinite(span) || span <= 0) return [{ day: 0, label: localMonthDay(first) }];
 
   if (span <= 45) {
     const step = DAY_STEPS.find((days) => span / days <= limit) ?? 28;
@@ -82,7 +81,7 @@ export function dateTicks(first: string, last: string, most: number): DateTick[]
     const ticks: DateTick[] = [];
     for (let day = 0; day <= span; day += step) {
       const at = new Date(year, month - 1, date + day);
-      ticks.push({ day, label: dayLabel(`${pad(at.getFullYear(), 4)}-${pad(at.getMonth() + 1, 2)}-${pad(at.getDate(), 2)}`) });
+      ticks.push({ day, label: localMonthDay(`${pad(at.getFullYear(), 4)}-${pad(at.getMonth() + 1, 2)}-${pad(at.getDate(), 2)}`) });
     }
     return ticks;
   }
@@ -102,5 +101,5 @@ export function dateTicks(first: string, last: string, most: number): DateTick[]
         : formatCalendarDate(day, undefined, ticks.length === 0 || month === 1 ? { month: 'short', year: 'numeric' } : { month: 'short' });
     ticks.push({ day: calendarDaysBetween(first, day), label });
   }
-  return ticks.length > 0 ? ticks : [{ day: 0, label: dayLabel(first) }];
+  return ticks.length > 0 ? ticks : [{ day: 0, label: localMonthDay(first) }];
 }

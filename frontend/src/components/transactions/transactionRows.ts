@@ -1,6 +1,6 @@
 import { Tag as TagIcon } from 'lucide-react';
 import type { Account, BudgetPeriod, Transaction, User } from '../../services/api';
-import { DateUtils, calendarDatePart, formatCalendarDate, formatCalendarMonth, todayLocal } from '../../utils/dateUtils';
+import { DateUtils, calendarDatePart, formatCalendarDate, formatCalendarMonth, todayLocal, MEDIUM_DATE, MONTH_DAY } from '../../utils/dateUtils';
 import { periodKey } from '../../utils/budgetPeriods';
 import { getIconByName, type IconComponent } from '../../utils/iconCatalog';
 import { TRANSACTION_STATUS_LABELS, TRANSACTION_TYPE_LABELS, transactionReviewStatus, transactionStatus, transactionType, vocabularyLabel } from '@nuggets/shared';
@@ -60,7 +60,7 @@ export const shortDate = (date: string, today: string = todayLocal()): string =>
   const day = calendarDatePart(date);
   if (!day) return date;
   const sameYear = day.slice(0, 4) === today.slice(0, 4);
-  return formatCalendarDate(day, 'en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+  return formatCalendarDate(day, 'en-US', sameYear ? MONTH_DAY : MEDIUM_DATE);
 };
 
 /** Whether the transaction has been reviewed. */

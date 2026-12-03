@@ -58,12 +58,13 @@ import { fieldLabel } from './retirementFieldLabel';
 import SpendingBulkDialog, { needsMilestone } from './SpendingBulkDialog';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberOf, numberText, personChoices } from './formParts';
-import { BASIS_LABELS, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS, mediumDate, milestoneText, monthYear, percentText } from './retirementText';
+import { BASIS_LABELS, FATE_LABELS, INFLATION_LABELS, MILESTONE_LABELS, milestoneText, monthYear, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
 import { INVALID_TYPED_DATE_MESSAGE, isTypedDateValid } from '../RadixDatePicker';
 import { spendingGroups, spendingTotals, todayCents, type SpendingTotals } from './spendingGroups';
 import { annualSummary } from './paycheckHints';
 import { usePlanRowSelection } from './usePlanRowSelection';
+import { mediumDate } from '../../utils/dateUtils';
 
 const fateSchema = z.object({
   fate: z.enum(SPENDING_FATES),

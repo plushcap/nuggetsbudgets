@@ -5,7 +5,7 @@ import { toast } from 'react-hot-toast';
 import { Badge, Button, DropdownMenu, Flex, IconButton, Table, Text } from '@radix-ui/themes';
 import { logger } from '../utils/logger';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { calendarMonthKey, compareCalendarDates, formatCalendarDate, isCalendarDateInRange } from '../utils/dateUtils';
+import { calendarMonthKey, compareCalendarDates, isCalendarDateInRange, localMediumDate, localMonthDay } from '../utils/dateUtils';
 import { periodKey } from '../utils/budgetPeriods';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { useConfirmation } from '../hooks/useConfirmation';
@@ -57,7 +57,7 @@ export function periodStatus(
 
 // A period's first and last days are calendar dates, not UTC instants.
 const formatDateRange = (startDate: string, endDate: string) =>
-  `${formatCalendarDate(startDate, undefined, { month: 'short', day: 'numeric' })} – ${formatCalendarDate(endDate, undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`;
+  `${localMonthDay(startDate)} – ${localMediumDate(endDate)}`;
 
 const BudgetPeriodsPage: React.FC = () => {
   const navigate = useNavigate();

@@ -12,7 +12,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useConfirmation } from '../hooks/useConfirmation';
 import { logger } from '../utils/logger';
 import { apiErrorMessage, errorCode } from '../utils/errors';
-import { formatInstantDate } from '../utils/dateUtils';
+import { formatInstantDate, MEDIUM_DATE } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import SettingsPageHeader from '../components/SettingsPageHeader';
 import SimpleFinAccountDetailDialog, {
@@ -41,7 +41,7 @@ const STATUS_ORDER: Record<SimpleFinAccountInfo['status'], number> = { Disconnec
 const STATUS_TONE: Record<SimpleFinAccountInfo['status'], StatusTone> = { Disconnected: 'red', Stale: 'amber', Connected: 'green' };
 
 const formatDate = (dateStr: string | null) =>
-  dateStr ? formatInstantDate(dateStr, undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—';
+  dateStr ? formatInstantDate(dateStr, undefined, MEDIUM_DATE) : '—';
 
 const countOf = (accounts: SimpleFinAccountInfo[], status: SimpleFinAccountInfo['status']) =>
   accounts.filter((account) => account.status === status).length;

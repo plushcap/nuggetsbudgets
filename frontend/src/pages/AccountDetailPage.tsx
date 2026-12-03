@@ -40,7 +40,7 @@ import { TRANSACTION_TYPE_OPTIONS } from '../utils/vocabularyOptions';
 import { periodChoices, periodOptionLabel } from '../utils/budgetPeriods';
 import { toCents, centsToAmount } from '../utils/currency';
 import { INVESTMENT_RECONCILIATION_PATH, bankTotalIncludesHoldings } from '../utils/accountBankComparison';
-import { formatCalendarDate, formatInstantDate } from '../utils/dateUtils';
+import { formatCalendarDate, formatInstantDate, MONTH_DAY, mediumDate } from '../utils/dateUtils';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
 import { EMPTY_LIST } from '../utils/emptyList';
 import PageContainer, { PageStack } from '../components/PageContainer';
@@ -575,7 +575,7 @@ const AccountDetailPage: React.FC = () => {
   const nuggetsBalance: number | null = balanceUnavailable ? null : (eventBasedBalance ?? account.calculated_balance ?? null);
   // The bank's own figure, which a sync writes; none until one has.
   const bankBalance = account.import_balance_date ? account.import_balance : null;
-  const bankDay = formatInstantDate(account.import_balance_date, undefined, { month: 'short', day: 'numeric' });
+  const bankDay = formatInstantDate(account.import_balance_date, undefined, MONTH_DAY);
   // A broker's total is securities plus cash, and the balance here the account's cash alone: their
   // difference is the holdings' value, which the investments' reconciliation accounts for.
   const withHoldings = bankTotalIncludesHoldings(account);
@@ -810,7 +810,7 @@ const AccountDetailPage: React.FC = () => {
                 // A debt's figures are words ("$141.65 owed"), still set as figures.
                 numericColumns={[1]}
                 rows={history.map((point) => [
-                  formatCalendarDate(point.balance_date, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+                  mediumDate(point.balance_date),
                   liability ? owedText(point.balance) : <Money key="balance" amount={point.balance} tone="negative" />,
                 ])}
               >
@@ -856,7 +856,7 @@ const AccountDetailPage: React.FC = () => {
                     tooltip={({ point }) => (
                       <Box px="3" py="2" className="whitespace-nowrap rounded-[var(--radius-3)] bg-[var(--color-panel-solid)] border border-[var(--gray-6)] text-[var(--gray-12)]">
                         <Text as="div" size="1" weight="bold">
-                          {formatCalendarDate(String(point.data.x), 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                          {mediumDate(String(point.data.x))}
                         </Text>
                         <Text as="div" size="1">
                           {chartedText(Number(point.data.y))}

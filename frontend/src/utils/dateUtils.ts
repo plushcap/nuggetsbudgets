@@ -91,6 +91,21 @@ export function formatCalendarDate(value: DateInput, locale?: string, options?: 
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString(locale, options);
 }
 
+/** A day without its year, as "Nov 14". Pass it as the formatters' `options`. */
+export const MONTH_DAY: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
+
+/** A calendar date in US English, as "Nov 14, 2026" ({@link MEDIUM_DATE}). */
+export const mediumDate = (day: string): string => formatCalendarDate(day, 'en-US', MEDIUM_DATE);
+
+/** A calendar date in US English without its year, as "Nov 14" ({@link MONTH_DAY}). */
+export const monthDay = (day: string): string => formatCalendarDate(day, 'en-US', MONTH_DAY);
+
+/** A calendar date as the reader's locale writes {@link MEDIUM_DATE} ("Nov 14, 2026" in US English). */
+export const localMediumDate = (day: string): string => formatCalendarDate(day, undefined, MEDIUM_DATE);
+
+/** A calendar date as the reader's locale writes {@link MONTH_DAY} ("Nov 14" in US English). */
+export const localMonthDay = (day: string): string => formatCalendarDate(day, undefined, MONTH_DAY);
+
 /** The 'YYYY-MM' month a calendar date falls in (a month bucket key), or null. */
 export function calendarMonthKey(value: DateInput): string | null {
   return calendarDatePart(value)?.slice(0, 7) ?? null;
@@ -176,7 +191,7 @@ export class DateUtils {
 
   /** A calendar date as "Sep 1, 2025". */
   static formatForDisplay(dateString: string, locale: string = 'en-US'): string {
-    return DateUtils.formatPreset(dateString, locale, { year: 'numeric', month: 'short', day: 'numeric' });
+    return DateUtils.formatPreset(dateString, locale, MEDIUM_DATE);
   }
 
   /** A calendar date as "09/01/2025". */

@@ -25,10 +25,10 @@ import {
 import { createDefaultHouseholdPersonForm, type HouseholdPersonFormData } from '../../types/forms';
 import { errorCode } from '../../utils/errors';
 import { logger } from '../../utils/logger';
-import { parseCalendarDate, toCalendarDateString } from '../../utils/dateUtils';
+import { parseCalendarDate, toCalendarDateString, mediumDate } from '../../utils/dateUtils';
 import { subYears } from 'date-fns';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, choicesOf, numberText } from '../retirement/formParts';
-import { RELATIONSHIP_LABELS, ageOn, mediumDate } from '../retirement/retirementText';
+import { RELATIONSHIP_LABELS, ageOn } from '../retirement/retirementText';
 import { retirementErrorText } from '../retirement/retirementErrors';
 
 const SEX_LABELS = { none: 'Not given', female: 'Female', male: 'Male' } as const;

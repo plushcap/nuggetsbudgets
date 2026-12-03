@@ -7,7 +7,7 @@ import FormActions from '../FormActions';
 import { Money } from '../LedgerMoneyFormat';
 import { categorySourceShort } from '../transactions/TransactionCategoryField';
 import { useAssignCategoryRuleMatchesMutation, useCategoryRuleReviewQuery } from '../../hooks/queries';
-import { formatCalendarDate } from '../../utils/dateUtils';
+import { mediumDate } from '../../utils/dateUtils';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 
@@ -121,7 +121,7 @@ const ReviewBody: React.FC<{ ruleUuid: string; categoryPath: string; ruleActive:
                             </Box>
                             <Box as="span" display="block">
                               <Text size="1" color="gray">
-                                {formatCalendarDate(transaction.transaction_date, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                                {mediumDate(transaction.transaction_date)}
                                 {transaction.account_name ? ` · ${transaction.account_name}` : ''}
                               </Text>
                             </Box>

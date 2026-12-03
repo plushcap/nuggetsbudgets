@@ -4,7 +4,7 @@ import { tagRuleAppliesTo, type TagRuleAppliesTo, counted } from '@nuggets/share
 import SectionCard from '../SectionCard';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
 import { Money } from '../LedgerMoneyFormat';
-import { formatCalendarDate } from '../../utils/dateUtils';
+import { mediumDate } from '../../utils/dateUtils';
 import { apiErrorMessage } from '../../utils/errors';
 import type { TagRuleTestResult } from '../../services/api/tagRules';
 
@@ -91,7 +91,7 @@ const TagRulePreview: React.FC<TagRulePreviewProps> = ({ appliesTo, result, load
                     </Box>
                     <Box as="span" display="block">
                       <Text size="1" color="gray">
-                        {formatCalendarDate(transaction.transaction_date, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                        {mediumDate(transaction.transaction_date)}
                         {transaction.account_name ? ` · ${transaction.account_name}` : ''}
                         {transaction.budget_item_name ? ` · ${transaction.budget_item_name}` : ''}
                       </Text>

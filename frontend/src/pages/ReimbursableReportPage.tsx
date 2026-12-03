@@ -5,7 +5,7 @@ import { REIMBURSABLE_TAG_NAME, REPORT_PAGE_LIMITS, reimbursableQuery, type Reim
 import { getReimbursable } from '../services/api';
 import { useReimbursableQuery, useTagsQuery } from '../hooks/queries';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { formatCalendarDate } from '../utils/dateUtils';
+import { mediumDate } from '../utils/dateUtils';
 import { csvAmount, csvOf, everyPage, fileNamePart, type CsvColumn } from '../utils/reportCsv';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageLoader from '../components/PageLoader';
@@ -40,8 +40,6 @@ const TAG_PARAM = 'tag';
 
 type Group = ReimbursableResponse['groups'][number];
 type OwedRow = ReimbursableResponse['outstanding']['rows'][number];
-
-const day = (value: string) => formatCalendarDate(value, 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 /** A group as the tables and the CSVs name it: a sub-tag by its name, the tag alone as itself without one. */
 export const groupLabel = (group: Pick<Group, 'name' | 'is_parent'>): string => (group.is_parent ? `${group.name} (no sub-tag)` : group.name);
@@ -272,7 +270,7 @@ const ReimbursableReportPage: React.FC = () => {
           <Table.Body>
             {outstanding.rows.map((row) => (
               <TableRow key={row.transaction_uuid}>
-                <Table.Cell className="whitespace-nowrap">{day(row.transaction_date)}</Table.Cell>
+                <Table.Cell className="whitespace-nowrap">{mediumDate(row.transaction_date)}</Table.Cell>
                 <Table.RowHeaderCell>
                   <RowLink to={`/transactions/${row.transaction_uuid}`}>{row.description || row.merchant_name || 'Transaction'}</RowLink>
                   {(row.merchant_name || row.account_name) && (
