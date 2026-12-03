@@ -2,7 +2,7 @@
  * Reports API client.
  */
 
-import { API_BASE_URL, apiGet, getAuthHeaders, handleResponse } from './base';
+import { apiGet } from './base';
 import {
   envelopeBalancesQuery,
   envelopeBalancesResponseSchema,
@@ -26,7 +26,6 @@ import {
   type TagReportFlowMeasure,
 } from '@nuggets/shared';
 import { parseAnswer } from './parseAnswer';
-import { logger } from '../../utils/logger';
 
 /** tags.report_flow_measure's values (@nuggets/shared). */
 export type SankeyFlowMeasure = TagReportFlowMeasure;
@@ -47,27 +46,15 @@ export interface SankeyParams {
 
 /** The Sankey report under a root tag (GET /api/reports/sankey/:rootTagUuid); its query's fields always in this order. */
 export const getSankeyReport = async (rootTagUuid: string, params: SankeyParams): Promise<SankeyResponse> => {
-  try {
-    const query = queryString(sankeyReportQuery, {
-      start_date: params.start_date,
-      end_date: params.end_date,
-      budget_period_uuid: params.budget_period_uuid,
-      include_untagged: params.include_untagged,
-      include_transfers: params.include_transfers,
-      flow_measure_override: params.flow_measure_override,
-    });
-    return await readReport(
-      await fetch(`${API_BASE_URL}/reports/sankey/${rootTagUuid}${query}`, { headers: getAuthHeaders() }),
-      sankeyResponseSchema,
-      'Sankey report',
-    );
-  } catch (error) {
-    logger.error(
-      { err: error, rootTagUuid, params, endpoint: `/reports/sankey/${rootTagUuid}` },
-      'Failed to fetch Sankey report'
-    );
-    throw error;
-  }
+  const query = queryString(sankeyReportQuery, {
+    start_date: params.start_date,
+    end_date: params.end_date,
+    budget_period_uuid: params.budget_period_uuid,
+    include_untagged: params.include_untagged,
+    include_transfers: params.include_transfers,
+    flow_measure_override: params.flow_measure_override,
+  });
+  return parseAnswer(sankeyResponseSchema, await apiGet<unknown>(`/reports/sankey/${rootTagUuid}${query}`), 'Sankey report');
 };
 
 // ---- The household reports ----------------------------------------------------------------
