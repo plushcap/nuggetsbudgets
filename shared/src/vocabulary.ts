@@ -198,7 +198,6 @@ export type BudgetEventSource = z.infer<typeof budgetEventSource>;
 
 // Control-plane tables (not a ledger's data), which CHECK their lists too.
 
-/** personal_access_tokens.scope: a read token may only read (middleware/tokenAccess.ts). */
 /** webauthn_challenges.purpose: the passkey ceremony a stored challenge is for. */
 export const WEBAUTHN_CHALLENGE_PURPOSES = ['registration', 'authentication', 'reauthentication'] as const;
 export const webauthnChallengePurpose = z.enum(WEBAUTHN_CHALLENGE_PURPOSES);

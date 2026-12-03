@@ -1,10 +1,10 @@
-import { sql } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import type { McpToolLevel, McpToolLevelEntry } from '@nuggets/shared';
 import { globalDb } from '../db/withTenant.js';
+import type { DB } from '../db/schema.generated.js';
 import { sessionService } from '../middleware/auth.js';
-import { DEFAULT_TOOL_LEVELS, TOOL_MOVE_GROUPS, toolLevelList, toolLevelTableOf, toolOnlyReads } from '../middleware/tokenAccess.js';
+import { DEFAULT_TOOL_LEVELS, TOOL_MOVE_GROUPS, movableLevels, toolLevelList, toolLevelTableOf, toolOnlyReads } from '../middleware/tokenAccess.js';
 import { createLogger } from '../utils/logger.js';
-import { AuthError } from './auth/authErrors.js';
 import { DomainError } from './domainErrors.js';
 
 const logger = createLogger({ service: 'McpToolLevels' });
@@ -38,13 +38,13 @@ export class McpToolLevelError extends DomainError {
   }
 }
 
-/** The moved tools' rows. */
-const movedTools = () => globalDb.selectFrom('mcp_tool_level_overrides').select(['tool_name', 'level', 'set_at']).execute();
+/** The moved tools' rows, in `tool_name` order as toolLevelTableOf keeps them. */
+const movedTools = (db: Kysely<DB> = globalDb) =>
+  db.selectFrom('mcp_tool_level_overrides').select(['tool_name', 'level']).orderBy('tool_name').execute();
 
 /** Every MCP tool at the level it needs now, in the order the server lists them, for "What each level allows". */
 export async function listToolLevels(): Promise<McpToolLevelEntry[]> {
-  const rows = await movedTools();
-  return toolLevelList(toolLevelTableOf(rows), new Map(rows.map((row) => [row.tool_name, new Date(row.set_at)])));
+  return toolLevelList(toolLevelTableOf(await movedTools()));
 }
 
 /** A tool and the tools it moves with; 404 for a name no tool has. */
@@ -66,11 +66,11 @@ async function moveTools(
   return globalDb.transaction().execute(async (trx) => {
     // One move at a time: the table is read whole, so two at once could each see the other's old rows.
     await sql`LOCK TABLE mcp_tool_level_overrides IN SHARE ROW EXCLUSIVE MODE`.execute(trx);
-    const rows = await trx.selectFrom('mcp_tool_level_overrides').select(['tool_name', 'level']).execute();
+    const rows = await movedTools(trx);
     const before = toolLevelTableOf(rows).tools;
     const names = tools === 'all' ? [...new Set([...DEFAULT_TOOL_LEVELS.keys(), ...rows.map((row) => row.tool_name)])] : tools;
     const lowered = names.filter((name) => levelOf(name) < (before.get(name) ?? levelOf(name)));
-    if (lowered.length > 0 && !(await sessionService.isRecentlyReauthenticated(actor.sessionId))) throw AuthError.reauthRequired();
+    if (lowered.length > 0) await sessionService.assertRecentlyReauthenticated(actor.sessionId);
 
     const atDefault = names.filter((name) => DEFAULT_TOOL_LEVELS.get(name) === undefined || levelOf(name) === DEFAULT_TOOL_LEVELS.get(name));
     if (atDefault.length > 0) await trx.deleteFrom('mcp_tool_level_overrides').where('tool_name', 'in', atDefault).execute();
@@ -103,8 +103,7 @@ export async function setToolLevel(
   level: McpToolLevel
 ): Promise<McpToolLevelEntry[]> {
   const group = groupOf(name);
-  const changing = group.filter((tool) => !toolOnlyReads(tool));
-  if (level === 1 && changing.length > 0) throw McpToolLevelError.changesData(changing);
+  if (!movableLevels(name).includes(level)) throw McpToolLevelError.changesData(group.filter((tool) => !toolOnlyReads(tool)));
   const lowered = await moveTools(actor, group, () => level);
   logger.info({ userId: actor.userId, tool: name, level, tools: group, lowered }, 'Moved an MCP tool to another access level');
   return listToolLevels();

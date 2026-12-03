@@ -2259,16 +2259,19 @@ const expectedCalls = (toolCase: ToolCase) =>
 const ALL_TOOLS = registeredTools(makeFetchStub().fetchImpl);
 const ROUTES = new Map(DEFINED_TOOLS.map((tool) => [tool.name, tool.routes]));
 
-/** The route of `routes` a request is to (`:param` matches one segment), or undefined. */
+/** A `:param` segment as the API's token check matches it (backend middleware/tokenAccess.ts): a uuid or a whole number. */
+const ID_SEGMENT = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+)$/i;
+
+/** The route of `routes` a request is to, matched as the API's token check matches it, or undefined. */
 function routeOf(routes: readonly string[], method: string, path: string): string | undefined {
-  const segments = path.split('/').slice(1);
+  const segments = path.toLowerCase().split('/').slice(1);
   return routes.find((route) => {
     const [routeMethod, routePath = ''] = route.split(' ');
-    const parts = routePath.split('/').slice(1);
+    const parts = routePath.toLowerCase().split('/').slice(1);
     return (
       routeMethod === method &&
       parts.length === segments.length &&
-      parts.every((part, i) => (part.startsWith(':') ? (segments[i] ?? '') !== '' : part === segments[i]))
+      parts.every((part, i) => (part.startsWith(':') ? ID_SEGMENT.test(segments[i] ?? '') : part === segments[i]))
     );
   });
 }

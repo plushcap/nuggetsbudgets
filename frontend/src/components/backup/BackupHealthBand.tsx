@@ -8,7 +8,7 @@ import {
   useOneDriveStatusQuery,
 } from '../../hooks/queries';
 import StatBand, { Stat, type StatProps } from '../StatBand';
-import { shortInstant } from './BackupRunsCard';
+import { shortInstant } from '../../utils/dateUtils';
 import { SCHEDULE_DEFAULTS } from './BackupScheduleSection';
 
 type Figure = Pick<StatProps, 'value' | 'note' | 'tone' | 'noteTone'>;

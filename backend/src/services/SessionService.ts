@@ -560,6 +560,11 @@ export class SessionService {
     if (!(await this.markReauthenticated(sessionId))) throw AuthError.reauthenticationLost();
   }
 
+  /** 403 REAUTH_REQUIRED unless the user proved their password or passkey in this session within REAUTH_WINDOW_MS. */
+  async assertRecentlyReauthenticated(sessionId: number): Promise<void> {
+    if (!(await this.isRecentlyReauthenticated(sessionId))) throw AuthError.reauthRequired();
+  }
+
   /** Whether the user proved their password or passkey in this session within REAUTH_WINDOW_MS. */
   async isRecentlyReauthenticated(sessionId: number): Promise<boolean> {
     const seconds = REAUTH_WINDOW_MS / 1000;

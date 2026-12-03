@@ -86,11 +86,12 @@ export const mcpTokensPausedResponseSchema = z.object({ paused: z.number().int()
 
 /**
  * One MCP tool as "What each level allows" lists it: its name, title and area, the level it
- * needs (`level`: a deployment admin's move, else `defaultLevel`), and whether it changes nothing
- * (`readOnly`: only such a tool may be at level 1). Tools that share a route that changes
- * something move together (`movesWith`), so the route keeps one level. A tool that only reads
- * may list a route that other tools list too (`alsoReadBy`, each with its level): a token at the
- * level of one of them still reads what it reads, whatever this tool's level.
+ * needs (`level`: a deployment admin's move, else `defaultLevel`), and the levels it may be moved
+ * to (`movableLevels`: 1 only for a tool that changes nothing, with every tool it moves with).
+ * Tools that share a route that changes something move together (`movesWith`), so the route keeps
+ * one level. A tool that only reads may list a route that other tools list too (`alsoReadBy`, each
+ * with its level): a token at the level of one of them still reads what it reads, whatever this
+ * tool's level.
  */
 export const mcpToolLevelSchema = z.object({
   name: z.string(),
@@ -98,11 +99,9 @@ export const mcpToolLevelSchema = z.object({
   area: z.string(),
   level: mcpToolLevel,
   defaultLevel: mcpToolLevel,
-  readOnly: z.boolean(),
+  movableLevels: z.array(mcpToolLevel),
   movesWith: z.array(z.string()),
   alsoReadBy: z.array(z.object({ name: z.string(), level: mcpToolLevel })),
-  /** When a deployment admin moved it from its default level (null while it is at its default). */
-  movedAt: nullableInstant,
 });
 export type McpToolLevelEntry = z.infer<typeof mcpToolLevelSchema>;
 /** GET /api/auth/mcp-tool-levels: every MCP tool, in the order the server lists them. */

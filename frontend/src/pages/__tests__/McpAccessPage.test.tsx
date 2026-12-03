@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
   getMcpToolLevels: vi.fn(),
   moveMcpTool: vi.fn(),
   resetMcpToolLevel: vi.fn(),
+  resetAllMcpToolLevels: vi.fn(),
   reauthenticateWithPassword: vi.fn(),
   reauthenticateWithPasskey: vi.fn(),
   getUserPasskeys: vi.fn(),
@@ -43,7 +44,8 @@ vi.mock('../../services/api', async (importOriginal) => {
     pauseAllMcpTokens: () => api.pauseAllMcpTokens(),
     getMcpToolLevels: () => api.getMcpToolLevels(),
     moveMcpTool: (name: string, level: number) => api.moveMcpTool(name, level),
-    resetMcpToolLevel: (name?: string) => api.resetMcpToolLevel(name),
+    resetMcpToolLevel: (name: string) => api.resetMcpToolLevel(name),
+    resetAllMcpToolLevels: () => api.resetAllMcpToolLevels(),
     reauthenticateWithPassword: (password: string) => api.reauthenticateWithPassword(password),
     reauthenticateWithPasskey: () => api.reauthenticateWithPasskey(),
     getUserPasskeys: () => api.getUserPasskeys(),
@@ -87,10 +89,9 @@ const tool = (name: string, title: string, area: string, level: number, more: Re
   area,
   level,
   defaultLevel: level,
-  readOnly: level === 1,
+  movableLevels: level === 1 ? [1, 2, 3, 4] : [2, 3, 4],
   movesWith: [],
   alsoReadBy: [],
-  movedAt: null,
   ...more,
 });
 
@@ -369,7 +370,7 @@ describe('McpAccessPage', () => {
   it('marks a tool a deployment admin moved, with the level it came from', async () => {
     api.getMcpToolLevels.mockResolvedValue([
       tool('list_accounts', 'List accounts', 'Accounts', 1),
-      tool('accept_task', 'Accept task', 'Tasks', 3, { defaultLevel: 2, movedAt: '2026-12-03T12:00:00.000Z' }),
+      tool('accept_task', 'Accept task', 'Tasks', 3, { defaultLevel: 2 }),
     ]);
     const user = userEvent.setup();
     renderPage();
@@ -389,7 +390,7 @@ describe('McpAccessPage', () => {
       tool('classify_transaction', 'Classify a transaction', 'Transactions', 2, { movesWith: ['accept_task'] }),
     ];
     api.getMcpToolLevels.mockResolvedValue(tools);
-    api.moveMcpTool.mockResolvedValue(tools.map((t) => ({ ...t, level: 3, movedAt: '2026-12-03T12:00:00.000Z' })));
+    api.moveMcpTool.mockResolvedValue(tools.map((t) => ({ ...t, level: 3 })));
     const user = userEvent.setup();
     renderPage();
     const card = within((await screen.findByRole('heading', { name: 'What each level allows' })).closest('section') as HTMLElement);
@@ -406,6 +407,27 @@ describe('McpAccessPage', () => {
     // The answer is the whole list: both tools are at 3 now.
     await user.click(card.getByRole('radio', { name: 'Level 3' }));
     expect(await card.findByRole('button', { name: 'Move Classify a transaction' })).toHaveTextContent('Classify a transaction (moved from 2)');
+  });
+
+  it('puts a moved tool back at its own level, and every tool back at once', async () => {
+    auth.isDeploymentAdmin = true;
+    const moved = [tool('accept_task', 'Accept task', 'Tasks', 3, { defaultLevel: 2, movesWith: ['classify_transaction'] })];
+    api.getMcpToolLevels.mockResolvedValue(moved);
+    api.resetMcpToolLevel.mockResolvedValue(moved);
+    api.resetAllMcpToolLevels.mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderPage();
+    const card = within((await screen.findByRole('heading', { name: 'What each level allows' })).closest('section') as HTMLElement);
+    await user.click(await card.findByRole('radio', { name: 'Level 3' }));
+    await user.click(card.getByRole('button', { name: 'Move Accept task' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Move "Accept task"' });
+    await user.click(within(dialog).getByRole('button', { name: 'Back to level 2' }));
+    await waitFor(() => expect(api.resetMcpToolLevel).toHaveBeenCalledWith('accept_task'));
+    expect(toast.success).toHaveBeenCalledWith('"Accept task" is back at level 2, with 1 tool it moves with');
+
+    await user.click(card.getByRole('button', { name: 'Put every tool back' }));
+    await waitFor(() => expect(api.resetAllMcpToolLevels).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith('Every tool is back at its own level');
   });
 
   it('warns a deployment admin when a tool that only reads is moved above another that reads the same', async () => {

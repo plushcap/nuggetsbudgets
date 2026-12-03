@@ -9,6 +9,7 @@ import {
   type McpToolLevel,
   type McpToolLevelEntry,
 } from '@nuggets/shared';
+import { sql } from 'kysely';
 import { ALL_TOOLS, TOOL_AREAS } from 'nuggets-mcp/tools';
 
 /**
@@ -49,7 +50,13 @@ export function toAccessLevel(value: number): McpAccessLevel {
   return value;
 }
 
-/** A token row's level columns, and whether its raise for a while lasts (`raise_active`: raised_until in the database's future). */
+/**
+ * Whether a token's raise for a while lasts (`raise_active`): its end is in the database's future.
+ * Select it with the token's level columns (TokenLevelColumns) for tokenAccessOf.
+ */
+export const raiseActive = sql<boolean>`coalesce(raised_until > NOW(), false)`.as('raise_active');
+
+/** A token row's level columns, and whether its raise for a while lasts (raiseActive). */
 export interface TokenLevelColumns {
   access_level: number;
   raised_level: number | null;
@@ -159,6 +166,32 @@ const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(ALL_TOOLS.filter((tool) => 
 /** Whether a tool changes nothing, so it may be at level 1. */
 export const toolOnlyReads = (name: string): boolean => READ_ONLY_TOOLS.has(name);
 
+const ALL_LEVELS: readonly McpToolLevel[] = [1, 2, 3, 4];
+const WRITE_LEVELS: readonly McpToolLevel[] = [2, 3, 4];
+
+/**
+ * The levels a deployment admin may move a tool to: level 1 only when it, and every tool it moves
+ * with, changes nothing.
+ */
+export const movableLevels = (name: string): readonly McpToolLevel[] =>
+  [name, ...(TOOL_MOVE_GROUPS.get(name) ?? [])].every(toolOnlyReads) ? ALL_LEVELS : WRITE_LEVELS;
+
+/**
+ * For each tool that only reads, the other tools that list one of its routes: a token at one of
+ * their levels still reads what it reads.
+ */
+const ALSO_READ_BY: ReadonlyMap<string, readonly string[]> = (() => {
+  const byRoute = new Map<string, string[]>();
+  for (const tool of ALL_TOOLS) for (const route of tool.routes) byRoute.set(route, [...(byRoute.get(route) ?? []), tool.name]);
+  return new Map(
+    ALL_TOOLS.filter((tool) => tool.readOnly).map((tool) => {
+      const others = new Set(tool.routes.flatMap((route) => byRoute.get(route) ?? []));
+      others.delete(tool.name);
+      return [tool.name, ALL_TOOLS.filter((other) => others.has(other.name)).map((other) => other.name)];
+    })
+  );
+})();
+
 let lastTable: { key: string; table: ToolLevelTable } | null = null;
 
 /**
@@ -166,11 +199,13 @@ let lastTable: { key: string; table: ToolLevelTable } | null = null;
  * out: a name no tool has (any more), or level 1 for a tool that changes something. Tools that
  * move together (TOOL_MOVE_GROUPS) take the highest level among them, should their rows ever
  * disagree (a release that joins two tools another had moved apart). Worked out once per set of
- * moves: the table changes only when an admin moves a tool.
+ * moves: the table changes only when an admin moves a tool. The queries read the rows in
+ * `tool_name` order, so the last set's key matches without sorting (rows in another order only
+ * work it out again).
  */
 export function toolLevelTableOf(overrides: readonly ToolLevelOverride[]): ToolLevelTable {
   if (overrides.length === 0) return DEFAULT_LEVEL_TABLE;
-  const key = JSON.stringify(overrides.map((o) => [o.tool_name, o.level]).sort());
+  const key = overrides.map((o) => `${o.tool_name}=${o.level}`).join(',');
   if (lastTable?.key === key) return lastTable.table;
   const tools = new Map(DEFAULT_TOOL_LEVELS);
   for (const { tool_name: name, level } of overrides) {
@@ -185,36 +220,20 @@ export function toolLevelTableOf(overrides: readonly ToolLevelOverride[]): ToolL
   return table;
 }
 
-/**
- * Every MCP tool as "What each level allows" lists it, in the order the server lists them, at
- * the levels of `table`; `movedAt` is when each moved tool was moved.
- */
-export function toolLevelList(table: ToolLevelTable = DEFAULT_LEVEL_TABLE, movedAt: ReadonlyMap<string, Date> = new Map()): McpToolLevelEntry[] {
+/** Every MCP tool as "What each level allows" lists it, in the order the server lists them, at the levels of `table`. */
+export function toolLevelList(table: ToolLevelTable = DEFAULT_LEVEL_TABLE): McpToolLevelEntry[] {
   const levelOf = (name: string) => table.tools.get(name) ?? DEFAULT_TOOL_LEVELS.get(name) ?? 1;
   return TOOL_AREAS.flatMap(({ area, tools }) =>
-    tools.map((tool) => {
-      const level = levelOf(tool.name);
-      const readOnly = toolOnlyReads(tool.name);
-      const routes = new Set(tool.routes);
-      const alsoReadBy = readOnly
-        ? ALL_TOOLS.filter((other) => other.name !== tool.name && other.routes.some((r) => routes.has(r))).map((other) => ({
-            name: other.name,
-            level: levelOf(other.name),
-          }))
-        : [];
-      const moved = level === tool.level ? undefined : movedAt.get(tool.name);
-      return {
-        name: tool.name,
-        title: tool.config.title ?? tool.name,
-        area,
-        level,
-        defaultLevel: tool.level,
-        readOnly,
-        movesWith: [...(TOOL_MOVE_GROUPS.get(tool.name) ?? [])],
-        alsoReadBy,
-        movedAt: moved ? moved.toISOString() : null,
-      };
-    })
+    tools.map((tool) => ({
+      name: tool.name,
+      title: tool.config.title ?? tool.name,
+      area,
+      level: levelOf(tool.name),
+      defaultLevel: tool.level,
+      movableLevels: [...movableLevels(tool.name)],
+      movesWith: [...(TOOL_MOVE_GROUPS.get(tool.name) ?? [])],
+      alsoReadBy: (ALSO_READ_BY.get(tool.name) ?? []).map((name) => ({ name, level: levelOf(name) })),
+    }))
   );
 }
 

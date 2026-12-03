@@ -313,7 +313,7 @@ export function registerTools(server: McpServer, ctx: ToolContext, tools: readon
         const result = await tool.handler(args, ctx);
         return jsonContent(markUntrusted(result ?? { ok: true }, tool.untrusted));
       } catch (err) {
-        // The API's own answers (a 404, a 403 for a read-only token) are the caller's to
+        // The API's own answers (a 404, a 403 for a token below a route's level) are the caller's to
         // read; anything else (the API unreachable, a refused path, a bug) is the operator's.
         if (!(err instanceof NuggetsApiError) && !(err instanceof QueryStringError)) {
           ctx.logger?.warn({ err, tool: tool.name, requestId: ctx.requestId }, 'MCP tool call failed');

@@ -27,30 +27,33 @@ import {
   type McpMintResponse,
   type McpTokenLevel,
   type McpTokenLifetime,
-  type McpToolLevel,
+  type McpTool,
 } from '../services/api';
 import {
   useMcpTokensQuery,
   useMcpToolLevelsQuery,
   useMintMcpTokenMutation,
   useMoveMcpToolMutation,
+  type McpToolMove,
   usePauseAllMcpTokensMutation,
   useRevokeMcpTokenMutation,
   useSetMcpTokenLevelMutation,
 } from '../hooks/queries';
 import { logger } from '../utils/logger';
-import { MEDIUM_DATE, formatInstantDate } from '../utils/dateUtils';
+import { MEDIUM_DATE, formatInstantDate, shortInstant } from '../utils/dateUtils';
 import {
   MCP_ACCESS_LEVELS,
   MCP_DEFAULT_ACCESS_LEVEL,
   MCP_TOOL_LEVELS,
   isMcpAccessLevel,
   isMcpToolLevel,
+  joinNames,
   mcpAccessLevelName,
-  type McpToolLevel as McpToolLevelNumber,
+  plural,
+  type McpToolLevel,
 } from '@nuggets/shared';
 import PageContainer from '../components/PageContainer';
-import { errorMessage } from '../utils/errors';
+import { apiErrorMessage } from '../utils/errors';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A token this close to its end is counted, and marked, as expiring. */
@@ -151,20 +154,12 @@ const RAISE_CHOICES: ReadonlyArray<{ value: RaiseChoice; label: string }> = [
 ];
 const DEFAULT_RAISE: RaiseChoice = '1h';
 
-/** When a raise ends: the time today ("3:45 PM"), else the day and time ("Dec 4, 3:45 PM"). */
-function formatRaiseEnd(value: string): string {
-  const at = new Date(value);
-  if (Number.isNaN(at.getTime())) return value;
-  const today = at.toDateString() === new Date().toDateString();
-  return at.toLocaleString(undefined, today ? { hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-}
-
-/** A token's raise, in words: "Until 3:45 PM, then level 1"; null without one. */
+/** A token's raise, in words: "Until Today 3:45 PM, then level 1"; null without one. */
 const raiseWords = (t: Pick<McpToken, 'raisedUntil' | 'fallbackLevel'>): string | null =>
-  t.raisedUntil && t.fallbackLevel !== null ? `Until ${formatRaiseEnd(t.raisedUntil)}, then ${mcpAccessLevelName(t.fallbackLevel).toLowerCase()}` : null;
+  t.raisedUntil && t.fallbackLevel !== null ? `Until ${shortInstant(t.raisedUntil)}, then ${mcpAccessLevelName(t.fallbackLevel).toLowerCase()}` : null;
 
 /** A tool's title, and where a deployment admin moved it, the level it came from. */
-const toolLabel = (tool: McpToolLevel): string => (tool.level === tool.defaultLevel ? tool.title : `${tool.title} (moved from ${tool.defaultLevel})`);
+const toolLabel = (tool: McpTool): string => (tool.level === tool.defaultLevel ? tool.title : `${tool.title} (moved from ${tool.defaultLevel})`);
 
 /** A level's switch label: "Off", else its number. */
 const levelSwitchLabel = (level: McpTokenLevel): string => (level === 0 ? 'Off' : String(level));
@@ -206,8 +201,8 @@ const LevelSwitch: React.FC<{
 );
 
 /** The tools of one level, by area, in the order the server lists them. */
-function toolsByArea(tools: readonly McpToolLevel[], level: McpTokenLevel): Array<{ area: string; tools: McpToolLevel[] }> {
-  const areas = new Map<string, McpToolLevel[]>();
+function toolsByArea(tools: readonly McpTool[], level: McpTokenLevel): Array<{ area: string; tools: McpTool[] }> {
+  const areas = new Map<string, McpTool[]>();
   for (const tool of tools) {
     if (tool.level !== level) continue;
     areas.set(tool.area, [...(areas.get(tool.area) ?? []), tool]);
@@ -232,8 +227,8 @@ const McpAccessPage: React.FC = () => {
   const [raising, setRaising] = useState<{ token: McpToken; level: McpTokenLevel } | null>(null);
   const [raiseFor, setRaiseFor] = useState<RaiseChoice>(DEFAULT_RAISE);
   // The tool a deployment admin is moving, and the level chosen for it.
-  const [moving, setMoving] = useState<McpToolLevel | null>(null);
-  const [moveLevel, setMoveLevel] = useState<McpToolLevelNumber>(1);
+  const [moving, setMoving] = useState<McpTool | null>(null);
+  const [moveLevel, setMoveLevel] = useState<McpToolLevel>(1);
   const [createOpen, setCreateOpen] = useState(false);
   const [newLabel, setNewLabel] = useState('my-ai-agent');
   const [newTenantUuid, setNewTenantUuid] = useState<string>('');
@@ -266,7 +261,7 @@ const McpAccessPage: React.FC = () => {
     } catch (err) {
       if (isReauthCancelledError(err)) return; // the user closed the confirmation prompt
       logger.error({ err }, 'Failed to mint MCP token');
-      toast.error(errorMessage(err, 'Failed to create token'));
+      toast.error(apiErrorMessage(err, 'Failed to create token'));
     }
   };
 
@@ -297,7 +292,7 @@ const McpAccessPage: React.FC = () => {
     } catch (err) {
       if (isReauthCancelledError(err)) return false; // the user closed the confirmation prompt
       logger.error({ err, uuid: token.uuid }, 'Failed to change an MCP token’s level');
-      toast.error(errorMessage(err, 'Failed to change the token’s level'));
+      toast.error(apiErrorMessage(err, 'Failed to change the token’s level'));
       return false;
     }
   };
@@ -325,31 +320,28 @@ const McpAccessPage: React.FC = () => {
     if (!confirmed) return;
     try {
       const { paused } = await pauseAllMutation.mutateAsync();
-      toast.success(paused === 1 ? 'Turned 1 token off' : `Turned ${paused} tokens off`);
+      toast.success(`Turned ${plural(paused, 'token', 'tokens')} off`);
     } catch (err) {
       logger.error({ err }, 'Failed to pause every MCP token');
-      toast.error(errorMessage(err, 'Failed to turn the tokens off'));
+      toast.error(apiErrorMessage(err, 'Failed to turn the tokens off'));
     }
   };
 
-  const openMove = (tool: McpToolLevel) => {
+  const openMove = (tool: McpTool) => {
     setMoveLevel(tool.level);
     setMoving(tool);
   };
 
-  // A deployment admin's move: to a lower level asks for the password or a passkey first.
-  const handleMove = async (tool: McpToolLevel | null, level: McpToolLevelNumber | null) => {
+  // A deployment admin's move: to a lower level asks for the password or a passkey first. `done` is the toast after it.
+  const handleMove = async (move: McpToolMove, done: string) => {
     try {
-      await withReauth(() => moveToolMutation.mutateAsync({ ...(tool ? { name: tool.name } : {}), level }));
-      const others = tool && tool.movesWith.length > 0 ? `, with ${tool.movesWith.length} ${tool.movesWith.length === 1 ? 'tool' : 'tools'} it moves with` : '';
-      toast.success(
-        tool === null ? 'Every tool is back at its own level' : level === null ? `"${tool.title}" is back at level ${tool.defaultLevel}${others}` : `Moved "${tool.title}" to level ${level}${others}`
-      );
+      await withReauth(() => moveToolMutation.mutateAsync(move));
+      toast.success(done);
       setMoving(null);
     } catch (err) {
       if (isReauthCancelledError(err)) return;
-      logger.error({ err, tool: tool?.name }, 'Failed to move an MCP tool');
-      toast.error(errorMessage(err, 'Failed to move the tool'));
+      logger.error({ err, tool: move === 'all' ? 'all' : move.name }, 'Failed to move an MCP tool');
+      toast.error(apiErrorMessage(err, 'Failed to move the tool'));
     }
   };
 
@@ -370,7 +362,7 @@ const McpAccessPage: React.FC = () => {
       toast.success(`Revoked "${token.label}"`);
     } catch (err) {
       logger.error({ err, uuid: token.uuid }, 'Failed to revoke MCP token');
-      toast.error(errorMessage(err, 'Failed to revoke token'));
+      toast.error(apiErrorMessage(err, 'Failed to revoke token'));
     }
   };
 
@@ -420,8 +412,10 @@ const McpAccessPage: React.FC = () => {
   const shownCount = shownAreas.reduce((sum, { tools: inArea }) => sum + inArea.length, 0);
   const movedCount = toolLevels ? toolLevels.filter((tool) => tool.level !== tool.defaultLevel).length : 0;
   const titleOf = (name: string): string => toolLevels?.find((tool) => tool.name === name)?.title ?? name;
-  // A tool that only reads, moved to `level`: the tools below it that read what it reads.
-  const readBelow = (tool: McpToolLevel, level: McpToolLevelNumber) => tool.alsoReadBy.filter((other) => other.level < level);
+  // The tools below the level chosen in the move dialog that still read what the moving tool reads.
+  const movingReadBelow = moving ? moving.alsoReadBy.filter((other) => other.level < moveLevel) : [];
+  /** ", with 2 tools it moves with" after a tool's name in a toast; empty when it moves alone. */
+  const withOthers = (tool: McpTool) => (tool.movesWith.length > 0 ? `, with ${plural(tool.movesWith.length, 'tool', 'tools')} it moves with` : '');
   const expiring = (t: McpToken): boolean => {
     const days = daysUntil(t.expiresAt, now);
     return days !== null && days <= EXPIRING_DAYS;
@@ -498,6 +492,7 @@ const McpAccessPage: React.FC = () => {
                 const level = levelShown(t);
                 const soon = expiring(t);
                 const lastUsed = lastUsedWords(t.lastUsedAt, now);
+                const raise = raiseWords(t);
                 return (
                   <TableRow key={t.uuid} align="center">
                     <Table.RowHeaderCell>
@@ -510,7 +505,7 @@ const McpAccessPage: React.FC = () => {
                         </Text>
                         <Text color="gray" weight="regular" className={cx(SMALL_TEXT, '@xl:hidden')}>
                           {mcpAccessLevelName(level)}
-                          {raiseWords(t) ? ` · ${raiseWords(t)}` : ''}
+                          {raise ? ` · ${raise}` : ''}
                         </Text>
                         <Text color="gray" weight="regular" className={cx(SMALL_TEXT, '@sm:hidden')}>
                           {t.lastUsedAt ? `Last used ${lastUsed.toLowerCase()}` : 'Never used'}
@@ -524,9 +519,9 @@ const McpAccessPage: React.FC = () => {
                     <Table.Cell className="@max-xl:hidden">
                       <Flex direction="column" gap="1" align="start">
                         <LevelSwitch size="1" value={level} label={`Access level of ${t.label}`} onChange={(next) => handleLevel(t, next)} />
-                        {raiseWords(t) && (
+                        {raise && (
                           <Text color="gray" className={SMALL_TEXT} title={t.raisedUntil ? formatMoment(t.raisedUntil) : undefined}>
-                            {raiseWords(t)}
+                            {raise}
                           </Text>
                         )}
                       </Flex>
@@ -604,17 +599,17 @@ const McpAccessPage: React.FC = () => {
           ) : (
             <Flex direction="column" gap="3">
               <Text size="2" color="gray">
-                {LEVEL_SUMMARIES[shownLevel]} Level {shownLevel} adds {shownCount} {shownCount === 1 ? 'tool' : 'tools'}
+                {LEVEL_SUMMARIES[shownLevel]} Level {shownLevel} adds {plural(shownCount, 'tool', 'tools')}
                 {shownLevel > 1 ? ` to those of level ${shownLevel - 1} and below` : ''}.
               </Text>
               {movedCount > 0 && (
                 <Flex gap="3" align="center" wrap="wrap">
                   <Text size="2" color="gray">
-                    {isDeploymentAdmin ? 'You or another deployment admin moved' : 'A deployment admin moved'} {movedCount}{' '}
-                    {movedCount === 1 ? 'tool' : 'tools'} from {movedCount === 1 ? 'its own level' : 'their own levels'}.
+                    {isDeploymentAdmin ? 'You or another deployment admin moved' : 'A deployment admin moved'} {plural(movedCount, 'tool', 'tools')}{' '}
+                    from {movedCount === 1 ? 'its own level' : 'their own levels'}.
                   </Text>
                   {isDeploymentAdmin && (
-                    <Button variant="soft" color="gray" size="1" onClick={() => void handleMove(null, null)} loading={moveToolMutation.isPending}>
+                    <Button variant="soft" color="gray" size="1" onClick={() => void handleMove('all', 'Every tool is back at its own level')} loading={moveToolMutation.isPending}>
                       Put every tool back
                     </Button>
                   )}
@@ -875,13 +870,13 @@ const McpAccessPage: React.FC = () => {
                   }}
                   aria-label="Level it needs"
                 >
-                  {MCP_TOOL_LEVELS.filter((each) => each > 1 || moving.readOnly).map((each) => (
+                  {moving.movableLevels.map((each) => (
                     <SegmentedControl.Item key={each} value={String(each)}>
                       {`Level ${each}`}
                     </SegmentedControl.Item>
                   ))}
                 </SegmentedControl.Root>
-                {!moving.readOnly && (
+                {!moving.movableLevels.includes(1) && (
                   <Text size="2" color="gray">
                     Level 1 is only for tools that change nothing.
                   </Text>
@@ -889,20 +884,18 @@ const McpAccessPage: React.FC = () => {
               </Flex>
               {moving.movesWith.length > 0 && (
                 <Notice tone="neutral" title="Moves with">
-                  These tools make the same change, so they always share a level: {moving.movesWith.map(titleOf).join(', ')}.
+                  These tools make the same change, so they always share a level: {joinNames(moving.movesWith.map(titleOf))}.
                 </Notice>
               )}
-              {readBelow(moving, moveLevel).length > 0 && (
+              {movingReadBelow.length > 0 && (
                 <Notice tone="warn" title="Still read below this level">
-                  {readBelow(moving, moveLevel)
-                    .map((other) => `${titleOf(other.name)} (level ${other.level})`)
-                    .join(', ')}{' '}
-                  {readBelow(moving, moveLevel).length === 1 ? 'reads' : 'read'} what this tool reads, so a token at that level still can.
+                  {joinNames(movingReadBelow.map((other) => `${titleOf(other.name)} (level ${other.level})`))}{' '}
+                  {movingReadBelow.length === 1 ? 'reads' : 'read'} what this tool reads, so a token at that level still can.
                 </Notice>
               )}
               <FormActions>
                 {moving.level !== moving.defaultLevel && (
-                  <Button size="3" variant="soft" color="gray" onClick={() => void handleMove(moving, null)} disabled={moveToolMutation.isPending}>
+                  <Button size="3" variant="soft" color="gray" onClick={() => void handleMove({ name: moving.name, level: 'own' }, `"${moving.title}" is back at level ${moving.defaultLevel}${withOthers(moving)}`)} disabled={moveToolMutation.isPending}>
                     {`Back to level ${moving.defaultLevel}`}
                   </Button>
                 )}
@@ -911,7 +904,7 @@ const McpAccessPage: React.FC = () => {
                     Cancel
                   </Button>
                 </Dialog.Close>
-                <Button size="3" onClick={() => void handleMove(moving, moveLevel)} loading={moveToolMutation.isPending} disabled={moveLevel === moving.level}>
+                <Button size="3" onClick={() => void handleMove({ name: moving.name, level: moveLevel }, `Moved "${moving.title}" to level ${moveLevel}${withOthers(moving)}`)} loading={moveToolMutation.isPending} disabled={moveLevel === moving.level}>
                   Move
                 </Button>
               </FormActions>

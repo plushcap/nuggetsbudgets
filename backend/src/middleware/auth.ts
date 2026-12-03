@@ -23,6 +23,7 @@ import { Request, Response, NextFunction } from 'express';
 import { sql } from 'kysely';
 import { db } from '../db.js';
 import { SessionService } from '../services/SessionService.js';
+import { AuthError } from '../services/auth/authErrors.js';
 import {
   getSessionFromCookies,
   setSessionCookie,
@@ -34,7 +35,7 @@ import {
   PAT_AUDIENCE,
 } from '../utils/jwt-helper.js';
 import type { McpTokenAccess, McpToolLevel } from '@nuggets/shared';
-import { tokenAccessOf, tokenRefusal, toolLevelTableOf, type ToolLevelOverride } from './tokenAccess.js';
+import { raiseActive, tokenAccessOf, tokenRefusal, toolLevelTableOf, type ToolLevelOverride } from './tokenAccess.js';
 import { withoutTrailingSlashes } from './security-enhanced.js';
 import { createLogger, pathOnly } from '../utils/logger.js';
 import { noteRequestUser } from '../context/requestContext.js';
@@ -165,11 +166,10 @@ export const authenticateSession = async (
             'p.id', 'p.user_id', 'p.tenant_id', 'p.access_level', 'p.raised_level', 'p.raised_until', 'p.revoked_at', 'p.expires_at', 'p.last_used_at',
             'u.id as account_id', 'u.email', 'u.is_locked',
           ])
-          // A raise for a while lasts while its end is in the database's future.
-          .select(sql<boolean>`coalesce(p.raised_until > NOW(), false)`.as('raise_active'))
+          .select(raiseActive)
           // The deployment admin's moves of tools, with the row, so a move applies from the next request.
           .select(
-            sql<ToolLevelOverride[]>`(SELECT coalesce(json_agg(json_build_object('tool_name', o.tool_name, 'level', o.level)), '[]'::json) FROM mcp_tool_level_overrides o)`.as(
+            sql<ToolLevelOverride[]>`(SELECT coalesce(json_agg(json_build_object('tool_name', o.tool_name, 'level', o.level) ORDER BY o.tool_name), '[]'::json) FROM mcp_tool_level_overrides o)`.as(
               'tool_overrides'
             )
           )
@@ -435,10 +435,8 @@ export const requireRecentReauth = async (req: AuthenticatedRequest, res: Respon
   try {
     if (!(await sessionService.isRecentlyReauthenticated(req.session.id))) {
       logger.info({ userId: req.user.userId, url: pathOnly(req.originalUrl) }, 'Step-up required: no recent re-authentication');
-      return res.status(403).json({
-        error: 'Confirm your password or passkey to continue',
-        code: 'REAUTH_REQUIRED',
-      });
+      const refusal = AuthError.reauthRequired();
+      return res.status(refusal.status).json({ error: refusal.message, code: refusal.code });
     }
     return next();
   } catch (err) {

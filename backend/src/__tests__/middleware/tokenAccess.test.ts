@@ -84,7 +84,8 @@ describe('token route levels', () => {
       expect(entry.area, entry.name).not.toBe('');
       expect(entry.title, entry.name).not.toBe('');
       expect(entry.level, entry.name).toBe(entry.defaultLevel);
-      expect(entry.movedAt, entry.name).toBeNull();
+      // Level 1 only for a tool that changes nothing.
+      expect(entry.movableLevels, entry.name).toEqual(entry.defaultLevel === 1 ? [1, 2, 3, 4] : [2, 3, 4]);
     }
   });
 });
@@ -134,13 +135,12 @@ describe("a deployment admin's moves of tools", () => {
     for (const name of ['update_transaction', 'classify_transaction', 'accept_task', 'add_tag_to_transaction']) expect(table.tools.get(name)).toBe(4);
   });
 
-  it('lists a moved tool at its new level, with when it moved, and the other tools that read what it reads', () => {
-    const movedAt = new Date('2026-12-03T12:00:00Z');
-    const list = toolLevelList(toolLevelTableOf([{ tool_name: 'get_transaction', level: 3 }]), new Map([['get_transaction', movedAt]]));
+  it('lists a moved tool at its new level, with the other tools that read what it reads', () => {
+    const list = toolLevelList(toolLevelTableOf([{ tool_name: 'get_transaction', level: 3 }]));
     const entry = list.find((tool) => tool.name === 'get_transaction');
-    expect(entry).toMatchObject({ level: 3, defaultLevel: 1, readOnly: true, movesWith: [], movedAt: movedAt.toISOString() });
+    expect(entry).toMatchObject({ level: 3, defaultLevel: 1, movableLevels: [1, 2, 3, 4], movesWith: [] });
     // classify_transaction (2) reads the transaction first, so a level-2 token still can.
     expect(entry?.alsoReadBy).toEqual([{ name: 'classify_transaction', level: 2 }]);
-    expect(list.find((tool) => tool.name === 'classify_transaction')).toMatchObject({ readOnly: false, alsoReadBy: [] });
+    expect(list.find((tool) => tool.name === 'classify_transaction')).toMatchObject({ movableLevels: [2, 3, 4], alsoReadBy: [] });
   });
 });

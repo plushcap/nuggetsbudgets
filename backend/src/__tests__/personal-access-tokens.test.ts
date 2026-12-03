@@ -523,8 +523,7 @@ describeDb('Personal access tokens: reach, levels, verification and step-up', ()
           area: expect.any(String),
           level: tool.level,
           defaultLevel: tool.level,
-          readOnly: tool.level === 1,
-          movedAt: null,
+          movableLevels: tool.level === 1 ? [1, 2, 3, 4] : [2, 3, 4],
         });
         expect(tool.level === 1, tool.name).toBe(tool.config.annotations.readOnlyHint);
       }
@@ -620,8 +619,8 @@ describeDb('Personal access tokens: reach, levels, verification and step-up', ()
   describe('Pause all', () => {
     const working = async (userId: number) =>
       (
-        await owner.query<{ uuid: string; access_level: number; raised_level: number | null }>(
-          'SELECT uuid, access_level, raised_level FROM personal_access_tokens WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()',
+        await owner.query<{ uuid: string; access_level: number; raise_active: boolean }>(
+          'SELECT uuid, access_level, coalesce(raised_until > NOW(), false) AS raise_active FROM personal_access_tokens WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()',
           [userId]
         )
       ).rows;
@@ -633,7 +632,13 @@ describeDb('Personal access tokens: reach, levels, verification and step-up', ()
       await setReauthenticatedAt(session, 'NOW()');
       expect((await withCookie(request(server).put(`/api/auth/mcp-tokens/${raised.uuid}/level`), session).send({ level: 4, raiseFor: '1h' })).status).toBe(200);
       const theirs = await mint(1, { session: adminSession });
-      const on = (await working(stepUser.id)).filter((t) => t.access_level > 0 || t.raised_level !== null).length;
+      // Off, with a raise that has ended: not on, so not counted.
+      const ended = await mint(1, { session });
+      await owner.query(
+        "UPDATE personal_access_tokens SET access_level = 0, raised_level = 2, raised_until = NOW() - interval '1 minute' WHERE uuid = $1",
+        [ended.uuid]
+      );
+      const on = (await working(stepUser.id)).filter((t) => t.access_level > 0 || t.raise_active).length;
 
       // A token can't pause anything.
       const byToken = await bearer(request(server).post('/api/auth/mcp-tokens/pause-all'), two.token);
@@ -644,7 +649,7 @@ describeDb('Personal access tokens: reach, levels, verification and step-up', ()
       const paused = await withCookie(request(server).post('/api/auth/mcp-tokens/pause-all'), session);
       expect(paused.status, JSON.stringify(paused.body)).toBe(200);
       expect(paused.body).toEqual({ paused: on });
-      expect((await working(stepUser.id)).every((t) => t.access_level === 0 && t.raised_level === null)).toBe(true);
+      expect((await working(stepUser.id)).every((t) => t.access_level === 0 && !t.raise_active)).toBe(true);
       for (const { token } of [two, raised]) {
         expect((await bearer(request(server).get('/api/categories'), token)).body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', token_level: 0 });
       }
@@ -678,7 +683,7 @@ describeDb('Personal access tokens: reach, levels, verification and step-up', ()
 
       const moved = await move(adminSession, 'create_category', 4);
       expect(moved.status, JSON.stringify(moved.body)).toBe(200);
-      expect(entry(moved.body, 'create_category')).toMatchObject({ level: 4, defaultLevel: 3, movedAt: expect.any(String) });
+      expect(entry(moved.body, 'create_category')).toMatchObject({ level: 4, defaultLevel: 3 });
       const refused = await newCategory(token, 'After the move');
       expect(refused.status).toBe(403);
       expect(refused.body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', needed_level: 4, token_level: 3 });
@@ -695,7 +700,7 @@ describeDb('Personal access tokens: reach, levels, verification and step-up', ()
       await setReauthenticatedAt(adminSession, 'NOW()');
       const back = await reset(adminSession, 'create_category');
       expect(back.status, JSON.stringify(back.body)).toBe(200);
-      expect(entry(back.body, 'create_category')).toMatchObject({ level: 3, movedAt: null });
+      expect(entry(back.body, 'create_category')).toMatchObject({ level: 3, defaultLevel: 3 });
       expect((await newCategory(token, `After the reset ${Date.now()}`)).status).toBe(201);
     });
 
@@ -720,7 +725,7 @@ describeDb('Personal access tokens: reach, levels, verification and step-up', ()
       await setReauthenticatedAt(adminSession, 'NULL');
       const all = await withCookie(request(server).delete('/api/admin/mcp-tool-levels'), adminSession);
       expect(all.status, JSON.stringify(all.body)).toBe(200);
-      expect(entry(all.body, 'delete_transaction')).toMatchObject({ level: 4, movedAt: null });
+      expect(entry(all.body, 'delete_transaction')).toMatchObject({ level: 4, defaultLevel: 4 });
       expect((await bearer(request(server).delete(`/api/transactions/${NIL_UUID}`), token)).body.code).toBe('TOKEN_LEVEL_TOO_LOW');
     });
 

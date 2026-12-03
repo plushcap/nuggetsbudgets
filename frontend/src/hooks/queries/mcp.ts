@@ -5,6 +5,7 @@ import {
   mintMcpToken,
   moveMcpTool,
   pauseAllMcpTokens,
+  resetAllMcpToolLevels,
   resetMcpToolLevel,
   revokeMcpToken,
   setMcpTokenLevel,
@@ -12,9 +13,9 @@ import {
   type McpRaiseLength,
   type McpToken,
   type McpTokenLevel,
-  type McpToolLevel,
+  type McpTool,
 } from '../../services/api';
-import type { McpToolLevel as McpToolLevelNumber } from '@nuggets/shared';
+import type { McpToolLevel } from '@nuggets/shared';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
 
@@ -68,16 +69,16 @@ export function usePauseAllMcpTokensMutation() {
   });
 }
 
-/**
- * Deployment admins: move a tool to a level (`level`), or put it back at its own (`level: null`;
- * without a name, every tool). The answer is the whole list.
- */
+/** A deployment admin's move: a tool to a level, a tool back at its own level (`'own'`), or every tool back (`'all'`). */
+export type McpToolMove = { name: string; level: McpToolLevel | 'own' } | 'all';
+
+/** Deployment admins: move tools (McpToolMove). The answer is the whole list. */
 export function useMoveMcpToolMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ name, level }: { name?: string; level: McpToolLevelNumber | null }) =>
-      level === null || name === undefined ? resetMcpToolLevel(name) : moveMcpTool(name, level),
-    onSuccess: (list) => qc.setQueryData<McpToolLevel[]>(mcpKeys.toolLevels, list),
+    mutationFn: (move: McpToolMove) =>
+      move === 'all' ? resetAllMcpToolLevels() : move.level === 'own' ? resetMcpToolLevel(move.name) : moveMcpTool(move.name, move.level),
+    onSuccess: (list) => qc.setQueryData<McpTool[]>(mcpKeys.toolLevels, list),
   });
 }
 

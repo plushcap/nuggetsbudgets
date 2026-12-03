@@ -11,7 +11,7 @@ import {
   personalAccessTokenRevokedResponseSchema,
   type McpAccessLevel,
   type McpLevelRaiseLength,
-  type McpToolLevel as McpToolLevelNumber,
+  type McpToolLevel,
   type McpToolLevelEntry,
   type PersonalAccessTokenMinted,
   type PersonalAccessTokenSummary,
@@ -31,7 +31,7 @@ export type McpToken = PersonalAccessTokenSummary;
 export type McpMintResponse = PersonalAccessTokenMinted;
 
 /** One MCP tool, with its area and the level a token needs for it. */
-export type McpToolLevel = McpToolLevelEntry;
+export type McpTool = McpToolLevelEntry;
 
 export interface McpMintRequest {
   label: string;
@@ -70,20 +70,20 @@ export const pauseAllMcpTokens = async () =>
   parseAnswer(mcpTokensPausedResponseSchema, await apiPost<unknown>('/auth/mcp-tokens/pause-all', {}), 'tokens paused');
 
 /** Every MCP tool with the level it needs, as the server lists them. */
-export const getMcpToolLevels = async (): Promise<McpToolLevel[]> =>
+export const getMcpToolLevels = async (): Promise<McpTool[]> =>
   parseAnswer(mcpToolLevelListResponseSchema, await apiGet<unknown>('/auth/mcp-tool-levels'), 'tool levels');
 
 /**
  * Deployment admins: move a tool, with the tools it moves with, to a level for every token. A move
  * to a lower level needs a fresh re-authentication (REAUTH_REQUIRED). Answers every tool.
  */
-export const moveMcpTool = async (name: string, level: McpToolLevelNumber): Promise<McpToolLevel[]> =>
+export const moveMcpTool = async (name: string, level: McpToolLevel): Promise<McpTool[]> =>
   parseAnswer(mcpToolLevelListResponseSchema, await apiPut<unknown>(`/admin/mcp-tool-levels/${encodeURIComponent(name)}`, { level }), 'tool levels');
 
-/** Deployment admins: put a tool (or, without a name, every tool) back at its own level. Answers every tool. */
-export const resetMcpToolLevel = async (name?: string): Promise<McpToolLevel[]> =>
-  parseAnswer(
-    mcpToolLevelListResponseSchema,
-    await apiDelete<unknown>(name === undefined ? '/admin/mcp-tool-levels' : `/admin/mcp-tool-levels/${encodeURIComponent(name)}`),
-    'tool levels'
-  );
+/** Deployment admins: put a tool, with the tools it moves with, back at its own level. Answers every tool. */
+export const resetMcpToolLevel = async (name: string): Promise<McpTool[]> =>
+  parseAnswer(mcpToolLevelListResponseSchema, await apiDelete<unknown>(`/admin/mcp-tool-levels/${encodeURIComponent(name)}`), 'tool levels');
+
+/** Deployment admins: put every tool back at its own level. Answers every tool. */
+export const resetAllMcpToolLevels = async (): Promise<McpTool[]> =>
+  parseAnswer(mcpToolLevelListResponseSchema, await apiDelete<unknown>('/admin/mcp-tool-levels'), 'tool levels');

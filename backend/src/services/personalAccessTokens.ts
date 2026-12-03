@@ -4,7 +4,7 @@ import { globalDb } from '../db/withTenant.js';
 import type { DB } from '../db/schema.generated.js';
 import { MCP_LEVEL_RAISE_MINUTES, type McpAccessLevel, type McpLevelRaiseLength, type McpTokenAccess } from '@nuggets/shared';
 import { sessionService } from '../middleware/auth.js';
-import { toAccessLevel, tokenAccessOf, type TokenLifetime } from '../middleware/tokenAccess.js';
+import { raiseActive, toAccessLevel, tokenAccessOf, type TokenLifetime } from '../middleware/tokenAccess.js';
 import { decodeTokenUnsafe, PAT_AUDIENCE, signPersonalAccessToken } from '../utils/jwt-helper.js';
 import { createLogger } from '../utils/logger.js';
 import { lockUserForAccessChange, lockUserForNewCredential } from './userCredentialLock.js';
@@ -35,9 +35,6 @@ export function withUserCredentialLock<T>(userId: number, fn: (trx: Transaction<
   });
 }
 
-/** Whether a token's raise for a while lasts: its end is in the database's future. */
-const raiseActive = sql<boolean>`coalesce(raised_until > NOW(), false)`.as('raise_active');
-
 /**
  * What Settings and the admin token list show about a token: metadata, never the token. Its level
  * is the level now (McpTokenAccess: raised for a while or not).
@@ -62,7 +59,7 @@ export async function listActivePersonalAccessTokens(userId: number): Promise<Pe
       'pat.uuid', 'pat.label', 'pat.audience', 'pat.access_level', 'pat.raised_level', 'pat.raised_until', 'pat.created_at',
       'pat.expires_at', 'pat.last_used_at', 't.uuid as tenantUuid', 't.name as tenantName',
     ])
-    .select(sql<boolean>`coalesce(pat.raised_until > NOW(), false)`.as('raise_active'))
+    .select(raiseActive)
     .where('pat.user_id', '=', userId)
     .where('pat.revoked_at', 'is', null)
     .where('pat.expires_at', '>', sql<Date>`NOW()`)
@@ -274,9 +271,7 @@ export async function setOwnPersonalAccessTokenLevel(
     const lasting = toAccessLevel(token.access_level);
     const { level, raiseFor } = change;
     if (raiseFor !== undefined && level <= lasting) throw AuthError.raiseNotAbove();
-    if (level > lasting && !(await sessionService.isRecentlyReauthenticated(credential.sessionId))) {
-      throw AuthError.reauthRequired();
-    }
+    if (level > lasting) await sessionService.assertRecentlyReauthenticated(credential.sessionId);
     const values =
       raiseFor === undefined
         ? { access_level: level, raised_level: null, raised_until: null }
@@ -302,7 +297,8 @@ export async function pauseOwnPersonalAccessTokens(userId: number): Promise<numb
     .where('user_id', '=', userId)
     .where('revoked_at', 'is', null)
     .where('expires_at', '>', sql<Date>`NOW()`)
-    .where((eb) => eb.or([eb('access_level', '>', 0), eb('raised_level', 'is not', null)]))
+    // On: at a level above Off, or raised above it for a while that hasn't ended.
+    .where((eb) => eb.or([eb('access_level', '>', 0), eb('raised_until', '>', sql<Date>`NOW()`)]))
     .returning('id')
     .execute();
   return paused.length;
