@@ -7,10 +7,9 @@
  */
 
 import { categoryListResponseSchema, categoryResponseSchema, type categoryWriteSchema } from '@nuggets/shared';
-import { API_BASE_URL, assertOk, getAuthHeaders, handleResponse } from './base';
+import { apiDelete, apiGet, apiPost, apiPut } from './base';
 import type { Category, RequestBody } from './types';
 import { parseAnswer } from './parseAnswer';
-import { logger } from '../../utils/logger';
 
 /**
  * POST /api/categories and PUT /api/categories/:uuid body (`categoryWriteSchema`): name and
@@ -25,17 +24,8 @@ export type CategoryWriteBody = RequestBody<typeof categoryWriteSchema>;
  *
  * @returns Array of categories
  */
-export const getCategories = async (): Promise<Category[]> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/categories`, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(categoryListResponseSchema, await handleResponse<unknown>(response), 'categories');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/categories' }, 'Failed to fetch categories');
-    throw error;
-  }
-};
+export const getCategories = async (): Promise<Category[]> =>
+  parseAnswer(categoryListResponseSchema, await apiGet<unknown>('/categories'), 'categories');
 
 /**
  * Create a new transaction category
@@ -43,19 +33,8 @@ export const getCategories = async (): Promise<Category[]> => {
  * @param data - The category
  * @returns Created category
  */
-export const createCategory = async (data: CategoryWriteBody): Promise<Category> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/categories`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(data),
-    });
-    return parseAnswer(categoryResponseSchema, await handleResponse<unknown>(response), 'category');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/categories' }, 'Failed to create category');
-    throw error;
-  }
-};
+export const createCategory = async (data: CategoryWriteBody): Promise<Category> =>
+  parseAnswer(categoryResponseSchema, await apiPost<unknown>('/categories', data), 'category');
 
 /**
  * Update an existing transaction category
@@ -64,19 +43,8 @@ export const createCategory = async (data: CategoryWriteBody): Promise<Category>
  * @param data - The whole category (a PUT replaces it)
  * @returns Updated category
  */
-export const updateCategory = async (uuid: string, data: CategoryWriteBody): Promise<Category> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/categories/${uuid}`, {
-      method: 'PUT',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(data),
-    });
-    return parseAnswer(categoryResponseSchema, await handleResponse<unknown>(response), 'category');
-  } catch (error) {
-    logger.error({ err: error, categoryUuid: uuid, endpoint: `/categories/${uuid}` }, 'Failed to update category');
-    throw error;
-  }
-};
+export const updateCategory = async (uuid: string, data: CategoryWriteBody): Promise<Category> =>
+  parseAnswer(categoryResponseSchema, await apiPut<unknown>(`/categories/${uuid}`, data), 'category');
 
 /**
  * Delete a transaction category (204, no body).
@@ -87,14 +55,5 @@ export const updateCategory = async (uuid: string, data: CategoryWriteBody): Pro
  */
 export const deleteCategory = async (uuid: string, moveTo?: string): Promise<void> => {
   const query = moveTo === undefined ? '' : `?${new URLSearchParams({ move_to: moveTo }).toString()}`;
-  try {
-    const response = await fetch(`${API_BASE_URL}/categories/${encodeURIComponent(uuid)}${query}`, {
-      method: 'DELETE',
-      headers: getAuthHeaders(),
-    });
-    await assertOk(response);
-  } catch (error) {
-    logger.error({ err: error, categoryUuid: uuid, endpoint: `/categories/${uuid}` }, 'Failed to delete category');
-    throw error;
-  }
+  await apiDelete<void>(`/categories/${encodeURIComponent(uuid)}${query}`, { answer: 'none' });
 };
