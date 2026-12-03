@@ -14,6 +14,7 @@ import {
   queryString,
   reimbursableQuery,
   reimbursableResponseSchema,
+  sankeyReportQuery,
   sankeyResponseSchema,
   spendingByMerchantQuery,
   spendingByMerchantResponseSchema,
@@ -44,24 +45,22 @@ export interface SankeyParams {
   flow_measure_override?: SankeyFlowMeasure;
 }
 
-export const getSankeyReport = async (
-  rootTagUuid: string,
-  params: SankeyParams
-): Promise<SankeyResponse> => {
-  const qs = new URLSearchParams();
-  if (params.start_date) qs.set('start_date', params.start_date);
-  if (params.end_date) qs.set('end_date', params.end_date);
-  if (params.budget_period_uuid) qs.set('budget_period_uuid', params.budget_period_uuid);
-  if (params.include_untagged !== undefined) qs.set('include_untagged', String(params.include_untagged));
-  if (params.include_transfers !== undefined) qs.set('include_transfers', String(params.include_transfers));
-  if (params.flow_measure_override) qs.set('flow_measure_override', params.flow_measure_override);
-
+/** The Sankey report under a root tag (GET /api/reports/sankey/:rootTagUuid); its query's fields always in this order. */
+export const getSankeyReport = async (rootTagUuid: string, params: SankeyParams): Promise<SankeyResponse> => {
   try {
-    const response = await fetch(
-      `${API_BASE_URL}/reports/sankey/${rootTagUuid}?${qs.toString()}`,
-      { headers: getAuthHeaders() }
+    const query = queryString(sankeyReportQuery, {
+      start_date: params.start_date,
+      end_date: params.end_date,
+      budget_period_uuid: params.budget_period_uuid,
+      include_untagged: params.include_untagged,
+      include_transfers: params.include_transfers,
+      flow_measure_override: params.flow_measure_override,
+    });
+    return await readReport(
+      await fetch(`${API_BASE_URL}/reports/sankey/${rootTagUuid}${query}`, { headers: getAuthHeaders() }),
+      sankeyResponseSchema,
+      'Sankey report',
     );
-    return parseAnswer(sankeyResponseSchema, await handleResponse<unknown>(response), 'Sankey report');
   } catch (error) {
     logger.error(
       { err: error, rootTagUuid, params, endpoint: `/reports/sankey/${rootTagUuid}` },
