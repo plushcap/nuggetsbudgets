@@ -329,10 +329,11 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
     title: 'Delete a transaction',
     description:
       'Delete a transaction by its uuid, only when the user asked for it; it can’t be undone. ' +
-      'Its splits, and the other side of a transfer, payment or savings move, go with it, as do its tags, category, attachments and links (a bill’s payment, a paycheck’s deposit, a retirement tax source). ' +
+      'Its splits, and the other side of a transfer, payment or savings move, go with it, as do its tags, category, annotations, attachments and links (a bill’s payment, a paycheck’s deposit, a retirement tax source). ' +
       'One split isn’t deleted on its own (400): change the splits with split_transaction instead. ' +
       'A transaction filed under a closed budget period, or whose split or other side is, isn’t deleted (409 BUDGET_PERIOD_CLOSED): don’t retry. ' +
-      'The next sync brings back one a bank sync brought in (is_import in get_transaction) while the bank still sends it: say so before deleting one. Of two copies of one charge, delete the one entered by hand.',
+      'One a bank sync brought in (is_import in get_transaction) comes back with the next sync while the bank still sends it, and on an account that follows the bank’s balance, a balance adjustment takes its place once the bank doesn’t: say so before deleting one. ' +
+      'Of two copies of one charge, ask the user which to keep: deleting a side of a transfer, payment or savings move deletes its other side too, and once the bank’s copy is deleted, the next sync links the bank’s row to the copy entered by hand (the same amount, dated from 7 days before the bank’s to 4 after), keeping what was set on it.',
     inputSchema: { uuid: z.string().uuid().describe('The transaction (list_transactions or get_transaction gives it).') },
     destructive: true,
     handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/transactions/${uuid}`),
