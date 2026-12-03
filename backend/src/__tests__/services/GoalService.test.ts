@@ -34,7 +34,7 @@ describe('GoalService.calculateCurrentProgress (batching)', () => {
 
   it("reads every account's balance in ONE query, as of today, and nothing of the budget", async () => {
     mockClient.query.mockResolvedValue({
-      rows: [{ snapshot_date: '2026-11-04', total_from_accounts: '175.00', total_progress: '175.00' }],
+      rows: [{ goal_id: 7, snapshot_date: '2026-11-04', total_from_accounts: '175.00', total_progress: '175.00' }],
     });
 
     const result = await service.calculateCurrentProgress(7);
@@ -46,9 +46,10 @@ describe('GoalService.calculateCurrentProgress (batching)', () => {
     expect(text).toContain('account_balances_as_of');
     expect(text).toContain('JOIN goal_accounts');
     expect(text).not.toMatch(/calculate_remaining|budget_period|budget_items/);
-    expect(text).toContain('SELECT app_today()');
-    // The goal, and no linksAsOf: each point takes its own day's links.
-    expect(params).toEqual([null, 7]);
+    // Today is app_today(), in the same query: a date of null.
+    expect(text).toContain('COALESCE(p.as_of, app_today())');
+    // The goal at one date, today, and no linksAsOf: each point takes its own day's links.
+    expect(params).toEqual([[7], [null], [null]]);
     expect(getBalancesMock).not.toHaveBeenCalled();
 
     expect(result).toEqual({ totalFromAccounts: 175, totalProgress: 175 });
@@ -57,7 +58,7 @@ describe('GoalService.calculateCurrentProgress (batching)', () => {
 
   it('answers 0 for a goal with nothing linked', async () => {
     mockClient.query.mockResolvedValue({
-      rows: [{ snapshot_date: '2026-11-04', total_from_accounts: '0.00', total_progress: '0.00' }],
+      rows: [{ goal_id: 1, snapshot_date: '2026-11-04', total_from_accounts: '0.00', total_progress: '0.00' }],
     });
 
     const result = await service.calculateCurrentProgress(1);
@@ -84,11 +85,24 @@ describe('GoalService.progressAt', () => {
     await service.progressAt(3, ['2026-09-30', '2026-10-31', '2026-11-04']);
     expect(mockClient.query).toHaveBeenCalledTimes(1);
     const [text, params] = mockClient.query.mock.calls[0] as [string, unknown[]];
-    expect(text).toContain('unnest($1::date[])');
-    expect(params).toEqual([['2026-09-30', '2026-10-31', '2026-11-04'], null, 3]);
+    expect(text).toContain('unnest($1::int[], $2::date[], $3::date[])');
+    expect(params).toEqual([[3, 3, 3], ['2026-09-30', '2026-10-31', '2026-11-04'], [null, null, null]]);
 
     // With linksAsOf, every point takes that day's links and hiding (the growth rate).
     await service.progressAt(3, ['2026-09-30', '2026-11-04'], { linksAsOf: '2026-11-04' });
-    expect((mockClient.query.mock.calls[1] as [string, unknown[]])[1]).toEqual([['2026-09-30', '2026-11-04'], '2026-11-04', 3]);
+    expect((mockClient.query.mock.calls[1] as [string, unknown[]])[1]).toEqual([[3, 3], ['2026-09-30', '2026-11-04'], ['2026-11-04', '2026-11-04']]);
+  });
+
+  it("answers a goal's points without the goal's id", async () => {
+    mockClient.query.mockResolvedValue({
+      rows: [
+        { goal_id: 3, snapshot_date: '2026-09-30', total_from_accounts: '10.00', total_progress: '10.00' },
+        { goal_id: 3, snapshot_date: '2026-10-31', total_from_accounts: '12.00', total_progress: '12.00' },
+      ],
+    });
+    expect(await new GoalService().progressAt(3, ['2026-09-30', '2026-10-31'])).toEqual([
+      { snapshot_date: '2026-09-30', total_from_accounts: '10.00', total_progress: '10.00' },
+      { snapshot_date: '2026-10-31', total_from_accounts: '12.00', total_progress: '12.00' },
+    ]);
   });
 });
