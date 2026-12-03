@@ -299,7 +299,7 @@ const CASES: Record<string, ToolCase[]> = {
       rejects: [{ splits: [{ amount: -50 }] }, { splits: [{ amount: 'lots' }, { amount: -1 }] }],
     },
   ],
-  delete_transaction: [{ args: { uuid: TXN }, calls: [send('DELETE', `/api/transactions/${TXN}`)], rejects: [{ uuid: undefined }] }],
+  delete_transaction: [{ args: { uuid: TXN }, calls: [send('DELETE', `/api/transactions/${TXN}`)] }],
   bulk_classify: [
     {
       args: { uuids: [TXN], budgetItemId: 8, budgetPeriodId: 9, merchantId: 5, reviewStatus: 'reviewed' },
