@@ -1,6 +1,6 @@
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
-import { isLockConflict } from '../transactions/locks.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { securitiesBusy } from './investmentErrors.js';
 
 const logger = createLogger({ service: 'SecurityLocks' });
@@ -40,11 +40,8 @@ export async function lockSecuritiesForWrite(which: { ids: number[] } | { uuids:
     ? which.ids.length > 0 ? securities().where('id', 'in', [...new Set(which.ids)]) : null
     : which.uuids.length > 0 ? securities().where('uuid', 'in', [...new Set(which.uuids)]) : null;
   if (!query) return [];
-  try {
-    return await query.orderBy('id').forNoKeyUpdate().execute();
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err }, 'A write could not lock its securities in time; nothing saved');
-    throw securitiesBusy();
-  }
+  return refuseIfBusy(() => query.orderBy('id').forNoKeyUpdate().execute(), securitiesBusy, {
+    logger,
+    message: 'A write could not lock its securities in time; nothing saved',
+  });
 }

@@ -19,7 +19,7 @@ import { createLogger } from '../../utils/logger.js';
 import { containsPattern } from '../../utils/likePattern.js';
 import { requestCents } from '../../utils/decimal.js';
 import { centsToAmount } from '../../utils/money.js';
-import { violatesKey } from '../../utils/errors.js';
+import { violates } from '../../utils/errors.js';
 import { billResolution, billPaymentMatch, transactionType } from '@nuggets/shared';
 
 const logger = createLogger({ service: 'BillService' });
@@ -238,7 +238,7 @@ export class BillService {
                   WHERE l.bill_occurrence_id = bill_occurrences.id AND l.matched_by <> 'excluded')
       `.execute(getDb()));
       } catch (err) {
-        if (!violatesKey(err, ['bill_occurrences_budget_item_id_fkey'])) throw err;
+        if (!violates(err, 'foreignKey', ['bill_occurrences_budget_item_id_fkey'])) throw err;
       }
     }
   }
@@ -595,7 +595,7 @@ export class BillService {
     } catch (err) {
       // The due date deleted since it was read (its bill's budget item being deleted: the key
       // check waited for the delete, then found it gone). That is the due date not being there.
-      if (!violatesKey(err, ['bill_occurrence_transactions_bill_occurrence_id_fkey'])) throw err;
+      if (!violates(err, 'foreignKey', ['bill_occurrence_transactions_bill_occurrence_id_fkey'])) throw err;
       throw occurrenceNotFound();
     }
     logger.info({ userId, occurrence: occurrenceUuid, transaction: transactionUuid }, 'Linked a bill payment');
@@ -700,7 +700,7 @@ export class BillService {
     } catch (err) {
       // The bill (its budget item) deleted since it was read, taking its due dates with it: the
       // key check waited for the delete, then found it gone. That is the bill not being there.
-      if (!violatesKey(err, ['bill_occurrences_budget_item_id_fkey', 'bill_occurrence_transactions_bill_occurrence_id_fkey'])) throw err;
+      if (!violates(err, 'foreignKey', ['bill_occurrences_budget_item_id_fkey', 'bill_occurrence_transactions_bill_occurrence_id_fkey'])) throw err;
       throw billNotFound();
     }
     logger.info({ userId, bill: billUuid, dueDate, transaction: transactionUuid }, 'Placed a bill payment');

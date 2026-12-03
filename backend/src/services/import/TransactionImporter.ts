@@ -17,7 +17,8 @@ import type { BudgetPeriodResolver } from './BudgetPeriodResolver.js';
 import type { MerchantMatcher } from './MerchantMatcher.js';
 import { findManualTransactionMatch, manualEntriesNear, manualMatchCandidates } from './manualMatch.js';
 import { importDays, LEFT_FEED_KEY, planPendingReplacements, type VanishedPending } from './pendingMatcher.js';
-import { isLockConflict, isTransactionBusy, lockRowsForReference, lockTransactions } from '../transactions/locks.js';
+import { isTransactionBusy, lockRowsForReference, lockTransactions } from '../transactions/locks.js';
+import { isBusyRefusal, refuseIfBusy } from '../../utils/apiError.js';
 import { ControlPlaneError } from '../controlPlaneErrors.js';
 import { unsavedRows, type UnsavedRows } from './unsavedRows.js';
 import { notTakenOut } from '../budgetPeriods/takenOut.js';
@@ -102,9 +103,6 @@ function periodsMadeSince(accountId: number): RawBuilder<{ id: number; budget_pe
 const CLOSED_PERIOD_ROW =
   'EXISTS (SELECT 1 FROM budget_period closed WHERE closed.id = transactions.budget_period_id AND closed.closed_at IS NOT NULL)';
 
-/** The code of the 409 a lock of a budget item, merchant or rule answers when it was busy (lockRowsForReference). */
-const RECORD_BUSY = 'RECORD_BUSY';
-
 /**
  * How many times lockNamedReferences matches the rows it may add before what they name holds
  * still: the first match is locked, and is the match unless what it named changed while the locks
@@ -187,7 +185,7 @@ export class TransactionImporter {
     } catch (error) {
       // Held past the pool's lock_timeout, or a deadlock: the account's sync stops, as when its
       // transactions are busy (below), and the next one imports them.
-      if (error instanceof ControlPlaneError && error.code === RECORD_BUSY) throw error;
+      if (isBusyRefusal(error)) throw error;
       this.logger.error({ ...rowErrorFields(error), accountId }, 'Could not lock what the transactions this sync adds name; finding them one by one');
     }
 
@@ -910,15 +908,13 @@ export class TransactionImporter {
       for (const id of heldMerchants) locked.merchants.add(id);
       let heldRules: Array<{ id: number; budget_item_id: number; is_active: boolean | null }> = [];
       if (rules.length > 0) {
-        try {
-          ({ rows: heldRules } = await sql<{ id: number; budget_item_id: number; is_active: boolean | null }>`
+        ({ rows: heldRules } = await refuseIfBusy(
+          () => sql<{ id: number; budget_item_id: number; is_active: boolean | null }>`
             SELECT id, budget_item_id, is_active FROM budget_item_matching_rules WHERE id = ANY(${rules}::int[]) ORDER BY id FOR KEY SHARE
-          `.execute(getDb()));
-          for (const { id } of heldRules) locked.rules.add(id);
-        } catch (err) {
-          if (!isLockConflict(err)) throw err;
-          throw new ControlPlaneError(409, RECORD_BUSY, 'Another change to these budget item rules was being saved at the same time, so nothing was saved. Try again.');
-        }
+          `.execute(getDb()),
+          () => new ControlPlaneError(409, 'RECORD_BUSY', 'Another change to these budget item rules was being saved at the same time, so nothing was saved. Try again.')
+        ));
+        for (const { id } of heldRules) locked.rules.add(id);
       }
       // Matched again only when what the match named changed while it waited for the locks: a row
       // gone, an item archived, or a rule that no longer gives the item matched (re-pointed, turned
@@ -944,7 +940,7 @@ export class TransactionImporter {
     }
     // What the rows name kept changing while this waited for it: the account's sync stops, and
     // the next one imports them.
-    throw new ControlPlaneError(409, RECORD_BUSY, 'What these transactions are matched to kept changing, so nothing was saved. Try again.');
+    throw new ControlPlaneError(409, 'RECORD_BUSY', 'What these transactions are matched to kept changing, so nothing was saved. Try again.');
   }
 
   /**

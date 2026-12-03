@@ -3,7 +3,7 @@ import { getDb } from '../db/withTenant.js';
 import { createLogger } from '../utils/logger.js';
 import { MAX_REGEX_RULES_PER_TENANT } from '../utils/userRegex.js';
 import { DomainError } from './domainErrors.js';
-import { isLockConflict } from './transactions/locks.js';
+import { refuseIfBusy } from '../utils/apiError.js';
 
 const logger = createLogger({ service: 'regexRuleCap' });
 
@@ -47,13 +47,11 @@ const REGEX_RULES_LOCK_CLASS = 0x52475852;
  * A wait past the lock timeout, or a deadlock, is a 409 to try again, nothing saved.
  */
 async function lockRegexRules(): Promise<void> {
-  try {
-    await sql`SELECT pg_advisory_xact_lock(${REGEX_RULES_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb());
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err }, 'Could not take the regex rules lock in time');
-    throw new DomainError(409, 'RECORD_BUSY', 'Another rule was being saved at the same time, so this one was not. Try again.');
-  }
+  await refuseIfBusy(
+    () => sql`SELECT pg_advisory_xact_lock(${REGEX_RULES_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb()),
+    () => new DomainError(409, 'RECORD_BUSY', 'Another rule was being saved at the same time, so this one was not. Try again.'),
+    { logger, message: 'Could not take the regex rules lock in time' }
+  );
 }
 
 /**

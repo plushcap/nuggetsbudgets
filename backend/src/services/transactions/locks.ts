@@ -2,7 +2,7 @@ import { sql, type Expression, type ExpressionBuilder, type SqlBool } from 'kyse
 import type { DB } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
-import { isLockConflictError as isLockConflict } from '../../utils/apiError.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { ControlPlaneError } from '../controlPlaneErrors.js';
 
 const logger = createLogger({ service: 'TransactionLocks' });
@@ -44,14 +44,6 @@ const logger = createLogger({ service: 'TransactionLocks' });
 /** Which transactions a lock takes: a condition on `transactions` alone. */
 export type TransactionsWhere = (eb: ExpressionBuilder<DB, 'transactions'>) => Expression<SqlBool>;
 
-/**
- * Whether `err` is a lock a statement couldn't get: a wait past the pool's lock_timeout
- * (55P03), or a deadlock Postgres broke by failing it (40P01). Either aborted the
- * transaction (or the savepoint) it ran in, so nothing it wrote is kept: a conflict to try
- * again, not a server error. utils/apiError.ts's check, under the name the services use.
- */
-export { isLockConflict };
-
 /** The code of the 409 a write answers when the transactions it changes were busy. */
 export const TRANSACTION_BUSY = 'TRANSACTION_BUSY';
 
@@ -88,18 +80,12 @@ export async function lockTransactions(where: TransactionsWhere, { forDelete = f
  * default, or deleted). The error aborted the request's transaction, which the error
  * answer rolls back (a single edit, a split and an unsplit answered a 500).
  */
-export async function lockingTransactions<T>(lock: () => Promise<T>, { nothing = 'saved' }: { nothing?: 'saved' | 'deleted' } = {}): Promise<T> {
-  try {
-    return await lock();
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err, nothing }, 'A write could not lock its transactions in time; nothing saved');
-    throw new ControlPlaneError(
-      409,
-      TRANSACTION_BUSY,
-      `Another change to these transactions was being saved at the same time, so nothing was ${nothing}. Try again.`
-    );
-  }
+export function lockingTransactions<T>(lock: () => Promise<T>, { nothing = 'saved' }: { nothing?: 'saved' | 'deleted' } = {}): Promise<T> {
+  return refuseIfBusy(
+    lock,
+    () => new ControlPlaneError(409, TRANSACTION_BUSY, `Another change to these transactions was being saved at the same time, so nothing was ${nothing}. Try again.`),
+    { logger, message: 'A write could not lock its transactions in time; nothing saved', fields: { nothing } }
+  );
 }
 
 /**
@@ -114,32 +100,12 @@ export async function lockingTransactions<T>(lock: () => Promise<T>, { nothing =
  * to try again, nothing deleted (the error aborted the request's transaction, which the
  * error answer rolls back). `what` names the rows in that answer ("these merchants").
  */
-export async function lockRowsForDelete<T>(what: string, lock: () => Promise<T>): Promise<T> {
-  try {
-    return await lock();
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err, what }, 'A delete could not lock its rows in time; nothing deleted');
-    throw new ControlPlaneError(409, 'RECORD_BUSY', `Another change to ${what} was being saved at the same time, so nothing was deleted. Try again.`);
-  }
-}
-
-/**
- * Run `lock`; a lock it couldn't get in time, or a deadlock ({@link isLockConflict}), is
- * logged on the caller's `logger` as `log` and answered 409 RECORD_BUSY with `message`:
- * nothing was done, try again. Any other error passes through.
- */
-export async function lockOrRecordBusy(
-  lock: () => Promise<unknown>,
-  refusal: { logger: ReturnType<typeof createLogger>; log: string; message: string },
-): Promise<void> {
-  try {
-    await lock();
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    refusal.logger.warn({ err }, refusal.log);
-    throw new ControlPlaneError(409, 'RECORD_BUSY', refusal.message);
-  }
+export function lockRowsForDelete<T>(what: string, lock: () => Promise<T>): Promise<T> {
+  return refuseIfBusy(
+    lock,
+    () => new ControlPlaneError(409, 'RECORD_BUSY', `Another change to ${what} was being saved at the same time, so nothing was deleted. Try again.`),
+    { logger, message: 'A delete could not lock its rows in time; nothing deleted', fields: { what } }
+  );
 }
 
 /**
@@ -162,18 +128,12 @@ export async function lockOrRecordBusy(
  * error aborted the request's transaction, which the error answer rolls back.
  */
 export async function lockTransactionsForReference(where: TransactionsWhere): Promise<number[]> {
-  try {
-    const rows = await getDb().selectFrom('transactions').select('id').where(where).orderBy('id').forKeyShare().execute();
-    return rows.map((row) => row.id);
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err }, 'A tag or note write could not lock its transaction in time; nothing saved');
-    throw new ControlPlaneError(
-      409,
-      TRANSACTION_BUSY,
-      'Another change to this transaction was being saved at the same time, so nothing was saved. Try again.'
-    );
-  }
+  const rows = await refuseIfBusy(
+    () => getDb().selectFrom('transactions').select('id').where(where).orderBy('id').forKeyShare().execute(),
+    () => new ControlPlaneError(409, TRANSACTION_BUSY, 'Another change to this transaction was being saved at the same time, so nothing was saved. Try again.'),
+    { logger, message: 'A tag or note write could not lock its transaction in time; nothing saved' }
+  );
+  return rows.map((row) => row.id);
 }
 
 /**
@@ -244,20 +204,14 @@ export const isReferencedType = (type: string): type is ReferencedType => Object
 export async function lockRowsForReference(type: ReferencedType, ids: readonly number[]): Promise<number[]> {
   if (ids.length === 0) return [];
   if (type === 'transaction') return lockTransactionsForReference((eb) => eb('id', 'in', [...ids]));
-  try {
-    const { rows } = await sql<{ id: number }>`
+  const { rows } = await refuseIfBusy(
+    () => sql<{ id: number }>`
       SELECT id FROM ${sql.table(REFERENCED_TABLES[type])} WHERE id = ANY(${[...ids]}::int[]) ORDER BY id FOR KEY SHARE
-    `.execute(getDb());
-    return rows.map((row) => row.id);
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err, subjectType: type }, 'A tag or note write could not lock its subject in time; nothing saved');
-    throw new ControlPlaneError(
-      409,
-      'RECORD_BUSY',
-      `Another change to this ${REFERENCED_LABELS[type]} was being saved at the same time, so nothing was saved. Try again.`
-    );
-  }
+    `.execute(getDb()),
+    () => new ControlPlaneError(409, 'RECORD_BUSY', `Another change to this ${REFERENCED_LABELS[type]} was being saved at the same time, so nothing was saved. Try again.`),
+    { logger, message: 'A tag or note write could not lock its subject in time; nothing saved', fields: { subjectType: type } }
+  );
+  return rows.map((row) => row.id);
 }
 
 /**

@@ -1,6 +1,6 @@
 import { sql } from 'kysely';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
-import { isLockConflictError } from '../../utils/apiError.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { DomainError } from '../domainErrors.js';
 
 /**
@@ -48,15 +48,14 @@ export async function lockTagRules(): Promise<void> {
   }
   const { rows } = await sql<{ timeout: string }>`SELECT current_setting('lock_timeout') AS timeout`.execute(getDb());
   const before = rows[0]?.timeout ?? '0';
-  try {
-    await withSavepoint(async () => {
-      await sql`SELECT set_config('lock_timeout', ${`${TAG_RULES_LOCK_QUEUE_MS}ms`}, true)`.execute(getDb());
-      await sql`SELECT pg_advisory_xact_lock(${TAG_RULES_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb());
-    });
-  } catch (err) {
-    if (isLockConflictError(err)) throw tagRulesBusy();
-    throw err;
-  }
+  await refuseIfBusy(
+    () =>
+      withSavepoint(async () => {
+        await sql`SELECT set_config('lock_timeout', ${`${TAG_RULES_LOCK_QUEUE_MS}ms`}, true)`.execute(getDb());
+        await sql`SELECT pg_advisory_xact_lock(${TAG_RULES_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb());
+      }),
+    tagRulesBusy
+  );
   // The savepoint kept the setting with the lock: back to the transaction's own.
   await sql`SELECT set_config('lock_timeout', ${before}, true)`.execute(getDb());
 }

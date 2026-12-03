@@ -40,6 +40,42 @@ export function isLockConflictError(err: unknown): boolean {
   return LOCK_CONFLICTS.has(errorCode(err) ?? '');
 }
 
+/** What {@link refuseIfBusy} logs: on the caller's logger, so the line names its service. */
+export interface BusyLog {
+  readonly logger: ReturnType<typeof createLogger>;
+  readonly message: string;
+  /** More of the line (the ids it was locking, a mode). */
+  readonly fields?: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * Run `work`; a lock it couldn't get in time, or a deadlock ({@link isLockConflictError}), is
+ * logged as `log` says (a warning, with the error) and refused with `refusal()`: a 409 the
+ * service writes for people, naming what was busy and what wasn't done. The error aborted the
+ * transaction (or the savepoint) it ran in, which the error answer rolls back: nothing was
+ * saved, and trying again may well work. Any other error passes through.
+ */
+export async function refuseIfBusy<T>(work: () => Promise<T>, refusal: () => DomainError, log?: BusyLog): Promise<T> {
+  try {
+    return await work();
+  } catch (err) {
+    if (!isLockConflictError(err)) throw err;
+    if (log) log.logger.warn({ err, ...log.fields }, log.message);
+    throw refusal();
+  }
+}
+
+/** The codes of the 409s a write answers when another change held what it needed. */
+const BUSY_CODES: ReadonlySet<string> = new Set(['RECORD_BUSY', 'TRANSACTION_BUSY']);
+
+/**
+ * Whether `err` is a service's busy refusal: 409 RECORD_BUSY, or TRANSACTION_BUSY for
+ * transactions ({@link refuseIfBusy}). Nothing was saved, and trying again may well work.
+ */
+export function isBusyRefusal(err: unknown): err is DomainError & { readonly status: 409 } {
+  return err instanceof DomainError && err.status === 409 && BUSY_CODES.has(err.code);
+}
+
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) && !Buffer.isBuffer(value);
 

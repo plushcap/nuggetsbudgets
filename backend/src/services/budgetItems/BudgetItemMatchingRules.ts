@@ -6,7 +6,7 @@ import { DomainError } from '../domainErrors.js';
 import { regexRuleCapReached, tooManyRegexRulesError } from '../regexRuleCap.js';
 import { firstMissingReference, missingReferenceError } from '../tenantReferences.js';
 import { centsToAmount, invalidAmountAnswer, readCents } from '../../utils/money.js';
-import { violatesKey } from '../../utils/errors.js';
+import { violates } from '../../utils/errors.js';
 
 /**
  * A budget item's matching rules: "a transaction that matches this
@@ -79,7 +79,7 @@ async function itemStillThere<T>(rule: BudgetItemMatchingRuleFields, write: () =
   try {
     return await write();
   } catch (err) {
-    if (!violatesKey(err, ['budget_item_matching_rules_budget_item_id_fkey'])) throw err;
+    if (!violates(err, 'foreignKey', ['budget_item_matching_rules_budget_item_id_fkey'])) throw err;
     throw invalidReference(rule.budget_item_id != null ? 'budget_item_id' : 'budget_item_uuid');
   }
 }

@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import { BUDGET_PERIOD_CLOSED_CODE, transactionType } from '@nuggets/shared';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
-import { isLockConflict } from '../transactions/locks.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { BudgetPeriodError } from './BudgetPeriodError.js';
 
 /**
@@ -76,20 +76,11 @@ export async function closedAmong(periodIds: Iterable<number | null | undefined>
   const wanted = ids(periodIds);
   const closed = new Map<number, ClosedPeriod>();
   if (wanted.length === 0) return closed;
-  let rows: { id: number; uuid: string; name: string; closed_at: Date | null }[];
-  try {
-    rows = await getDb()
-      .selectFrom('budget_period')
-      .select(['id', 'uuid', 'name', 'closed_at'])
-      .where('id', 'in', wanted)
-      .orderBy('id')
-      .forShare()
-      .execute();
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err, periodIds: wanted }, 'Could not lock budget periods in time; nothing saved');
-    throw periodBusy();
-  }
+  const rows = await refuseIfBusy(
+    () => getDb().selectFrom('budget_period').select(['id', 'uuid', 'name', 'closed_at']).where('id', 'in', wanted).orderBy('id').forShare().execute(),
+    periodBusy,
+    { logger, message: 'Could not lock budget periods in time; nothing saved', fields: { periodIds: wanted } }
+  );
   for (const row of rows) if (row.closed_at !== null) closed.set(row.id, { id: row.id, uuid: row.uuid, name: row.name });
   return closed;
 }

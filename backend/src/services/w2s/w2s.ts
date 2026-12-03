@@ -15,7 +15,7 @@ import {
 } from '@nuggets/shared';
 import type { W2Lines } from '../../db/schema.generated.js';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
-import { errorCode, errorConstraint } from '../../utils/errors.js';
+import { violates } from '../../utils/errors.js';
 import { centsToAmount, centsToNumber, invalidAmountAnswer, numericToCents, readCents } from '../../utils/money.js';
 import { createLogger } from '../../utils/logger.js';
 import { listDocuments } from '../attachments/documents.js';
@@ -227,7 +227,7 @@ export function updateW2(uuid: string, body: W2UpdateBody, actor: W2Actor): Prom
       );
     } catch (err) {
       // Another request gave a W-2 this identity since the check above.
-      if (errorCode(err) === '23505' && errorConstraint(err) === IDENTITY_KEY) {
+      if (violates(err, 'unique', IDENTITY_KEY)) {
         const raced = await sameIdentity(w2, existing.id);
         if (raced !== undefined) throw w2AlreadyRecorded(raced);
       }

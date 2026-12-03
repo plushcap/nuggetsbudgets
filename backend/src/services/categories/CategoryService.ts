@@ -3,7 +3,7 @@ import { CATEGORY_MAX_LEVELS, categoryDesignation, type CategoryDesignation, typ
 import { getDb } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { lockRowsForDelete, lockRowsForReference } from '../transactions/locks.js';
-import { errorCode, errorConstraint } from '../../utils/errors.js';
+import { violates } from '../../utils/errors.js';
 import { lockTagRulesIfNamed, repointTagRules } from '../tagRules/TagRuleService.js';
 import { queueTransactions } from '../tagRules/queue.js';
 
@@ -297,12 +297,11 @@ function categoryValues(input: CategoryWriteInput) {
  */
 function refusedWrite(underParent: boolean) {
   return (err: unknown): never => {
-    const constraint = errorConstraint(err);
-    if (errorCode(err) === '23505' && constraint === CATEGORY_NAME_INDEX) throw categoryNameTaken(underParent);
-    if (errorCode(err) === '23503' && constraint === CATEGORY_PARENT_KEY) throw categoryParentMissing();
-    if (errorCode(err) === '23503' && constraint === CATEGORY_GOES_TO_KEY) throw categoryGoesToInvalid();
-    if (errorCode(err) === '23514' && constraint === CATEGORY_LEVELS) throw categoryTreeRefused();
-    if (errorCode(err) === '23514' && constraint === CATEGORY_NOT_OWN_PARENT) throw categoryOwnParent();
+    if (violates(err, 'unique', CATEGORY_NAME_INDEX)) throw categoryNameTaken(underParent);
+    if (violates(err, 'foreignKey', CATEGORY_PARENT_KEY)) throw categoryParentMissing();
+    if (violates(err, 'foreignKey', CATEGORY_GOES_TO_KEY)) throw categoryGoesToInvalid();
+    if (violates(err, 'check', CATEGORY_LEVELS)) throw categoryTreeRefused();
+    if (violates(err, 'check', CATEGORY_NOT_OWN_PARENT)) throw categoryOwnParent();
     throw err;
   };
 }
@@ -516,7 +515,7 @@ export class CategoryService {
       .where('id', '=', category.id)
       .execute()
       .catch((err: unknown) => {
-        if (errorCode(err) === '23503' && errorConstraint(err) === CATEGORY_PARENT_KEY) throw categoryHasSubcategories('delete');
+        if (violates(err, 'foreignKey', CATEGORY_PARENT_KEY)) throw categoryHasSubcategories('delete');
         throw err;
       });
     await queueTransactions(recategorize);

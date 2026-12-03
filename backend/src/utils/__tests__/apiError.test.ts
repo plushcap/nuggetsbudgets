@@ -1,7 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { apiErrorBodySchema } from '@nuggets/shared';
 import type { Response } from 'express';
-import { RECORD_BUSY_MESSAGE, answerError, completeErrorBody, defaultErrorCode, publicErrorMessage } from '../apiError.js';
+import { RECORD_BUSY_MESSAGE, answerError, completeErrorBody, defaultErrorCode, isBusyRefusal, publicErrorMessage, refuseIfBusy, type BusyLog } from '../apiError.js';
 import { ControlPlaneError } from '../../services/controlPlaneErrors.js';
 import { DomainError, refusalFromBody } from '../../services/domainErrors.js';
 import { TransactionRefusal, badRequest, invalidReference, notFound } from '../../services/transactions/refusal.js';
@@ -136,6 +136,60 @@ describe('refusals (DomainError)', () => {
       status: 500,
       body: { error: 'Internal server error', code: 'INTERNAL_ERROR' },
     });
+  });
+});
+
+/** A lock a service couldn't get, answered with the service's own refusal; and that refusal recognised. */
+describe('busy refusals', () => {
+  const lockError = (code: string) => Object.assign(new Error(`could not obtain lock (${code})`), { code });
+  const busy = () => new ControlPlaneError(409, 'RECORD_BUSY', 'Another change to this goal was being saved at the same time. Try again.');
+  const fakeLog = () => {
+    const warn = vi.fn();
+    return { warn, log: { logger: { warn } as unknown as BusyLog['logger'], message: 'Could not lock the goal', fields: { goalId: 7 } } };
+  };
+
+  it("answers the work's value when it gets its locks", async () => {
+    const refusal = vi.fn(busy);
+    await expect(refuseIfBusy(async () => 42, refusal)).resolves.toBe(42);
+    expect(refusal).not.toHaveBeenCalled();
+  });
+
+  it("refuses a lock timeout or a deadlock with the service's refusal, its class kept, and logs it on the caller's logger", async () => {
+    for (const code of ['55P03', '40P01']) {
+      const { warn, log } = fakeLog();
+      const err = lockError(code);
+      const refused = await refuseIfBusy(() => Promise.reject(err), busy, log).catch((thrown: unknown) => thrown);
+      expect(refused).toBeInstanceOf(ControlPlaneError);
+      expect(refused).toMatchObject({ status: 409, code: 'RECORD_BUSY' });
+      expect(warn).toHaveBeenCalledWith({ err, goalId: 7 }, 'Could not lock the goal');
+    }
+  });
+
+  it('logs nothing when the caller asked for no line', async () => {
+    await expect(refuseIfBusy(() => Promise.reject(lockError('55P03')), busy)).rejects.toMatchObject({ code: 'RECORD_BUSY' });
+  });
+
+  it('passes any other error through as it is, without logging it or making the refusal', async () => {
+    const { warn, log } = fakeLog();
+    const refusal = vi.fn(busy);
+    const other = Object.assign(new Error('duplicate key'), { code: '23505' });
+    await expect(refuseIfBusy(() => Promise.reject(other), refusal, log)).rejects.toBe(other);
+    const domain = new ControlPlaneError(404, 'NOT_FOUND', 'Goal not found');
+    await expect(refuseIfBusy(() => Promise.reject(domain), refusal, log)).rejects.toBe(domain);
+    expect(refusal).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('recognises a 409 RECORD_BUSY or TRANSACTION_BUSY refusal of any class, and nothing else', () => {
+    expect(isBusyRefusal(busy())).toBe(true);
+    expect(isBusyRefusal(new DomainError(409, 'TRANSACTION_BUSY', 'These transactions were busy'))).toBe(true);
+    expect(isBusyRefusal(new AccountError(409, { error: 'The account is busy', code: 'RECORD_BUSY' }))).toBe(true);
+    // Another kind of busy, a conflict that isn't busy, the code on another status, or a lock error not yet refused.
+    expect(isBusyRefusal(new DomainError(409, 'TAG_RULES_BUSY', 'The tag rules were busy'))).toBe(false);
+    expect(isBusyRefusal(new DomainError(409, 'CONFLICT', 'Already there'))).toBe(false);
+    expect(isBusyRefusal(new DomainError(503, 'RECORD_BUSY', 'Busy'))).toBe(false);
+    expect(isBusyRefusal(Object.assign(new Error('busy'), { status: 409, code: 'RECORD_BUSY' }))).toBe(false);
+    expect(isBusyRefusal(lockError('55P03'))).toBe(false);
   });
 });
 

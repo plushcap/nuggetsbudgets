@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import { TAG_DEEPEST_LEVEL, TAG_MAX_LEVELS, type TagReportFlowMeasure } from '@nuggets/shared';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
-import { errorCode, errorConstraint, errorMessage } from '../../utils/errors.js';
+import { errorMessage, violates } from '../../utils/errors.js';
 import {
   circularParent,
   moveNamespaceConflict,
@@ -291,7 +291,7 @@ export class TagService {
       // Re-parenting a tag can cascade into the descendant-taggings refresh trigger and
       // violate the per-namespace uniqueness on a budget item that already carries
       // another descendant of the new root. The error answer rolls the request back.
-      if (errorCode(err) === '23505' && errorConstraint(err) === NAMESPACE_INDEX) {
+      if (violates(err, 'unique', NAMESPACE_INDEX)) {
         logger.warn({ uuid, err: errorMessage(err) }, 'Tag re-parent rejected: would violate namespace uniqueness');
         throw moveNamespaceConflict();
       }
@@ -343,7 +343,7 @@ export class TagService {
       );
     } catch (err) {
       // Two tags of the new root on one thing, both by hand.
-      if (errorCode(err) === '23505' && errorConstraint(err) === NAMESPACE_INDEX) throw moveNamespaceConflict();
+      if (violates(err, 'unique', NAMESPACE_INDEX)) throw moveNamespaceConflict();
       throw err;
     }
     if (changing && (await hasActiveTagRules())) await settleTenant();

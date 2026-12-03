@@ -5,7 +5,7 @@ import { sql } from 'kysely';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { getDirname } from '../../utils/esm-compat.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
-import { violatesKey } from '../../utils/errors.js';
+import { violates } from '../../utils/errors.js';
 
 const __dirname = getDirname(import.meta.url);
 
@@ -131,7 +131,7 @@ async function ownersStillThere<T>(entityIds: OwnerIds, write: () => Promise<T>)
   try {
     return await write();
   } catch (err) {
-    const gone = (Object.keys(entityIds) as OwnerField[]).find((field) => violatesKey(err, [`attachments_${field}_fkey`]));
+    const gone = (Object.keys(entityIds) as OwnerField[]).find((field) => violates(err, 'foreignKey', [`attachments_${field}_fkey`]));
     if (gone === undefined) throw err;
     throw new AttachmentError(404, `Referenced ${gone.replace(/_id$/, '')} not found`);
   }

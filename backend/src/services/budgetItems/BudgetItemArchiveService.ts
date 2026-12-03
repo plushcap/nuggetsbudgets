@@ -7,7 +7,9 @@ import { MERGE_SOURCE, lockBudgetItemRows, startingBalanceFiling, startingDateRu
 import { BudgetItemKindMismatchError, definitionLocked } from './definitionLock.js';
 import { assertPeriodItemsOpen } from '../budgetPeriods/closedPeriods.js';
 import { addPeriodRows, lockedOpenPeriodIds } from '../budgetPeriods/periodRows.js';
-import { lockOrRecordBusy, lockTransactions } from '../transactions/locks.js';
+import { lockTransactions } from '../transactions/locks.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
+import { ControlPlaneError } from '../controlPlaneErrors.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { oneRow } from '../../utils/present.js';
 import { tenantMoneyText } from '../tenantMoneyFormat.js';
@@ -26,11 +28,11 @@ export class BudgetItemArchiveError extends DomainError {
 /** Run `lock`; a wait past the lock timeout, or a deadlock, is a 409 to try again (nothing merged, archived or restored). */
 function lockOrBusy(lock: () => Promise<void>, done: 'merged' | 'archived' | 'restored' = 'merged'): Promise<void> {
   const what = { merged: 'merge', archived: 'archive', restored: 'restore' }[done];
-  return lockOrRecordBusy(lock, {
-    logger,
-    log: `A budget item ${what} could not lock its items or budget periods in time; nothing ${done}`,
-    message: `Another change to these budget items or their budget periods was being saved at the same time, so nothing was ${done}. Try again.`,
-  });
+  return refuseIfBusy(
+    lock,
+    () => new ControlPlaneError(409, 'RECORD_BUSY', `Another change to these budget items or their budget periods was being saved at the same time, so nothing was ${done}. Try again.`),
+    { logger, message: `A budget item ${what} could not lock its items or budget periods in time; nothing ${done}` }
+  );
 }
 
 interface Item {

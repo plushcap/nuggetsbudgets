@@ -3,7 +3,7 @@ import { budgetItemStatus } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { lockBudgetItemRows } from '../BudgetService.js';
-import { isLockConflict } from '../transactions/locks.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { BudgetPeriodError } from './BudgetPeriodError.js';
 
 /**
@@ -39,19 +39,12 @@ const logger = createLogger({ service: 'BudgetPeriodRows' });
  * (`nothingDone` says what wasn't).
  */
 export async function lockedOpenPeriodIds(nothingDone = 'nothing was saved'): Promise<number[]> {
-  try {
-    const rows = await getDb()
-      .selectFrom('budget_period')
-      .select(['id', 'closed_at'])
-      .orderBy('id')
-      .forShare()
-      .execute();
-    return rows.filter((row) => row.closed_at === null).map((row) => row.id);
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err }, 'Could not lock the budget periods in time; nothing saved');
-    throw new BudgetPeriodError(409, 'RECORD_BUSY', `The budget periods were being changed at the same time, so ${nothingDone}. Try again.`);
-  }
+  const rows = await refuseIfBusy(
+    () => getDb().selectFrom('budget_period').select(['id', 'closed_at']).orderBy('id').forShare().execute(),
+    () => new BudgetPeriodError(409, 'RECORD_BUSY', `The budget periods were being changed at the same time, so ${nothingDone}. Try again.`),
+    { logger, message: 'Could not lock the budget periods in time; nothing saved' }
+  );
+  return rows.filter((row) => row.closed_at === null).map((row) => row.id);
 }
 
 /**
@@ -80,17 +73,15 @@ export async function addPeriodRows(budgetItemId: number, periodIds: readonly nu
  */
 export async function lockRowsForReopen(): Promise<void> {
   await lockBudgetItemRows('add', 'nothing was reopened');
-  try {
-    await sql`
+  await refuseIfBusy(
+    () => sql`
       SELECT id FROM budget_items
        WHERE COALESCE(status, ${budgetItemStatus.enum.active}) <> ${budgetItemStatus.enum.archived}
        ORDER BY id FOR KEY SHARE
-    `.execute(getDb());
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err }, 'Could not lock the budget items in time; nothing reopened');
-    throw new BudgetPeriodError(409, 'RECORD_BUSY', 'The budget items were being changed at the same time, so nothing was reopened. Try again.');
-  }
+    `.execute(getDb()),
+    () => new BudgetPeriodError(409, 'RECORD_BUSY', 'The budget items were being changed at the same time, so nothing was reopened. Try again.'),
+    { logger, message: 'Could not lock the budget items in time; nothing reopened' }
+  );
 }
 
 /** A row in `periodId`, once it is open again, for every item that isn't archived and has none there (the ones made or restored while it was closed); no budget comes with it, so the month's plan stays as it was. How many were added. */

@@ -25,9 +25,10 @@ import {
   type PaycheckUpdateBody,
 } from '@nuggets/shared';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
-import { errorCode, errorConstraint } from '../../utils/errors.js';
+import { errorCode, violates } from '../../utils/errors.js';
 import { centsToAmount, invalidAmountAnswer, numericToCents, readCents } from '../../utils/money.js';
 import { createLogger } from '../../utils/logger.js';
+import { isBusyRefusal } from '../../utils/apiError.js';
 import { DomainError } from '../domainErrors.js';
 import { categoryRef, categoryRefColumns, categoryRefJoins, resolveCategories, takesHours, type CategoryRefColumns, type FiledCategory } from './categories.js';
 import { employerIdByUuid } from './employers.js';
@@ -148,7 +149,7 @@ async function checkTotalsNow(): Promise<void> {
   try {
     await sql`SET CONSTRAINTS paychecks_totals, paycheck_line_items_totals IMMEDIATE`.execute(getDb());
   } catch (err) {
-    if (errorCode(err) === '23514' && errorConstraint(err) === TOTALS_CONSTRAINT) {
+    if (violates(err, 'check', TOTALS_CONSTRAINT)) {
       throw new PaycheckError(409, 'PAYCHECK_TOTALS_MISMATCH', 'The paycheck’s line items don’t add up to its gross and net pay.');
     }
     throw err;
@@ -238,8 +239,8 @@ async function insertLineItems(paycheckId: number, lineItems: readonly PreparedL
       )
       .execute();
   } catch (err) {
-    if (errorCode(err) === '23514' && errorConstraint(err) === LINE_ITEM_HOURS_CONSTRAINT) throw hoursNotAllowed('line_items');
-    if (errorCode(err) === '23514' && errorConstraint(err) === LINE_ITEM_CATEGORY_CONSTRAINT) throw groupNotCategory('line_items');
+    if (violates(err, 'check', LINE_ITEM_HOURS_CONSTRAINT)) throw hoursNotAllowed('line_items');
+    if (violates(err, 'check', LINE_ITEM_CATEGORY_CONSTRAINT)) throw groupNotCategory('line_items');
     throw err;
   }
 }
@@ -344,7 +345,7 @@ export async function createPaychecks(body: PaycheckBulkCreateBody, actor: Paych
       results.push({ index, status: 'created', uuid, ...none });
     } catch (err) {
       const refusal = err instanceof DomainError ? err : rowRefusal(err, index);
-      if (refusal === undefined || refusal.code === 'RECORD_BUSY') throw err;
+      if (refusal === undefined || isBusyRefusal(refusal)) throw err;
       if (refusal.code === 'DUPLICATE_PAYCHECK') {
         results.push({ index, status: 'exists', uuid: String(refusal.details.uuid), ...none });
       } else {
@@ -417,7 +418,7 @@ async function rewritePaycheck(uuid: string, body: PaycheckUpdateBody, actor: Pa
     );
   } catch (err) {
     // Another request gave a paycheck this identity since the check above.
-    if (errorCode(err) === '23505' && errorConstraint(err) === IDENTITY_KEY) {
+    if (violates(err, 'unique', IDENTITY_KEY)) {
       const raced = await sameIdentity(header, paycheck.id);
       if (raced !== undefined) throw duplicatePaycheck(raced);
     }

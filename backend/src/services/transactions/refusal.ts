@@ -1,4 +1,4 @@
-import { violatesKey } from '../../utils/errors.js';
+import { violates } from '../../utils/errors.js';
 import { DomainError, refusalFromBody, type RefusalBody } from '../domainErrors.js';
 import { missingReferenceError, type TenantReferenceField } from '../tenantReferences.js';
 import { INCOME_ON_LIABILITY_CODE, INCOME_ON_LIABILITY_ERROR } from './rules.js';
@@ -79,7 +79,7 @@ export async function filingUnderBudgetItem<T>(field: BudgetItemField, write: ()
   try {
     return await write();
   } catch (err) {
-    if (!violatesKey(err, BUDGET_ITEM_KEYS)) throw err;
+    if (!violates(err, 'foreignKey', BUDGET_ITEM_KEYS)) throw err;
     throw field === 'budget_item_uuid' || field === 'from_budget_item_uuid' || field === 'to_budget_item_uuid'
       ? invalidUuidReference(field)
       : invalidReference(field);

@@ -14,6 +14,7 @@ import type {
   OrgTenantSummary,
 } from '@nuggets/shared';
 import { isUuid, organizationStatus } from '@nuggets/shared';
+import { violates } from '../utils/errors.js';
 
 /**
  * Organization-admin + deployment-admin operations. All on {@link globalDb}:
@@ -273,7 +274,7 @@ export async function addOrgMember(
         login_disabled: user.login_disabled,
       });
     } catch (err) {
-      if ((err as { code?: string }).code === '23505') {
+      if (violates(err, 'unique')) {
         throw new ControlPlaneError(409, 'ALREADY_MEMBER', 'That person is already a member of this organization.');
       }
       throw err;

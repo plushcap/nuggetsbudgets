@@ -8,7 +8,8 @@ import { addDays } from '../utils/calendarDate.js';
 import { centsToAmount, centsToNumber, numericToCents, toCents } from '../utils/money.js';
 import { ControlPlaneError } from './controlPlaneErrors.js';
 import { DomainError, type RefusalStatus } from './domainErrors.js';
-import { isLockConflict, lockRowsForDelete, lockTransactions } from './transactions/locks.js';
+import { lockRowsForDelete, lockTransactions } from './transactions/locks.js';
+import { refuseIfBusy } from '../utils/apiError.js';
 import { budgetPeriodHasTransactions, budgetPeriodNotFound, transferItemsNotInPeriod } from './budgetPeriods/BudgetPeriodError.js';
 import { budgetPeriodItemIdOf, budgetPeriodOf } from './budgetPeriods/periodLookups.js';
 import { assertPeriodItemsOpen, assertPeriodsOpen, budgetPeriodClosed, closedAmong } from './budgetPeriods/closedPeriods.js';
@@ -88,16 +89,14 @@ const BUDGET_ITEM_ROWS_LOCK_CLASS = 0x42505257;
  * its transactions (BudgetPeriodResolver.preparePeriods), and a row's lookup makes none.
  */
 export async function lockBudgetItemRows(mode: 'add' | 'retire', nothingDone: string): Promise<void> {
-    try {
-        await (mode === 'add'
+    await refuseIfBusy(
+        () => (mode === 'add'
             ? sql`SELECT pg_advisory_xact_lock(${BUDGET_ITEM_ROWS_LOCK_CLASS}::int, current_tenant_id())`
             : sql`SELECT pg_advisory_xact_lock_shared(${BUDGET_ITEM_ROWS_LOCK_CLASS}::int, current_tenant_id())`
-        ).execute(getDb());
-    } catch (err) {
-        if (!isLockConflict(err)) throw err;
-        logger.warn({ err, mode }, 'Could not take the budget item rows lock in time');
-        throw new BudgetChangeError(409, 'RECORD_BUSY', `Another change to the budget was being saved at the same time, so ${nothingDone}. Try again.`);
-    }
+        ).execute(getDb()),
+        () => new BudgetChangeError(409, 'RECORD_BUSY', `Another change to the budget was being saved at the same time, so ${nothingDone}. Try again.`),
+        { logger, message: 'Could not take the budget item rows lock in time', fields: { mode } }
+    );
 }
 
 /** Marks the event that carries a monthly item's money into its new envelope. */

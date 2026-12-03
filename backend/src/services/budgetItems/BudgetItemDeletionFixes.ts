@@ -27,7 +27,8 @@ import { UPLOAD_DIR } from '../attachments/AttachmentService.js';
 import { assertPeriodsOpen, assertTransactionsOpen, closedAmong, closedPeriodNamesOfTransactions } from '../budgetPeriods/closedPeriods.js';
 import { addPeriodRows } from '../budgetPeriods/periodRows.js';
 import { bulkUpdateTransactionsById } from '../transactions/update.js';
-import { lockOrRecordBusy, lockTransactions } from '../transactions/locks.js';
+import { lockTransactions } from '../transactions/locks.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { BudgetItemArchiveError, remainingCents } from './BudgetItemArchiveService.js';
 import { envelopeMoney, tenantPeriods, linked, periodRef } from './BudgetItemDeletionReport.js';
 import { BUDGET_ITEM_KIND_MISMATCH, kindDifferences } from './definitionLock.js';
@@ -78,12 +79,13 @@ async function fixItem(uuid: string): Promise<FixItem> {
 }
 
 /** A lock not granted in time, or a deadlock: 409 RECORD_BUSY, `nothingDone`. */
-const lockOrBusy = (lock: () => Promise<unknown>, nothingDone: string): Promise<void> =>
-  lockOrRecordBusy(lock, {
-    logger,
-    log: 'A budget item delete fix could not lock its rows in time',
-    message: `Another change to these budget items was being saved at the same time, so ${nothingDone}. Try again.`,
-  });
+const lockOrBusy = async (lock: () => Promise<unknown>, nothingDone: string): Promise<void> => {
+  await refuseIfBusy(
+    lock,
+    () => new ControlPlaneError(409, 'RECORD_BUSY', `Another change to these budget items was being saved at the same time, so ${nothingDone}. Try again.`),
+    { logger, message: 'A budget item delete fix could not lock its rows in time' }
+  );
+};
 
 const sameItem = () => new DomainError(400, SAME_BUDGET_ITEM, 'Choose another budget item: that is the one being deleted.');
 

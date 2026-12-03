@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import type { EmployerCreateBody, EmployerListQuery, EmployerResponse, EmployerUpdateBody } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
-import { errorCode, errorConstraint } from '../../utils/errors.js';
+import { violates } from '../../utils/errors.js';
 import { employerHasW2s } from '../w2s/W2Error.js';
 import { employerHasPaychecks, employerNameTaken, employerNotFound } from './PaycheckError.js';
 
@@ -78,7 +78,7 @@ const nameTaken = async (name: string, self: number | null): Promise<boolean> =>
   return result.rows.length > 0;
 };
 
-const isNameTaken = (err: unknown) => errorCode(err) === '23505' && errorConstraint(err) === EMPLOYER_NAME_KEY;
+const isNameTaken = (err: unknown) => violates(err, 'unique', EMPLOYER_NAME_KEY);
 
 /** POST /api/employers: a name no other employer of the ledger has (409 EMPLOYER_NAME_TAKEN, ignoring case and the spaces around it). */
 export async function createEmployer(body: EmployerCreateBody, userId: number): Promise<EmployerResponse> {

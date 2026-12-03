@@ -24,7 +24,7 @@ import {
   type PaycheckTaxTreatment,
 } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
-import { errorCode, errorConstraint } from '../../utils/errors.js';
+import { violates } from '../../utils/errors.js';
 import {
   categoryEffectLocked,
   categoryEffectMismatch,
@@ -258,7 +258,7 @@ async function nextPosition(parentId: number | null): Promise<number> {
 }
 
 /** A sibling's name taken at the write, by a request that raced past the check. */
-const isNameTaken = (err: unknown) => errorCode(err) === '23505' && errorConstraint(err) === SIBLING_NAME_INDEX;
+const isNameTaken = (err: unknown) => violates(err, 'unique', SIBLING_NAME_INDEX);
 
 /** `write`, a sibling's name taken at the write refused as 409 CATEGORY_NAME_TAKEN. */
 async function refusingNameTaken<T>(write: () => Promise<T>): Promise<T> {

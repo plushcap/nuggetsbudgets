@@ -15,7 +15,7 @@ import { invalidRequestError, notFoundError } from '../controlPlaneErrors.js';
 import { lockSecuritiesForWrite } from './securityLocks.js';
 import { accountHoldings } from './AccountAllocationService.js';
 import { SECURITY_TICKER_KEY, securitiesBusy } from './investmentErrors.js';
-import { isLockConflict } from '../transactions/locks.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import {
   EXPENSE_RATIO_PERCENT, SHARES, SHARE_VALUE_SCALE, WEIGHT_PERCENT, numericUnits, requestUnits, unitsToNumber, unitsToText, type DecimalValue,
 } from '../../utils/decimal.js';
@@ -31,13 +31,11 @@ const UNDERLYING_CREATES_LOCK_CLASS = 0x554e4453;
  * wait past the pool's lock_timeout, or a deadlock, is a 409 RECORD_BUSY, nothing written.
  */
 async function lockUnderlyingCreates(): Promise<void> {
-  try {
-    await sql`SELECT pg_advisory_xact_lock(${UNDERLYING_CREATES_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb());
-  } catch (err) {
-    if (!isLockConflict(err)) throw err;
-    logger.warn({ err }, 'A holdings snapshot could not take the lock on creating securities in time; nothing saved');
-    throw securitiesBusy();
-  }
+  await refuseIfBusy(
+    () => sql`SELECT pg_advisory_xact_lock(${UNDERLYING_CREATES_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb()),
+    securitiesBusy,
+    { logger, message: 'A holdings snapshot could not take the lock on creating securities in time; nothing saved' }
+  );
 }
 
 /** A request weight in percent as exact text, to the column's 6 places. */

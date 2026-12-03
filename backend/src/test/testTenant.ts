@@ -5,6 +5,7 @@ import { shareSchemaChangeLockInTransaction, withSchemaChangeLockShared } from '
 import { initializeSecrets } from '../utils/docker-secrets.js';
 import { servingRolePassword } from '../db/servingRole.js';
 import { PAYCHECK_DEFAULTS_SEED_SQL, paycheckDefaultsSeedParameter } from '../services/paychecks/defaults.js';
+import { violates } from '../utils/errors.js';
 
 /**
  * A fresh organization + tenant (ledger) + member user for one integration test file.
@@ -44,16 +45,13 @@ export interface TestTenant {
   cleanup(): Promise<void>;
 }
 
-// A delete blocked by a reference: foreign_key_violation, or restrict_violation for ON DELETE RESTRICT.
-const REFERENCED = new Set(['23503', '23001']);
+/** A delete blocked by a reference: a foreign key, or an ON DELETE RESTRICT one. */
+const blockedByReference = (err: unknown) => violates(err, 'foreignKey') || violates(err, 'restrict');
 /**
  * A delete a check at COMMIT refuses until its parents go too: a paycheck's lines without the
  * paycheck no longer add up to it (paychecks_totals). Deleting the paychecks takes their lines.
  */
-const blockedUntilParentsGo = (err: unknown) => {
-  const e = err as { code?: string; constraint?: string };
-  return e.code === '23514' && e.constraint === 'paychecks_totals';
-};
+const blockedUntilParentsGo = (err: unknown) => violates(err, 'check', 'paychecks_totals');
 
 function fixtureConnectionString(): string {
   const url = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
@@ -118,7 +116,7 @@ async function purgeTenant(client: PoolClient, tenantId: number): Promise<void> 
       try {
         await client.query(`DELETE FROM ${quoteIdent(table)} WHERE tenant_id = $1`, [tenantId]);
       } catch (err) {
-        if (!REFERENCED.has((err as { code?: string }).code ?? '') && !blockedUntilParentsGo(err)) throw err;
+        if (!blockedByReference(err) && !blockedUntilParentsGo(err)) throw err;
         blocked.push(table);
       }
     }

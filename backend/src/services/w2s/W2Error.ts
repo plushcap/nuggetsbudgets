@@ -1,4 +1,4 @@
-import { errorCode, errorConstraint } from '../../utils/errors.js';
+import { errorCode, errorConstraint, violates } from '../../utils/errors.js';
 import { createLogger } from '../../utils/logger.js';
 import { DomainError } from '../domainErrors.js';
 
@@ -50,7 +50,7 @@ export async function refusingUnstorable<T>(write: () => Promise<T>): Promise<T>
     if (errorCode(err) === '22001') {
       throw new W2Error(400, 'VALIDATION_ERROR', 'A text in it is longer than can be kept. Shorten its labels, names or notes, and send it again.');
     }
-    if (errorCode(err) === '23514' && /^w2(s|_lines)_/.test(errorConstraint(err) ?? '')) {
+    if (violates(err, 'check') && /^w2(s|_lines)_/.test(errorConstraint(err) ?? '')) {
       logger.warn({ err, constraint: errorConstraint(err) }, 'A W-2 value the request schema let through was refused by its table');
       throw new W2Error(
         400,

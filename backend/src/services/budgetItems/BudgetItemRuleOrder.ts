@@ -4,7 +4,7 @@ import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { present } from '../../utils/present.js';
 import { DomainError } from '../domainErrors.js';
-import { isLockConflict } from '../transactions/locks.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { BudgetItemMatchingRuleError, BudgetItemMatchingRules } from './BudgetItemMatchingRules.js';
 
 const logger = createLogger({ service: 'BudgetItemRuleOrder' });
@@ -54,18 +54,16 @@ export class BudgetItemRuleOrder {
       throw new BudgetItemMatchingRuleError(404, 'NOT_FOUND', 'The specified budget item does not exist', {}, { heading: 'Budget item not found' });
     }
 
-    try {
-      // Lock first, then read the order: a rule another request moved or re-prioritised while
-      // this one waited is read as that request left it. NO KEY UPDATE, the lock a priority's
-      // UPDATE takes: a bank sync holds the rules it matched by KEY SHARE, which this doesn't wait
-      // for. In id order, the order every writer of several rules locks them in (the bulk pause,
-      // BudgetItemRuleBulk), so two that share rules wait for each other rather than deadlock.
-      await sql`SELECT id FROM budget_item_matching_rules WHERE budget_item_id = ${item.id} ORDER BY id FOR NO KEY UPDATE`.execute(db);
-    } catch (err) {
-      if (!isLockConflict(err)) throw err;
-      logger.warn({ err }, 'Could not lock the budget item rules to reorder them');
-      throw new DomainError(409, 'RECORD_BUSY', 'These rules were being changed at the same time. Try again.');
-    }
+    // Lock first, then read the order: a rule another request moved or re-prioritised while
+    // this one waited is read as that request left it. NO KEY UPDATE, the lock a priority's
+    // UPDATE takes: a bank sync holds the rules it matched by KEY SHARE, which this doesn't wait
+    // for. In id order, the order every writer of several rules locks them in (the bulk pause,
+    // BudgetItemRuleBulk), so two that share rules wait for each other rather than deadlock.
+    await refuseIfBusy(
+      () => sql`SELECT id FROM budget_item_matching_rules WHERE budget_item_id = ${item.id} ORDER BY id FOR NO KEY UPDATE`.execute(db),
+      () => new DomainError(409, 'RECORD_BUSY', 'These rules were being changed at the same time. Try again.'),
+      { logger, message: 'Could not lock the budget item rules to reorder them' }
+    );
     const { rows } = await sql<{ id: number; uuid: string; priority: number | null }>`
       SELECT id, uuid, priority
         FROM budget_item_matching_rules
