@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import type { ZodError, ZodType } from 'zod';
+import { answerError } from '../utils/apiError.js';
 import { createLogger, pathOnly } from '../utils/logger.js';
+import { fieldProblems, validationRefusal } from '../services/domainErrors.js';
 import { answerMalformedId, hasMalformedId } from './routeParams.js';
 
 const logger = createLogger({ service: 'Validation' });
@@ -92,14 +94,6 @@ export function parsedQuery<T>(req: Request, schema: ZodType<T>): T {
   return parsed.value as T;
 }
 
-/**
- * Answer 400 with a failed body parse's field errors, as {@link validateBody} does. For a
- * handler whose schema depends on stored data, so it validates the body itself.
- */
-export function answerInvalidBody(req: Request, res: Response, error: ZodError): void {
-  answerInvalid(req, res, error, 'body');
-}
-
 function answerInvalid(
   req: Request,
   res: Response,
@@ -107,20 +101,10 @@ function answerInvalid(
   part: 'body' | 'query',
   codes: Readonly<Record<string, string>> = {}
 ): void {
-  const details = error.issues.map((issue) => ({
-    field: issue.path.join('.') || '(root)',
-    message: issue.message,
-  }));
+  const details = fieldProblems(error);
   const field = String(error.issues[0]?.path[0] ?? '');
-  const code = Object.prototype.hasOwnProperty.call(codes, field) ? codes[field] : 'VALIDATION_ERROR';
+  const code = (Object.prototype.hasOwnProperty.call(codes, field) ? codes[field] : undefined) ?? 'VALIDATION_ERROR';
   // The field names and Zod's messages only: never the values (a query can hold a search).
   logger.warn({ details, url: pathOnly(req.originalUrl) }, `Request ${part} validation failed`);
-  res.status(400).json({
-    error: 'Validation failed',
-    code,
-    // Surface the first issue's message at the top level so callers that
-    // read `message` (UI, older tests) get a human-readable reason.
-    message: details[0]?.message ?? 'Validation failed',
-    details,
-  });
+  answerError(validationRefusal(details, code), res);
 }

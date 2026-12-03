@@ -11,6 +11,7 @@
  * Never for an internal failure (a row that should be there and isn't, a database error):
  * that is a plain Error, answered 500 "Internal server error" without its text, and logged.
  */
+import type { ZodError } from 'zod';
 
 /** The statuses a refusal answers with: the caller's request (4xx), or a service it depends on (502–504). */
 export type RefusalStatus = 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 502 | 503 | 504;
@@ -83,4 +84,31 @@ export function refusalFromBody(
     details,
     { heading: error },
   ];
+}
+
+/** A field a request got wrong, and why: one entry of a refused body's or query's `details`. */
+export interface FieldProblem {
+  readonly field: string;
+  readonly message: string;
+}
+
+/** A failed parse's problems, one per issue: its path ('splits.1.amount'; '(root)' for the value itself) and message. */
+export function fieldProblems(error: ZodError): FieldProblem[] {
+  return error.issues.map((issue) => ({
+    field: issue.path.join('.') || '(root)',
+    message: issue.message,
+  }));
+}
+
+const VALIDATION_FAILED = 'Validation failed';
+
+/**
+ * A body or query string that fails its checks: 400 VALIDATION_ERROR (or the `code` a route
+ * kept from before it took a schema), its `error` "Validation failed", the first problem's
+ * reason as its `message` (so a caller that reads `message` has a reason people can read), and
+ * every problem, against its field, in `details`. validateBody's answer, and that of every
+ * other check that refuses a body as validateBody does.
+ */
+export function validationRefusal(details: readonly FieldProblem[], code = 'VALIDATION_ERROR'): DomainError {
+  return new DomainError(400, code, details[0]?.message ?? VALIDATION_FAILED, { details }, { heading: VALIDATION_FAILED });
 }

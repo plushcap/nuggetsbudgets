@@ -13,6 +13,7 @@ import { readCents, centsToAmount, centsToNumber, numericToCents, fitsAmount, in
 import { storeImage, imageUrl, deleteImageByUrl } from '../ImageService.js';
 import { accountBalanceService } from '../AccountBalanceService.js';
 import { BalanceRebalanceService } from '../BalanceRebalanceService.js';
+import { fieldProblems, validationRefusal } from '../domainErrors.js';
 import { AccountError, accountNotFound } from './AccountError.js';
 import { accountIdByUuid } from './AccountQueries.js';
 import { firstMissingReference, missingReferenceError } from '../tenantReferences.js';
@@ -249,14 +250,6 @@ function mappedAccountGroup(accountGroup: string, accountType: string): string {
   return accountGroups.enum.cash;
 }
 
-/** Why an account update's body was refused: the route answers it as an invalid body. */
-export class AccountUpdateInvalidError extends Error {
-  constructor(readonly zodError: z.ZodError) {
-    super('Invalid account update');
-    this.name = 'AccountUpdateInvalidError';
-  }
-}
-
 /**
  * Update an account from the edit form: its fields, its classification, hiding it
  * (`hide_account`) or closing it (`is_active: false`), and a new image, which replaces and
@@ -289,7 +282,12 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
   const accountId = stored.id;
 
   const parsed = accountUpdateSchemaFor(stored).safeParse(body);
-  if (!parsed.success) throw new AccountUpdateInvalidError(parsed.error);
+  if (!parsed.success) {
+    const details = fieldProblems(parsed.error);
+    // The field names and the schema's messages, never the values, as validateBody logs them.
+    logger.warn({ uuid, details }, 'Request body validation failed');
+    throw validationRefusal(details);
+  }
   const {
     name,
     type,

@@ -1,6 +1,8 @@
 import fsp from 'fs/promises';
 import type { NextFunction, Request, Response } from 'express';
+import { answerError } from '../utils/apiError.js';
 import { createLogger, pathOnly } from '../utils/logger.js';
+import { validationRefusal } from '../services/domainErrors.js';
 import { hasMalformedId } from './routeParams.js';
 import { nulTextMessage } from '@nuggets/shared';
 
@@ -54,7 +56,7 @@ function answerNulText(req: Request, res: Response, path: string, part: 'body' |
   const field = shownPath(path);
   const message = nulTextMessage(field);
   logger.warn({ details: [{ field }], url: pathOnly(req.originalUrl) }, `Request ${part} validation failed`);
-  res.status(400).json({ error: 'Validation failed', code: 'VALIDATION_ERROR', message, details: [{ field, message }] });
+  answerError(validationRefusal([{ field, message }]), res);
 }
 
 /** The MCP endpoint, as Express routes it: case-insensitively, with or without a trailing part. */

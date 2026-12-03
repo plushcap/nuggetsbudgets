@@ -2,7 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { tenantHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
 import { requireOrgAdmin } from '../middleware/tenant.js';
-import { answerInvalidBody, parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
+import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
 import {
   accountAdjustBalanceSchema,
   accountInstructionsSchema,
@@ -25,7 +25,6 @@ import {
   zeroBalanceAudit,
 } from '../services/accounts/AccountQueries.js';
 import {
-  AccountUpdateInvalidError,
   adjustAccountBalance,
   createAccount,
   deleteAccount,
@@ -125,12 +124,7 @@ export function createAccountsRoutes(): Router {
   router.put('/:uuid', upload.single('account_image'), refuseNulFields, tenantHandler(async (req, res) => {
     const uuid = String(req.params.uuid);
     logger.info({ uuid, hasFile: !!req.file }, 'Updating account');
-    try {
-      res.status(200).json(await updateAccount(uuid, req.body, uploadedImage(req), req.user.userId));
-    } catch (err) {
-      if (!(err instanceof AccountUpdateInvalidError)) throw err;
-      answerInvalidBody(req, res, err.zodError);
-    }
+    res.status(200).json(await updateAccount(uuid, req.body, uploadedImage(req), req.user.userId));
   }));
 
   // Delete account
