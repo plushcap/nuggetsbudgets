@@ -3,7 +3,6 @@ import { instant, nullableInstant } from './responses.js';
 import { EMAIL_MAX_LENGTH, EMAIL_TOO_LONG, membershipSummarySchema } from './organizations.js';
 import { personalAccessTokenScope } from './vocabulary.js';
 import {
-  DEFAULT_PASSWORD_POLICY,
   createNewPasswordSchema,
   passwordProblem,
   type PasswordPolicy,
@@ -47,10 +46,6 @@ export const createUserCreateSchema = (policy: PasswordPolicy) =>
       const problem = passwordProblem(value.password, policy, { email: value.email });
       if (problem) ctx.addIssue({ code: 'custom', path: ['password'], message: problem });
     });
-
-/** The create-user body under the default password policy. */
-export const userCreateSchema = createUserCreateSchema(DEFAULT_PASSWORD_POLICY);
-export type UserCreateInput = z.infer<typeof userCreateSchema>;
 
 /** PUT /api/admin/users/:uuid body (profile edit). Email is immutable and the
  * password is changed through a separate endpoint, so only first_name is

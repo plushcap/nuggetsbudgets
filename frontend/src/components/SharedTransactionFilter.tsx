@@ -2,12 +2,12 @@ import React, { useEffect, useState, useRef, useId } from 'react';
 import { Search, Filter, X } from 'lucide-react';
 import type { Account, BudgetItem, BudgetPeriod, User } from '../services/api';
 import { useSeededState } from '../hooks/useSeededState';
-import { Badge, Box, Button, Card, Flex, Select, Text, TextField } from '@radix-ui/themes';
+import { Badge, Box, Button, Flex, Select, Text, TextField } from '@radix-ui/themes';
 import CurrencyInput from './CurrencyInput';
 import FieldError, { fieldErrorProps } from './forms/FieldError';
 import RadixDatePicker from './RadixDatePicker';
 import { FilterChoice, FilterField } from './FilterBar';
-import { CARD_FLUSH, SMALL_TEXT, cx } from './templateStyles';
+import { SMALL_TEXT, cx } from './templateStyles';
 import { periodChoices, periodOptionLabel } from '../utils/budgetPeriods';
 import { personName } from '../utils/personName';
 import { REVIEW_STATUSES, REVIEW_STATUS_LABELS, TRANSACTION_TYPE_LABELS, type TransactionReviewStatus, type TransactionType, formatMoney, budgetItemStatus } from '@nuggets/shared';
@@ -75,10 +75,6 @@ export interface SharedTransactionFilterProps {
   onFiltersChange: (filters: TransactionFilters) => void;
   budgetPeriods: BudgetPeriod[];
   budgetItems: BudgetItem[];
-  loading?: boolean;
-  totalCount?: number;
-  filteredCount?: number;
-  className?: string;
   // Allow customization of which filters to show
   showFilters?: {
     search?: boolean;
@@ -91,11 +87,6 @@ export interface SharedTransactionFilterProps {
     /** "No budget item" among the budget items: for a list whose request can ask for it (the ledger's lists). */
     uncategorized?: boolean;
   };
-  /**
-   * `card` (the default): a card of its own, above a transaction table. `toolbar`: bare rows
-   * with hairlines, for the table's own card (`RadixTransactionTable`'s `toolbar`).
-   */
-  variant?: 'card' | 'toolbar';
   /** The views shown before the search box. */
   views?: TransactionFilterViews;
   /**
@@ -153,12 +144,7 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
   onFiltersChange,
   budgetPeriods,
   budgetItems,
-  loading = false,
-  totalCount = 0,
-  filteredCount = 0,
-  className = '',
   showFilters = ALL_SHOWN,
-  variant = 'card',
   views,
   viewKeys: pageViewKeys,
   accounts,
@@ -312,7 +298,7 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
     </Box>
   );
 
-  const rows = (
+  return (
     <>
       {/* Views and search */}
       {(views || showFilters.search) && (
@@ -421,19 +407,9 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
             </Button>
           )}
 
-          {(actions || variant === 'card') && (
+          {actions && (
             <Flex align="center" gap="2" ml="auto">
               {actions}
-              {/* The count, where the bar stands alone (inside a table's card its pager says it). */}
-              {variant === 'card' && !actions && !loading && (
-                <Text color="gray" className={SMALL_TEXT}>
-                  {filteredCount !== totalCount ? (
-                    <>Showing {filteredCount} of {totalCount} transactions</>
-                  ) : (
-                    <>{totalCount} transactions</>
-                  )}
-                </Text>
-              )}
             </Flex>
           )}
         </Flex>
@@ -581,13 +557,6 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
         </Box>
       )}
     </>
-  );
-
-  if (variant === 'toolbar') return rows;
-  return (
-    <Card className={cx(CARD_FLUSH, '[&>*:last-child]:border-b-0', className)}>
-      {rows}
-    </Card>
   );
 };
 

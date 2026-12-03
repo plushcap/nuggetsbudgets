@@ -55,7 +55,7 @@ import {
   updateCashFlow,
   updatePlan,
 } from '../services/retirement/RetirementPlanService.js';
-import { buildRetirementModel } from '../services/retirement/RetirementModelService.js';
+import { readRetirementModel } from '../services/retirement/RetirementModelService.js';
 import {
   deleteSocialSecurityStatement,
   getSocialSecurityStatement,
@@ -63,7 +63,6 @@ import {
 } from '../services/retirement/SocialSecurityStatementService.js';
 import { retirementClaiming, retirementProjection } from '../services/retirement/RetirementProjectionService.js';
 import { runModelWarnings } from '../services/retirement/simulationRunner.js';
-import { withTenant } from '../db/withTenant.js';
 
 const param = (req: AuthenticatedRequest, name: string): string => String(req.params[name]);
 
@@ -199,7 +198,7 @@ export function createRetirementRoutes(): Router {
    * thread. A plan past the limits has PLAN_TOO_LARGE in their place.
    */
   router.get('/plans/:uuid/model', tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
-    const answer = await withTenant(tenantId, () => buildRetirementModel(param(req, 'uuid'), { modelWarnings: false }));
+    const answer = await readRetirementModel(tenantId, param(req, 'uuid'));
     if (!answer.warnings.some((w) => w.code === 'PLAN_TOO_LARGE')) {
       const gone = new AbortController();
       res.once('close', () => {

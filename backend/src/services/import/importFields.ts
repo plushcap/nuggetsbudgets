@@ -3,6 +3,8 @@
  * and text cut to the columns that hold it. Each refuses what it can't read rather than
  * import it wrong.
  */
+import { DECIMAL_TEXT } from '@nuggets/shared';
+import { numericToCents } from '../../utils/money.js';
 import type { SimplefinTransaction } from './types.js';
 
 /** transactions.description is varchar(255); the whole text is kept in import_description. */
@@ -53,7 +55,7 @@ export function truncateChars(text: string, max: number): string {
  */
 export function parseImportAmount(raw: unknown): { text: string; cents: number } {
   const text = typeof raw === 'string' ? raw.trim() : typeof raw === 'number' && Number.isFinite(raw) ? String(raw) : '';
-  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(text)) {
+  if (!DECIMAL_TEXT.test(text)) {
     // Not the value: it's logged with the row's id, and may be an amount written
     // another way ("1,234.56").
     const what =
@@ -64,5 +66,5 @@ export function parseImportAmount(raw: unknown): { text: string; cents: number }
       : `a ${typeof raw}`;
     throw new Error(`SimpleFin sent an amount that isn't a number (${what})`);
   }
-  return { text, cents: Math.round(Number(text) * 100) };
+  return { text, cents: numericToCents(text) };
 }

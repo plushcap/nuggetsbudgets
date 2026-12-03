@@ -3,7 +3,8 @@ import { tagReportFlowMeasure, type SankeyDirection, type SankeyDrilldownItem, t
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
-import { notAReportRoot, reportPeriodNotFound, reportRootNotFound } from './reportErrors.js';
+import { notAReportRoot, reportRootNotFound } from './reportErrors.js';
+import { periodWindow, plannedPeriodCount, reportPeriodByUuid, transactionWindow } from './reportPeriods.js';
 
 const logger = createLogger({ service: 'SankeyReportService' });
 
@@ -86,12 +87,7 @@ export class SankeyReportService {
     let periodId: number | null = null;
     let periodName: string | null = null;
     if (input.budgetPeriodUuid) {
-      const period = await getDb()
-        .selectFrom('budget_period')
-        .select(['id', 'name', sql<string>`start_date::text`.as('start_date'), sql<string>`end_date::text`.as('end_date')])
-        .where('uuid', '=', input.budgetPeriodUuid)
-        .executeTakeFirst();
-      if (!period) throw reportPeriodNotFound();
+      const period = await reportPeriodByUuid(input.budgetPeriodUuid);
       periodId = period.id;
       periodName = period.name;
       startDate = period.start_date;
@@ -141,11 +137,7 @@ export class SankeyReportService {
 
   /** The window's transactions, by their tag in the root and their budget item. */
   private async actualMoney(rootId: number, periodId: number | null, startDate: string | null, endDate: string | null, includeTransfers: boolean) {
-    const window =
-      periodId !== null
-        ? sql`t.budget_period_id = ${periodId}`
-        : sql`(${startDate}::date IS NULL OR t.transaction_date >= ${startDate}::date)
-              AND (${endDate}::date IS NULL OR t.transaction_date <= ${endDate}::date)`;
+    const window = transactionWindow(periodId, startDate, endDate);
     const result = await sql<MoneyRow>`
       SELECT CASE WHEN tg.tag_id = ${rootId} THEN NULL ELSE tg.tag_id END AS tag_id,
              t.budget_item_id, bi.uuid AS budget_item_uuid, bi.name AS budget_item_name,
@@ -169,11 +161,7 @@ export class SankeyReportService {
 
   /** The window's planned amounts, by each budget item's tag in the root; and how many periods. */
   private async plannedMoney(rootId: number, periodId: number | null, startDate: string | null, endDate: string | null, includeTransfers: boolean) {
-    const window =
-      periodId !== null
-        ? sql`bp.id = ${periodId}`
-        : sql`(${startDate}::date IS NULL OR bp.start_date >= ${startDate}::date)
-              AND (${endDate}::date IS NULL OR bp.end_date <= ${endDate}::date)`;
+    const window = periodWindow(periodId, startDate, endDate);
     const result = await sql<MoneyRow>`
       WITH planned AS (
         SELECT bpi.budget_item_id,
@@ -196,17 +184,7 @@ export class SankeyReportService {
           ON tg.taggable_type = 'budget_item' AND tg.taggable_id = p.budget_item_id AND tg.report_root_id = ${rootId}
        GROUP BY 1, p.budget_item_id, bi.uuid, bi.name
     `.execute(getDb());
-    const periods =
-      periodId !== null
-        ? 1
-        : Number(
-            (
-              await sql<{ n: string }>`
-                SELECT COUNT(*)::text AS n FROM budget_period bp WHERE ${window}
-              `.execute(getDb())
-            ).rows[0]?.n ?? 0
-          );
-    return { rows: result.rows, periods };
+    return { rows: result.rows, periods: await plannedPeriodCount(periodId, window) };
   }
 }
 

@@ -1,8 +1,6 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
-  DECIMAL_TEXT,
-  DECIMAL_TEXT_MAX_LENGTH,
   PAYCHECK_COUNTS_AS,
   PAYCHECK_EFFECTS,
   PAYCHECK_SUMMARY_PERIODS,
@@ -17,7 +15,7 @@ import {
   queryString,
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { booleanInput } from '../schemas.js';
+import { booleanInput, decimalArg } from '../schemas.js';
 import { registerTool, type ToolContext } from './helpers.js';
 
 /**
@@ -30,9 +28,6 @@ import { registerTool, type ToolContext } from './helpers.js';
  * merged, reordered, deleted, and the defaults restored.
  */
 
-const DECIMAL_ARG_MESSAGE = 'must be a number, or a decimal number as text';
-/** An amount, hours or a rate: a number, or decimal text sent on unchanged (the backend reads it exactly). */
-const decimalArg = () => z.union([z.number(), z.string().trim().max(DECIMAL_TEXT_MAX_LENGTH, DECIMAL_ARG_MESSAGE).regex(DECIMAL_TEXT, DECIMAL_ARG_MESSAGE)]);
 const uuid = z.string().uuid();
 
 /**

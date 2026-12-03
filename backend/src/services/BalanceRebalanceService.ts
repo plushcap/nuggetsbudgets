@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { getDb } from '../db/withTenant.js';
+import { currentTenant, getDb } from '../db/withTenant.js';
 import { createLogger } from '../utils/logger.js';
 import { rowErrorFields } from '../utils/logSafeErrors.js';
 import { appToday } from '../utils/appDate.js';
@@ -166,7 +166,7 @@ export class BalanceRebalanceService {
     const row = await getDb()
       .selectFrom('tenants')
       .select('balance_adjustment_merchant_id')
-      .where('id', '=', sql<number>`current_setting('app.current_tenant_id', true)::int`)
+      .where('id', '=', currentTenant)
       .executeTakeFirst();
     return row?.balance_adjustment_merchant_id ?? null;
   }

@@ -19,8 +19,6 @@ export interface PageHeaderProps {
   subtitle?: React.ReactNode;
   /** Something beside the title: a status badge, "Beta". */
   badge?: React.ReactNode;
-  /** No longer drawn: the redesigned header has no icon tile. Kept so the pages that pass one still compile. */
-  icon?: React.ReactNode;
   /** The actions on the right (Radix Buttons; `size="3"` is the design's 40px page action). */
   actions?: React.ReactNode;
   /** Back navigation path; renders a back button when set */

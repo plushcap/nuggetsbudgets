@@ -57,6 +57,7 @@ import { retirementErrorText } from './retirementErrors';
 import { AmountField, SelectField, TextNumberField, amountValue, choicesOf, numberText, personChoices } from './formParts';
 import { CASH_FLOW_KIND_LABELS, END_LABELS, FREQUENCY_LABELS, INFLATION_LABELS, START_LABELS, cashFlowTiming, percentText } from './retirementText';
 import type { RetirementTabProps } from './types';
+import { usePlanRowSelection } from './usePlanRowSelection';
 
 /** The most years a flow may come back after (the server's every_n_years: a whole number from 1). */
 const EVERY_N_YEARS_MAX = 100;
@@ -291,8 +292,6 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
   const resetFields = useResetRetirementRowFieldsMutation();
   const { confirmAsync, dialogProps } = useConfirmation();
   const [dialog, setDialog] = useState<DialogState | null>(null);
-  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
-  const [datesOpen, setDatesOpen] = useState(false);
   const [busyField, setBusyField] = useState<string | null>(null);
   const flowFocus = useReturnFocus();
   const addTrigger = useRef<HTMLButtonElement>(null);
@@ -420,32 +419,21 @@ const RetirementCashFlows: React.FC<RetirementTabProps> = ({ answer, plan, base,
   // A pension or annuity of one of a married couple with no survivor percent: it stops at its owner's death.
   const survivorUnset = new Map(answer.warnings.filter((w) => w.code === 'PENSION_SURVIVOR_UNSET' && w.cash_flow_uuid !== undefined).map((w) => [w.cash_flow_uuid, w.message]));
 
-  // Another plan starts with nothing selected (the tab stays mounted while its model loads).
-  const [selectionPlan, setSelectionPlan] = useState(plan.uuid);
-  if (selectionPlan !== plan.uuid) {
-    setSelectionPlan(plan.uuid);
-    setSelected(new Set());
-    setDatesOpen(false);
-  }
-  // The selection in the table's order: only flows the plan still lists.
-  const selectedFlows = flows.map(({ flow }) => flow).filter((flow) => selected.has(flow.uuid));
-  if (datesOpen && selectedFlows.length === 0) setDatesOpen(false);
-  const clearSelection = () => setSelected(new Set());
+  const {
+    selected,
+    selectedRows: selectedFlows,
+    dialogOpen: datesOpen,
+    setDialogOpen: setDatesOpen,
+    clear: clearSelection,
+    toggle,
+    checkedOf,
+  } = usePlanRowSelection(
+    plan.uuid,
+    flows.map(({ flow }) => flow),
+    (flow) => flow.uuid,
+  );
   const allUuids = flows.map(({ flow }) => flow.uuid);
-  const toggle = (uuids: readonly string[]) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      const all = uuids.every((uuid) => current.has(uuid));
-      for (const uuid of uuids) {
-        if (all) next.delete(uuid);
-        else next.add(uuid);
-      }
-      return next;
-    });
-  const allChecked = (() => {
-    const count = allUuids.filter((uuid) => selected.has(uuid)).length;
-    return count === 0 ? false : count === allUuids.length ? true : 'indeterminate';
-  })();
+  const allChecked = checkedOf(allUuids);
 
   const removeSelected = async () => {
     const count = itemsText(selectedFlows.length);

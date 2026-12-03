@@ -29,8 +29,6 @@ import type {
   GoalCreateRequest,
   GoalResponse,
   GoalUpdateRequest,
-  goalProgressSnapshotResponseSchema,
-  goalProjectionResponseSchema,
   TenantUser,
   User as SharedAdminUser,
   TransactionPageResponse,
@@ -137,9 +135,6 @@ export type {
 } from '@nuggets/shared';
 /** A goal: goalResponseSchema. The list, one goal and the create/update answers carry different parts. */
 export type Goal = GoalResponse;
-/** A goal's progress at the end of one day: decimal text, computed when it is read. */
-export type GoalProgressSnapshot = z.infer<typeof goalProgressSnapshotResponseSchema>;
-export type GoalProjection = z.infer<typeof goalProjectionResponseSchema>;
 /** A goal create's body: goalCreateSchema's input, null or left out where the route takes either. */
 export type CreateGoalRequest = GoalCreateRequest;
 export type UpdateGoalRequest = GoalUpdateRequest;

@@ -15,7 +15,7 @@ import FormCard from '../FormCard';
 import FormSection from '../FormSection';
 import FormActions from '../FormActions';
 import InfoPopover, { type InfoCalcRow } from '../InfoPopover';
-import { Money, ledgerMoney } from '../LedgerMoneyFormat';
+import { Money } from '../LedgerMoneyFormat';
 import { PageStack } from '../PageContainer';
 import { SMALL_TEXT } from '../templateStyles';
 import { useFormReset } from '../../hooks/useFormReset';
@@ -28,13 +28,10 @@ import { Labelled } from './OverviewParts';
 import { TextNumberField, numberText } from './formParts';
 import { storedSettings } from './planChanges';
 import { retirementErrorText } from './retirementErrors';
-import { RELATIONSHIP_LABELS, ageOn, mediumDate } from './retirementText';
+import { RELATIONSHIP_LABELS, ageOn, mediumDate, projectedMoney } from './retirementText';
 import { coverOf, coverTotals, firstRetiredCover, healthcareAdults, healthcareChildren, medicareYear, monthsText } from './healthcareFigures';
 import { paycheckHintOf, premiumsByCategory } from './paycheckHints';
 import type { RetirementTabProps } from './types';
-
-/** Whole dollars: "$1,210". */
-const dollars = (cents: number): string => ledgerMoney(centsToAmount(cents), { wholeUnits: true });
 
 /** What the plan doesn't model about healthcare, said once on the tab. */
 export const HEALTHCARE_NOT_MODELLED =
@@ -141,7 +138,7 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
   };
 
   const firstRows: InfoCalcRow[] = first
-    ? [...first.people.map((p) => ({ label: nameOf(p.person_uuid), value: dollars(p.monthlyCents) })), { label: `A month in ${first.year}`, value: dollars(first.monthlyCents), total: true }]
+    ? [...first.people.map((p) => ({ label: nameOf(p.person_uuid), value: projectedMoney(p.monthlyCents) })), { label: `A month in ${first.year}`, value: projectedMoney(first.monthlyCents), total: true }]
     : [];
   const yearsRows: InfoCalcRow[] = covered.map((p) => {
     const t = coverOf(totals, p.uuid);
@@ -168,7 +165,7 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
               )}
             </Labelled>
           }
-          value={first ? `${dollars(first.monthlyCents)} / mo` : 'None'}
+          value={first ? `${projectedMoney(first.monthlyCents)} / mo` : 'None'}
           labelTone="gold"
           note={first ? `In ${first.year}, today’s dollars` : 'No years in the plan'}
         />
@@ -192,7 +189,7 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
                 <InfoPopover
                   label="About all paid before Medicare"
                   title="Before Medicare, in all"
-                  rows={[...payers.map(([uuid, t]) => ({ label: `${nameOf(uuid)}, ${monthsText(t.pre65Months)}`, value: dollars(t.pre65Cents) })), { label: 'In all', value: dollars(pre65Total), total: true }]}
+                  rows={[...payers.map(([uuid, t]) => ({ label: `${nameOf(uuid)}, ${monthsText(t.pre65Months)}`, value: projectedMoney(t.pre65Cents) })), { label: 'In all', value: projectedMoney(pre65Total), total: true }]}
                   foot="From the plan’s projection, at healthcare’s inflation."
                 >
                   Every Marketplace premium the plan pays, the adults’ before 65 and the children’s, added up in today’s dollars.
@@ -200,7 +197,7 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
               )}
             </Labelled>
           }
-          value={dollars(pre65Total)}
+          value={projectedMoney(pre65Total)}
           note="Today’s dollars"
         />
         <Stat
@@ -210,7 +207,7 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
                 <InfoPopover
                   label="About Medicare a year"
                   title="Medicare, a year"
-                  rows={[...medicare.people.map((p) => ({ label: nameOf(p.person_uuid), value: dollars(p.cents) })), { label: `In ${medicare.year}`, value: dollars(medicare.cents), total: true }]}
+                  rows={[...medicare.people.map((p) => ({ label: nameOf(p.person_uuid), value: projectedMoney(p.cents) })), { label: `In ${medicare.year}`, value: projectedMoney(medicare.cents), total: true }]}
                   foot="Each person’s figure is set below."
                 >
                   Medicare for everyone the plan covers, in the first whole year they are all on it: Part B, Part D and a Medigap plan unless their own figure is set.
@@ -218,7 +215,7 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
               )}
             </Labelled>
           }
-          value={medicare ? `${dollars(medicare.cents)} / yr` : 'None'}
+          value={medicare ? `${projectedMoney(medicare.cents)} / yr` : 'None'}
           note={medicare ? `From ${medicare.year}` : covered.length === 0 ? 'No one covered' : 'Not within the plan’s years'}
         />
       </StatBand>
@@ -315,7 +312,7 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
                   )}
                 </MoneyCell>
                 <Table.Cell>{lines ? monthsText(t.pre65Months) : '—'}</Table.Cell>
-                <MoneyCell>{lines ? dollars(t.pre65Cents) : '—'}</MoneyCell>
+                <MoneyCell>{lines ? projectedMoney(t.pre65Cents) : '—'}</MoneyCell>
                 <ActionsCell>{editButton(person)}</ActionsCell>
               </TableRow>
             );
@@ -386,7 +383,7 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
                   )}
                 </MoneyCell>
                 <Table.Cell>{cover ? monthsText(t.pre65Months) : '—'}</Table.Cell>
-                <MoneyCell>{cover ? dollars(t.pre65Cents) : '—'}</MoneyCell>
+                <MoneyCell>{cover ? projectedMoney(t.pre65Cents) : '—'}</MoneyCell>
                 <ActionsCell>
                   {person.in_plan ? (
                     editButton(person)
@@ -404,7 +401,7 @@ const RetirementHealthcare: React.FC<RetirementTabProps> = ({ answer, plan, base
 
       <HealthcareInflationCard settings={model.settings} plan={plan} base={base} isScenario={isScenario} />
 
-      <SectionCard title="Where the national figures come from" description={`As of ${mediumDate(RETIREMENT_HEALTHCARE_AS_OF)}. Medicare: Part B, Part D and Medigap Plan G, ${dollars(DEFAULT_MEDICARE_MONTHLY_CENTS)} a month.`} padded>
+      <SectionCard title="Where the national figures come from" description={`As of ${mediumDate(RETIREMENT_HEALTHCARE_AS_OF)}. Medicare: Part B, Part D and Medigap Plan G, ${projectedMoney(DEFAULT_MEDICARE_MONTHLY_CENTS)} a month.`} padded>
         <Flex direction="column" gap="3">
           <HealthcareSources />
           <Text as="p" size="2" color="gray">

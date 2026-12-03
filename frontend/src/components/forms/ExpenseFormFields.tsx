@@ -15,7 +15,7 @@ import { useHouseholdToday } from '../../hooks/useHouseholdToday';
 import { monthlyToTarget, requiredMonthlySavings } from '../../utils/envelopeSavings';
 import { fieldErrorProps, fieldErrorDescribedBy } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
-import { AppearanceFields, CategoryField, InstructionsField, NotesField, OptionalDate, PriorityField, TagFields, asBudgetItemForm } from './budgetItemFormParts';
+import { AppearanceFields, CategoryField, InstructionsField, NotesField, OptionalDate, PriorityField, StartingBalanceFields, TagFields, asBudgetItemForm } from './budgetItemFormParts';
 
 /**
  * Expense form shape + defaults, co-located with the shared fields component.
@@ -223,58 +223,7 @@ const ExpenseFormFields: React.FC<ExpenseFormFieldsProps> = ({
               />
             </FormField>
 
-            <FormField
-              label="Starting balance"
-              htmlFor={id('starting')}
-              error={errors.rollover_starting_balance?.message}
-              {...(startingBalanceNote ? { hint: startingBalanceNote } : {})}
-            >
-              <Controller
-                control={control}
-                name="rollover_starting_balance"
-                render={({ field }) => (
-                  <CurrencyInput
-                    id={id('starting')}
-                    name="rollover_starting_balance"
-                    {...optionalAmountInput(field)}
-                    {...fieldErrorProps(id('starting'), errors.rollover_starting_balance, startingBalanceNote ? fieldHintId(id('starting')) : undefined)}
-                    size="3"
-                    allowNegative
-                  />
-                )}
-              />
-            </FormField>
-
-            <FormField
-              label="Starting balance date"
-              htmlFor={id('starting-date')}
-              labelId={id('starting-date-label')}
-              error={errors.rollover_starting_balance_date?.message}
-              {...(startingBalanceDate?.hint ? { hint: startingBalanceDate.hint } : {})}
-            >
-              <Controller
-                control={control}
-                name="rollover_starting_balance_date"
-                render={({ field }) => (
-                  <OptionalDate
-                    id={id('starting-date')}
-                    labelId={id('starting-date-label')}
-                    value={field.value}
-                    onChange={(day) => field.onChange(day || null)}
-                    what="starting balance date"
-                    describedBy={fieldErrorDescribedBy(
-                      id('starting-date'),
-                      errors.rollover_starting_balance_date,
-                      startingBalanceDate?.hint ? fieldHintId(id('starting-date')) : undefined,
-                    )}
-                    disabled={startingBalanceDate?.disabled === true}
-                    canClear={startingBalanceDate?.canClear !== false}
-                    earliest={startingBalanceDate?.earliest ?? null}
-                    latest={startingBalanceDate?.latest ?? null}
-                  />
-                )}
-              />
-            </FormField>
+            <StartingBalanceFields form={shared} idPrefix={fieldId} label="Starting balance" note={startingBalanceNote} date={startingBalanceDate} />
           </>
         )}
 

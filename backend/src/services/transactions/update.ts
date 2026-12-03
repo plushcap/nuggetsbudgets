@@ -162,16 +162,18 @@ async function refuseSavingsMoveFiling(ids: number[], budgetItemId: number): Pro
  * nor any on a savings move left without its other side (400 SAVINGS_MOVE_PAIR_ONLY).
  */
 export async function bulkUpdateTransactions(
-  transactionUuids: unknown[],
+  transactionUuids: readonly string[],
   updates: Record<string, unknown>,
 ): Promise<{ updated: number; transactions: { id: number; uuid: string; review_status: string | null; status: string | null }[] }> {
-  // One at a time: they run on the request's transaction, where a Promise.all would only
-  // queue them on its connection.
-  const transactionIds: number[] = [];
-  for (const uuid of transactionUuids) {
-    const id = await transactionIdByUuid(uuid as string);
-    if (id !== null && id !== undefined) transactionIds.push(id);
-  }
+  // Their ids in one query, in the order sent: a uuid sent twice names its row twice, and one
+  // that names nothing is skipped. A text that isn't a uuid fails the cast, as each lookup's did.
+  const { rows } = await sql<{ id: number }>`
+    SELECT t.id
+      FROM unnest(${transactionUuids}::uuid[]) WITH ORDINALITY AS u(uuid, ord)
+      JOIN transactions t ON t.uuid = u.uuid
+     ORDER BY u.ord
+  `.execute(getDb());
+  const transactionIds = rows.map((row) => row.id);
   if (transactionIds.length === 0) throw notFound('No valid transactions found');
   return bulkUpdateTransactionsById(transactionIds, updates);
 }

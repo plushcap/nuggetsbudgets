@@ -54,7 +54,7 @@ import BillFormFields, {
 } from '../components/forms/BillFormFields';
 import { calculateNextPaymentDate, nextDueDate } from '../utils/billSchedule';
 import { amountSpent } from '../utils/budgetRemaining';
-import { centsToAmount, perMonthRoundedUp, toCents } from '../utils/currency';
+import { perMonthToCover } from '../utils/currency';
 import PageContainer from '../components/PageContainer';
 import TagRulesCard from '../components/tagRules/TagRulesCard';
 import { tagRulePaths } from '../components/tagRules/tagRulePaths';
@@ -62,10 +62,6 @@ import { tagRulePaths } from '../components/tagRules/tagRulePaths';
 
 /** Transactions per page in the history sidebar. */
 const HISTORY_PER_PAGE = 10;
-
-/** The day of a date the API sent as 'YYYY-MM-DD' or as a timestamp ('YYYY-MM-DDT…'). */
-// split always returns a first part, so [0] is there.
-const dayPart = (value: string): string => value.split('T')[0]!;
 
 /**
  * The frequency the form starts from: the bill's, or Monthly for one below 1, which an item may
@@ -188,13 +184,13 @@ const EditBillsPage: React.FC = () => {
       // Essential or Optional as stored. A bill without one (or with an older value) shows neither
       // and is saved without one until one is chosen, rather than as the add form's Essential.
       priority: budgetPriority.safeParse(billItem.priority).success ? budgetPriority.parse(billItem.priority) : null,
-      ...(nextPaymentDate ? { recurring_next_payment_date: dayPart(nextPaymentDate) } : {}),
+      ...(nextPaymentDate ? { recurring_next_payment_date: nextPaymentDate } : {}),
       icon: billItem.icon,
       color: billItem.color || '#F59E0B',
       default_budget_amount: billItem.default_budget_amount,
       rollover_target_amount: billItem.rollover_target_amount,
       rollover_starting_balance: billItem.rollover_starting_balance,
-      ...(startingBalanceDate ? { rollover_starting_balance_date: dayPart(startingBalanceDate) } : {}),
+      ...(startingBalanceDate ? { rollover_starting_balance_date: startingBalanceDate } : {}),
       notes: billItem.notes,
       ...(billItem.instructions != null ? { instructions: billItem.instructions } : {}),
     });
@@ -273,11 +269,7 @@ const EditBillsPage: React.FC = () => {
       // Calculate default_budget_amount if not provided
       let defaultBudgetAmount = formData.default_budget_amount;
       if (!defaultBudgetAmount && formData.recurring_payment_amount) {
-        const startingBalance = formData.rollover_starting_balance || 0;
-        // In whole cents, rounded up only when the months don't divide it: Math.ceil(x * 100)
-        // asked 150.31 of a 150.30 bill.
-        const remaining = centsToAmount(Math.max(0, toCents(formData.recurring_payment_amount) - toCents(startingBalance)));
-        defaultBudgetAmount = perMonthRoundedUp(remaining, frequency);
+        defaultBudgetAmount = perMonthToCover(formData.recurring_payment_amount, formData.rollover_starting_balance || 0, frequency);
       }
 
       const submitData = {

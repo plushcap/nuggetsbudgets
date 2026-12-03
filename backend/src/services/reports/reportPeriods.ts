@@ -1,4 +1,4 @@
-import { sql } from 'kysely';
+import { sql, type RawBuilder } from 'kysely';
 import type { ReportPeriod } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { reportPeriodNotFound } from './reportErrors.js';
@@ -34,6 +34,36 @@ export async function reportPeriodByUuid(uuid: string): Promise<ReportPeriodRow>
   const [row] = rows;
   if (!row) throw reportPeriodNotFound();
   return row;
+}
+
+/**
+ * The transactions a money report counts, as a condition on `t` (transactions): a budget
+ * period's are the ones filed under it (`periodId`), a range's the ones dated in it (either
+ * end open).
+ */
+export function transactionWindow(periodId: number | null, startDate: string | null, endDate: string | null): RawBuilder<unknown> {
+  return periodId !== null
+    ? sql`t.budget_period_id = ${periodId}`
+    : sql`(${startDate}::date IS NULL OR t.transaction_date >= ${startDate}::date)
+          AND (${endDate}::date IS NULL OR t.transaction_date <= ${endDate}::date)`;
+}
+
+/**
+ * The budget periods a report's planned amounts come from, as a condition on `bp`
+ * (budget_period): the period `periodId`, or a range's periods wholly inside it (either end open).
+ */
+export function periodWindow(periodId: number | null, startDate: string | null, endDate: string | null): RawBuilder<unknown> {
+  return periodId !== null
+    ? sql`bp.id = ${periodId}`
+    : sql`(${startDate}::date IS NULL OR bp.start_date >= ${startDate}::date)
+          AND (${endDate}::date IS NULL OR bp.end_date <= ${endDate}::date)`;
+}
+
+/** How many periods a planned report adds up: 1 for a budget period, else those `window` ({@link periodWindow}) picks. */
+export async function plannedPeriodCount(periodId: number | null, window: RawBuilder<unknown>): Promise<number> {
+  if (periodId !== null) return 1;
+  const { rows } = await sql<{ n: string }>`SELECT COUNT(*)::text AS n FROM budget_period bp WHERE ${window}`.execute(getDb());
+  return Number(rows[0]?.n ?? 0);
 }
 
 /**

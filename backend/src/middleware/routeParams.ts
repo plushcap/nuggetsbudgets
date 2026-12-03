@@ -1,4 +1,5 @@
 import type { NextFunction, Request, RequestHandler, Response, Router } from 'express';
+import { isUuid } from '@nuggets/shared';
 
 /**
  * Answer 404 for a path id that can't name anything, once the caller is authorized.
@@ -40,10 +41,10 @@ export const INTEGER_ID_PARAMS = ['tagId'] as const;
 /** Path params that are neither, which their handlers check themselves. */
 export const FREE_FORM_PARAMS = ['credentialId', 'fileName', 'templateType', 'year'] as const;
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INT4_MAX = 2147483647;
 
-export const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID_PATTERN.test(value);
+/** Whether a value is a uuid as text; the one check, from @nuggets/shared, re-exported for this module's importers. */
+export { isUuid };
 
 /** A positive integer that fits Postgres's `integer`, written plainly (no sign, no leading zero). */
 export const isIntegerId = (value: unknown): boolean =>

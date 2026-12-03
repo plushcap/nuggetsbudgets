@@ -14,6 +14,7 @@ import SectionCard from '../components/SectionCard';
 import AllocationBar, { type AllocationSegment } from '../components/AllocationBar';
 import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/TableCard';
 import PositionAccountGroup from '../components/investments/PositionAccountGroup';
+import { DESKTOP_ONLY, PHONE_ONLY, counted } from '../components/investments/reportFigures';
 import { Money } from '../components/LedgerMoneyFormat';
 import type { BarTone, TextTone } from '../components/displayTones';
 import { cx } from '../components/templateStyles';
@@ -41,10 +42,6 @@ const UNDERLYING_DISPLAY_LIMIT = 200;
 const BAR_SHARES = 5;
 const SHARE_TONES: readonly BarTone[] = ['ink', 'gold', 'blue', 'plum', 'green'];
 
-/** Columns a phone's table leaves out, and the lines under a row's first cell that stand in for them. */
-const DESKTOP_ONLY = 'max-sm:hidden';
-const PHONE_ONLY = 'sm:hidden';
-
 /** "asset_class" as "Asset class". */
 const dimensionLabel = (dimension: string): string => {
   const words = dimension.replace(/_/g, ' ');
@@ -59,9 +56,6 @@ const percentText = (weight: number): string => `${weight.toFixed(1)}%`;
 
 /** A gain green, a loss red, by its cents: under half a cent either way is the surface's own ink. */
 const gainTone = (cents: number): TextTone => (cents === 0 ? 'ink' : cents > 0 ? 'green' : 'red');
-
-/** "1 lot", "3 lots". */
-const counted = (count: number, one: string, many: string): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
 
 /** A weight bar's shares: the largest get a colour each, the rest the muted one; every share is listed with its weight. */
 const weightSegments = (rows: readonly { label: string; weight: number }[]): AllocationSegment[] =>

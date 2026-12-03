@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import { Button, Dialog, DropdownMenu, Flex, Select, Text } from '@radix-ui/themes';
 import { Lock } from 'lucide-react';
-import { BULK_TAG_MAX_TAGS, BULK_TAG_MAX_TRANSACTIONS, transactionReviewStatus } from '@nuggets/shared';
+import { BUDGET_PERIOD_CLOSED_CODE, BULK_TAG_MAX_TAGS, BULK_TAG_MAX_TRANSACTIONS, transactionReviewStatus } from '@nuggets/shared';
 import type { BudgetItem, BudgetPeriod, Tag, Transaction, TransactionBulkEdit, User } from '../../services/api';
 import { isSessionExpiredError } from '../../services/api/base';
 import { useApplyTagsToTransactionsMutation, useBulkUpdateTransactionsMutation } from '../../hooks/queries';
@@ -102,7 +102,7 @@ const TransactionBulkBar: React.FC<TransactionBulkBarProps> = ({ selected, budge
     toast.error(bothSidesRefusal(error, selected.map((transaction) => transaction.uuid)) ?? apiErrorMessage(error, fallback));
     // A period closed since the list was read: fetch the periods again, so the Edit dialog
     // stops offering it.
-    if (errorCode(error) === 'BUDGET_PERIOD_CLOSED') void queryClient.invalidateQueries({ queryKey: budgetKeys.periods() });
+    if (errorCode(error) === BUDGET_PERIOD_CLOSED_CODE) void queryClient.invalidateQueries({ queryKey: budgetKeys.periods() });
   };
 
   const finish = (message: string) => {

@@ -4,7 +4,7 @@ import { toast } from 'react-hot-toast';
 import { Button, Dialog, Flex, Select } from '@radix-ui/themes';
 import FormSelectRoot from '../forms/FormSelectRoot';
 import { useBudgetItemUsageQuery, useUpdateBudgetItemMutation } from '../../hooks/queries';
-import { formatCurrency } from '../../utils/currency';
+import { ledgerMoney } from '../LedgerMoneyFormat';
 import CurrencyInput from '../CurrencyInput';
 import { amountRangeProblem, nullableAmountInput } from '../forms/optionalAmount';
 import RadixDatePicker, { INVALID_TYPED_DATE_MESSAGE, isTypedDateValid } from '../RadixDatePicker';
@@ -148,7 +148,7 @@ const ConvertToBillDialog: React.FC<ConvertToBillDialogProps> = ({ open, onClose
             {rolloverLocked && <DefinitionLockedNote name={item.name} />}
             {holdsMoney && !rolloverLocked && (
               <Notice tone="warn">
-                It holds {formatCurrency(balance)}. A monthly bill doesn’t save up, so transfer that to another budget item from the Budget page first, or pick a longer frequency.
+                It holds {ledgerMoney(balance)}. A monthly bill doesn’t save up, so transfer that to another budget item from the Budget page first, or pick a longer frequency.
               </Notice>
             )}
             <FormActions>

@@ -8,7 +8,7 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { startRouteHarness, type RouteHarness } from './routeHarness.js';
 
 /**
- * Every list route reads its paging parameters with utils/pagination.ts or its bounds:
+ * Every list route reads its paging parameters with the shared query schemas (queryPage, queryInt):
  * a value that isn't a whole number, is below 1, or is huge is the default
  * or the cap, never a negative or NaN LIMIT/OFFSET (a 500). The investments routes refuse
  * one with a 400 first (their query schemas). Through the real app, under RLS.

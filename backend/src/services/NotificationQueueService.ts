@@ -1,14 +1,9 @@
 import { sql } from 'kysely';
-import { getDb } from '../db/withTenant.js';
+import { currentTenant, getDb } from '../db/withTenant.js';
 import { createLogger } from '../utils/logger.js';
 import { notificationStatus } from '@nuggets/shared';
 
 const logger = createLogger({ service: 'NotificationQueueService' });
-
-// The queue is read under RLS; naming the tenant as well keeps a role that
-// bypasses RLS (the CI database role is a superuser) from sending another
-// tenant's notifications.
-const currentTenant = sql<number>`current_setting('app.current_tenant_id', true)::int`;
 
 export interface QueuedNotification {
   id: number;

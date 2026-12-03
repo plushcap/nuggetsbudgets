@@ -376,18 +376,18 @@ describe('CurrencyInput', () => {
   });
 
   it('tells unreadable text from an empty box, typed or pasted', async () => {
-    // Both are null to onChange; an optional field's form refuses the one and not the other.
-    const onUnreadableChange = vi.fn();
-    render(<Theme><CurrencyInput value={null} onChange={() => {}} onUnreadableChange={onUnreadableChange} /></Theme>);
+    // Both are null to onChange, which says which: an optional field's form refuses the one and not the other.
+    const onChange = vi.fn();
+    render(<Theme><CurrencyInput value={null} onChange={onChange} /></Theme>);
     await userEvent.type(box(), '1.234');
-    expect(onUnreadableChange).toHaveBeenLastCalledWith(true);
+    expect(onChange).toHaveBeenLastCalledWith(null, true);
     await userEvent.clear(box());
-    expect(onUnreadableChange).toHaveBeenLastCalledWith(false);
+    expect(onChange).toHaveBeenLastCalledWith(null, false);
     await userEvent.paste('1.234,5,6');
-    expect(onUnreadableChange).toHaveBeenLastCalledWith(true);
+    expect(onChange).toHaveBeenLastCalledWith(null, true);
     await userEvent.clear(box());
     await userEvent.paste('$1,234.56');
-    expect(onUnreadableChange).toHaveBeenLastCalledWith(false);
+    expect(onChange).toHaveBeenLastCalledWith(1234.56, false);
   });
 
   it('shows the value with thousands separators, and the plain number while focused', async () => {
@@ -519,13 +519,11 @@ describe('CurrencyInput', () => {
   it('keeps and flags letters, typed or pasted, instead of dropping them', async () => {
     // A pasted 1e2 was read as 12; typed, the e vanished and the box showed 12.
     const onChange = vi.fn();
-    const onUnreadableChange = vi.fn();
-    render(<Theme><CurrencyInput value={null} onChange={onChange} onUnreadableChange={onUnreadableChange} /></Theme>);
+    render(<Theme><CurrencyInput value={null} onChange={onChange} /></Theme>);
     await userEvent.click(box());
     await userEvent.paste('1e2');
     // null, and unreadable: its form refuses it rather than read it as empty.
     expect(onChange).toHaveBeenLastCalledWith(null, true);
-    expect(onUnreadableChange).toHaveBeenLastCalledWith(true);
     expect(box()).toHaveValue('1e2');
     await userEvent.tab();
     expect(box()).toHaveValue('1e2');
@@ -536,7 +534,6 @@ describe('CurrencyInput', () => {
     await userEvent.type(box(), '1e2');
     expect(box()).toHaveValue('1e2');
     expect(onChange).toHaveBeenLastCalledWith(null, true);
-    expect(onUnreadableChange).toHaveBeenLastCalledWith(true);
     // Without the letter it's an amount.
     await userEvent.type(box(), '{Backspace}{Backspace}02');
     expect(box()).toHaveValue('102');
@@ -544,7 +541,6 @@ describe('CurrencyInput', () => {
     await userEvent.clear(box());
     // Empty isn't unreadable.
     expect(onChange).toHaveBeenLastCalledWith(null, false);
-    expect(onUnreadableChange).toHaveBeenLastCalledWith(false);
   });
 
   it('reads a pasted amount with its currency code', async () => {

@@ -14,7 +14,7 @@ import RadixBudgetItemSelector from '../RadixBudgetItemSelector';
 import PageLoader from '../PageLoader';
 import Notice from '../Notice';
 import FormActions from '../FormActions';
-import { formatCurrency } from '../../utils/currency';
+import { ledgerMoney } from '../LedgerMoneyFormat';
 import { DateUtils } from '../../utils/dateUtils';
 import { useSeededState } from '../../hooks/useSeededState';
 import { sameBudgetItemKind } from '@nuggets/shared';
@@ -131,7 +131,7 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
               {` · ${plural(data.rules, 'matching rule', 'matching rules')}`}
               {data.budget_periods > 0 && ` · budgets in ${plural(data.budget_periods, 'period', 'periods')}`}
               {data.attachments > 0 && ` · ${plural(data.attachments, 'attachment', 'attachments')}`}
-              {data.balance !== 0 && ` · holds ${formatCurrency(data.balance)}`}
+              {data.balance !== 0 && ` · holds ${ledgerMoney(data.balance)}`}
             </Dialog.Description>
 
             {data.archived ? (
@@ -149,7 +149,7 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
               <>
                 {funded && (
                   <Notice tone="warn">
-                    It holds {formatCurrency(data.balance)}. Transfer that to another budget item from the Budget page first; an envelope with money in it can’t be archived or merged.
+                    It holds {ledgerMoney(data.balance)}. Transfer that to another budget item from the Budget page first; an envelope with money in it can’t be archived or merged.
                   </Notice>
                 )}
 

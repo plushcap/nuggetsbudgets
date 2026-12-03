@@ -12,7 +12,7 @@ import type {
   ResolveBillOccurrenceInput,
   UnplacedBillPayment,
 } from '@nuggets/shared';
-import { getDb, withSavepoint } from '../../db/withTenant.js';
+import { currentTenant, getDb, withSavepoint } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { addDays, addMonths, daysBetween, dueDateIn, monthsBetween } from './schedule.js';
 import { createLogger } from '../../utils/logger.js';
@@ -23,10 +23,6 @@ import { violatesKey } from '../../utils/errors.js';
 import { billResolution, billPaymentMatch, transactionType } from '@nuggets/shared';
 
 const logger = createLogger({ service: 'BillService' });
-
-// Every query here also runs under RLS; naming the tenant as well keeps a role
-// that bypasses RLS (the CI database role is a superuser) from mixing tenants.
-const currentTenant = sql<number>`current_setting('app.current_tenant_id', true)::int`;
 
 /** A transaction within this many days of a due date is matched to it automatically. */
 export const paymentWindowDays = 10;

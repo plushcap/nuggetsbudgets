@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   BasisConversionBody,
-  BasisEntryCreateBody,
   BasisEntryUpdateBody,
   BasisOpeningBody,
   BasisRuleCreateBody,
@@ -9,11 +8,8 @@ import type {
   BasisTransactionEntriesBody,
 } from '@nuggets/shared';
 import {
-  applyBasisRules,
-  createBasisEntry,
   createBasisRule,
   deleteBasisEntry,
-  deleteBasisRule,
   getRetirementBasis,
   getTransactionBasis,
   putBasisOpening,
@@ -56,14 +52,11 @@ function useBasisWrite<A, R>(write: (args: A) => Promise<R>) {
   });
 }
 
-export const useCreateBasisEntry = () => useBasisWrite(({ accountUuid, body }: { accountUuid: string; body: BasisEntryCreateBody }) => createBasisEntry(accountUuid, body));
 export const useUpdateBasisEntry = () => useBasisWrite(({ uuid, body }: { uuid: string; body: BasisEntryUpdateBody }) => updateBasisEntry(uuid, body));
 export const useDeleteBasisEntry = () => useBasisWrite((uuid: string) => deleteBasisEntry(uuid));
 export const useRecordBasisConversion = () => useBasisWrite(({ accountUuid, body }: { accountUuid: string; body: BasisConversionBody }) => recordBasisConversion(accountUuid, body));
 export const usePutBasisOpening = () => useBasisWrite(({ accountUuid, body }: { accountUuid: string; body: BasisOpeningBody }) => putBasisOpening(accountUuid, body));
-export const useApplyBasisRules = () => useBasisWrite((accountUuid: string) => applyBasisRules(accountUuid));
 export const useCreateBasisRule = () => useBasisWrite(({ accountUuid, body }: { accountUuid: string; body: BasisRuleCreateBody }) => createBasisRule(accountUuid, body));
 export const useUpdateBasisRule = () => useBasisWrite(({ uuid, body }: { uuid: string; body: BasisRuleUpdateBody }) => updateBasisRule(uuid, body));
-export const useDeleteBasisRule = () => useBasisWrite((uuid: string) => deleteBasisRule(uuid));
 export const usePutTransactionBasis = () =>
   useBasisWrite(({ transactionUuid, body }: { transactionUuid: string; body: BasisTransactionEntriesBody }) => putTransactionBasis(transactionUuid, body));

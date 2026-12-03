@@ -102,9 +102,6 @@ export type W2Box13Flag = (typeof W2_BOX13_FLAGS)[number];
 /** The most lines a W-2 has here: box 12's and box 14's entries and its lines of boxes 15-20. */
 export const W2_LINES_MAX = 40;
 
-/** An employer identification number as printed (box b): two digits, a hyphen, seven digits. */
-export const W2_EIN = /^[0-9]{2}-[0-9]{7}$/;
-
 // ---------------------------------------------------------------------------
 // Requests
 // ---------------------------------------------------------------------------

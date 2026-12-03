@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import { EARLIER_PERIOD_OPEN_CODE, LATER_PERIOD_CLOSED_CODE, PERIOD_BEFORE_CLOSED_CODE } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { isLockConflict } from '../transactions/locks.js';
@@ -32,11 +33,11 @@ const logger = createLogger({ service: 'BudgetPeriodOrder' });
 const PERIOD_ORDER_LOCK_CLASS = 0x42504f52;
 
 /** The code of the 409 a close answers while an earlier period is open. */
-export const EARLIER_PERIOD_OPEN = 'EARLIER_PERIOD_OPEN';
+export const EARLIER_PERIOD_OPEN = EARLIER_PERIOD_OPEN_CODE;
 /** The code of the 409 a reopen answers while a later period is closed. */
-export const LATER_PERIOD_CLOSED = 'LATER_PERIOD_CLOSED';
+export const LATER_PERIOD_CLOSED = LATER_PERIOD_CLOSED_CODE;
 /** The code of the 409 creating a period answers when a later period is closed. */
-export const PERIOD_BEFORE_CLOSED = 'PERIOD_BEFORE_CLOSED';
+export const PERIOD_BEFORE_CLOSED = PERIOD_BEFORE_CLOSED_CODE;
 
 /** A period as an order refusal names it, with its month for a link to it. */
 export interface OrderedPeriod {

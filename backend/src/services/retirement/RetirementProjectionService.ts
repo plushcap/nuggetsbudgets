@@ -11,8 +11,7 @@ import {
   type RetirementProjectionAnswer,
   type RetirementProjectionDetail,
 } from '@nuggets/shared';
-import { withTenant } from '../../db/withTenant.js';
-import { buildRetirementModel } from './RetirementModelService.js';
+import { readRetirementModel } from './RetirementModelService.js';
 import { limitReached, planTooLong, simulationTooLarge } from './RetirementError.js';
 import { runClaiming, runProjection, type WorkerRunOptions } from './simulationRunner.js';
 
@@ -72,7 +71,7 @@ export async function retirementProjection(
   run: WorkerRunOptions = {},
 ): Promise<RetirementProjectionAnswer> {
   // The model's own warnings are the job's, in the worker.
-  const answer = await withTenant(tenantId, () => buildRetirementModel(planUuid, { modelWarnings: false }));
+  const answer = await readRetirementModel(tenantId, planUuid);
   refuseOversizedPlan(answer);
   return runProjection(projectionJob(answer, detail, simulate), userId, run);
 }
@@ -83,7 +82,7 @@ export async function retirementProjection(
  * Read only: nothing is written. A plan past the limits is refused first, as the projection is.
  */
 export async function retirementClaiming(tenantId: number, userId: number, planUuid: string, run: WorkerRunOptions = {}): Promise<RetirementClaimingAnswer> {
-  const answer = await withTenant(tenantId, () => buildRetirementModel(planUuid, { modelWarnings: false }));
+  const answer = await readRetirementModel(tenantId, planUuid);
   refuseOversizedPlan(answer);
   return runClaiming(answer.model, answer.plan, userId, run);
 }

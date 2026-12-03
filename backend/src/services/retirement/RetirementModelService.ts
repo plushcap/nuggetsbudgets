@@ -27,7 +27,6 @@ import {
   phasesProblem,
   retirementPlanSettingsPatchSchema,
   mergeRetirementSettings,
-  retirementModelWarnings,
   retirementPlanSettingsSchema,
   spendingAmountBasis,
   suggestedTaxTreatment,
@@ -59,10 +58,10 @@ import { statementRecordsByPerson } from './SocialSecurityStatementService.js';
 import { paycheckHintsOf } from './paycheckHints.js';
 import { loansOf } from './loans.js';
 import { readTenantMoneyFormat } from '../tenantMoneyFormat.js';
-import { getDb } from '../../db/withTenant.js';
+import { getDb, withTenant } from '../../db/withTenant.js';
 import { CATEGORY_NAME_BELOW_TOP, CATEGORY_TOP_NAME, CATEGORY_TOP_UUID } from '../categories/categoryTop.js';
 import { appToday } from '../../utils/appDate.js';
-import { addDays, addMonths, firstOfMonth } from '../../utils/calendarDate.js';
+import { addDays, addMonths, firstOfMonth, monthsBetween } from '../../utils/calendarDate.js';
 import { createLogger } from '../../utils/logger.js';
 import { numericToCents } from '../../utils/money.js';
 import { accountBalanceService } from '../AccountBalanceService.js';
@@ -305,10 +304,6 @@ async function spendingBasisOf(today: string, unfiled: { count: number; cents: n
   };
 }
 
-/** Calendar months from one 'YYYY-MM-DD' day's month to another's. */
-const monthsBetween = (from: string, to: string): number =>
-  (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7));
-
 /** A stored settings document read as the schema reads it; one that no longer reads (a key since removed) falls back, logged. */
 function readSettings(planId: number, stored: unknown): RetirementPlanSettingsPatch {
   const parsed = retirementPlanSettingsPatchSchema.safeParse(stored ?? {});
@@ -325,11 +320,11 @@ const centsOrNull = (value: string | null): number | null => (value === null ? n
 
 
 /**
- * The model answer. `modelWarnings: false` leaves out retirementModelWarnings (the warnings of the
- * model itself, which run a projection): the routes have them worked out in a worker thread
- * (modelWarningsOf), off the main thread and after the transaction.
+ * The model answer, without retirementModelWarnings (the warnings of the model itself, which run
+ * a projection): the routes have them worked out in a worker thread (runModelWarnings), off the
+ * main thread and after the transaction. A plan past the limits has PLAN_TOO_LARGE in their place.
  */
-export async function buildRetirementModel(planUuid: string, { modelWarnings = true } = {}): Promise<RetirementModelAnswer> {
+export async function buildRetirementModel(planUuid: string): Promise<RetirementModelAnswer> {
   const plan = await planByUuid(planUuid);
   const base = plan.parent_plan_id === null ? plan : await getDb()
     .selectFrom('retirement_plans')
@@ -783,9 +778,10 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
     cash_flows: modelFlows,
     settings,
   };
-  // What the model itself may not mean: a death age already passed, a pension that stops at a death,
-  // a surplus with nowhere to go. Those run the projection once: not for a plan past the limits,
-  // which the projection route refuses (a birth date stored before they were checked).
+  // What the model itself may not mean (a death age already passed, a pension that stops at a death,
+  // a surplus with nowhere to go) runs the projection once, in the routes' worker: not for a plan past
+  // the limits, which has this warning in their place and the projection route refuses (a birth date
+  // stored before they were checked).
   const horizon = planHorizonYears(model);
   const inPlan = model.people.filter((p) => p.in_plan).length;
   if (horizon > RETIREMENT_LIMITS.horizon_years || inPlan > RETIREMENT_LIMITS.plan_people) {
@@ -797,8 +793,6 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
           ? `This plan would run ${horizon} years, more than the ${RETIREMENT_LIMITS.horizon_years} a plan may, so it can’t be projected. Check the birth dates and planning ages of its people.`
           : `This plan models ${inPlan} people, more than the ${RETIREMENT_LIMITS.plan_people} a plan may, so it can’t be projected. Take someone out of it.`,
     });
-  } else if (modelWarnings) {
-    warnings.push(...retirementModelWarnings(model));
   }
   return {
     plan: { uuid: plan.uuid, name: plan.name, is_scenario: scenario !== null, base_plan_uuid: base.uuid },
@@ -832,6 +826,11 @@ export async function buildRetirementModel(planUuid: string, { modelWarnings = t
     spending_basis: spendingBasis,
     money: { currency, us: currency === 'USD' },
   };
+}
+
+/** {@link buildRetirementModel} in a short transaction of `tenantId`'s, for a route with none open (tenantNetworkHandler). */
+export function readRetirementModel(tenantId: number, planUuid: string): Promise<RetirementModelAnswer> {
+  return withTenant(tenantId, () => buildRetirementModel(planUuid));
 }
 
 /**

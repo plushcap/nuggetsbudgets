@@ -63,9 +63,9 @@ import { retirementErrorText } from './retirementErrors';
 import { fieldLabel } from './retirementFieldLabel';
 import { bodyToSend } from './scenarioBody';
 import { AmountField, DateField, SelectField, TextNumberField, amountText, amountValue, numberText, type Choice } from './formParts';
-import { HOUSEHOLD_PEOPLE_PATH, RELATIONSHIP_LABELS, ageOn, ageText, mediumDate, monthYear, percentText } from './retirementText';
+import { HOUSEHOLD_PEOPLE_PATH, RELATIONSHIP_LABELS, ageOn, ageText, mediumDate, monthYear, percentText, projectedMoney } from './retirementText';
 import { planHolds, workingPeople } from './overviewFigures';
-import { paycheckHintOf, salaryBasisLine, salaryFromPaychecks, wholeMoney } from './paycheckHints';
+import { paycheckHintOf, salaryBasisLine, salaryFromPaychecks } from './paycheckHints';
 import type { RetirementTabProps } from './types';
 
 const FRA = 'fra';
@@ -692,7 +692,7 @@ export const PlanPersonDialog: React.FC<PlanPersonDialogProps> = ({
                           <Notice
                             variant="bar"
                             tone="neutral"
-                            title={paycheckSalary === null ? 'From paychecks: no year of pay yet' : `From paychecks: ${wholeMoney(paycheckSalary * 100)} a year`}
+                            title={paycheckSalary === null ? 'From paychecks: no year of pay yet' : `From paychecks: ${projectedMoney(paycheckSalary * 100)} a year`}
                             {...(paycheckSalary !== null && {
                               actions: (
                                 <Button

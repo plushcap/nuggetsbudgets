@@ -5,10 +5,8 @@ import SectionCard from '../../SectionCard';
 import KeyValueList, { KeyValueRow, type KeyValueItem } from '../../KeyValueList';
 import Notice from '../../Notice';
 import { ledgerMoney } from '../../LedgerMoneyFormat';
-import { formatCalendarDate } from '../../../utils/dateUtils';
+import { MEDIUM_DATE, formatCalendarDate } from '../../../utils/dateUtils';
 import { BeforeAfter, joinNames, plural, type DeletionItem } from './deletionParts';
-
-const SHORT_DATE: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
 
 /** What goes with one item, a line for each kind of thing it has (and its lines, always). */
 export function warningRows(item: DeletionItem): KeyValueItem[] {
@@ -43,7 +41,7 @@ export function warningRows(item: DeletionItem): KeyValueItem[] {
       label: 'Its bill reminders',
       value: plural(w.bills.occurrences, 'due date', 'due dates'),
       note: w.bills.upcoming_due_dates.length > 0
-        ? `Coming: ${w.bills.upcoming_due_dates.map((day) => formatCalendarDate(day, 'en-US', SHORT_DATE)).join(', ')}.`
+        ? `Coming: ${w.bills.upcoming_due_dates.map((day) => formatCalendarDate(day, 'en-US', MEDIUM_DATE)).join(', ')}.`
         : 'None coming in the next twelve months.',
     },
     w.retirement_spending.rows > 0 && {

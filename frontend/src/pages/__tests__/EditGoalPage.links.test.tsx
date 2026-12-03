@@ -26,7 +26,7 @@ const goal = {
   name: 'Vacation',
   description: 'trip',
   target_amount: 5000,
-  target_date: '2027-01-01T00:00:00.000Z',
+  target_date: '2027-01-01',
   estimated_monthly_contribution: 200,
   status: 'active',
   image_path: '/api/images/0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',

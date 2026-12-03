@@ -153,22 +153,14 @@ describe('SharedTransactionFilter', () => {
     expect(onFiltersChange).toHaveBeenCalledWith({ search: 'rent', transactionType: 'transfer' });
   });
 
-  it('draws bare rows for a table card, or a card of its own with the count', () => {
-    const { container, rerender } = render(
+  it('draws bare rows, for the table card it sits in', () => {
+    const { container } = render(
       <Theme>
-        <SharedTransactionFilter variant="toolbar" filters={{}} onFiltersChange={vi.fn()} budgetPeriods={[]} budgetItems={[]} totalCount={12} filteredCount={12} />
+        <SharedTransactionFilter filters={{}} onFiltersChange={vi.fn()} budgetPeriods={[]} budgetItems={[]} />
       </Theme>,
     );
     expect(container.querySelector('.rt-Card')).toBeNull();
     expect(container.querySelectorAll('[data-filter-row]')).toHaveLength(2);
-    expect(screen.queryByText('12 transactions')).not.toBeInTheDocument();
-    rerender(
-      <Theme>
-        <SharedTransactionFilter filters={{}} onFiltersChange={vi.fn()} budgetPeriods={[]} budgetItems={[]} totalCount={12} filteredCount={12} />
-      </Theme>,
-    );
-    expect(container.querySelector('.rt-Card')).not.toBeNull();
-    expect(screen.getByText('12 transactions')).toBeInTheDocument();
   });
 
   it('counts the filters set under More filters, and clears back to the page\'s own', () => {

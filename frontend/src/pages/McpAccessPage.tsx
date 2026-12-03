@@ -28,7 +28,7 @@ import {
 } from '../services/api';
 import { useMcpTokensQuery, useMintMcpTokenMutation, useRevokeMcpTokenMutation } from '../hooks/queries';
 import { logger } from '../utils/logger';
-import { formatInstantDate } from '../utils/dateUtils';
+import { MEDIUM_DATE, formatInstantDate } from '../utils/dateUtils';
 import { PERSONAL_ACCESS_TOKEN_SCOPES, PERSONAL_ACCESS_TOKEN_SCOPE_LABELS as SCOPE_LABELS, vocabularyLabel, personalAccessTokenScope } from '@nuggets/shared';
 import { oneOf } from '../utils/vocabularyOptions';
 import PageContainer from '../components/PageContainer';
@@ -37,10 +37,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** A token this close to its end is counted, and marked, as expiring. */
 const EXPIRING_DAYS = 30;
 
-const DAY_FORMAT = { year: 'numeric', month: 'short', day: 'numeric' } as const;
-
 /** The local day of an instant ("Nov 14, 2026"). */
-const formatDay = (value: string): string => formatInstantDate(value, undefined, DAY_FORMAT);
+const formatDay = (value: string): string => formatInstantDate(value, undefined, MEDIUM_DATE);
 
 /** The local day and time of an instant, for a tooltip. */
 function formatMoment(value: string): string {

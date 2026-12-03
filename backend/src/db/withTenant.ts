@@ -54,6 +54,15 @@ export function getDb(): Transaction<DB> {
 }
 
 /**
+ * The transaction's tenant (app.current_tenant_id, which {@link withTenant} sets), as SQL,
+ * for a query that names its tenant in a filter as well as running under RLS. It reads the
+ * setting without current_tenant_id()'s check: on a connection where no tenant was ever set
+ * it is NULL, which a filter matches nothing by, where current_tenant_id() raises "no tenant
+ * is set".
+ */
+export const currentTenant = sql<number>`current_setting('app.current_tenant_id', true)::int`;
+
+/**
  * The organization-scoped DB handle: the innermost transaction with
  * `app.current_organization_id` set, so RLS scopes the organization tables
  * (organization_simplefin_connections, organization_price_sync_settings,

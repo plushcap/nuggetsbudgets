@@ -12,7 +12,10 @@ import RadixDatePicker from '../RadixDatePicker';
 import TagSelector from '../TagSelector';
 import { TAKEN_OFF_STAYS_OFF, tagRuleOrigin } from '../tagRules/tagOrigin';
 import CategoryPicker from '../CategoryPicker';
-import { fieldErrorProps } from './FieldError';
+import CurrencyInput from '../CurrencyInput';
+import type { StartingBalanceDateControl } from '../budget/DefinitionLock';
+import { fieldErrorDescribedBy, fieldErrorProps } from './FieldError';
+import { optionalAmountInput } from './optionalAmount';
 
 /**
  * The fields the income, expense and bill forms share, each as a `FormField` for a
@@ -244,3 +247,67 @@ export const OptionalDate: React.FC<OptionalDateProps> = ({
     )}
   </Flex>
 );
+
+interface StartingBalanceFieldsProps {
+  form: AnyBudgetItemForm;
+  idPrefix: string;
+  /** The amount's label: "Starting balance", or "Envelope starting balance" on a bill. */
+  label: string;
+  /** Under the starting balance: where a change of it is filed when its month is closed (the edit page's). */
+  note: string | null;
+  /** How the starting balance date may change: the days the picker offers, whether it is off, and why. */
+  date: StartingBalanceDateControl | null;
+}
+
+/** An envelope's starting balance and its date, as the expense and bill forms ask for them. */
+export const StartingBalanceFields: React.FC<StartingBalanceFieldsProps> = ({ form, idPrefix, label, note, date }) => {
+  const id = (name: string) => `${idPrefix}-${name}`;
+  const { control, formState: { errors } } = form;
+  return (
+    <>
+      <FormField label={label} htmlFor={id('starting')} error={errors.rollover_starting_balance?.message} {...(note ? { hint: note } : {})}>
+        <Controller
+          control={control}
+          name="rollover_starting_balance"
+          render={({ field }) => (
+            <CurrencyInput
+              id={id('starting')}
+              name="rollover_starting_balance"
+              {...optionalAmountInput(field)}
+              {...fieldErrorProps(id('starting'), errors.rollover_starting_balance, note ? fieldHintId(id('starting')) : undefined)}
+              size="3"
+              allowNegative
+            />
+          )}
+        />
+      </FormField>
+
+      <FormField
+        label="Starting balance date"
+        htmlFor={id('starting-date')}
+        labelId={id('starting-date-label')}
+        error={errors.rollover_starting_balance_date?.message}
+        {...(date?.hint ? { hint: date.hint } : {})}
+      >
+        <Controller
+          control={control}
+          name="rollover_starting_balance_date"
+          render={({ field }) => (
+            <OptionalDate
+              id={id('starting-date')}
+              labelId={id('starting-date-label')}
+              value={field.value}
+              onChange={(day) => field.onChange(day || null)}
+              what="starting balance date"
+              describedBy={fieldErrorDescribedBy(id('starting-date'), errors.rollover_starting_balance_date, date?.hint ? fieldHintId(id('starting-date')) : undefined)}
+              disabled={date?.disabled === true}
+              canClear={date?.canClear !== false}
+              earliest={date?.earliest ?? null}
+              latest={date?.latest ?? null}
+            />
+          )}
+        />
+      </FormField>
+    </>
+  );
+};

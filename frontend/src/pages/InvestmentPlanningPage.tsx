@@ -18,13 +18,13 @@ import AdvisoryDisclaimer from '../components/AdvisoryDisclaimer';
 import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import { BLOCK_GAP, cx } from '../components/templateStyles';
 import { fieldErrorProps } from '../components/forms/FieldError';
-import { DAY_FORMAT, DESKTOP_ONLY, PHONE_ONLY, sumCents } from '../components/investments/reportFigures';
+import { DESKTOP_ONLY, PHONE_ONLY, sumCents } from '../components/investments/reportFigures';
 import { useAccountsQuery } from '../hooks/queries/accounts';
 import { useSecuritiesQuery, useSellTaxImpactQuery, useTaxLossHarvestQuery, useConcentrationQuery } from '../hooks/queries/investments';
 import type { SellTaxImpactParams } from '../services/api/investments';
 import { apiErrorMessage } from '../utils/errors';
 import { centsOf } from '../utils/currency';
-import { formatCalendarDate } from '../utils/dateUtils';
+import { MEDIUM_DATE, formatCalendarDate } from '../utils/dateUtils';
 import { decimalTextProblem } from '../utils/decimalText';
 import { focusFirstError } from '../utils/focusFirstError';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -49,7 +49,7 @@ const METHOD_SHORT: Record<CostBasisMethod, string> = {
   average_cost: 'average cost',
 };
 
-const dayText = (day: string) => formatCalendarDate(day, undefined, DAY_FORMAT);
+const dayText = (day: string) => formatCalendarDate(day, undefined, MEDIUM_DATE);
 /** A day within weeks of today, without its year: "Dec 2". */
 const shortDay = (day: string) => formatCalendarDate(day, undefined, { month: 'short', day: 'numeric' });
 /** A rate typed as a fraction (0.24) as "24%". */

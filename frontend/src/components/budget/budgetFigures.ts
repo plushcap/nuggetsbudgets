@@ -2,6 +2,7 @@ import { formatMoney, budgetExpenseType, type BudgetStatus } from '@nuggets/shar
 import type { BudgetPeriodItem } from '../../services/api';
 import { centsOf } from '../../utils/currency';
 import type { BarTone, StatusTone } from '../displayTones';
+import { ledgerMoney } from '../LedgerMoneyFormat';
 
 /**
  * The Budget page's per-item figures, worked out in whole cents: a
@@ -115,13 +116,13 @@ const NEGATIVE = 'text-[var(--red-11)]';
 export function styledAmount(amount: unknown): StyledAmount {
   const cents = centsOf(amount);
   return {
-    text: formatMoney(cents / 100, { negative: 'parentheses' }),
+    text: ledgerMoney(cents / 100),
     className: cents < 0 ? NEGATIVE : '',
   };
 }
 
 /** An amount in accounting style with no colour of its own: a row's Actual, a group's totals. */
-export const plainAmount = (amount: unknown): string => formatMoney(centsOf(amount) / 100, { negative: 'parentheses' });
+export const plainAmount = (amount: unknown): string => ledgerMoney(centsOf(amount) / 100);
 
 /** The kind of figures an item has, for budgetStatus: an income item's, or an expense's. */
 export const statusKind = (item: Pick<BudgetPeriodItem, 'expense_type'>): 'expense' | 'income' =>

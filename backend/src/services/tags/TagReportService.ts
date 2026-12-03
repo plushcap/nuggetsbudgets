@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import { isUuid } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { tagNotFound, tagSummaryNotFound } from './TagError.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
@@ -7,8 +8,6 @@ import { oneRow } from '../../utils/present.js';
 import { withClosedPeriodNames } from '../budgetPeriods/closedPeriods.js';
 import { transactionIdByUuid } from '../transactions/lookup.js';
 import { withCategories } from '../transactions/categories.js';
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** A report's optional range: inclusive calendar days (YYYY-MM-DD). */
 export interface DateRange {
@@ -333,10 +332,10 @@ export class TagReportService {
     transactionUuid: string,
     range: DateRange
   ): Promise<{ previous: string | null; next: string | null; position: number } | null> {
-    if (!UUID_PATTERN.test(uuid)) throw tagNotFound();
+    if (!isUuid(uuid)) throw tagNotFound();
     const tagId = await tagIdOf(uuid);
     if (tagId === null) throw tagNotFound();
-    if (!UUID_PATTERN.test(transactionUuid)) return null;
+    if (!isUuid(transactionUuid)) return null;
     const transactionId = await transactionIdByUuid(transactionUuid);
     if (transactionId === null) return null;
     const tagIds = await tagAndDescendantIds(tagId);

@@ -1,5 +1,4 @@
 import {
-  PERSONAL_ACCESS_TOKEN_DEFAULT_LIFETIME,
   PERSONAL_ACCESS_TOKEN_LIFETIMES,
   PERSONAL_ACCESS_TOKEN_SCOPES,
   personalAccessTokenScope,
@@ -49,7 +48,6 @@ export function toTokenScope(value: string): TokenScope {
 /** The lifetimes a token may be minted with: 30, 90 or 365 days. */
 export const TOKEN_LIFETIMES = PERSONAL_ACCESS_TOKEN_LIFETIMES;
 export type TokenLifetime = (typeof TOKEN_LIFETIMES)[number];
-export const DEFAULT_TOKEN_LIFETIME: TokenLifetime = PERSONAL_ACCESS_TOKEN_DEFAULT_LIFETIME;
 
 /**
  * The ledger routes the MCP tools call, as `METHOD /path` in Express's notation (the

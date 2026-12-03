@@ -20,16 +20,12 @@ import { splitsSince } from './splitUnits.js';
 import { assertNoCorporateActionAfter, type SplitBefore } from './CorporateActionService.js';
 import { ControlPlaneError, invalidRequestError, notFoundError } from '../controlPlaneErrors.js';
 import {
-  CENTS, PER_SHARE, SHARES, assertFits, centsNumber, divRound, numericUnits, pow10, requestCents, requestUnits,
-  unitsToNumber, unitsToText, type DecimalValue,
+  CENTS, PER_SHARE, SHARES, assertFits, centsNumber, centsText, divRound, numericUnits, perShareText, pow10, requestCents,
+  requestUnits, shareText, unitsToNumber, type DecimalValue,
 } from '../../utils/decimal.js';
 import { costBasisMethod, holdingEventType } from '@nuggets/shared';
 
 const logger = createLogger({ service: 'HoldingsService' });
-
-const shareText = (units: bigint) => unitsToText(units, SHARES.scale);
-const perShareText = (units: bigint) => unitsToText(units, PER_SHARE.scale);
-const centsText = (cents: bigint) => unitsToText(cents, CENTS.scale);
 
 /**
  * Whether a lot acquired on `acquisitionDate` is covered when nothing says: from 2012-01-01 on.

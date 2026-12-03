@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_RETIREMENT_SETTINGS, projectRetirement, type RetirementModel } from '@nuggets/shared';
-import { dollarsFileTag, dollarsText, inflationFactor, scaleMoney, yearsInDollars } from '../retirementDollars';
+import { byYearInDollars, dollarsFileTag, dollarsText, inflationFactor, scaleMoney } from '../retirementDollars';
 
 const model: RetirementModel = {
   start_date: '2027-01-01',
@@ -47,15 +47,15 @@ describe('scaleMoney', () => {
   });
 });
 
-describe('yearsInDollars', () => {
+describe('byYearInDollars', () => {
   const { years } = projectRetirement(model);
 
   it('gives the years as they are in today’s dollars', () => {
-    expect(yearsInDollars(years, model, 'today')).toBe(years);
+    expect(byYearInDollars(years, model, 'today')).toBe(years);
   });
 
   it('turns each year’s figures into future dollars at the plan’s inflation, from its start', () => {
-    const future = yearsInDollars(years, model, 'future');
+    const future = byYearInDollars(years, model, 'future');
     const at = (list: readonly (typeof years)[number][], year: number) => list.find((y) => y.year === year);
     const first = at(future, 2027);
     expect(first?.total_balance_cents).toBe(at(years, 2027)?.total_balance_cents);
@@ -79,7 +79,7 @@ describe('yearsInDollars', () => {
       spending: [{ budget_item_uuid: 'rent', name: 'Rent', monthly_cents: 100_000, essential: true, fate: 'continues', change_percent: null, milestone: null, inflation_class: 'none', follows_curve: false }],
     };
     const real = projectRetirement(fixed).years;
-    const future = yearsInDollars(real, fixed, 'future');
+    const future = byYearInDollars(real, fixed, 'future');
     expect(real[0]?.year).toBe(2026);
     expect(future[0]?.spending.total_cents).toBe(2 * 100_000);
     for (const y of future.slice(1, 30)) expect(Math.abs(y.spending.total_cents - 12 * 100_000), String(y.year)).toBeLessThanOrEqual(1);

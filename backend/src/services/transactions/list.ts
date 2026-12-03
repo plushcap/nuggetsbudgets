@@ -1,5 +1,5 @@
 import { sql, type RawBuilder, type Selectable } from 'kysely';
-import type { TransactionCategoryResponse, TransactionFilterQuery } from '@nuggets/shared';
+import { isUuid, type TransactionCategoryResponse, type TransactionFilterQuery } from '@nuggets/shared';
 import type { Transactions } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
 import { arrivedInClosedPeriod, withClosedPeriodNames, closedPeriodNamesOfTransactions } from '../budgetPeriods/closedPeriods.js';
@@ -119,14 +119,12 @@ type SplitChildRow = {
 
 const NO_CATEGORY: TransactionCategoryResponse = { category_uuid: null, category_name: null, category_source: null, category_rule_name: null };
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * The id of the row of `table` with this uuid, as SQL: NULL for a malformed uuid (or
  * none), so a filter on it matches nothing instead of failing the query.
  */
 function idByUuid(table: 'merchants' | 'budget_items' | 'accounts', uuid: unknown) {
-  return typeof uuid === 'string' && UUID_PATTERN.test(uuid)
+  return isUuid(uuid)
     ? sql`(SELECT x.id FROM ${sql.table(table)} x WHERE x.uuid = ${uuid})`
     : sql`NULL`;
 }
@@ -359,7 +357,7 @@ export async function transactionNeighbours(
   query: PageOnlyQuery,
 ): Promise<{ previous: string | null; next: string | null; position: number } | null> {
   // A value that isn't a uuid names no transaction (cast, it would fail the query: a 500).
-  if (!UUID_PATTERN.test(uuid)) return null;
+  if (!isUuid(uuid)) return null;
   const transactionId = await transactionIdByUuid(uuid);
   if (!transactionId) return null;
   const filters = sql.join(pageFilters(query), sql``);

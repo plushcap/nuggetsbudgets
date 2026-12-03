@@ -274,7 +274,7 @@ describe('Archiving a budget item while money moves to it', () => {
     const madeIt = new Promise<void>((resolve) => { made = resolve; });
     // The real period creation, held open (uncommitted) once it has made the period.
     const creating = withTenant(tenant.tenantId, async () => {
-      await new BudgetService().createBudgetPeriod(2402, 3, tenant.userId, false);
+      await new BudgetService().createBudgetPeriod(2402, 3, tenant.userId);
       made();
       await held;
     });

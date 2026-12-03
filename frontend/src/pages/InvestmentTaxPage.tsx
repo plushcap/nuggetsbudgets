@@ -15,11 +15,12 @@ import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/T
 import AdvisoryDisclaimer from '../components/AdvisoryDisclaimer';
 import { Money } from '../components/LedgerMoneyFormat';
 import { cx } from '../components/templateStyles';
-import { counted, lossTone, sumCents, DAY_FORMAT, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
+import { counted, lossTone, sumCents, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
+import { sharesText } from '../components/investments/LotsTable';
 import { useRealizedGainLossQuery, useWashSalesQuery, useDividendHistoryQuery } from '../hooks/queries/investments';
 import { downloadCsv, type InvestmentDateRange } from '../services/api/investments';
 import { centsToAmount } from '../utils/currency';
-import { formatCalendarDate, todayLocal } from '../utils/dateUtils';
+import { MEDIUM_DATE, formatCalendarDate, todayLocal } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { logger } from '../utils/logger';
 
@@ -36,9 +37,6 @@ function chosenYear(param: string | null, thisYear: string): string {
 
 /** A tax year's days: the calendar year. Every year is no range at all. */
 const yearRange = (year: string): InvestmentDateRange => (year === ALL_YEARS ? {} : { start_date: `${year}-01-01`, end_date: `${year}-12-31` });
-
-/** A sale's shares as recorded, without the zeros a NUMERIC pads them with. */
-const sharesText = (shares: number): string => shares.toLocaleString(undefined, { maximumFractionDigits: 6 });
 
 const InvestmentTaxPage: React.FC = () => {
   const [params, setParams] = useSearchParams();
@@ -217,7 +215,7 @@ const InvestmentTaxPage: React.FC = () => {
               </Table.Header>
               <Table.Body>
                 {realized.map((row, at) => {
-                  const sold = formatCalendarDate(row.sell_date, undefined, DAY_FORMAT);
+                  const sold = formatCalendarDate(row.sell_date, undefined, MEDIUM_DATE);
                   const term = row.is_long_term ? 'Long' : 'Short';
                   return (
                     <TableRow key={`${row.security_id}-${row.sell_date}-${at}`} align="center">
@@ -327,7 +325,7 @@ const InvestmentTaxPage: React.FC = () => {
                   const dividendClass = record.is_qualified ? 'Qualified' : 'Ordinary';
                   return (
                     <TableRow key={`${record.ticker}-${record.pay_date}-${at}`} align="center">
-                      <Table.Cell className="whitespace-nowrap">{record.pay_date ? formatCalendarDate(record.pay_date, undefined, DAY_FORMAT) : '—'}</Table.Cell>
+                      <Table.Cell className="whitespace-nowrap">{record.pay_date ? formatCalendarDate(record.pay_date, undefined, MEDIUM_DATE) : '—'}</Table.Cell>
                       <Table.RowHeaderCell>
                         <Flex direction="column">
                           <Text weight="medium">{record.ticker}</Text>
@@ -364,11 +362,11 @@ const InvestmentTaxPage: React.FC = () => {
                 </Table.Header>
                 <Table.Body>
                   {washSales.map((sale, at) => {
-                    const sold = formatCalendarDate(sale.sell_date, undefined, DAY_FORMAT);
+                    const sold = formatCalendarDate(sale.sell_date, undefined, MEDIUM_DATE);
                     // The replacement lot's own day: before the sale or after it. The day the match was
                     // recorded under (detection_date) is the sale's for either, so it can't say which.
                     const replacement = sale.replacement_date
-                      ? `Bought ${formatCalendarDate(sale.replacement_date, undefined, DAY_FORMAT)}`
+                      ? `Bought ${formatCalendarDate(sale.replacement_date, undefined, MEDIUM_DATE)}`
                       : 'Bought within 30 days of the sale';
                     return (
                       <TableRow key={`${sale.ticker}-${sale.sell_date}-${at}`} align="center">

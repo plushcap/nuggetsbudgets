@@ -347,17 +347,32 @@ export const authenticateToken = authenticateSession;
  * this keeps routes that must never take one closed even if that list grows.
  */
 export const requireInteractiveSession = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  if (!passesInteractiveSession(req, res)) return;
+  return next();
+};
+
+/**
+ * The checks of {@link requireInteractiveSession}, which answer a request that fails them: 401
+ * AUTH_REQUIRED with no signed-in user, then 403 INTERACTIVE_SESSION_REQUIRED for a personal
+ * access token or a request with no browser session. Whether it passed (nothing answered).
+ */
+function passesInteractiveSession(
+  req: AuthenticatedRequest,
+  res: Response,
+): req is AuthenticatedRequest & { user: RequestUser; session: NonNullable<AuthenticatedRequest['session']> } {
   if (!req.user) {
-    return res.status(401).json({ error: 'Authentication required', code: 'AUTH_REQUIRED' });
+    res.status(401).json({ error: 'Authentication required', code: 'AUTH_REQUIRED' });
+    return false;
   }
   if (req.patId !== undefined || !req.session?.id) {
-    return res.status(403).json({
+    res.status(403).json({
       error: 'This needs a signed-in browser session, not a personal access token',
       code: 'INTERACTIVE_SESSION_REQUIRED',
     });
+    return false;
   }
-  return next();
-};
+  return true;
+}
 
 /**
  * Step-up: require a signed-in browser session whose user proved their password or
@@ -369,15 +384,7 @@ export const requireInteractiveSession = (req: AuthenticatedRequest, res: Respon
  * to an organization, and an organization admin inviting someone.
  */
 export const requireRecentReauth = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-  if (!req.user) {
-    return res.status(401).json({ error: 'Authentication required', code: 'AUTH_REQUIRED' });
-  }
-  if (req.patId !== undefined || !req.session?.id) {
-    return res.status(403).json({
-      error: 'This needs a signed-in browser session, not a personal access token',
-      code: 'INTERACTIVE_SESSION_REQUIRED',
-    });
-  }
+  if (!passesInteractiveSession(req, res)) return;
   try {
     if (!(await sessionService.isRecentlyReauthenticated(req.session.id))) {
       logger.info({ userId: req.user.userId, url: pathOnly(req.originalUrl) }, 'Step-up required: no recent re-authentication');

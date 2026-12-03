@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z, type ZodRawShape } from 'zod';
-import { QueryStringError } from '@nuggets/shared';
+import { QueryStringError, UUID_PATTERN } from '@nuggets/shared';
 import { NuggetsApiClient, NuggetsApiError } from '../client.js';
 
 /** The logging the MCP layer needs (pino's signature), so it can log through the host's logger. */
@@ -84,7 +84,6 @@ function jsonContent(value: unknown) {
   return { content: [{ type: 'text' as const, text }] };
 }
 
-const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CODE_SHAPE = /^[A-Za-z0-9_.:-]{1,64}$/;
 const FIELD_SHAPE = /^[A-Za-z0-9_.[\]-]{1,128}$/;
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
@@ -96,7 +95,7 @@ const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
  */
 function ownShape(key: string | undefined): RegExp | null {
   if (key === undefined) return null;
-  if (key === 'uuid' || key.endsWith('_uuid') || key.endsWith('_uuids')) return UUID_SHAPE;
+  if (key === 'uuid' || key.endsWith('_uuid') || key.endsWith('_uuids')) return UUID_PATTERN;
   if (key === 'code' || key === 'kind' || key === 'requestId') return CODE_SHAPE;
   if (key === 'field' || key === 'fields') return FIELD_SHAPE;
   return null;

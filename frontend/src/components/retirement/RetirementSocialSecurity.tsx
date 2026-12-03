@@ -38,11 +38,8 @@ import { moneyLasts, planHolds, shareText, workingPeople } from './overviewFigur
 import { usePlanChanges } from './planChanges';
 import { useRetirementClaimGrid, useRetirementSimulation } from './useRetirementProjection';
 import { RetryButton, WORKER_FAILED_TEXT } from './WorkerFailure';
-import { ageOfDay, ageText, monthYear } from './retirementText';
+import { ageOfDay, ageText, monthYear, projectedMoney } from './retirementText';
 import type { RetirementTabProps } from './types';
-
-/** A month's check in whole dollars: "$3,210". */
-const monthly = (cents: number): string => ledgerMoney(centsToAmount(cents), { wholeUnits: true });
 
 /** The adults whose Social Security the tab is about: in the plan, of an age to have a record (self, spouse, partner). */
 const adultsOf = (model: RetirementModel): RetirementModelPerson[] => model.people.filter((p) => p.in_plan && takesSocialSecurityStatement(p.relationship));
@@ -200,9 +197,9 @@ const TryIt: React.FC<TryItProps> = (props) => {
   const lastsNow = changed ? (triedRun.value && variant ? moneyLasts(variant, triedRun.value).value : '…') : lastsWas;
   const shown = lifeTried ?? lifePlan;
   const lifeRows: InfoCalcRow[] = [
-    ...shown.byPerson.map((p) => ({ label: `${nameOf(p.uuid)}’s record`, value: monthly(p.cents) })),
-    ...((variant ?? model).settings.ss_cut.enabled ? [{ label: 'Less the trust-fund allowance', value: `−${monthly(shown.uncut - shown.total)}` }] : []),
-    { label: 'Lifetime', value: monthly(shown.total), total: true },
+    ...shown.byPerson.map((p) => ({ label: `${nameOf(p.uuid)}’s record`, value: projectedMoney(p.cents) })),
+    ...((variant ?? model).settings.ss_cut.enabled ? [{ label: 'Less the trust-fund allowance', value: `−${projectedMoney(shown.uncut - shown.total)}` }] : []),
+    { label: 'Lifetime', value: projectedMoney(shown.total), total: true },
   ];
   const cutPercents = [...new Set([20, 30, initial.cut.percent])].sort((a, b) => a - b);
   const cutYear = initial.cut.from_year;
@@ -256,7 +253,7 @@ const TryIt: React.FC<TryItProps> = (props) => {
               <Choices
                 key={person.uuid}
                 label={`${person.name} claims at`}
-                aside={check === null ? 'No benefit' : `${monthly(check)} / month`}
+                aside={check === null ? 'No benefit' : `${projectedMoney(check)} / month`}
                 value={claim % 12 === 0 ? String(claim / 12) : ''}
                 options={CLAIM_YEARS.filter((y) => y * 12 >= c.min_claim_age_months || y === 70).map((y) => ({ value: String(y), label: String(y), plan: initial.claims[person.uuid] === y * 12 }))}
                 onChange={(value) => setTried({ ...tried, claims: { ...tried.claims, [person.uuid]: Math.max(c.min_claim_age_months, Number(value) * 12) } })}
@@ -324,8 +321,8 @@ const TryIt: React.FC<TryItProps> = (props) => {
                   </InfoPopover>
                 </Labelled>
               }
-              was={monthly(lifePlan.total)}
-              now={lifeTried ? monthly(lifeTried.total) : null}
+              was={projectedMoney(lifePlan.total)}
+              now={lifeTried ? projectedMoney(lifeTried.total) : null}
             />
             {people
               .filter((p) => claimers.has(p.uuid))
@@ -344,9 +341,9 @@ const TryIt: React.FC<TryItProps> = (props) => {
                             label={`About ${person.name}’s check`}
                             title={`${person.name}’s check`}
                             rows={[
-                              { label: `At full retirement age (${ageText(fullRetirementAgeMonths(person.birth_date))})`, value: monthly(benefit) },
+                              { label: `At full retirement age (${ageText(fullRetirementAgeMonths(person.birth_date))})`, value: projectedMoney(benefit) },
                               { label: `Claiming at ${ageText(claim)}`, value: `${(Math.round((now / benefit) * 1000) / 10).toFixed(1)}%` },
-                              { label: 'A month', value: monthly(now), total: true },
+                              { label: 'A month', value: projectedMoney(now), total: true },
                             ]}
                           >
                             {person.name}’s benefit at full retirement age, as the plan works it out, adjusted for the claim age, in today’s dollars, before any cut.
@@ -354,8 +351,8 @@ const TryIt: React.FC<TryItProps> = (props) => {
                         )}
                       </Labelled>
                     }
-                    was={was === null ? 'None' : `${monthly(was)} / mo`}
-                    now={changed && now !== null ? `${monthly(now)} / mo` : null}
+                    was={was === null ? 'None' : `${projectedMoney(was)} / mo`}
+                    now={changed && now !== null ? `${projectedMoney(now)} / mo` : null}
                   />
                 );
               })}
@@ -572,14 +569,14 @@ const RetirementSocialSecurity: React.FC<RetirementTabProps> = (props) => {
               <InfoPopover
                 label="About the checks at the plan’s claim ages"
                 title="At the plan’s claim ages"
-                rows={[...checks.map((c) => ({ label: c.inPayment ? `${c.person.name}, being paid` : `${c.person.name} at ${ageText(c.claim)}`, value: monthly(c.cents) })), { label: checks.length > 1 ? 'Both' : 'A month', value: `${monthly(both)} / month`, total: true }]}
+                rows={[...checks.map((c) => ({ label: c.inPayment ? `${c.person.name}, being paid` : `${c.person.name} at ${ageText(c.claim)}`, value: projectedMoney(c.cents) })), { label: checks.length > 1 ? 'Both' : 'A month', value: `${projectedMoney(both)} / month`, total: true }]}
                 foot="Try other claim ages below."
               >
                 The checks a month once everyone has claimed, in today’s dollars, before the trust-fund allowance.
               </InfoPopover>
             </Labelled>
           }
-          value={`${monthly(both)} / mo`}
+          value={`${projectedMoney(both)} / mo`}
           labelTone="gold"
           note={checks.length > 1 ? 'Both, today’s dollars, before any cut' : 'Today’s dollars, before any cut'}
         />
@@ -599,8 +596,8 @@ const RetirementSocialSecurity: React.FC<RetirementTabProps> = (props) => {
                       label={`About ${person.name}’s benefit at full retirement age`}
                       title={`${person.name}’s benefit at ${ageText(fra)}`}
                       rows={[
-                        ...(ssa !== null ? [{ label: 'SSA’s estimate (statement)', value: monthly(ssa) }] : []),
-                        { label: asOf ? 'Worked out at this plan’s retirement' : 'Typed for the plan', value: monthly(benefit), total: true },
+                        ...(ssa !== null ? [{ label: 'SSA’s estimate (statement)', value: projectedMoney(ssa) }] : []),
+                        { label: asOf ? 'Worked out at this plan’s retirement' : 'Typed for the plan', value: projectedMoney(benefit), total: true },
                       ]}
                       foot={asOf ? 'The plan stops earnings at retirement, so it works the benefit out from the earnings record at that age.' : 'Upload a statement on the card below to work it out from the earnings record.'}
                     >
@@ -609,7 +606,7 @@ const RetirementSocialSecurity: React.FC<RetirementTabProps> = (props) => {
                   )}
                 </Labelled>
               }
-              value={benefit === null ? 'None' : `${monthly(benefit)} / mo`}
+              value={benefit === null ? 'None' : `${projectedMoney(benefit)} / mo`}
               note={asOf ? `Statement ${monthYear(asOf)}${age && age.days > 365 ? ` · ${age.text}` : ''}` : benefit === null ? 'No statement and none typed' : 'Typed: no statement'}
               {...(age && age.days > 365 ? { noteTone: 'amber' as const } : {})}
             />
@@ -626,7 +623,7 @@ const RetirementSocialSecurity: React.FC<RetirementTabProps> = (props) => {
                     ? [
                         { label: 'Cut', value: `${cut.percent}%` },
                         { label: 'From', value: String(cut.from_year) },
-                        ...(first ? [{ label: `${first.person.name}’s check from then`, value: `${monthly(Math.round(first.cents * (1 - cut.percent / 100)))} / month`, total: true }] : []),
+                        ...(first ? [{ label: `${first.person.name}’s check from then`, value: `${projectedMoney(Math.round(first.cents * (1 - cut.percent / 100)))} / month`, total: true }] : []),
                       ]
                     : [{ label: 'Cut', value: 'No cut', total: true }]
                 }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { useForm, type FieldErrors } from 'react-hook-form';
+import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { withUnreadableAmounts } from '../components/forms/optionalAmount';
 import { accountCreateSchema } from '@nuggets/shared';
@@ -11,7 +11,8 @@ import { Button } from '@radix-ui/themes';
 import PageHeader from '../components/PageHeader';
 import FormCard from '../components/FormCard';
 import FormActions from '../components/FormActions';
-import AccountFormFields, { ACCOUNT_FIELD_LABELS, type AccountFormData, createDefaultAccountForm } from '../components/forms/AccountFormFields';
+import AccountFormFields, { type AccountFormData, createDefaultAccountForm } from '../components/forms/AccountFormFields';
+import { accountFormInvalid } from '../utils/accountFormData';
 import AccountImageField, { useAccountImage } from '../components/forms/AccountImageField';
 import PageContainer from '../components/PageContainer';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -36,19 +37,8 @@ const AddAccountPage: React.FC = () => {
   // The photo is a File, kept outside react-hook-form.
   const image = useAccountImage();
 
-  // Surface validation failures so a blocked submit isn't silent (no onSubmit, no
-  // toast). Mirrors EditAccountPage.
-  const onInvalid = (formErrors: FieldErrors<AccountFormData>) => {
-    const invalid = Object.keys(formErrors)
-      .map((key) => ACCOUNT_FIELD_LABELS[key as keyof AccountFormData] || key)
-      .join(', ');
-    // Log only field→message; the raw RHF error objects carry DOM/fiber refs.
-    const messages = Object.fromEntries(
-      Object.entries(formErrors).map(([key, e]) => [key, (e as { message?: string })?.message])
-    );
-    logger.warn({ invalidFields: messages }, 'Account create blocked by validation');
-    toast.error(invalid ? `Please fix: ${invalid}` : 'Please fix the highlighted fields before saving.');
-  };
+  // Surface validation failures so a blocked submit isn't silent (no onSubmit, no toast).
+  const onInvalid = accountFormInvalid('create');
 
   const onSubmit = handleSubmit(async () => {
     try {

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { Badge, Flex, IconButton, Text, Tooltip } from '@radix-ui/themes';
-import { Tag as TagIcon, Plus, Wand2, X } from 'lucide-react';
+import { Tag as TagIcon, Wand2, X } from 'lucide-react';
 import type { Tag } from '../services/api';
 import type { TransactionTag } from '@nuggets/shared';
 import Combobox, { type ComboboxOption } from './Combobox';
@@ -34,14 +34,12 @@ const compareByRecency = (a: Tag, b: Tag): number => {
 export interface TagSelectorProps<T extends TransactionTag = Tag> {
   selectedTags: T[];
   onChange: (tags: T[]) => void;
-  onCreateNew?: ((name: string) => void) | undefined;
   tags: Array<Tag & T>;
   loading?: boolean | undefined;
   placeholder?: string | undefined;
   className?: string | undefined;
   disabled?: boolean | undefined;
   error?: string | undefined;
-  multiSelect?: boolean;
   defaultOpen?: boolean | undefined; // Open the list immediately (e.g. mobile picker sheet)
   keyboardAware?: boolean | undefined; // Cap the list to the space above the on-screen keyboard
   /** The id of this field's visible label. The trigger is named by it, then by its own value. */
@@ -62,20 +60,17 @@ export interface TagSelectorProps<T extends TransactionTag = Tag> {
 
 /**
  * The tag picker: active tags, most recently used first, searched by name and hierarchy
- * path, with an "Add new tag" row when nothing has the typed name. In multi-select mode
- * (the default) choosing toggles a tag and the list stays open; the chosen tags show as
- * chips beside the trigger, each with its own remove button. Built on Combobox.
+ * path. Choosing toggles a tag and the list stays open; the chosen tags show as chips beside
+ * the trigger, each with its own remove button. Built on Combobox.
  */
 function TagSelector<T extends TransactionTag = Tag>({
   selectedTags,
   onChange,
-  onCreateNew,
   tags,
   placeholder = 'Select tags...',
   className = '',
   disabled = false,
   error,
-  multiSelect = true,
   defaultOpen = false,
   keyboardAware = false,
   'aria-labelledby': labelledBy,
@@ -97,41 +92,20 @@ function TagSelector<T extends TransactionTag = Tag>({
     return [...found].sort(compareByRecency);
   }, [search, tags]);
 
-  const typed = search.trim();
-  const exactMatch = tags.some((t) => t.name.toLowerCase() === typed.toLowerCase());
   const isSelected = (tag: TransactionTag) => selectedTags.some((t) => t.id === tag.id);
 
   const toggle = (tag: Tag & T) => {
-    if (!multiSelect) onChange([tag]);
-    else if (isSelected(tag)) onChange(selectedTags.filter((t) => t.id !== tag.id));
+    if (isSelected(tag)) onChange(selectedTags.filter((t) => t.id !== tag.id));
     else onChange([...selectedTags, tag]);
   };
 
-  const options: ComboboxOption[] = [];
-  if (onCreateNew && typed && !exactMatch) {
-    options.push({
-      key: 'create',
-      divider: true,
-      onSelect: () => onCreateNew(typed),
-      content: (
-        <>
-          <Plus aria-hidden size={16} className="shrink-0 text-[var(--accent-11)]" />
-          <Text size="2" weight="medium" className="min-w-0 break-words text-[var(--accent-11)]">
-            Add new tag: "{typed}"
-          </Text>
-        </>
-      ),
-    });
-  }
-  for (const tag of matching.slice(0, SHOWN)) {
-    options.push({
-      key: String(tag.id),
-      selected: isSelected(tag),
-      keepOpen: multiSelect,
-      onSelect: () => toggle(tag),
-      content: <TagOptionContent tag={tag} />,
-    });
-  }
+  const options: ComboboxOption[] = matching.slice(0, SHOWN).map((tag) => ({
+    key: String(tag.id),
+    selected: isSelected(tag),
+    keepOpen: true,
+    onSelect: () => toggle(tag),
+    content: <TagOptionContent tag={tag} />,
+  }));
 
   const count = selectedTags.length;
   const chips =
@@ -186,7 +160,7 @@ function TagSelector<T extends TransactionTag = Tag>({
       triggerRef={triggerRef}
       triggerContent={
         count > 0 ? (
-          <Text size="2" color="gray">{multiSelect ? 'Add a tag…' : 'Change…'}</Text>
+          <Text size="2" color="gray">Add a tag…</Text>
         ) : (
           <>
             <TagIcon aria-hidden size={16} className="shrink-0 text-[var(--gray-11)]" />
@@ -199,7 +173,7 @@ function TagSelector<T extends TransactionTag = Tag>({
       searchLabel="Search tags"
       searchPlaceholder="Search tags..."
       listLabel="Tags"
-      multiselectable={multiSelect}
+      multiselectable
       options={options}
       hiddenCount={Math.max(0, matching.length - SHOWN)}
       emptyMessage={search ? 'No tags found' : 'No tags available'}

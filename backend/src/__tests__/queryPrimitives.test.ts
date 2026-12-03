@@ -18,7 +18,6 @@ import {
   queryUuid,
 } from '@nuggets/shared';
 import { parsedQuery, validateQuery } from '../middleware/validate.js';
-import { boundedQueryInt, pageParams } from '../utils/pagination.js';
 
 // The query-string primitives in @nuggets/shared, and a route reading a
 // shared query schema through validateQuery, typed.
@@ -42,12 +41,17 @@ describe('emptyAsUndefined', () => {
 });
 
 describe('queryInt', () => {
-  describe('with a default: read as utils/pagination.ts reads a page size', () => {
+  describe('with a default: a page size, read as parseInt reads it', () => {
     const schema = queryInt({ min: 1, max: 200, default: 20 });
-    // Every kind of value a query can hold, read both ways.
-    const values: unknown[] = [undefined, '', '0', '1', '20', '200', '201', '1000000', '-5', 'abc', '12abc', '2.9', ' 7', '1e3', ['3', '4'], '99999999999999999999'];
-    it.each(values.map((v) => [JSON.stringify(v), v]))('%s answers as pagination.ts does', (_label, value) => {
-      expect(parse(schema, value)).toEqual({ value: boundedQueryInt(value, { fallback: 20, min: 1, max: 200 }) });
+    // Every kind of value a query can hold: the default when it isn't a whole number of at
+    // least the minimum, the leading digits of one that starts with them, at most the maximum.
+    const cases: [unknown, number][] = [
+      [undefined, 20], ['', 20], ['0', 20], ['1', 1], ['20', 20], ['200', 200], ['201', 200], ['1000000', 200],
+      ['-5', 20], ['abc', 20], ['12abc', 12], ['2.9', 2], [' 7', 7], ['1e3', 1], [['3', '4'], 3], ['99999999999999999999', 200],
+    ];
+    const values = cases.map(([value]) => value);
+    it.each(cases.map(([value, read]) => [JSON.stringify(value), read, value]))('%s reads as %s', (_label, read, value) => {
+      expect(parse(schema, value)).toEqual({ value: read });
     });
 
     it('never refuses', () => {
@@ -89,15 +93,14 @@ describe('queryInt', () => {
 describe('queryPage', () => {
   const schema = z.object(queryPage({ defaultLimit: 20, maxLimit: 200 }));
   it.each([
-    [{}],
-    [{ page: '3', limit: '50' }],
-    [{ page: '0', limit: '0' }],
-    [{ page: '', limit: '' }],
-    [{ page: 'x', limit: '-1' }],
-    [{ page: String(QUERY_MAX_PAGE + 1), limit: '500' }],
-  ])('%j reads as pageParams does', (query) => {
-    const { page, limit } = pageParams(query, { defaultLimit: 20, maxLimit: 200 });
-    expect(schema.parse(query)).toEqual({ page, limit });
+    [{}, { page: 1, limit: 20 }],
+    [{ page: '3', limit: '50' }, { page: 3, limit: 50 }],
+    [{ page: '0', limit: '0' }, { page: 1, limit: 20 }],
+    [{ page: '', limit: '' }, { page: 1, limit: 20 }],
+    [{ page: 'x', limit: '-1' }, { page: 1, limit: 20 }],
+    [{ page: String(QUERY_MAX_PAGE + 1), limit: '500' }, { page: QUERY_MAX_PAGE, limit: 200 }],
+  ])('%j reads as %j: the default below 1 or not a number, the cap above it', (query, read) => {
+    expect(schema.parse(query)).toEqual(read);
   });
 });
 

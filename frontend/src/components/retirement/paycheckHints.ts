@@ -1,7 +1,7 @@
 import { contributionLimitOfSubtype, type RetirementModelAccountMeta, type RetirementModelAnswer, type RetirementPaycheckHint, type RetirementPaycheckJob } from '@nuggets/shared';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import { centsToAmount } from '../../utils/currency';
-import { mediumDate } from './retirementText';
+import { mediumDate, projectedMoney } from './retirementText';
 
 /**
  * The paycheck hints (the model answer's `paycheck_hints`) as the tabs show them: a person's pay
@@ -27,9 +27,6 @@ export function workplacePaycheckDeferrals(answer: Pick<RetirementModelAnswer, '
   if (contributionLimitOfSubtype(meta.subtype) !== 'workplace' || /457/.test(meta.subtype ?? '')) return null;
   return paycheckHintOf(answer, meta.owner_person_uuid)?.deferrals ?? null;
 }
-
-/** Whole units in the ledger's money: "$98,000". */
-export const wholeMoney = (cents: number): string => ledgerMoney(centsToAmount(cents), { wholeUnits: true });
 
 /** A year's pay from paychecks as a salary, in whole dollars (the form's figure); null when there is none. */
 export const salaryFromPaychecks = (hint: Pick<RetirementPaycheckHint, 'earnings'>): number | null =>
@@ -58,7 +55,7 @@ export function jobText(job: RetirementPaycheckJob): string {
 
 /** A hint's bonuses, commissions and other earnings, as a year's pay adds them: "$3,000 of bonuses and commissions in the last 12 months, once"; null with none. */
 export function irregularText(hint: Pick<RetirementPaycheckHint, 'earnings'>): string | null {
-  return hint.earnings.irregular_cents > 0 ? `${wholeMoney(hint.earnings.irregular_cents)} of bonuses and commissions in the last 12 months, once` : null;
+  return hint.earnings.irregular_cents > 0 ? `${projectedMoney(hint.earnings.irregular_cents)} of bonuses and commissions in the last 12 months, once` : null;
 }
 
 /**
@@ -79,15 +76,15 @@ export function salaryBasisLine(hint: RetirementPaycheckHint): string {
 /** A year's pay in a few words, for Spending's list: "Acme Corp every two weeks and Beta LLC monthly, with $3,000 of bonuses and commissions once". */
 export function annualSummary(hint: RetirementPaycheckHint): string {
   const counted = hint.jobs.flatMap((job) => (job.current && job.regular_annual_cents !== null && job.paychecks_a_year !== null ? [`${job.employer.name} ${scheduleText(job.paychecks_a_year)}`] : []));
-  const irregular = hint.earnings.irregular_cents > 0 ? `with ${wholeMoney(hint.earnings.irregular_cents)} of bonuses and commissions once` : null;
+  const irregular = hint.earnings.irregular_cents > 0 ? `with ${projectedMoney(hint.earnings.irregular_cents)} of bonuses and commissions once` : null;
   return [counted.join(' and '), irregular].filter((part) => part !== null && part !== '').join(', ');
 }
 
 /** This year's deferrals against the limit: "$12,000 of $32,500 (2026's limit, with the $8,000 catch-up)". */
 export function deferralsText(deferrals: PaycheckDeferrals): string {
   const limit = deferrals.limit_year === deferrals.year ? `${deferrals.year}’s limit` : `the limit, from ${deferrals.limit_year}’s table`;
-  const catchUp = deferrals.catch_up_cents > 0 ? `, with the ${wholeMoney(deferrals.catch_up_cents)} catch-up` : '';
-  return `${wholeMoney(deferrals.total_cents)} of ${wholeMoney(deferrals.limit_cents)} (${limit}${catchUp})`;
+  const catchUp = deferrals.catch_up_cents > 0 ? `, with the ${projectedMoney(deferrals.catch_up_cents)} catch-up` : '';
+  return `${projectedMoney(deferrals.total_cents)} of ${projectedMoney(deferrals.limit_cents)} (${limit}${catchUp})`;
 }
 
 /**

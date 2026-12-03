@@ -8,6 +8,7 @@ import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { formatCalendarDate } from '../utils/dateUtils';
 import { asPrinted } from '../utils/paychecks';
+import { uuidParam } from '../utils/uuidParam';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -25,7 +26,6 @@ import { cx } from '../components/templateStyles';
 
 const PAGE_SIZE = 50;
 const ALL = 'all';
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const YEAR = /^\d{4}$/;
 /** Columns a phone's table leaves out; the person and employer move under the date there. */
 const DESKTOP_ONLY = 'max-sm:hidden';
@@ -63,12 +63,8 @@ const PaychecksPage: React.FC = () => {
   const [params, setParams] = useSearchParams();
   const { today } = useHouseholdToday();
   const thisYear = today.slice(0, 4);
-  const uuidParam = (name: string) => {
-    const value = params.get(name);
-    return value && UUID.test(value) ? value : undefined;
-  };
-  const person = uuidParam('person');
-  const employer = uuidParam('employer');
+  const person = uuidParam(params, 'person');
+  const employer = uuidParam(params, 'employer');
   const yearParam = params.get('year');
   const year = yearParam === ALL ? null : yearParam && YEAR.test(yearParam) ? yearParam : thisYear;
   const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);

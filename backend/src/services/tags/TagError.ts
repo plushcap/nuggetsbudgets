@@ -99,26 +99,8 @@ export const budgetItemAlreadyTagged = (): TagError =>
 export const taggingNotFound = (on: 'transaction' | 'budget item'): TagError =>
   new TagError(404, { error: 'Tag association not found', message: `This tag is not associated with the ${on}` });
 
-/** The budget item has another tag of the tag's report namespace (`existing`). */
-export const namespaceTaken = (existing: unknown): TagError =>
-  new TagError(409, {
-    error: 'Namespace conflict',
-    code: 'NAMESPACE_CONFLICT',
-    message: 'This budget item already has a tag in the same report namespace. Remove it first or use the namespace-replace endpoint.',
-    existing_tag: existing,
-  });
-
 export const reportRootNotFound = (): TagError =>
   new TagError(404, { error: 'Report root not found', message: 'No tag found with the provided rootTagUuid' });
-
-export const notReportRoot = (): TagError =>
-  new TagError(400, { error: 'Invalid report root', message: 'The provided rootTagUuid is not marked as a report namespace root' });
-
-export const namespaceTagNotFound = (): TagError =>
-  new TagError(404, { error: 'Tag not found', message: 'No tag found with the provided tag_uuid' });
-
-export const notInNamespace = (): TagError =>
-  new TagError(400, { error: 'Tag not in namespace', message: 'The provided tag does not belong to the specified report namespace' });
 
 /** A concurrent write made the namespace replace conflict. */
 export const namespaceReplaceConflict = (): TagError =>

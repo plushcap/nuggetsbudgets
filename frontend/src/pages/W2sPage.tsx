@@ -7,6 +7,7 @@ import { useEmployersQuery, useHouseholdPeopleQuery, useW2sQuery } from '../hook
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { w2Name } from '../utils/w2s';
+import { uuidParam } from '../utils/uuidParam';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -23,7 +24,6 @@ import { cx } from '../components/templateStyles';
 
 const PAGE_SIZE = 50;
 const ALL = 'all';
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const YEAR = /^\d{4}$/;
 /** How many tax years the year filter offers, back from this one (a year in the address is offered too). */
 const YEARS_OFFERED = 10;
@@ -46,12 +46,8 @@ const W2sPage: React.FC = () => {
   const [params, setParams] = useSearchParams();
   const { today } = useHouseholdToday();
   const thisYear = Number(today.slice(0, 4));
-  const uuidParam = (name: string) => {
-    const value = params.get(name);
-    return value && UUID.test(value) ? value : undefined;
-  };
-  const person = uuidParam('person');
-  const employer = uuidParam('employer');
+  const person = uuidParam(params, 'person');
+  const employer = uuidParam(params, 'employer');
   const yearParam = params.get('year');
   // A year a W-2 can be for: another (an address typed by hand) is no filter, not a request the server refuses.
   const yearNumber = yearParam && YEAR.test(yearParam) ? Number(yearParam) : undefined;

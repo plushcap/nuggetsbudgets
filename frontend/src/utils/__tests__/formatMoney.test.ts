@@ -10,7 +10,6 @@ import {
   moneyLocaleProblem,
   setFormatMoneyDefaults,
 } from '@nuggets/shared';
-import { formatCurrency } from '../currency';
 
 // The one money formatter (@nuggets/shared formatMoney). Intl separates a currency
 // from its number with a no-break space in some locales: compare with spaces normalized.
@@ -163,17 +162,12 @@ describe('formatMoney', () => {
     expect(formatMoney(1234, { compact: true, currency: 'GBP', locale: 'en-GB' })).toMatch(/^£1\.2[Kk]$/);
   });
 
-  it("matches the existing formatCurrency in its accounting style (what a migration keeps)", () => {
-    for (const amount of [0, 1, -1, 1234.56, -98765.43, 0.1 + 0.2]) {
-      expect(formatMoney(amount, { negative: 'parentheses' })).toBe(formatCurrency(amount));
-    }
-  });
-
-  it('is what formatCurrency shows: no negative zero, half a cent as the decimal it is', () => {
-    // Its own Intl copy showed ($0.00) for -0.004 and rounded 1.005 by its float, to $1.00.
-    expect(formatCurrency(-0.004)).toBe('$0.00');
-    expect(formatCurrency(-1.005)).toBe('($1.01)');
-    expect(formatCurrency(-1234.5)).toBe('($1,234.50)');
+  it('shows the accounting style with no negative zero, half a cent as the decimal it is', () => {
+    // An Intl copy of its own showed ($0.00) for -0.004 and rounded 1.005 by its float, to $1.00.
+    const accounting = (amount: number) => formatMoney(amount, { negative: 'parentheses' });
+    expect(accounting(-0.004)).toBe('$0.00');
+    expect(accounting(-1.005)).toBe('($1.01)');
+    expect(accounting(-1234.5)).toBe('($1,234.50)');
   });
 });
 

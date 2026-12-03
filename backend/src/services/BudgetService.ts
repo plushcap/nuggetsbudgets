@@ -399,39 +399,37 @@ export class BudgetService {
         try {
             // Already runs inside the caller's withTenant transaction; use getDb()
             // directly instead of opening a nested transaction.
-            return await (async () => {
-                const trx = getDb();
-                // Not in a closed period (409 BUDGET_PERIOD_CLOSED): its row is locked open
-                // before the period item's, as closedPeriods.ts orders them.
-                await assertPeriodItemsOpen([budgetPeriodItemId]);
-                // The change is recorded as the difference from the budget read below,
-                // so lock the period item first: two edits at once would both
-                // read the same budget, and the one recorded last would leave the
-                // wrong total. NO KEY UPDATE queues the budget's writers without
-                // holding up rows that only reference the period item.
-                const periodItem = await trx
-                    .selectFrom('budget_period_items')
-                    .select('budget_item_id')
-                    .where('id', '=', budgetPeriodItemId)
-                    .forNoKeyUpdate()
-                    .executeTakeFirst();
-                if (!periodItem) {
-                    throw new BudgetChangeError(404, 'BUDGET_PERIOD_ITEM_NOT_FOUND', 'Budget period item not found');
-                }
-                await refuseArchivedItems(trx, [periodItem.budget_item_id], 'change its budget');
+            const trx = getDb();
+            // Not in a closed period (409 BUDGET_PERIOD_CLOSED): its row is locked open
+            // before the period item's, as closedPeriods.ts orders them.
+            await assertPeriodItemsOpen([budgetPeriodItemId]);
+            // The change is recorded as the difference from the budget read below,
+            // so lock the period item first: two edits at once would both
+            // read the same budget, and the one recorded last would leave the
+            // wrong total. NO KEY UPDATE queues the budget's writers without
+            // holding up rows that only reference the period item.
+            const periodItem = await trx
+                .selectFrom('budget_period_items')
+                .select('budget_item_id')
+                .where('id', '=', budgetPeriodItemId)
+                .forNoKeyUpdate()
+                .executeTakeFirst();
+            if (!periodItem) {
+                throw new BudgetChangeError(404, 'BUDGET_PERIOD_ITEM_NOT_FOUND', 'Budget period item not found');
+            }
+            await refuseArchivedItems(trx, [periodItem.budget_item_id], 'change its budget');
 
-                // Get current budget amount
-                const currentResult = await sql<{ current_budget: string }>`SELECT calculate_budget_for_period_item(${budgetPeriodItemId}) as current_budget`.execute(trx);
-                const currentCents = numericToCents(currentResult.rows[0]?.current_budget);
+            // Get current budget amount
+            const currentResult = await sql<{ current_budget: string }>`SELECT calculate_budget_for_period_item(${budgetPeriodItemId}) as current_budget`.execute(trx);
+            const currentCents = numericToCents(currentResult.rows[0]?.current_budget);
 
-                // Record the budget change event
-                const eventResult = await sql<{ event_uuid: string }>`SELECT record_budget_change_event(${budgetPeriodItemId}, ${periodItem.budget_item_id}, ${centsToAmount(newCents)}, ${centsToAmount(currentCents)}, ${description || `Budget updated to ${newAmount}`}, ${userId}, NULL) as event_uuid`.execute(trx);
+            // Record the budget change event
+            const eventResult = await sql<{ event_uuid: string }>`SELECT record_budget_change_event(${budgetPeriodItemId}, ${periodItem.budget_item_id}, ${centsToAmount(newCents)}, ${centsToAmount(currentCents)}, ${description || `Budget updated to ${newAmount}`}, ${userId}, NULL) as event_uuid`.execute(trx);
 
-                return {
-                    success: true,
-                    eventUuid: oneRow(eventResult.rows, 'the recorded event').event_uuid
-                };
-            })();
+            return {
+                success: true,
+                eventUuid: oneRow(eventResult.rows, 'the recorded event').event_uuid
+            };
         } catch (error) {
             // A refusal is answered as itself; anything else is logged here with the ids
             // (never the amount) and answered 500 by the route wrapper.
@@ -516,48 +514,46 @@ export class BudgetService {
         try {
             // Already runs inside the caller's withTenant transaction; use getDb()
             // directly instead of opening a nested transaction.
-            return await (async () => {
-                const trx = getDb();
-                // Not in a closed period (409 BUDGET_PERIOD_CLOSED), checked before the
-                // items are locked (closedPeriods.ts).
-                await assertPeriodItemsOpen([fromId, toId]);
-                // Lock both items before the funds check, in id order so two
-                // transfers between the same two can't deadlock: otherwise two
-                // transfers at once both pass the check, and the item is overdrawn.
-                const periodItems = await trx
-                    .selectFrom('budget_period_items')
-                    .select(['id', 'budget_period_id', 'budget_item_id'])
-                    .where('id', 'in', [fromId, toId])
-                    .orderBy('id')
-                    .forNoKeyUpdate()
-                    .execute();
-                const [first, second] = periodItems;
-                if (!first || !second || periodItems.length !== 2) {
-                    throw new BudgetChangeError(404, 'BUDGET_PERIOD_ITEM_NOT_FOUND', 'Budget period item not found');
-                }
-                if (first.budget_period_id !== second.budget_period_id) {
-                    throw new BudgetChangeError(400, 'INVALID_TRANSFER', 'Transfers move money between items of one budget period');
-                }
-                await refuseArchivedItems(trx, periodItems.map((row) => row.budget_item_id), 'move money to or from it');
+            const trx = getDb();
+            // Not in a closed period (409 BUDGET_PERIOD_CLOSED), checked before the
+            // items are locked (closedPeriods.ts).
+            await assertPeriodItemsOpen([fromId, toId]);
+            // Lock both items before the funds check, in id order so two
+            // transfers between the same two can't deadlock: otherwise two
+            // transfers at once both pass the check, and the item is overdrawn.
+            const periodItems = await trx
+                .selectFrom('budget_period_items')
+                .select(['id', 'budget_period_id', 'budget_item_id'])
+                .where('id', 'in', [fromId, toId])
+                .orderBy('id')
+                .forNoKeyUpdate()
+                .execute();
+            const [first, second] = periodItems;
+            if (!first || !second || periodItems.length !== 2) {
+                throw new BudgetChangeError(404, 'BUDGET_PERIOD_ITEM_NOT_FOUND', 'Budget period item not found');
+            }
+            if (first.budget_period_id !== second.budget_period_id) {
+                throw new BudgetChangeError(400, 'INVALID_TRANSFER', 'Transfers move money between items of one budget period');
+            }
+            await refuseArchivedItems(trx, periodItems.map((row) => row.budget_item_id), 'move money to or from it');
 
-                // Validate sufficient funds
-                const fromBalanceResult = await sql<{ remaining: string }>`SELECT calculate_remaining_for_period_item(${fromId}) as remaining`.execute(trx);
-                const remainingCents = numericToCents(fromBalanceResult.rows[0]?.remaining);
+            // Validate sufficient funds
+            const fromBalanceResult = await sql<{ remaining: string }>`SELECT calculate_remaining_for_period_item(${fromId}) as remaining`.execute(trx);
+            const remainingCents = numericToCents(fromBalanceResult.rows[0]?.remaining);
 
-                if (remainingCents < cents) {
-                    throw new BudgetChangeError(400, 'INSUFFICIENT_FUNDS', `Insufficient funds. Available: ${centsToNumber(remainingCents)}, Requested: ${centsToNumber(cents)}`);
-                }
+            if (remainingCents < cents) {
+                throw new BudgetChangeError(400, 'INSUFFICIENT_FUNDS', `Insufficient funds. Available: ${centsToNumber(remainingCents)}, Requested: ${centsToNumber(cents)}`);
+            }
 
-                // Record the transfer event
-                const eventResult = await sql<{ event_uuid: string }>`SELECT record_transfer_event(${fromId}, ${toId}, ${centsToAmount(cents)}, ${description || `Transfer: ${amount}`}, ${userId}) as event_uuid`.execute(trx);
+            // Record the transfer event
+            const eventResult = await sql<{ event_uuid: string }>`SELECT record_transfer_event(${fromId}, ${toId}, ${centsToAmount(cents)}, ${description || `Transfer: ${amount}`}, ${userId}) as event_uuid`.execute(trx);
 
-                return {
-                    success: true,
-                    eventUuid: oneRow(eventResult.rows, 'the recorded event').event_uuid,
-                    // The amount recorded, read in cents: what the answer states, never the text as sent.
-                    amount: centsToNumber(cents),
-                };
-            })();
+            return {
+                success: true,
+                eventUuid: oneRow(eventResult.rows, 'the recorded event').event_uuid,
+                // The amount recorded, read in cents: what the answer states, never the text as sent.
+                amount: centsToNumber(cents),
+            };
         } catch (error) {
             // A refusal (missing funds, a bad amount) is answered as itself; anything else is
             // logged with the ids, never the amount, and answered 500.
@@ -701,58 +697,55 @@ export class BudgetService {
     async createBudgetPeriod(
         year: number,
         month: number,
-        userId?: number,
-        autoRollover: boolean = true
+        userId?: number
     ): Promise<{ periodId: number; budgetItemsCreated: number; created: boolean }> {
         try {
             // Already runs inside the caller's withTenant transaction; use getDb()
             // directly instead of opening a nested transaction.
-            return await (async () => {
-                const trx = getDb();
-                const existingPeriod = async () =>
-                    (await sql<{ id: number }>`SELECT id FROM budget_period WHERE year = ${year} AND month_number = ${month}`.execute(trx)).rows[0]?.id;
+            const trx = getDb();
+            const existingPeriod = async () =>
+                (await sql<{ id: number }>`SELECT id FROM budget_period WHERE year = ${year} AND month_number = ${month}`.execute(trx)).rows[0]?.id;
 
-                const existing = await existingPeriod();
-                if (existing !== undefined) {
-                    return { periodId: existing, budgetItemsCreated: 0, created: false };
+            const existing = await existingPeriod();
+            if (existing !== undefined) {
+                return { periodId: existing, budgetItemsCreated: 0, created: false };
+            }
+
+            // Not before a closed period: a new period is open, and nothing open comes before
+            // a closed one (periodOrder.ts). Under the order lock, so no later period is
+            // closed between this check and the insert.
+            await lockPeriodOrder('no budget period was created');
+            await refusePeriodBeforeClosed(year, month);
+
+            // Not while an archive or a merge runs: see lockBudgetItemRows.
+            await lockBudgetItemRows('add', 'no budget period was created');
+
+            // Create the period. NULL: the month's period was created meanwhile, by a
+            // call that committed after the check above (the insert waited for it).
+            const periodResult = await sql<{ period_id: number | null }>`SELECT create_budget_period_with_items(${year}, ${month}, ${userId}) as period_id`.execute(trx);
+
+            const periodId = periodResult.rows[0]?.period_id ?? null;
+            if (periodId === null) {
+                const meanwhile = await existingPeriod();
+                if (meanwhile === undefined) {
+                    throw new Error(`Budget period for ${month}/${year} was neither created nor found`);
                 }
+                logger.info({ year, month, periodId: meanwhile }, 'Budget period was created meanwhile; using it');
+                return { periodId: meanwhile, budgetItemsCreated: 0, created: false };
+            }
 
-                // Not before a closed period: a new period is open, and nothing open comes before
-                // a closed one (periodOrder.ts). Under the order lock, so no later period is
-                // closed between this check and the insert.
-                await lockPeriodOrder('no budget period was created');
-                await refusePeriodBeforeClosed(year, month);
+            // Count budget items created
+            const countResult = await sql<{ count: string }>`SELECT COUNT(*) as count FROM budget_period_items WHERE budget_period_id = ${periodId}`.execute(trx);
 
-                // Not while an archive or a merge runs: see lockBudgetItemRows.
-                await lockBudgetItemRows('add', 'no budget period was created');
-
-                // Create the period. NULL: the month's period was created meanwhile, by a
-                // call that committed after the check above (the insert waited for it).
-                const periodResult = await sql<{ period_id: number | null }>`SELECT create_budget_period_with_items(${year}, ${month}, ${userId}, ${autoRollover}) as period_id`.execute(trx);
-
-                const periodId = periodResult.rows[0]?.period_id ?? null;
-                if (periodId === null) {
-                    const meanwhile = await existingPeriod();
-                    if (meanwhile === undefined) {
-                        throw new Error(`Budget period for ${month}/${year} was neither created nor found`);
-                    }
-                    logger.info({ year, month, periodId: meanwhile }, 'Budget period was created meanwhile; using it');
-                    return { periodId: meanwhile, budgetItemsCreated: 0, created: false };
-                }
-
-                // Count budget items created
-                const countResult = await sql<{ count: string }>`SELECT COUNT(*) as count FROM budget_period_items WHERE budget_period_id = ${periodId}`.execute(trx);
-
-                return {
-                    periodId,
-                    budgetItemsCreated: parseInt(oneRow(countResult.rows, 'count(*)').count),
-                    created: true
-                };
-            })();
+            return {
+                periodId,
+                budgetItemsCreated: parseInt(oneRow(countResult.rows, 'count(*)').count),
+                created: true
+            };
         } catch (error) {
             // A refusal (a month before a closed period, a busy lock) is an answer, not a failure.
             if (error instanceof DomainError) throw error;
-            logger.error({ err: error, year, month, autoRollover }, 'Error creating budget period');
+            logger.error({ err: error, year, month }, 'Error creating budget period');
             throw error;
         }
     }
@@ -770,10 +763,10 @@ export class BudgetService {
         year: number,
         month: number,
         userId: number,
-        options: { autoRollover?: boolean; associateTransactions?: boolean } = {}
+        options: { associateTransactions?: boolean } = {}
     ): Promise<{ period: Selectable<DB['budget_period']>; budgetItemsCreated: number; transactionsAssociated: number }> {
         const associateTransactions = options.associateTransactions ?? true;
-        const created = await this.createBudgetPeriod(year, month, userId, options.autoRollover ?? true);
+        const created = await this.createBudgetPeriod(year, month, userId);
         const period = await getDb().selectFrom('budget_period').selectAll().where('id', '=', created.periodId).executeTakeFirstOrThrow();
         if (!created.created) throw new BudgetPeriodExistsError(year, month, period.name);
         const transactionsAssociated = associateTransactions ? await this.takeInPeriodTransactions(period.id) : 0;
@@ -944,7 +937,7 @@ export class BudgetService {
             }
 
             // Create next period; false when it already exists
-            const { created } = await this.createBudgetPeriod(nextYear, nextMonth, userId, true);
+            const { created } = await this.createBudgetPeriod(nextYear, nextMonth, userId);
 
             return created;
 

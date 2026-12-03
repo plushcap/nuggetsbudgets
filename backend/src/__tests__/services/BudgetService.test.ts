@@ -51,7 +51,6 @@ describe('BudgetService', () => {
       const year = 2025;
       const month = 10;
       const userId = 1;
-      const autoRollover = true;
 
       mockClient.query.mockImplementation((sql: string) => {
         if (isTxControl(sql)) return Promise.resolve({});
@@ -67,7 +66,7 @@ describe('BudgetService', () => {
         return Promise.resolve({ rows: [] });
       });
 
-      const result = await budgetService.createBudgetPeriod(year, month, userId, autoRollover);
+      const result = await budgetService.createBudgetPeriod(year, month, userId);
 
       expect(result).toEqual({
         periodId: 15,
@@ -80,8 +79,8 @@ describe('BudgetService', () => {
         [year, month]
       );
       expect(mockClient.query).toHaveBeenCalledWith(
-        'SELECT create_budget_period_with_items($1, $2, $3, $4) as period_id',
-        [year, month, userId, autoRollover]
+        'SELECT create_budget_period_with_items($1, $2, $3) as period_id',
+        [year, month, userId]
       );
       expect(mockClient.query).toHaveBeenCalledWith(
         'SELECT COUNT(*) as count FROM budget_period_items WHERE budget_period_id = $1',

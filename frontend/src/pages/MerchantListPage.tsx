@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from '@radix-ui/themes';
 import type { Merchant } from '../services/api';
@@ -6,6 +6,7 @@ import { useMerchantsQuery } from '../hooks/queries';
 import { useMerchantListPaging } from '../hooks/useMerchantListPaging';
 import { MERCHANT_PAGE_SIZE, useMerchantListData } from '../hooks/useMerchantListData';
 import { useMerchantListActions } from '../hooks/useMerchantListActions';
+import { usePageInRange } from '../hooks/usePageInRange';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import PageHeader from '../components/PageHeader';
@@ -43,9 +44,7 @@ const MerchantListPage: React.FC = () => {
   // A page past the last one (a link, or the last card of the last page deleted): the last page.
   const { currentPage, setCurrentPage } = paging;
   // Not from the page before, still shown while this one loads: its count is another view's.
-  useEffect(() => {
-    if (!list.isLoading && !list.isPrevious && list.totalPages > 0 && currentPage > list.totalPages) setCurrentPage(list.totalPages);
-  }, [list.isLoading, list.isPrevious, list.totalPages, currentPage, setCurrentPage]);
+  usePageInRange(currentPage, !list.isLoading && !list.isPrevious && list.totalPages > 0 ? list.totalPages : undefined, setCurrentPage);
 
   // Stable, so the memoized cards re-render only when their own merchant changes. The edit and
   // rules pages are told where they were opened from, so they come back to this view.

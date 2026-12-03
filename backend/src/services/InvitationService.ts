@@ -10,6 +10,7 @@ import type {
   InvitationDto,
   InvitationPreviewDto,
 } from '@nuggets/shared';
+import { isUuid } from '@nuggets/shared';
 
 /**
  * Invitations to join an organization. An organization's admins can't add
@@ -26,8 +27,6 @@ import type {
  */
 
 export const INVITATION_TTL_DAYS = 7;
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** SHA-256 (hex) of a token: what the table stores in place of the token. */
 export const hashInvitationToken = (token: string): string => createHash('sha256').update(token).digest('hex');
@@ -135,7 +134,7 @@ export async function listInvitations(orgId: number): Promise<InvitationDto[]> {
 export async function revokeInvitation(orgId: number, invitationUuid: string): Promise<void> {
   const notFound = () =>
     new ControlPlaneError(404, 'INVITATION_NOT_FOUND', 'No open invitation with that id in this organization.');
-  if (!UUID_RE.test(invitationUuid)) throw notFound();
+  if (!isUuid(invitationUuid)) throw notFound();
   const result = await globalDb
     .updateTable('organization_invitations')
     .set({ revoked_at: sql<Date>`NOW()` })

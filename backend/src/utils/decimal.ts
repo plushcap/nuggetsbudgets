@@ -75,6 +75,21 @@ export function unitsToText(units: bigint, scale: number): string {
   return `${sign}${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
 }
 
+/** A share count ({@link SHARES} units) as exact text, to write. */
+export function shareText(units: bigint): string {
+  return unitsToText(units, SHARES.scale);
+}
+
+/** A price or an amount per share ({@link PER_SHARE} units) as exact text, to write. */
+export function perShareText(units: bigint): string {
+  return unitsToText(units, PER_SHARE.scale);
+}
+
+/** A bigint of cents as exact text, to write. */
+export function centsText(cents: bigint): string {
+  return unitsToText(cents, CENTS.scale);
+}
+
 /** A value of {@link SHARE_VALUE_SCALE} units in cents, rounded once (half away from zero). */
 export function shareValueToCents(units: bigint): bigint {
   return rescale(units, SHARE_VALUE_SCALE, CENTS.scale);

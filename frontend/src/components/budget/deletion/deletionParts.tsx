@@ -1,6 +1,6 @@
 import React from 'react';
 import { Text, VisuallyHidden } from '@radix-ui/themes';
-import { MAX_BUDGET_ITEMS_PER_DELETE, budgetItemStatus, sameBudgetItemKind, type BudgetItemDeletionReportItem } from '@nuggets/shared';
+import { isUuid, MAX_BUDGET_ITEMS_PER_DELETE, budgetItemStatus, sameBudgetItemKind, type BudgetItemDeletionReportItem } from '@nuggets/shared';
 import { API_BASE_URL, type BudgetItem } from '../../../services/api';
 import { ledgerMoney } from '../../LedgerMoneyFormat';
 
@@ -53,11 +53,9 @@ export const attachmentHref = (uuid: string): string => `${API_BASE_URL}/attachm
 export const moveWords = (move: DeletionItem['blockers']['moves'][number]): string =>
   `${ledgerMoney(move.amount)} ${move.direction === 'in' ? 'from' : 'to'} ${move.other_item.name}`;
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
 /** The budget items a delete page's address names (`items=<uuid>,<uuid>`): each once, at most the most one delete takes. */
 export function itemsFromParam(value: string | null): string[] {
-  const uuids = (value ?? '').split(',').map((part) => part.trim().toLowerCase()).filter((part) => UUID.test(part));
+  const uuids = (value ?? '').split(',').map((part) => part.trim().toLowerCase()).filter(isUuid);
   return [...new Set(uuids)].slice(0, MAX_BUDGET_ITEMS_PER_DELETE);
 }
 

@@ -1,3 +1,5 @@
+import { monthIndexOf } from './retirementDates.js';
+
 /**
  * The one way the months to a target date are counted, for a goal and for an envelope alike,
  * in the browser (the monthly amount suggested) and on the server (a goal's projection).
@@ -6,8 +8,6 @@
  * month). So the months are calendar months, and days of the month don't count.
  */
 
-/** A calendar day's months since year 0, so two days' months subtract. */
-const monthIndex = (day: string): number => Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1;
 
 /**
  * The months left to save in, from `today` to `targetDate` (both 'YYYY-MM-DD'; `today` is the
@@ -21,7 +21,7 @@ const monthIndex = (day: string): number => Number(day.slice(0, 4)) * 12 + Numbe
  * - A target day before today has passed ({@link targetDayPassed}): there are no months to
  *   save in, and callers say so instead of asking. Asked anyway, the answer is 1.
  */
-export const monthsToSaveIn = (today: string, targetDate: string): number => Math.max(1, monthIndex(targetDate) - monthIndex(today));
+export const monthsToSaveIn = (today: string, targetDate: string): number => Math.max(1, monthIndexOf(targetDate) - monthIndexOf(today));
 
 /** Whether `targetDate` is a day before `today` (both 'YYYY-MM-DD'): by the day, not the month. */
 export const targetDayPassed = (today: string, targetDate: string): boolean => targetDate < today;
@@ -33,7 +33,7 @@ export const targetDayPassed = (today: string, targetDate: string): boolean => t
  * year may be past 9999: the caller checks it.
  */
 export const savedByMonth = (today: string, months: number): { year: number; month: number } => {
-  const index = monthIndex(today) + months;
+  const index = monthIndexOf(today) + months;
   return { year: Math.floor(index / 12), month: (index % 12) + 1 };
 };
 

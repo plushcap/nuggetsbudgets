@@ -3,7 +3,7 @@ import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'rea
 import toast from 'react-hot-toast';
 import { Button, Link } from '@radix-ui/themes';
 import { useQueryClient } from '@tanstack/react-query';
-import type { TransactionWithSplits } from '@nuggets/shared';
+import { isUuid, type TransactionWithSplits } from '@nuggets/shared';
 import {
   useTransactionQuery,
   useTransactionTagsQuery,
@@ -186,9 +186,6 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
   );
 };
 
-/** A uuid, as the `split` parameter must be to be read. */
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * One transaction: who and how much in the header, with Mark reviewed, Split, Delete and Edit;
  * its details (shown, or edited with each field saving on its own: useTransactionEditor) and
@@ -219,7 +216,7 @@ const TransactionDetail: React.FC<{ uuid: string | undefined }> = ({ uuid }) => 
   // from that split's place in the list.
   const [placeUuid] = useState(() => {
     const split = searchParams.get('split');
-    return split && UUID.test(split) ? split : uuid;
+    return isUuid(split) ? split : uuid;
   });
   const neighboursQuery = useTransactionNeighboursQuery(placeUuid, list, { meta: { suppressErrorToast: true } });
   // Where Back, Save Changes and Cancel lead: that page, at the page of it that holds this

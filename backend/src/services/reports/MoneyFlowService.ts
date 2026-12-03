@@ -13,7 +13,7 @@ import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
 import { CategoryService, type CategoryRow } from '../categories/CategoryService.js';
-import { reportPeriodNotFound } from './reportErrors.js';
+import { periodWindow, plannedPeriodCount, reportPeriodByUuid, transactionWindow } from './reportPeriods.js';
 
 const logger = createLogger({ service: 'MoneyFlowService' });
 
@@ -72,12 +72,7 @@ export class MoneyFlowService {
     let periodId: number | null = null;
     let periodName: string | null = null;
     if (input.budgetPeriodUuid) {
-      const period = await getDb()
-        .selectFrom('budget_period')
-        .select(['id', 'name', sql<string>`start_date::text`.as('start_date'), sql<string>`end_date::text`.as('end_date')])
-        .where('uuid', '=', input.budgetPeriodUuid)
-        .executeTakeFirst();
-      if (!period) throw reportPeriodNotFound();
+      const period = await reportPeriodByUuid(input.budgetPeriodUuid);
       periodId = period.id;
       periodName = period.name;
       startDate = period.start_date;
@@ -115,11 +110,7 @@ export class MoneyFlowService {
 }
 
 async function actualMoney(periodId: number | null, startDate: string | null, endDate: string | null, includeTransfers: boolean) {
-  const window =
-    periodId !== null
-      ? sql`t.budget_period_id = ${periodId}`
-      : sql`(${startDate}::date IS NULL OR t.transaction_date >= ${startDate}::date)
-            AND (${endDate}::date IS NULL OR t.transaction_date <= ${endDate}::date)`;
+  const window = transactionWindow(periodId, startDate, endDate);
   const result = await sql<MoneyRow>`
     SELECT COALESCE(tc.category_id, bi.category_id) AS category_id,
            t.budget_item_id, bi.uuid AS budget_item_uuid, bi.name AS budget_item_name, bi.expense_type AS budget_item_type,
@@ -141,11 +132,7 @@ async function actualMoney(periodId: number | null, startDate: string | null, en
 }
 
 async function plannedMoney(periodId: number | null, startDate: string | null, endDate: string | null, includeTransfers: boolean) {
-  const window =
-    periodId !== null
-      ? sql`bp.id = ${periodId}`
-      : sql`(${startDate}::date IS NULL OR bp.start_date >= ${startDate}::date)
-            AND (${endDate}::date IS NULL OR bp.end_date <= ${endDate}::date)`;
+  const window = periodWindow(periodId, startDate, endDate);
   // Planned amounts are written positive; the item's category (or kind) gives the side, here
   // as the sign an actual of that side has.
   const result = await sql<MoneyRow>`
@@ -164,13 +151,7 @@ async function plannedMoney(periodId: number | null, startDate: string | null, e
       JOIN budget_items bi ON bi.id = p.budget_item_id
      GROUP BY bi.category_id, p.budget_item_id, bi.uuid, bi.name, bi.expense_type
   `.execute(getDb());
-  const periods =
-    periodId !== null
-      ? 1
-      : Number((await sql<{ n: string }>`SELECT COUNT(*)::text AS n FROM budget_period bp WHERE ${window}`.execute(getDb())).rows[0]?.n ?? 0);
-  // Each planned amount as the sign of its side: in for an income category (or an Income item
-  // with none), else out.
-  return { rows: result.rows, periods };
+  return { rows: result.rows, periods: await plannedPeriodCount(periodId, window) };
 }
 
 interface BuiltFlow {

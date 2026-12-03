@@ -9,6 +9,7 @@ import { getDb } from '../../db/withTenant.js';
 import { appTimezone } from '../../utils/appDate.js';
 import { calendarDateIn } from '../../utils/calendarDate.js';
 import { createLogger } from '../../utils/logger.js';
+import { numericToCents } from '../../utils/money.js';
 import { rowErrorFields } from '../../utils/logSafeErrors.js';
 import type { BudgetItemMatch, BudgetItemMatcher } from '../BudgetItemMatcher.js';
 import { tagTransactions } from '../retirementBasis/tagger.js';
@@ -237,6 +238,30 @@ export class TransactionImporter {
           const memo = tx.memo?.trim() || null;
           const postedDate = new Date(tx.posted * 1000);
           const transactedAt = tx.transacted_at ? new Date(tx.transacted_at * 1000) : postedDate;
+          const pending = tx.pending || false;
+          // What every update of a row from the bank writes of the bank's own fields: the
+          // amount, text and dates it sent, and its memo as the notes when a member left none.
+          const bankFields = (importPending: boolean) => sql`
+            import_amount = ${amount},
+            import_description = ${importDescription},
+            import_payee = ${payee},
+            notes = COALESCE(NULLIF(notes, ''), ${memo}),
+            import_posted_date = ${postedDate},
+            import_transacted_at = ${transactedAt},
+            import_pending = ${importPending},
+            import_extra = ${JSON.stringify(tx.extra || {})},
+            import_imported_at = CURRENT_TIMESTAMP`;
+          // Its status as the bank gives it: pending, else cleared.
+          const bankStatus = sql`CASE
+            WHEN ${pending} = true THEN ${sql.lit(transactionStatus.enum.pending)}
+            ELSE ${sql.lit(transactionStatus.enum.cleared)}
+          END`;
+          // A row of a closed budget period whose amount follows one the bank changed: its own
+          // amount still the bank's last one (no member changed it), not one side of a transfer.
+          const bankChangedClosedRow = sql`transfer_transaction_id IS NULL
+            AND amount IS NOT DISTINCT FROM import_amount
+            AND amount IS DISTINCT FROM ${amount}::numeric
+            AND ${sql.raw(CLOSED_PERIOD_ROW)}`;
 
           // The transaction's calendar date: the day it happened in the application
           // time zone. Its budget period comes from the same day, so the two agree
@@ -311,7 +336,7 @@ export class TransactionImporter {
             if (existing.is_split_parent) {
               // For split parents: only update import metadata, status, and non-budget fields
               // Do NOT update amount (children have the real amounts)
-              const previousCents = existing.import_amount == null ? null : Math.round(Number(existing.import_amount) * 100);
+              const previousCents = existing.import_amount == null ? null : numericToCents(existing.import_amount);
               if (previousCents !== null && previousCents !== parsedAmount.cents) {
                 this.logger.warn({
                   transactionId: existing.id,
@@ -321,21 +346,10 @@ export class TransactionImporter {
               // COALESCE/CASE expressions over existing column values — kept as raw sql
               await sql`
                 UPDATE transactions SET
-                  import_amount = ${amount},
-                  import_description = ${importDescription},
-                  import_payee = ${payee},
-                  notes = COALESCE(NULLIF(notes, ''), ${memo}),
-                  import_posted_date = ${postedDate},
-                  import_transacted_at = ${transactedAt},
-                  import_pending = ${tx.pending || false},
-                  import_extra = ${JSON.stringify(tx.extra || {})},
-                  import_imported_at = CURRENT_TIMESTAMP,
+                  ${bankFields(pending)},
                   review_status = COALESCE(review_status, ${reviewStatus}),
                   assigned_to = COALESCE(assigned_to, ${assignedTo}),
-                  status = CASE
-                    WHEN ${tx.pending || false} = true THEN ${sql.lit(transactionStatus.enum.pending)}
-                    ELSE ${sql.lit(transactionStatus.enum.cleared)}
-                  END
+                  status = ${bankStatus}
                 WHERE id = ${existing.id}
               `.execute(getDb());
             } else {
@@ -353,15 +367,7 @@ export class TransactionImporter {
                     WHEN amount IS NOT DISTINCT FROM import_amount THEN ${amount}::numeric
                     ELSE amount
                   END,
-                  import_amount = ${amount},
-                  import_description = ${importDescription},
-                  import_payee = ${payee},
-                  notes = COALESCE(NULLIF(notes, ''), ${memo}),
-                  import_posted_date = ${postedDate},
-                  import_transacted_at = ${transactedAt},
-                  import_pending = ${tx.pending || false},
-                  import_extra = ${JSON.stringify(tx.extra || {})},
-                  import_imported_at = CURRENT_TIMESTAMP,
+                  ${bankFields(pending)},
                   -- Not to a row a member (or a period's delete) took out of a period still
                   -- there: that stays cleared, where COALESCE gave it back on every sync.
                   -- A row that never had one gets it.
@@ -375,28 +381,19 @@ export class TransactionImporter {
                   -- the bank changed is put up for review, so the closed month's change shows
                   -- on the Home page instead of passing unseen.
                   review_status = CASE
-                    WHEN transfer_transaction_id IS NULL
-                     AND amount IS NOT DISTINCT FROM import_amount
-                     AND amount IS DISTINCT FROM ${amount}::numeric
-                     AND ${sql.raw(CLOSED_PERIOD_ROW)}
+                    WHEN ${bankChangedClosedRow}
                       THEN ${sql.lit(transactionReviewStatus.enum['needs review'])}
                     ELSE COALESCE(review_status, ${reviewStatus})
                   END,
                   -- ... and stamped, which is how the Home page tells it from what was left
                   -- unreviewed in the month when it was closed (arrivedInClosedPeriod).
                   closed_period_changed_at = CASE
-                    WHEN transfer_transaction_id IS NULL
-                     AND amount IS NOT DISTINCT FROM import_amount
-                     AND amount IS DISTINCT FROM ${amount}::numeric
-                     AND ${sql.raw(CLOSED_PERIOD_ROW)}
+                    WHEN ${bankChangedClosedRow}
                       THEN clock_timestamp()
                     ELSE closed_period_changed_at
                   END,
                   assigned_to = COALESCE(assigned_to, ${assignedTo}),
-                  status = CASE
-                    WHEN ${tx.pending || false} = true THEN ${sql.lit(transactionStatus.enum.pending)}
-                    ELSE ${sql.lit(transactionStatus.enum.cleared)}
-                  END
+                  status = ${bankStatus}
                 WHERE id = ${existing.id}
               `.execute(getDb());
             }
@@ -421,31 +418,15 @@ export class TransactionImporter {
                   WHEN amount IS NOT DISTINCT FROM import_amount THEN ${amount}::numeric
                   ELSE amount
                 END,
-                import_amount = ${amount},
-                import_description = ${importDescription},
-                import_payee = ${payee},
-                notes = COALESCE(NULLIF(notes, ''), ${memo}),
-                import_posted_date = ${postedDate},
-                import_transacted_at = ${transactedAt},
-                import_pending = false,
-                import_extra = ${JSON.stringify(tx.extra || {})},
-                import_imported_at = CURRENT_TIMESTAMP,
+                ${bankFields(false)},
                 -- In a closed budget period, an amount the bank changed is put up for review (as above).
                 review_status = CASE
-                  WHEN NOT is_split_parent
-                   AND transfer_transaction_id IS NULL
-                   AND amount IS NOT DISTINCT FROM import_amount
-                   AND amount IS DISTINCT FROM ${amount}::numeric
-                   AND ${sql.raw(CLOSED_PERIOD_ROW)}
+                  WHEN NOT is_split_parent AND ${bankChangedClosedRow}
                     THEN ${sql.lit(transactionReviewStatus.enum['needs review'])}
                   ELSE review_status
                 END,
                 closed_period_changed_at = CASE
-                  WHEN NOT is_split_parent
-                   AND transfer_transaction_id IS NULL
-                   AND amount IS NOT DISTINCT FROM import_amount
-                   AND amount IS DISTINCT FROM ${amount}::numeric
-                   AND ${sql.raw(CLOSED_PERIOD_ROW)}
+                  WHEN NOT is_split_parent AND ${bankChangedClosedRow}
                     THEN clock_timestamp()
                   ELSE closed_period_changed_at
                 END,
@@ -494,21 +475,10 @@ export class TransactionImporter {
             await sql`
               UPDATE transactions SET
                 import_transaction_id = ${importId},
-                import_amount = ${amount},
-                import_description = ${importDescription},
-                import_payee = ${payee},
-                notes = COALESCE(NULLIF(notes, ''), ${memo}),
-                import_posted_date = ${postedDate},
-                import_transacted_at = ${transactedAt},
-                import_pending = ${tx.pending || false},
-                import_extra = ${JSON.stringify(tx.extra || {})},
-                import_imported_at = CURRENT_TIMESTAMP,
+                ${bankFields(pending)},
                 is_import = true,
                 import_provider = 'simplefin',
-                status = CASE
-                  WHEN ${tx.pending || false} = true THEN ${sql.lit(transactionStatus.enum.pending)}
-                  ELSE ${sql.lit(transactionStatus.enum.cleared)}
-                END,
+                status = ${bankStatus},
                 review_status = COALESCE(review_status, ${reviewStatus}),
                 assigned_to = COALESCE(assigned_to, ${assignedTo})
               WHERE id = ${manualMatch.id}

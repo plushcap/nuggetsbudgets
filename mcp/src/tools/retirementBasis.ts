@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { BASIS_MAX_ENTRIES_PER_TRANSACTION, BASIS_RULE_KINDS, BASIS_SOURCES, DECIMAL_TEXT, DECIMAL_TEXT_MAX_LENGTH, calendarDay } from '@nuggets/shared';
+import { BASIS_MAX_ENTRIES_PER_TRANSACTION, BASIS_RULE_KINDS, BASIS_SOURCES, calendarDay } from '@nuggets/shared';
 import { apiPath } from '../client.js';
+import { decimalArg } from '../schemas.js';
 import { registerTool, type ToolContext } from './helpers.js';
 
 /**
@@ -10,9 +11,6 @@ import { registerTool, type ToolContext } from './helpers.js';
  * beside its transactions (never changing one), and the Roth layers the retirement plan reads.
  */
 
-const DECIMAL_ARG_MESSAGE = 'must be a number, or a decimal number as text';
-/** An amount: a number, or decimal text sent on unchanged (the backend reads it exactly). */
-const amountArg = () => z.union([z.number(), z.string().trim().max(DECIMAL_TEXT_MAX_LENGTH, DECIMAL_ARG_MESSAGE).regex(DECIMAL_TEXT, DECIMAL_ARG_MESSAGE)]);
 const uuid = z.string().uuid();
 const taxYear = () => z.coerce.number().int().min(1974).max(2999);
 
@@ -55,8 +53,8 @@ export function registerRetirementBasisTools(server: McpServer, ctx: ToolContext
             kind: z.enum(BASIS_RULE_KINDS),
             source: z.enum(BASIS_SOURCES),
             tax_year: taxYear(),
-            amount: amountArg(),
-            taxable_amount: amountArg().optional(),
+            amount: decimalArg(),
+            taxable_amount: decimalArg().optional(),
             notes: z.string().max(1000).nullable().optional(),
           }),
         )
@@ -81,8 +79,8 @@ export function registerRetirementBasisTools(server: McpServer, ctx: ToolContext
       source: z.enum(BASIS_SOURCES).optional(),
       from_source: z.enum(['pre_tax', 'employer', 'after_tax']).optional(),
       tax_year: taxYear(),
-      amount: amountArg(),
-      taxable_amount: amountArg().optional(),
+      amount: decimalArg(),
+      taxable_amount: decimalArg().optional(),
       entry_date: calendarDay,
       notes: z.string().max(1000).nullable().optional(),
     },

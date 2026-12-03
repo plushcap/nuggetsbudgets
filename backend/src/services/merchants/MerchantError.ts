@@ -1,5 +1,4 @@
 import { DomainError, refusalFromBody, type RefusalBody, type RefusalStatus } from '../domainErrors.js';
-import { missingReferenceError, type TenantReferenceField } from '../tenantReferences.js';
 import { tooManyRegexRulesError } from '../regexRuleCap.js';
 import type { MerchantUsage } from './MerchantService.js';
 
@@ -32,10 +31,6 @@ export const merchantImageNotAllowed = (): MerchantError =>
     error: 'Invalid input',
     message: 'merchant_image must be an image uploaded to this tenant (POST /merchants/:uuid/upload-image)',
   });
-
-/** A numeric id in the body names nothing of this ledger's: 400 INVALID_REFERENCE, naming the field. */
-export const merchantInvalidReference = (field: TenantReferenceField): MerchantError =>
-  new MerchantError(400, missingReferenceError(field));
 
 /** The merchant is in use: deleting it takes a replacement, which takes its uses. */
 export const merchantInUse = (usage: MerchantUsage): MerchantError =>

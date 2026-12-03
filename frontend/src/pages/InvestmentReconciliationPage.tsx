@@ -14,10 +14,10 @@ import InfoPopover from '../components/InfoPopover';
 import { Money } from '../components/LedgerMoneyFormat';
 import type { StatusTone } from '../components/displayTones';
 import { cx } from '../components/templateStyles';
-import { counted, percentText, DAY_FORMAT, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
+import { counted, percentText, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
 import { useReconciliationQuery } from '../hooks/queries/investments';
 import type { ReconciliationResult } from '../services/api/investments';
-import { formatInstantDate } from '../utils/dateUtils';
+import { MEDIUM_DATE, formatInstantDate } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 
 type ReconciledAccount = ReconciliationResult['accounts'][number];
@@ -121,7 +121,7 @@ const InvestmentReconciliationPage: React.FC = () => {
                 {accounts.map((account) => {
                   const outcome = outcomeOf(account);
                   const compared = outcome === 'review' || outcome === 'matched';
-                  const importedOn = account.imported_balance_date ? formatInstantDate(account.imported_balance_date, undefined, DAY_FORMAT) : null;
+                  const importedOn = account.imported_balance_date ? formatInstantDate(account.imported_balance_date, undefined, MEDIUM_DATE) : null;
                   const status = (
                     <Flex align="center" gap="2" className="whitespace-nowrap">
                       <StatusDot tone={OUTCOME[outcome].tone}>{OUTCOME[outcome].word}</StatusDot>

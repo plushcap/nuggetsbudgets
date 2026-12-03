@@ -4,8 +4,6 @@ import {
   ACQUISITION_METHODS,
   COST_BASIS_METHODS,
   DATA_QUALITIES,
-  DECIMAL_TEXT,
-  DECIMAL_TEXT_MAX_LENGTH,
   FEE_TYPES,
   LOT_OBJECTIVES,
   SECURITY_DATA_NEEDS,
@@ -28,7 +26,7 @@ import {
   valueSeriesQuery,
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { booleanInput } from '../schemas.js';
+import { booleanInput, decimalArg } from '../schemas.js';
 import { registerTool, type ToolContext } from './helpers.js';
 
 /** A buy's, sale's, reinvested dividend's or imported lot's adjusted_for_splits. */
@@ -41,18 +39,6 @@ const securityTypeEnum = z.enum(SECURITY_TYPES);
 const costBasisMethodEnum = z.enum(COST_BASIS_METHODS);
 const dataQualityEnum = z.enum(DATA_QUALITIES);
 
-/**
- * An amount, price, share count, ratio or weight the backend stores: a number, or decimal
- * text ("12.34", "-5", ".5") sent on unchanged. The backend reads either exactly, at its
- * column's scale, and refuses what the column can't hold as written; z.coerce.number() made a
- * model's "12.3400000000000001" 12.34 (and "1e2" 100) before the backend saw it. Text that
- * isn't a decimal at all is refused here. Ids and pages keep z.coerce.number(), and so do the
- * what-if figures the reports read from a query string.
- */
-const DECIMAL_ARG_MESSAGE = 'must be a number, or a decimal number as text';
-// Trimmed, as the backend's moneyInput and decimalInput trim (" 12.3" reads as 12.3), and capped at its length.
-const decimalArg = () =>
-  z.union([z.number(), z.string().trim().max(DECIMAL_TEXT_MAX_LENGTH, DECIMAL_ARG_MESSAGE).regex(DECIMAL_TEXT, DECIMAL_ARG_MESSAGE)]);
 /** A decimalArg above zero. Text that isn't a number passes, for the backend to refuse with its reason. */
 const positiveDecimalArg = (message: string) => decimalArg().refine((v) => !(Number(v) <= 0), message);
 

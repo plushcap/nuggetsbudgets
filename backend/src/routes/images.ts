@@ -1,8 +1,7 @@
 import { Router, Response } from 'express';
 import { tenantHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
+import { isUuid } from '@nuggets/shared';
 import { imageForViewer } from '../services/ImageService.js';
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Serves images stored in the DB. Runs under `tenantHandler`, whose transaction
@@ -17,7 +16,7 @@ export function createImagesRoutes(): Router {
 
   router.get('/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     const uuid = String(req.params.uuid);
-    if (!UUID_RE.test(uuid)) {
+    if (!isUuid(uuid)) {
       res.status(400).json({ error: 'Invalid image id' });
       return;
     }

@@ -1,10 +1,7 @@
 import React from 'react';
-import type { LucideIcon } from 'lucide-react';
 import PageHeader from './PageHeader';
 
 interface ReportHeaderProps {
-  /** No longer drawn: the redesigned header has no icon. Kept so the reports that pass one still compile. */
-  icon?: LucideIcon;
   title: string;
   description: string;
   /**

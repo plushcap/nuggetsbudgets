@@ -99,7 +99,7 @@ const RULES = [
     skipTests: true,
     exempt: (rel) => MONEY_FORMAT_PENDING.has(rel),
     re: /\bstyle:\s*['"]currency['"]/,
-    msg: 'A money format written by hand — use formatMoney (@nuggets/shared), or formatCurrency (utils/currency.ts) for accounting parentheses.',
+    msg: 'A money format written by hand — use formatMoney (@nuggets/shared), or ledgerMoney (components/LedgerMoneyFormat.tsx) for accounting parentheses.',
   },
 ];
 
@@ -1243,7 +1243,7 @@ function cardFillProblems(sf, imports, lineOf) {
 // form's value (`{ amount: amount.toFixed(2) }`), or a setter's argument (`setText(x.toFixed(2))`,
 // an input's editable text).
 const MONEY_FORMAT_MSG =
-  'Money formatted by hand: an amount (named so, or with a $ or USD beside it) through toLocaleString, toFixed(2) or Intl.NumberFormat — show it with formatMoney (@nuggets/shared), or formatCurrency (utils/currency.ts) for accounting parentheses: they take the household\'s currency and locale. A count, a percentage or a share isn\'t money: a name that says so (…Count, …Pct, …Percentage, …Shares) passes.';
+  'Money formatted by hand: an amount (named so, or with a $ or USD beside it) through toLocaleString, toFixed(2) or Intl.NumberFormat — show it with formatMoney (@nuggets/shared), or ledgerMoney (components/LedgerMoneyFormat.tsx) for accounting parentheses: they take the household\'s currency and locale. A count, a percentage or a share isn\'t money: a name that says so (…Count, …Pct, …Percentage, …Shares) passes.';
 // The files that write an amount as a plain decimal on purpose, each with why. Nothing joins it
 // without a reason a person reads.
 const MONEY_TEXT_EXEMPT = new Map([

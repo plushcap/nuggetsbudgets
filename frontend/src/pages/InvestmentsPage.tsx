@@ -11,6 +11,7 @@ import PageLoader from '../components/PageLoader';
 import LoadError from '../components/LoadError';
 import InvestmentsTabs from '../components/InvestmentsTabs';
 import InvestmentsOverview from '../components/investments/InvestmentsOverview';
+import { INVESTMENT_EVENT_TABS } from '../components/InvestmentEventTabs';
 import Notice from '../components/Notice';
 import { settingsPage, mayUseSettingsPage } from '../components/settingsAccess';
 import { useAuth } from '../contexts/AuthContext';
@@ -30,16 +31,6 @@ const yearBefore = (day: string): string => {
 
 /** "1 holding", "3 holdings". */
 const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
-
-/** The six kinds of event, as the event pages' own tabs name them. */
-const EVENTS = [
-  { label: 'Buy', to: '/investments/buy' },
-  { label: 'Sell', to: '/investments/sell' },
-  { label: 'Dividend', to: '/investments/dividend' },
-  { label: 'Fee', to: '/investments/fee' },
-  { label: 'Price', to: '/investments/prices/add' },
-  { label: 'Corporate action', to: '/investments/corporate-action' },
-] as const;
 
 /** What the data-health report counts as out of date, in words: "2 prices and 1 expense ratio". */
 function staleText(prices: number, compositions: number, ratios: number): string {
@@ -141,7 +132,7 @@ const InvestmentsPage: React.FC = () => {
                 </Button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Content align="end">
-                {EVENTS.map((event) => (
+                {INVESTMENT_EVENT_TABS.map((event) => (
                   <DropdownMenu.Item key={event.to} asChild>
                     <Link to={event.to}>{event.label}</Link>
                   </DropdownMenu.Item>

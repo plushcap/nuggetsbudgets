@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Badge, Button, Flex, Table, Text } from '@radix-ui/themes';
 import { Lock, Unlock } from 'lucide-react';
 import toast from 'react-hot-toast';
-import type { PayYearCheck, PayYearEmployer, PayYearRow, PayYearRowChange, PayYearSummary } from '@nuggets/shared';
+import { isUuid, type PayYearCheck, type PayYearEmployer, type PayYearRow, type PayYearRowChange, type PayYearSummary } from '@nuggets/shared';
 import { useClosePayYearMutation, usePayYearQuery, useReopenPayYearMutation } from '../hooks/queries';
 import { useConfirmation } from '../hooks/useConfirmation';
 import { useAuth } from '../contexts/AuthContext';
@@ -37,7 +37,6 @@ import { eyebrowText } from '../components/Eyebrow';
 import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import { useBreadcrumb } from '../components/shell/pageChrome';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const YEAR = /^\d{4}$/;
 /** How many open checks the close's dialog lists before it says how many more there are. */
 const DIALOG_CHECKS = 8;
@@ -262,7 +261,7 @@ const ChecksCard: React.FC<{ summary: PayYearSummary; changedSince: boolean }> =
  */
 const PayYearPage: React.FC = () => {
   const { personUuid = '', year: yearParam = '' } = useParams<{ personUuid: string; year: string }>();
-  const valid = UUID.test(personUuid) && YEAR.test(yearParam) && isPayYear(Number(yearParam));
+  const valid = isUuid(personUuid) && YEAR.test(yearParam) && isPayYear(Number(yearParam));
   const year = valid ? Number(yearParam) : undefined;
   // The page says itself when the year didn't load or isn't there: no toast as well.
   const query = usePayYearQuery(valid ? personUuid : undefined, year, { meta: { suppressErrorToast: true } });

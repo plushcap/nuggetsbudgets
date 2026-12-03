@@ -395,7 +395,4 @@ export const RulesList: React.FC<{ kind: RuleKind }> = ({ kind }) => {
   );
 };
 
-/** The tag rules' list (Settings → Tag rules). */
-export const TagRulesList: React.FC = () => <RulesList kind="tag" />;
-
 export default TagRulesPage;

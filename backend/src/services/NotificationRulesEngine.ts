@@ -1,7 +1,7 @@
 import type { QueuedNotificationData } from '@nuggets/shared';
 import { sql } from 'kysely';
 import type { MoneyFormat, NotificationRule } from '@nuggets/shared';
-import { getDb, globalDb, inTenantTransaction, withSavepoint, withTenant } from '../db/withTenant.js';
+import { currentTenant, getDb, globalDb, inTenantTransaction, withSavepoint, withTenant } from '../db/withTenant.js';
 import { NotificationQueueService, type QueuedNotification } from './NotificationQueueService.js';
 import { EmailTemplateService } from './EmailTemplateService.js';
 import { EmailDeliveryService, SmtpNotConfiguredError, isPermanentMailError, mailErrorFields, mailFailureReason } from './EmailDeliveryService.js';
@@ -46,10 +46,6 @@ const transactionLookbackMs = 7 * 86_400_000;
 // news. Older, it's failed with this, rather than sent weeks late once SMTP is set up.
 const emailWaitLimitMs = transactionLookbackMs;
 const EMAIL_NOT_SET_UP_IN_TIME = "Not sent: email wasn't set up in time";
-
-// Every query here also runs under RLS; naming the tenant as well keeps a role
-// that bypasses RLS (the CI database role is a superuser) from mixing tenants.
-const currentTenant = sql<number>`current_setting('app.current_tenant_id', true)::int`;
 
 /** Where links in messages point: the app's public URL. */
 function baseUrl(): string {

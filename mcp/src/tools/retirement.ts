@@ -6,8 +6,6 @@ import {
   CASH_FLOW_FREQUENCIES,
   CASH_FLOW_KINDS,
   CASH_FLOW_START_KINDS,
-  DECIMAL_TEXT,
-  DECIMAL_TEXT_MAX_LENGTH,
   EMPLOYER_CONTRIBUTION_TREATMENTS,
   HOUSEHOLD_RELATIONSHIPS,
   HOUSEHOLD_SEXES,
@@ -24,6 +22,7 @@ import {
   SS_MIN_CLAIM_AGE_MONTHS,
   TAX_TREATMENTS,
   calendarDay,
+  centsText,
   claimFactor,
   fullRetirementAgeMonths,
   monthlyBenefitCents,
@@ -35,7 +34,7 @@ import {
   retirementSpendingFieldsQuery,
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
-import { booleanInput } from '../schemas.js';
+import { booleanInput, decimalArg } from '../schemas.js';
 import { registerTool, type ToolContext } from './helpers.js';
 
 /**
@@ -45,10 +44,6 @@ import { registerTool, type ToolContext } from './helpers.js';
  * Security claim-age helper worked out here from the same shared code.
  */
 
-const DECIMAL_ARG_MESSAGE = 'must be a number, or a decimal number as text';
-/** An amount or percent: a number, or decimal text sent on unchanged (the backend reads it exactly, at its column's scale). */
-const decimalArg = () =>
-  z.union([z.number(), z.string().trim().max(DECIMAL_TEXT_MAX_LENGTH, DECIMAL_ARG_MESSAGE).regex(DECIMAL_TEXT, DECIMAL_ARG_MESSAGE)]);
 const uuid = z.string().uuid();
 /** A numeric id of a row (a household person's `id`, a base cash flow's `id`). */
 const rowId = () => z.coerce.number().int().positive();
@@ -151,7 +146,6 @@ function exactCents(value: number | string): number | null {
   return Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0'));
 }
 
-const centsText = (cents: number): string => `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, '0')}`;
 const ageText = (months: number): string => `${Math.floor(months / 12)} years ${months % 12} months`;
 
 const milestoneArgs = {

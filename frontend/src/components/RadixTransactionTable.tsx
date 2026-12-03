@@ -37,8 +37,8 @@ export interface RadixTransactionTableProps {
   /** Called after a quick action saves. The lists that use React Query refresh on their own. */
   onTransactionUpdated?: (() => void) | undefined;
   /**
-   * Rows of filters inside the card, above the column headings (`SharedTransactionFilter
-   * variant="toolbar"`). As a function it is given the bulk-action bar (null while nothing is
+   * Rows of filters inside the card, above the column headings (`SharedTransactionFilter`).
+   * As a function it is given the bulk-action bar (null while nothing is
    * selected) to place itself, at the end of its filter row; otherwise the bar gets a row of its own.
    */
   toolbar?: React.ReactNode | ((bulkActions: React.ReactNode) => React.ReactNode) | undefined;

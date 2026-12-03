@@ -64,6 +64,7 @@ import type { RetirementTabProps } from './types';
 import { INVALID_TYPED_DATE_MESSAGE, isTypedDateValid } from '../RadixDatePicker';
 import { spendingGroups, spendingTotals, todayCents, type SpendingTotals } from './spendingGroups';
 import { annualSummary } from './paycheckHints';
+import { usePlanRowSelection } from './usePlanRowSelection';
 
 const fateSchema = z.object({
   fate: z.enum(SPENDING_FATES),
@@ -518,8 +519,6 @@ const EssentialSplit: React.FC<{ totals: SpendingTotals; showRetired: boolean }>
  */
 const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, isScenario, projection }) => {
   const [editing, setEditing] = useState<string | null>(null);
-  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
-  const [bulkOpen, setBulkOpen] = useState(false);
   const remove = useDeleteRetirementSpendingItemMutation();
   const resetMany = useResetRetirementSpendingItemsMutation();
   const resetFields = useResetRetirementRowFieldsMutation();
@@ -573,33 +572,20 @@ const RetirementSpending: React.FC<RetirementTabProps> = ({ answer, plan, base, 
     }
   };
 
-  // Another plan starts with nothing selected (the tab stays mounted while its model loads).
-  const [selectionPlan, setSelectionPlan] = useState(plan.uuid);
-  if (selectionPlan !== plan.uuid) {
-    setSelectionPlan(plan.uuid);
-    setSelected(new Set());
-    setBulkOpen(false);
-  }
-  // The selection, in the table's order (by category): only items the plan still lists.
-  const selectedItems = groups.flatMap((group) => group.items).filter((meta) => selected.has(meta.budget_item_uuid));
-  // The dialog closes when its items are gone (a refetch without them), rather than open again on the next selection.
-  if (bulkOpen && selectedItems.length === 0) setBulkOpen(false);
-  const clearSelection = () => setSelected(new Set());
-  /** Add the items to the selection, or take them out when every one is in it already. */
-  const toggleItems = (uuids: readonly string[]) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      const all = uuids.every((uuid) => current.has(uuid));
-      for (const uuid of uuids) {
-        if (all) next.delete(uuid);
-        else next.add(uuid);
-      }
-      return next;
-    });
-  const checkedOf = (uuids: readonly string[]): boolean | 'indeterminate' => {
-    const count = uuids.filter((uuid) => selected.has(uuid)).length;
-    return count === 0 ? false : count === uuids.length ? true : 'indeterminate';
-  };
+  // The selection, in the table's order (by category).
+  const {
+    selected,
+    selectedRows: selectedItems,
+    dialogOpen: bulkOpen,
+    setDialogOpen: setBulkOpen,
+    clear: clearSelection,
+    toggle: toggleItems,
+    checkedOf,
+  } = usePlanRowSelection(
+    plan.uuid,
+    groups.flatMap((group) => group.items),
+    (meta) => meta.budget_item_uuid,
+  );
   const allUuids = answer.spending.map((meta) => meta.budget_item_uuid);
   // What a reset of the selection does: a scenario's rows go (the base's fate again); the base plan's go back to the default fates.
   const resettable = selectedItems.filter((meta) => (isScenario ? meta.source === 'scenario' : meta.row !== null));

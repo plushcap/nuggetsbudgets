@@ -47,8 +47,6 @@ const RequireSettingsAccess: React.FC<{ page: SettingsPageKey; children: React.R
     <PageContainer width="form">
       <SettingsPageHeader
         title={access.title}
-        icon={<ShieldAlert size={20} className="text-[var(--amber-12)]" aria-hidden="true" />}
-        iconBackground="bg-[var(--amber-3)]"
         backPath="/settings"
       />
       <Callout.Root highContrast color="amber" size="2">

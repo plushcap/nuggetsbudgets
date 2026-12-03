@@ -29,9 +29,9 @@ import { INVISIBLE, parseAmount } from '../utils/parseAmount';
  *     (e.g. `1234.5`  → `1,234.50`) for visual scanning.
  *   - On focus, switches back to the raw decimal string so editing isn't fiddly.
  *   - Calls `onChange(numericValue, unreadable)` whenever the parsed value changes.
- *     Empty / unreadable input is reported as `null`; the second argument (and
- *     `onUnreadableChange`) tells them apart, for an optional field whose form must refuse
- *     unreadable text rather than read it as empty (forms/optionalAmount.ts).
+ *     Empty / unreadable input is reported as `null`; the second argument tells them
+ *     apart, for an optional field whose form must refuse unreadable text rather than read
+ *     it as empty (forms/optionalAmount.ts).
  *   - Takes `aria-invalid` / `aria-describedby` from its form (fieldErrorProps).
  *   - `decimals` (default 2) is how many decimal places it takes: 4 for a price or an amount
  *     per share, which the API keeps to 4 places. parseAmount's rules hold at 4 too.
@@ -55,8 +55,6 @@ export interface CurrencyInputProps {
    * as empty or keep the last number (forms/optionalAmount.ts).
    */
   onChange: (value: number | null, unreadable: boolean) => void;
-  /** Called with whether the text typed or pasted is unreadable (and reported to onChange as null). */
-  onUnreadableChange?: (unreadable: boolean) => void;
   /**
    * Called with whether the text is a number being typed (numberBeingTyped: `(12.00` before its
    * `)`, `1 2` before `1 234`): unreadable yet, but not flagged while it is typed, so a caller
@@ -204,7 +202,6 @@ const refusedPaste = (pasted: string): string =>
 const CurrencyInput: React.FC<CurrencyInputProps> = ({
   value,
   onChange,
-  onUnreadableChange,
   onPendingChange,
   onBlur,
   ref,
@@ -273,7 +270,6 @@ const CurrencyInput: React.FC<CurrencyInputProps> = ({
     const parsed = parseAmount(cleaned, allowNegative, decimals, ledgerLocale());
     setDraft({ text: cleaned, refused: parsed.invalid, typed: true });
     onChange(parsed.value, parsed.invalid);
-    onUnreadableChange?.(parsed.invalid);
     onPendingChange?.(parsed.invalid && numberBeingTyped(cleaned, allowNegative, decimals));
   };
 
@@ -291,7 +287,6 @@ const CurrencyInput: React.FC<CurrencyInputProps> = ({
       : parsed.invalid ? refusedPaste(pasted) : sanitize(pasted);
     setDraft({ text: shown, refused: parsed.invalid, typed: false });
     onChange(parsed.value, parsed.invalid);
-    onUnreadableChange?.(parsed.invalid);
     onPendingChange?.(false);
   };
 

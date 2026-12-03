@@ -15,10 +15,6 @@ interface SettingsPageHeaderProps {
    * ("Settings · This ledger"; `eyebrowText` joins the parts).
    */
   eyebrow?: React.ReactNode;
-  /** No longer drawn: the redesigned header has no icon tile. Kept so the pages that pass one still compile. */
-  icon?: React.ReactNode;
-  /** No longer used (it coloured the icon tile). */
-  iconBackground?: string;
   /** Primary action button config */
   primaryAction?: {
     label: string;
@@ -41,8 +37,6 @@ interface SettingsPageHeaderProps {
    * bar on a narrower screen) is already the way back.
    */
   backPath?: string;
-  /** Never draw the back button, whatever `backPath` says. */
-  hideBackButton?: boolean;
   /** Content under the title and actions row: tabs, a note. */
   children?: React.ReactNode;
 }
@@ -60,7 +54,6 @@ const SettingsPageHeader: React.FC<SettingsPageHeaderProps> = ({
   primaryAction,
   secondaryAction,
   backPath,
-  hideBackButton = false,
   children,
 }) => (
   <PageHeader
@@ -68,7 +61,7 @@ const SettingsPageHeader: React.FC<SettingsPageHeaderProps> = ({
     eyebrow={eyebrow}
     subtitle={subtitle}
     backLabel="Go back"
-    {...(hideBackButton || backPath === undefined || backPath === SETTINGS_HOME ? {} : { backPath })}
+    {...(backPath === undefined || backPath === SETTINGS_HOME ? {} : { backPath })}
     actions={
       (primaryAction || secondaryAction) && (
         <>

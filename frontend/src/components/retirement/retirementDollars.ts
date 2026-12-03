@@ -1,4 +1,4 @@
-import type { ProjectionYear, RetirementModel } from '@nuggets/shared';
+import type { RetirementModel } from '@nuggets/shared';
 
 /**
  * Today's or future dollars. The engine works in today's dollars (real, after inflation); the
@@ -45,20 +45,10 @@ export function scaleMoney<T>(value: T, factor: number, allMoney = false): T {
 /** The plan's first year, which future dollars count from. */
 export const planStartYear = (model: RetirementModel): number => Number(model.start_date.slice(0, 4));
 
-/** A year's figure in the basis: as it is in today's dollars, inflated to its year's in future ones. */
-export function centsInDollars(model: RetirementModel, basis: DollarBasis, year: number, cents: number): number {
-  if (basis === 'today') return cents;
-  return Math.round(cents * inflationFactor(planStartYear(model), year, model.settings.inflation_percent));
-}
-
-/** The years in the basis: the same array in today's dollars; each year's money inflated to its own in future dollars. */
-export function yearsInDollars(years: readonly ProjectionYear[], model: RetirementModel, basis: DollarBasis): readonly ProjectionYear[] {
-  if (basis === 'today') return years;
-  const start = planStartYear(model);
-  return years.map((y) => scaleMoney(y, inflationFactor(start, y.year, model.settings.inflation_percent)));
-}
-
-/** Anything by year (a band of the simulation) in the basis. */
+/**
+ * Anything by year (the projection's years, a band of the simulation) in the basis: the same
+ * array in today's dollars; each year's money inflated to its own in future dollars.
+ */
 export function byYearInDollars<T extends { year: number }>(rows: readonly T[], model: RetirementModel, basis: DollarBasis): readonly T[] {
   if (basis === 'today') return rows;
   const start = planStartYear(model);

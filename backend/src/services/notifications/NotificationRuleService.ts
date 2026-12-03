@@ -11,7 +11,7 @@ import {
   type NotificationRules,
   type SetNotificationPreferencesRequest,
 } from '@nuggets/shared';
-import { getDb, globalDb, withTenant } from '../../db/withTenant.js';
+import { currentTenant, getDb, globalDb, withTenant } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { deriveKey, DOMAIN } from '../../utils/crypto-envelope.js';
 import { readDataEncryptionSecret } from '../../utils/data-encryption-secret.js';
@@ -33,10 +33,6 @@ const bothChannels: Choice = { email: true, push: true };
 
 /** The preference row that applies to every rule a person hasn't set; not a valid rule key, so no request can name it. */
 export const defaultRuleKey = '*';
-
-// Every query here also runs under RLS; naming the tenant as well keeps a role
-// that bypasses RLS (the CI database role is a superuser) from mixing tenants.
-const currentTenant = sql<number>`current_setting('app.current_tenant_id', true)::int`;
 
 /**
  * A request that names a rule the tenant doesn't have, an unsubscribe link that doesn't work,
