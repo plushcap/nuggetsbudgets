@@ -1,5 +1,5 @@
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
-import { Request, Response, NextFunction } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import { createLogger, pathOnly } from '../utils/logger.js';
 import { extractTokenFromHeader, verifyPersonalAccessToken } from '../utils/jwt-helper.js';
 import { config } from '../config.js';
@@ -48,65 +48,120 @@ export function apiRateLimitKey(req: Request): string {
 }
 
 /**
- * A rate limiter, always on: `max` requests per `windowMs` for each key (the client's
- * address unless `keyGenerator` says otherwise). Mount createRateLimiter or
- * createApiRateLimiter, which build it only when rate limiting is enabled.
+ * When a limiter counts requests, decided as it is built:
+ * - `always`: everywhere, the tests included;
+ * - `outsideTests`: everywhere but under NODE_ENV=test, so the suites can sign in and confirm
+ *   their identity as often as they need;
+ * - `withApiLimiting`: when the general API limiter does ({@link isApiRateLimitingEnabled}).
  */
-export const buildRateLimiter = (windowMs: number, max: number, keyGenerator?: (req: Request) => string) =>
-  rateLimit({
+export type LimiterCounts = 'always' | 'outsideTests' | 'withApiLimiting';
+
+function limiterCounts(counts: LimiterCounts): boolean {
+  if (counts === 'always') return true;
+  if (counts === 'outsideTests') return config().NODE_ENV !== 'test';
+  return isApiRateLimitingEnabled();
+}
+
+export interface RateLimiterOptions {
+  counts: LimiterCounts;
+  windowMs: number;
+  /** The requests one key may make in a window; the next is refused. */
+  max: number;
+  /** The bucket a request counts in; without one, the client's address (express-rate-limit's: an IPv6 one by its subnet). */
+  key?: (req: Request) => string;
+  /** The 429's body: JSON, or text sent as it is. */
+  body: Readonly<Record<string, unknown>> | string;
+  /** Logs a refused request, on the site's own logger; nothing is logged without it. */
+  logRefusal?: (req: Request) => void;
+  /** Count only failed sign-ins: answers of 400 and above, but none marked {@link markNotAFailedSignIn}. */
+  countFailedSignInsOnly?: boolean;
+  /**
+   * The headers a counted answer carries: the standard RateLimit-* ones (IETF draft 6), or the
+   * older X-RateLimit-* ones. A refusal has Retry-After too, either way.
+   */
+  headers?: 'standard' | 'legacy';
+  /** Called once, as the limiter is built, with whether it counts: for a startup log line. */
+  onBuild?: (counting: boolean) => void;
+}
+
+const passThrough: RequestHandler = (_req, _res, next) => next();
+
+/**
+ * A rate limiter: `max` requests per `windowMs` for each key, then 429 with `body` until the
+ * window ends. Counted in memory, per process (express-rate-limit's default store). When it
+ * doesn't count ({@link LimiterCounts}), a middleware that passes every request on.
+ */
+export function rateLimiter(options: RateLimiterOptions): RequestHandler {
+  const { counts, windowMs, max, key, body, logRefusal, countFailedSignInsOnly = false, headers = 'standard', onBuild } = options;
+  const counting = limiterCounts(counts);
+  onBuild?.(counting);
+  if (!counting) return passThrough;
+  return rateLimit({
     windowMs,
     max,
-    message: {
-      error: 'Too many requests, please try again later.',
-      retryAfter: Math.ceil(windowMs / 1000)
-    },
-    standardHeaders: true,
-    legacyHeaders: false,
-    // express-rate-limit's default store: in memory, per process.
-    ...(keyGenerator ? { keyGenerator } : {}),
+    standardHeaders: headers === 'standard',
+    legacyHeaders: headers === 'legacy',
+    ...(key ? { keyGenerator: key } : {}),
+    ...(countFailedSignInsOnly
+      ? {
+          skipSuccessfulRequests: true,
+          requestWasSuccessful: (_req: Request, res: Response) => res.statusCode < 400 || res.locals.notAFailedSignIn === true,
+        }
+      : {}),
     handler: (req: Request, res: Response) => {
-      logger.warn({
-        ip: req.ip,
-        url: pathOnly(req.originalUrl),
-        method: req.method
-      }, 'Rate limit exceeded');
-      res.status(429).json({
-        error: 'Too many requests, please try again later.',
-        retryAfter: Math.ceil(windowMs / 1000)
-      });
-    }
+      logRefusal?.(req);
+      if (typeof body === 'string') res.status(429).send(body);
+      else res.status(429).json(body);
+    },
   });
+}
 
-// Rate limiting middleware - configurable via environment
-export const createRateLimiter = (windowMs: number = 15 * 60 * 1000, max: number = 100) => {
-  const rateLimitingEnabled = isApiRateLimitingEnabled();
+/** What the general API limiter answers a request over its limit, as do the limiters built like it. */
+const tooManyRequests = (windowMs: number) => ({
+  error: 'Too many requests, please try again later.',
+  retryAfter: Math.ceil(windowMs / 1000),
+});
 
-  if (!rateLimitingEnabled) {
-    logger.debug('Rate limiting disabled');
-    // Return a no-op middleware if rate limiting is disabled
-    return (_req: Request, _res: Response, next: NextFunction) => {
-      next();
-    };
-  }
-
-  logger.info({ windowMs, max }, 'Rate limiting enabled');
-
-  return buildRateLimiter(windowMs, max);
+const logRateLimited = (req: Request): void => {
+  logger.warn({ ip: req.ip, url: pathOnly(req.originalUrl), method: req.method }, 'Rate limit exceeded');
 };
+
+/**
+ * A limiter that counts while the general API limiter does, and answers as it does: `max`
+ * requests per `windowMs` for each address.
+ */
+export const createRateLimiter = (windowMs: number = 15 * 60 * 1000, max: number = 100) =>
+  rateLimiter({
+    counts: 'withApiLimiting',
+    windowMs,
+    max,
+    body: tooManyRequests(windowMs),
+    logRefusal: logRateLimited,
+    onBuild: (counting) => {
+      if (counting) logger.info({ windowMs, max }, 'Rate limiting enabled');
+      else logger.debug('Rate limiting disabled');
+    },
+  });
 
 /**
  * The general API limiter: RATE_LIMIT_MAX_REQUESTS (default 500) requests
  * per RATE_LIMIT_WINDOW_MS (default 15 minutes), counted per personal access token for a
  * token's requests and per address for the rest (apiRateLimitKey). A no-op unless enabled.
  */
-export const createApiRateLimiter = (enabled: boolean = isApiRateLimitingEnabled()) => {
-  if (!enabled) {
-    return (_req: Request, _res: Response, next: NextFunction) => next();
-  }
+export const createApiRateLimiter = (counts: LimiterCounts = 'withApiLimiting') => {
   const windowMs = config().RATE_LIMIT_WINDOW_MS;
   const max = config().RATE_LIMIT_MAX_REQUESTS;
-  logger.info({ windowMs, max }, 'Rate limiting enabled');
-  return buildRateLimiter(windowMs, max, apiRateLimitKey);
+  return rateLimiter({
+    counts,
+    windowMs,
+    max,
+    key: apiRateLimitKey,
+    body: tooManyRequests(windowMs),
+    logRefusal: logRateLimited,
+    onBuild: (counting) => {
+      if (counting) logger.info({ windowMs, max }, 'Rate limiting enabled');
+    },
+  });
 };
 
 export const apiRateLimiter = createApiRateLimiter();
@@ -146,30 +201,19 @@ export function markNotAFailedSignIn(res: Response): void {
   res.locals.notAFailedSignIn = true;
 }
 
-export function buildAuthRateLimiter(options: AuthLimiterOptions) {
-  if (config().NODE_ENV === 'test') {
-    return (_req: Request, _res: Response, next: NextFunction) => next();
-  }
-
+export function buildAuthRateLimiter({ name, max, countFailuresOnly, error }: AuthLimiterOptions) {
   const windowMs = config().RATE_LIMIT_AUTH_WINDOW_MS;
-  const { name, max, countFailuresOnly, error } = options;
-
-  logger.info({ limiter: name, windowMs, max, countFailuresOnly }, 'Sign-in rate limiter enabled (always on)');
-
-  return rateLimit({
+  return rateLimiter({
+    counts: 'outsideTests',
     windowMs,
     max,
-    skipSuccessfulRequests: countFailuresOnly,
-    requestWasSuccessful: (_req: Request, res: Response) => res.statusCode < 400 || res.locals.notAFailedSignIn === true,
-    standardHeaders: true,
-    legacyHeaders: false,
-    handler: (req: Request, res: Response) => {
+    countFailedSignInsOnly: countFailuresOnly,
+    body: { error, code: 'RATE_LIMITED', retryAfter: Math.ceil(windowMs / 1000) },
+    logRefusal: (req) => {
       logger.warn({ limiter: name, ip: req.ip, url: pathOnly(req.originalUrl) }, 'Sign-in rate limit exceeded');
-      res.status(429).json({
-        error,
-        code: 'RATE_LIMITED',
-        retryAfter: Math.ceil(windowMs / 1000),
-      });
+    },
+    onBuild: (counting) => {
+      if (counting) logger.info({ limiter: name, windowMs, max, countFailuresOnly }, 'Sign-in rate limiter enabled (always on)');
     },
   });
 }
@@ -207,29 +251,18 @@ export const setupRateLimiter = buildAuthRateLimiter({
 // Same settings as the login limiter, but counted per user rather than per IP, so
 // a stolen session can't guess the password from many addresses. Mount after
 // authenticateToken. Bypassed under NODE_ENV=test, like the login limiter.
-const buildReauthRateLimiter = () => {
-  if (config().NODE_ENV === 'test') {
-    return (_req: Request, _res: Response, next: NextFunction) => next();
-  }
-
-  const windowMs = config().RATE_LIMIT_AUTH_WINDOW_MS;
-  const max = config().RATE_LIMIT_AUTH_MAX;
-
-  return rateLimit({
-    windowMs,
-    max,
-    standardHeaders: true,
-    legacyHeaders: false,
-    keyGenerator: (req: Request) => `reauth:user:${req.user?.userId ?? 'none'}`,
-    handler: (req: Request, res: Response) => {
-      logger.warn({ url: pathOnly(req.originalUrl) }, 'Re-authentication rate limit exceeded');
-      res.status(429).json({
-        error: 'Too many attempts to confirm your identity, please try again later.',
-        code: 'RATE_LIMITED',
-        retryAfter: Math.ceil(windowMs / 1000),
-      });
-    },
-  });
-};
-
-export const reauthRateLimiter = buildReauthRateLimiter();
+const reauthWindowMs = config().RATE_LIMIT_AUTH_WINDOW_MS;
+export const reauthRateLimiter = rateLimiter({
+  counts: 'outsideTests',
+  windowMs: reauthWindowMs,
+  max: authMax(),
+  key: (req: Request) => `reauth:user:${req.user?.userId ?? 'none'}`,
+  body: {
+    error: 'Too many attempts to confirm your identity, please try again later.',
+    code: 'RATE_LIMITED',
+    retryAfter: Math.ceil(reauthWindowMs / 1000),
+  },
+  logRefusal: (req) => {
+    logger.warn({ url: pathOnly(req.originalUrl) }, 'Re-authentication rate limit exceeded');
+  },
+});

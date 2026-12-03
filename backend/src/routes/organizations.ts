@@ -1,5 +1,6 @@
 import { Router, Response, NextFunction } from 'express';
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { ipKeyGenerator } from 'express-rate-limit';
+import { rateLimiter } from '../middleware/security.js';
 import { authHandler } from '../utils/routeHandler.js';
 import { requireDeploymentAdmin, type TenantRequest } from '../middleware/tenant.js';
 import { requireRecentReauth } from '../middleware/auth.js';
@@ -269,12 +270,16 @@ export function createOrganizationRoutes(): Router {
   );
 
   // --- investment price sync (scheduled EOD price fetch) ---------------------
-  // Limit manual runs to avoid hammering the price provider.
-  const priceSyncRunLimiter = rateLimit({
+  // Limit manual runs to avoid hammering the price provider, in every environment. It answers
+  // as express-rate-limit does by default: its text, and the X-RateLimit-* headers.
+  const priceSyncRunLimiter = rateLimiter({
+    counts: 'always',
     windowMs: 60 * 60 * 1000,
     max: 12,
     // Per user; ipKeyGenerator collapses an IPv6 fallback to its subnet (express-rate-limit v8).
-    keyGenerator: (req) => req.user?.userId?.toString() || ipKeyGenerator(req.ip || ''),
+    key: (req) => req.user?.userId?.toString() || ipKeyGenerator(req.ip || ''),
+    body: 'Too many requests, please try again later.',
+    headers: 'legacy',
   });
 
   router.get(

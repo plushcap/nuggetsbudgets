@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { ipKeyGenerator } from 'express-rate-limit';
+import { rateLimiter } from '../middleware/security.js';
 import { tenantHandler, tenantNetworkHandler } from '../utils/routeHandler.js';
 import type { AuthenticatedRequest } from '../utils/routeHandler.js';
 import { requireOrgAdmin } from '../middleware/tenant.js';
@@ -53,11 +54,13 @@ async function tenantImportStatus(): Promise<{ settings: Record<string, string |
   return { settings, nextSyncTime: nextRunForTenant(schedule), enabled: schedule.enabled };
 }
 
-// Rate limiter for import sync operations to prevent database overload
-const importSyncLimiter = rateLimit({
+// Rate limiter for import sync operations to prevent database overload: on in every
+// environment, the tests included.
+const importSyncLimiter = rateLimiter({
+  counts: 'always',
   windowMs: 60 * 60 * 1000, // 1 hour window
   max: 10, // Max 10 import syncs per hour per user
-  keyGenerator: (req) => {
+  key: (req) => {
     // Rate limit per user; fall back to IP. Use ipKeyGenerator so IPv6
     // addresses are subnet-collapsed (required by express-rate-limit v8+).
     if (req.user?.userId) {
@@ -65,18 +68,16 @@ const importSyncLimiter = rateLimit({
     }
     return ipKeyGenerator(req.ip || '');
   },
-  handler: (req, res) => {
+  body: {
+    error: 'Too many import requests. Please wait before trying again.',
+    retryAfter: '1 hour'
+  },
+  logRefusal: (req) => {
     logger.warn(
       { userId: req.user?.userId, ip: req.ip },
       'Import sync rate limit exceeded'
     );
-    res.status(429).json({
-      error: 'Too many import requests. Please wait before trying again.',
-      retryAfter: '1 hour'
-    });
   },
-  standardHeaders: true, // Return rate limit info in headers
-  legacyHeaders: false
 });
 
 

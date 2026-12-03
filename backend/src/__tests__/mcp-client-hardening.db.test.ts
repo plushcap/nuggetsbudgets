@@ -41,7 +41,7 @@ describe('the API rate limiter counts each personal access token on its own', ()
   function limitedApp(max: number) {
     vi.stubEnv('RATE_LIMIT_MAX_REQUESTS', String(max));
     const app = express();
-    app.use(createApiRateLimiter(true));
+    app.use(createApiRateLimiter('always'));
     app.get('/api/probe', (_req, res) => res.json({ ok: true }));
     return app;
   }

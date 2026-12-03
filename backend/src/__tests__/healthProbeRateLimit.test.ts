@@ -13,8 +13,7 @@ vi.mock('../middleware/security.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../middleware/security.js')>();
   return {
     ...actual,
-    isApiRateLimitingEnabled: () => true,
-    apiRateLimiter: actual.buildRateLimiter(60_000, 3, actual.apiRateLimitKey),
+    apiRateLimiter: actual.rateLimiter({ counts: 'always', windowMs: 60_000, max: 3, key: actual.apiRateLimitKey, body: { error: 'Too many requests' } }),
   };
 });
 
