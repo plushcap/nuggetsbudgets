@@ -39,7 +39,7 @@ import {
   type SettingsActionResponse,
   type VerifyStatus,
 } from '@nuggets/shared';
-import { API_BASE_URL, assertOk, getAuthHeaders, handleResponse, apiDelete, apiGet, apiPost, apiPostFormData } from './base';
+import { API_BASE_URL, assertOk, getAuthHeaders, apiDelete, apiGet, apiPost, apiPostFormData, apiPut } from './base';
 import { parseAnswer } from './parseAnswer';
 import { logger } from '../../utils/logger';
 
@@ -70,54 +70,22 @@ export type RestoreStarted = BackupStarted;
 /**
  * Get list of all available backups
  */
-export const getBackups = async (): Promise<{ backups: BackupFile[] }> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/backup/list`, {
-      method: 'GET',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(backupListResponseSchema, await handleResponse<unknown>(response), 'backups');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/backup' }, 'Failed to get backups');
-    throw error;
-  }
-};
+export const getBackups = async (): Promise<{ backups: BackupFile[] }> =>
+  parseAnswer(backupListResponseSchema, await apiGet<unknown>('/backup/list'), 'backups');
 
 /**
  * Create a new backup
  */
-export const createBackup = async (): Promise<BackupStarted> => {
-  try {
-    // Returns 202 immediately; the backup runs server-side. Poll
-    // getBackupCreateStatus() for completion.
-    const response = await fetch(`${API_BASE_URL}/backup/create`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      credentials: 'include',
-    });
-    return parseAnswer(backupStartedResponseSchema, await handleResponse<unknown>(response), 'backup started');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/backup/create' }, 'Failed to start backup');
-    throw error;
-  }
-};
+export const createBackup = async (): Promise<BackupStarted> =>
+  // Returns 202 immediately; the backup runs server-side. Poll
+  // getBackupCreateStatus() for completion.
+  parseAnswer(backupStartedResponseSchema, await apiPost<unknown>('/backup/create'), 'backup started');
 
 /**
  * Poll the status of the most recent manual backup (after createBackup()).
  */
-export const getBackupCreateStatus = async (): Promise<BackupCreateStatus> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/backup/create-status`, {
-      method: 'GET',
-      headers: getAuthHeaders(),
-      credentials: 'include',
-    });
-    return parseAnswer(backupCreateStatusResponseSchema, await handleResponse<unknown>(response), 'backup status');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/backup/create-status' }, 'Failed to fetch backup status');
-    throw error;
-  }
-};
+export const getBackupCreateStatus = async (): Promise<BackupCreateStatus> =>
+  parseAnswer(backupCreateStatusResponseSchema, await apiGet<unknown>('/backup/create-status'), 'backup status');
 
 /**
  * Start restoring an uploaded backup file (form fields: backup, and fileKey for an age
@@ -212,36 +180,16 @@ export const downloadBackup = async (fileName: string): Promise<Blob> => {
 /**
  * Delete a backup file (its name encoded, as for a download).
  */
-export const deleteBackup = async (fileName: string): Promise<SettingsActionResponse> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/backup/${encodeURIComponent(fileName)}`, {
-      method: 'DELETE',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(settingsActionResponseSchema, await handleResponse<unknown>(response), 'backup deleted');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/backup' }, 'Failed to delete backup');
-    throw error;
-  }
-};
+export const deleteBackup = async (fileName: string): Promise<SettingsActionResponse> =>
+  parseAnswer(settingsActionResponseSchema, await apiDelete<unknown>(`/backup/${encodeURIComponent(fileName)}`), 'backup deleted');
 
 // ============================================================================
 // BACKUP ENCRYPTION KEY
 // ============================================================================
 
 /** Whether the old backup key exists and whether it has been downloaded. */
-export const getBackupKeyStatus = async (): Promise<BackupKeyStatus> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/backup/key/status`, {
-      method: 'GET',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(backupKeyStatusResponseSchema, await handleResponse<unknown>(response), 'backup key status');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/backup/key/status' }, 'Failed to get backup key status');
-    throw error;
-  }
-};
+export const getBackupKeyStatus = async (): Promise<BackupKeyStatus> =>
+  parseAnswer(backupKeyStatusResponseSchema, await apiGet<unknown>('/backup/key/status'), 'backup key status');
 
 /**
  * Download the old backup key as a text blob (marks it downloaded server-side). Takes
@@ -269,18 +217,8 @@ export const downloadBackupKey = async (): Promise<Blob> => {
  * Get the OneDrive app registration (client id + redirect uri; the secret is
  * never returned, only whether one is set).
  */
-export const getOneDriveConfig = async (): Promise<OneDriveConfig> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/onedrive/config`, {
-      method: 'GET',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(oneDriveConfigResponseSchema, await handleResponse<unknown>(response), 'OneDrive config');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/onedrive/config' }, 'Failed to get OneDrive config');
-    throw error;
-  }
-};
+export const getOneDriveConfig = async (): Promise<OneDriveConfig> =>
+  parseAnswer(oneDriveConfigResponseSchema, await apiGet<unknown>('/onedrive/config'), 'OneDrive config');
 
 /**
  * Save the OneDrive app registration. Omit `clientSecret` to leave the stored
@@ -290,132 +228,48 @@ export const saveOneDriveConfig = async (input: {
   clientId: string;
   redirectUri: string;
   clientSecret?: string | undefined;
-}): Promise<SettingsActionResponse> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/onedrive/config`, {
-      method: 'PUT',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(input),
-    });
-    return parseAnswer(settingsActionResponseSchema, await handleResponse<unknown>(response), 'OneDrive');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/onedrive/config' }, 'Failed to save OneDrive config');
-    throw error;
-  }
-};
+}): Promise<SettingsActionResponse> =>
+  parseAnswer(settingsActionResponseSchema, await apiPut<unknown>('/onedrive/config', input), 'OneDrive');
 
 /**
  * Get OneDrive connection status
  */
-export const getOneDriveStatus = async (): Promise<OneDriveStatus> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/onedrive/status`, {
-      method: 'GET',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(oneDriveStatusResponseSchema, await handleResponse<unknown>(response), 'OneDrive status');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/onedrive/status' }, 'Failed to get OneDrive status');
-    throw error;
-  }
-};
+export const getOneDriveStatus = async (): Promise<OneDriveStatus> =>
+  parseAnswer(oneDriveStatusResponseSchema, await apiGet<unknown>('/onedrive/status'), 'OneDrive status');
 
 /**
  * Start OneDrive OAuth authorization flow
  * Returns authorization URL to open in new window
  */
-export const startOneDriveAuth = async (): Promise<{ success: boolean; authUrl: string }> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/onedrive/auth`, {
-      method: 'GET',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(oneDriveAuthResponseSchema, await handleResponse<unknown>(response), 'OneDrive sign-in');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/onedrive/auth' }, 'Failed to start OneDrive auth');
-    throw error;
-  }
-};
+export const startOneDriveAuth = async (): Promise<{ success: boolean; authUrl: string }> =>
+  parseAnswer(oneDriveAuthResponseSchema, await apiGet<unknown>('/onedrive/auth'), 'OneDrive sign-in');
 
 /**
  * Update OneDrive settings (auto-sync enable/disable)
  */
-export const updateOneDriveSettings = async (autoSyncEnabled: boolean): Promise<SettingsActionResponse> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/onedrive/settings`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ autoSyncEnabled }),
-    });
-    return parseAnswer(settingsActionResponseSchema, await handleResponse<unknown>(response), 'OneDrive');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/onedrive/settings' }, 'Failed to update OneDrive settings');
-    throw error;
-  }
-};
+export const updateOneDriveSettings = async (autoSyncEnabled: boolean): Promise<SettingsActionResponse> =>
+  parseAnswer(settingsActionResponseSchema, await apiPost<unknown>('/onedrive/settings', { autoSyncEnabled }), 'OneDrive');
 
 /**
  * Check OneDrive status for specific backup files
  */
-export const checkBackupOneDriveStatus = async (fileNames: string[]): Promise<{ status: Record<string, boolean> }> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/backup/check-onedrive-status`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ fileNames }),
-    });
-    return parseAnswer(backupOneDriveStatusResponseSchema, await handleResponse<unknown>(response), 'backups in OneDrive');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/backup/check-onedrive-status', fileNames }, 'Failed to check OneDrive status');
-    throw error;
-  }
-};
+export const checkBackupOneDriveStatus = async (fileNames: string[]): Promise<{ status: Record<string, boolean> }> =>
+  parseAnswer(backupOneDriveStatusResponseSchema, await apiPost<unknown>('/backup/check-onedrive-status', { fileNames }), 'backups in OneDrive');
 
 /**
  * Manually upload a specific backup file to OneDrive
  */
-export const uploadBackupToOneDrive = async (fileName: string): Promise<SettingsActionResponse> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/onedrive/upload`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ fileName }),
-    });
-    return parseAnswer(settingsActionResponseSchema, await handleResponse<unknown>(response), 'OneDrive');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/onedrive/upload', fileName }, 'Failed to upload backup to OneDrive');
-    throw error;
-  }
-};
+export const uploadBackupToOneDrive = async (fileName: string): Promise<SettingsActionResponse> =>
+  parseAnswer(settingsActionResponseSchema, await apiPost<unknown>('/onedrive/upload', { fileName }), 'OneDrive');
 
 /**
  * Disconnect OneDrive (revoke access)
  */
-export const disconnectOneDrive = async (): Promise<SettingsActionResponse> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/onedrive/disconnect`, {
-      method: 'DELETE',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(settingsActionResponseSchema, await handleResponse<unknown>(response), 'OneDrive');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/onedrive/disconnect' }, 'Failed to disconnect OneDrive');
-    throw error;
-  }
-};
+export const disconnectOneDrive = async (): Promise<SettingsActionResponse> =>
+  parseAnswer(settingsActionResponseSchema, await apiDelete<unknown>('/onedrive/disconnect'), 'OneDrive');
 
 /**
  * Test OneDrive connection by uploading a test file
  */
-export const testOneDriveConnection = async (): Promise<SettingsActionResponse> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/onedrive/test-upload`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(settingsActionResponseSchema, await handleResponse<unknown>(response), 'OneDrive');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/onedrive/test-upload' }, 'Failed to test OneDrive connection');
-    throw error;
-  }
-};
+export const testOneDriveConnection = async (): Promise<SettingsActionResponse> =>
+  parseAnswer(settingsActionResponseSchema, await apiPost<unknown>('/onedrive/test-upload'), 'OneDrive');

@@ -24,7 +24,7 @@ import {
   type DeploymentSettings,
   type DeploymentSettingsSaved,
 } from '@nuggets/shared';
-import { API_BASE_URL, apiGet, apiPut, assertOk, getAuthHeaders, handleResponse } from './base';
+import { API_BASE_URL, apiDelete, apiGet, apiPost, apiPut, assertOk, getAuthHeaders } from './base';
 import { parseAnswer } from './parseAnswer';
 import { logger } from '../../utils/logger';
 
@@ -37,131 +37,50 @@ export type { DeploymentSettings, DeploymentSettingsSaved };
 /**
  * Generate test categories
  */
-export const generateTestCategories = async (): Promise<z.output<typeof testCategoriesResponseSchema>> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/admin/test-data/categories`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(testCategoriesResponseSchema, await handleResponse<unknown>(response), 'test categories');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/test-data/categories' }, 'Failed to generate test categories');
-    throw error;
-  }
-};
+export const generateTestCategories = async (): Promise<z.output<typeof testCategoriesResponseSchema>> =>
+  parseAnswer(testCategoriesResponseSchema, await apiPost<unknown>('/admin/test-data/categories'), 'test categories');
 
 /**
  * Generate test account institutions
  */
-export const generateTestAccountInstitutions = async (): Promise<z.output<typeof testInstitutionsResponseSchema>> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/admin/test-data/account-institutions`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(testInstitutionsResponseSchema, await handleResponse<unknown>(response), 'test institutions');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/test-data/institutions' }, 'Failed to generate test institutions');
-    throw error;
-  }
-};
+export const generateTestAccountInstitutions = async (): Promise<z.output<typeof testInstitutionsResponseSchema>> =>
+  parseAnswer(testInstitutionsResponseSchema, await apiPost<unknown>('/admin/test-data/account-institutions'), 'test institutions');
 
 /**
  * Generate test accounts
  */
-export const generateTestAccounts = async (): Promise<z.output<typeof testAccountsResponseSchema>> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/admin/test-data/accounts`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(testAccountsResponseSchema, await handleResponse<unknown>(response), 'test accounts');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/test-data/accounts' }, 'Failed to generate test accounts');
-    throw error;
-  }
-};
+export const generateTestAccounts = async (): Promise<z.output<typeof testAccountsResponseSchema>> =>
+  parseAnswer(testAccountsResponseSchema, await apiPost<unknown>('/admin/test-data/accounts'), 'test accounts');
 
 /**
  * Generate test budget periods
  */
-export const generateTestBudgetPeriods = async (months: Array<{year: number, monthNumber: number}>): Promise<z.output<typeof testBudgetPeriodsResponseSchema>> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/admin/test-data/budget-periods`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ months }),
-    });
-    return parseAnswer(testBudgetPeriodsResponseSchema, await handleResponse<unknown>(response), 'test budget periods');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/test-data/budget-periods' }, 'Failed to generate test budget periods');
-    throw error;
-  }
-};
+export const generateTestBudgetPeriods = async (months: Array<{year: number, monthNumber: number}>): Promise<z.output<typeof testBudgetPeriodsResponseSchema>> =>
+  parseAnswer(testBudgetPeriodsResponseSchema, await apiPost<unknown>('/admin/test-data/budget-periods', { months }), 'test budget periods');
 
 /**
  * Generate test budget items
  */
-export const generateTestBudgetItems = async (): Promise<z.output<typeof testBudgetItemsResponseSchema>> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/admin/test-data/budget-items`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(testBudgetItemsResponseSchema, await handleResponse<unknown>(response), 'test budget items');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/test-data/budget-items' }, 'Failed to generate test budget items');
-    throw error;
-  }
-};
+export const generateTestBudgetItems = async (): Promise<z.output<typeof testBudgetItemsResponseSchema>> =>
+  parseAnswer(testBudgetItemsResponseSchema, await apiPost<unknown>('/admin/test-data/budget-items'), 'test budget items');
 
 /**
  * Generate test transactions
  */
-export const generateTestTransactions = async (): Promise<z.output<typeof testTransactionsResponseSchema>> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/admin/test-data/transactions`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(testTransactionsResponseSchema, await handleResponse<unknown>(response), 'test transactions');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/test-data/transactions' }, 'Failed to generate test transactions');
-    throw error;
-  }
-};
+export const generateTestTransactions = async (): Promise<z.output<typeof testTransactionsResponseSchema>> =>
+  parseAnswer(testTransactionsResponseSchema, await apiPost<unknown>('/admin/test-data/transactions'), 'test transactions');
 
 /**
  * Generate all test data at once
  */
-export const generateAllTestData = async (): Promise<z.output<typeof testDataGeneratedResponseSchema>> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/admin/test-data/generate-all`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(testDataGeneratedResponseSchema, await handleResponse<unknown>(response), 'test data');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/test-data/all' }, 'Failed to generate all test data');
-    throw error;
-  }
-};
+export const generateAllTestData = async (): Promise<z.output<typeof testDataGeneratedResponseSchema>> =>
+  parseAnswer(testDataGeneratedResponseSchema, await apiPost<unknown>('/admin/test-data/generate-all'), 'test data');
 
 /**
  * Clear all test data
  */
-export const clearAllTestData = async (): Promise<z.output<typeof testDataClearedResponseSchema>> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/admin/test-data/clear-all`, {
-      method: 'DELETE',
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(testDataClearedResponseSchema, await handleResponse<unknown>(response), 'test data cleared');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/test-data/clear' }, 'Failed to clear test data');
-    throw error;
-  }
-};
+export const clearAllTestData = async (): Promise<z.output<typeof testDataClearedResponseSchema>> =>
+  parseAnswer(testDataClearedResponseSchema, await apiDelete<unknown>('/admin/test-data/clear-all'), 'test data cleared');
 
 // ====================================================================
 // DATABASE DIAGNOSTICS (Settings → Utilities)

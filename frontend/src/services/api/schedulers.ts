@@ -18,9 +18,8 @@ import {
   type SettingsActionResponse,
   type StoredSetting,
 } from '@nuggets/shared';
-import { API_BASE_URL, apiPost, getAuthHeaders, handleResponse } from './base';
+import { apiGet, apiPost } from './base';
 import { parseAnswer } from './parseAnswer';
-import { logger } from '../../utils/logger';
 
 // ====================================================================
 // IMPORT SCHEDULER OPERATIONS
@@ -41,32 +40,14 @@ export const stopImportScheduler = async (): Promise<ImportSchedulerResponse> =>
 /**
  * Get backup scheduler status
  */
-export const getBackupSchedulerStatus = async (): Promise<BackupStatus> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/backup/status`, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(backupStatusResponseSchema, await handleResponse<unknown>(response), 'backup status');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/backup/scheduler/status' }, 'Failed to get backup scheduler status');
-    throw error;
-  }
-};
+export const getBackupSchedulerStatus = async (): Promise<BackupStatus> =>
+  parseAnswer(backupStatusResponseSchema, await apiGet<unknown>('/backup/status'), 'backup status');
 
 /**
  * Get backup scheduler settings
  */
-export const getBackupSettings = async (): Promise<{ settings: Record<string, StoredSetting> }> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/backup/settings`, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(backupSettingsResponseSchema, await handleResponse<unknown>(response), 'backup settings');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/backup/settings' }, 'Failed to get backup settings');
-    throw error;
-  }
-};
+export const getBackupSettings = async (): Promise<{ settings: Record<string, StoredSetting> }> =>
+  parseAnswer(backupSettingsResponseSchema, await apiGet<unknown>('/backup/settings'), 'backup settings');
 
 /**
  * Update backup scheduler settings

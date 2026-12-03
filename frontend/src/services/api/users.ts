@@ -20,41 +20,22 @@ import {
   userDeletedResponseSchema,
   type AdminUserResponse,
 } from '@nuggets/shared';
-import { API_BASE_URL, getAuthHeaders, handleResponse, apiDelete, apiPatch, apiPost, apiPut, apiPutFormData } from './base';
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut, apiPutFormData } from './base';
 import { parseAnswer } from './parseAnswer';
 import type { AdminUser, User } from './types';
-import { logger } from '../../utils/logger';
 
 /**
  * The people who can open the active ledger (its members and its organization's admins),
  * for the pickers that assign one.
  */
-export const getUsers = async (): Promise<User[]> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/tenants/current/users`, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(tenantUserListResponseSchema, await handleResponse<unknown>(response), 'ledger people');
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/tenants/current/users' }, 'Failed to fetch users');
-    throw error;
-  }
-};
+export const getUsers = async (): Promise<User[]> =>
+  parseAnswer(tenantUserListResponseSchema, await apiGet<unknown>('/tenants/current/users'), 'ledger people');
 
 /**
  * Get full user data including UUIDs (admin only)
  */
-export const getAdminUsers = async (): Promise<AdminUser[]> => {
-  try {
-    const response = await fetch(`${API_BASE_URL}/admin/users`, {
-      headers: getAuthHeaders(),
-    });
-    return parseAnswer(adminUserListResponseSchema, await handleResponse<unknown>(response), 'admin users').users;
-  } catch (error) {
-    logger.error({ err: error, endpoint: '/admin/users' }, 'Failed to fetch admin users');
-    throw error;
-  }
-};
+export const getAdminUsers = async (): Promise<AdminUser[]> =>
+  parseAnswer(adminUserListResponseSchema, await apiGet<unknown>('/admin/users'), 'admin users').users;
 
 /**
  * Create a new user (admin only)
