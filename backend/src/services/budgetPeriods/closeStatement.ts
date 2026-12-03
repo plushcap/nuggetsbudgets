@@ -6,6 +6,8 @@ import {
   centsAmount,
   closeOutStatementSchema,
   envelopeReconciliation,
+  joinNames,
+  plural,
   transactionReviewStatus,
   transactionType,
   type CloseOutStatement,
@@ -59,8 +61,6 @@ export interface CloseOutFigures {
   steps: CloseOutCheck[];
   statement: CloseOutStatement;
 }
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /** The fields read of a period item (budgetPeriodItems: NUMERIC as text). */
 type FiguredItem = RemainingItem & { calculated_budget: string | null; calculated_actual: string | null; calculated_remaining: string | null };
@@ -259,12 +259,6 @@ export function savedStatement(period: { id: number; saved_statement: unknown; s
   return parsed.data;
 }
 
-/** "Checking", "Checking and Savings", "Checking, Savings and Cash". */
-function nameList(names: readonly string[]): string {
-  if (names.length <= 1) return names.join('');
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-}
-
 /** What has been added to a set of accounts, and what has gone from it, by uuid. */
 function accountChanges<T extends { uuid: string; name: string }>(before: readonly T[], after: readonly T[]) {
   const was = new Set(before.map((account) => account.uuid));
@@ -303,8 +297,8 @@ export async function changesSinceClose(periodName: string, saved: CloseOutState
   const envelopes = accountChanges(saved.envelope.accounts, today.envelope.accounts);
   if (envelopes.added.length > 0 || envelopes.removed.length > 0) {
     const parts = [
-      ...(envelopes.added.length > 0 ? [`${nameList(envelopes.added)} ${isAre(envelopes.added)} now counted as ${envelopes.added.length === 1 ? 'an envelope account' : 'envelope accounts'}`] : []),
-      ...(envelopes.removed.length > 0 ? [`${nameList(envelopes.removed)} ${isAre(envelopes.removed)} no longer counted as ${envelopes.removed.length === 1 ? 'an envelope account' : 'envelope accounts'}`] : []),
+      ...(envelopes.added.length > 0 ? [`${joinNames(envelopes.added)} ${isAre(envelopes.added)} now counted as ${envelopes.added.length === 1 ? 'an envelope account' : 'envelope accounts'}`] : []),
+      ...(envelopes.removed.length > 0 ? [`${joinNames(envelopes.removed)} ${isAre(envelopes.removed)} no longer counted as ${envelopes.removed.length === 1 ? 'an envelope account' : 'envelope accounts'}`] : []),
     ];
     lines.push(`${since}, ${parts.join(', and ')}.`);
   } else {
@@ -318,10 +312,10 @@ export async function changesSinceClose(periodName: string, saved: CloseOutState
 
   const zero = accountChanges(saved.zero_balance, today.zero_balance);
   if (zero.added.length > 0) {
-    lines.push(`${since}, ${nameList(zero.added)} ${isAre(zero.added)} now checked as ${zero.added.length === 1 ? 'a zero-balance account' : 'zero-balance accounts'}.`);
+    lines.push(`${since}, ${joinNames(zero.added)} ${isAre(zero.added)} now checked as ${zero.added.length === 1 ? 'a zero-balance account' : 'zero-balance accounts'}.`);
   }
   if (zero.removed.length > 0) {
-    lines.push(`${since}, ${nameList(zero.removed)} ${isAre(zero.removed)} no longer checked as ${zero.removed.length === 1 ? 'a zero-balance account' : 'zero-balance accounts'}.`);
+    lines.push(`${since}, ${joinNames(zero.removed)} ${isAre(zero.removed)} no longer checked as ${zero.removed.length === 1 ? 'a zero-balance account' : 'zero-balance accounts'}.`);
   }
   for (const account of saved.zero_balance) {
     const now = today.zero_balance.find((candidate) => candidate.uuid === account.uuid);

@@ -2,7 +2,7 @@ import type { BudgetItemSubject, TransactionSubject, WeekSummary } from './facts
 import type { Occurrence } from '../bills/BillService.js';
 import { daysBetween } from './schedule.js';
 import type { Facts } from './conditions.js';
-import { DEFAULT_CURRENCY, DEFAULT_LOCALE, budgetItemFactKind, type MoneyFormat } from '@nuggets/shared';
+import { DEFAULT_CURRENCY, DEFAULT_LOCALE, budgetItemFactKind, plural, type MoneyFormat } from '@nuggets/shared';
 import { moneyText } from '../tenantMoneyFormat.js';
 
 /**
@@ -25,10 +25,6 @@ const DEFAULT_MONEY: MoneyFormat = { currency: DEFAULT_CURRENCY, locale: DEFAULT
 /** Amounts as the ledger shows them. */
 function moneyIn(money: MoneyFormat): (value: number) => string {
   return (value) => moneyText(value, money);
-}
-
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
 }
 
 /** "Friday, October 2" for a 'YYYY-MM-DD' day, read as a calendar date (no zone shift). */

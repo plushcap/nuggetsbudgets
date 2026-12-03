@@ -14,6 +14,7 @@ import {
   merchantSearchQuery,
   merchantTakeRuleMatchesSchema,
   merchantUpdateSchema,
+  plural,
   type MerchantApplyRulesInput,
   type MerchantTakeRuleMatchesInput,
   type MerchantDeleteInput,
@@ -210,7 +211,7 @@ export function createMerchantsRoutes(): Router {
     }
 
     const skippedNote = skippedRules.length > 0
-      ? ` (${skippedRules.length} regular expression rule${skippedRules.length === 1 ? '' : 's'} couldn’t be checked: ${skippedRules.some((r) => r.reason === 'too_slow') ? 'too slow to run' : 'not a pattern the database accepts'})`
+      ? ` (${plural(skippedRules.length, 'regular expression rule', 'regular expression rules')} couldn’t be checked: ${skippedRules.some((r) => r.reason === 'too_slow') ? 'too slow to run' : 'not a pattern the database accepts'})`
       : '';
     res.json({
       matchingTransactions,

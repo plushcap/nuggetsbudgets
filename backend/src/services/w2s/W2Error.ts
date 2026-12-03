@@ -1,3 +1,4 @@
+import { plural } from '@nuggets/shared';
 import { errorCode, errorConstraint, violates } from '../../utils/errors.js';
 import { createLogger } from '../../utils/logger.js';
 import { DomainError } from '../domainErrors.js';
@@ -32,10 +33,10 @@ export const invalidReference = (field: string, what: string): W2Error =>
 export const invalidAmount = (field: string, message: string): W2Error => new W2Error(400, 'INVALID_AMOUNT', message, { field });
 
 export const employerHasW2s = (count: number): W2Error =>
-  new W2Error(409, 'EMPLOYER_HAS_W2S', `${count} ${count === 1 ? 'W-2 is' : 'W-2s are'} from this employer. Archive it instead.`, { w2_count: count });
+  new W2Error(409, 'EMPLOYER_HAS_W2S', `${plural(count, 'W-2 is', 'W-2s are')} from this employer. Archive it instead.`, { w2_count: count });
 
 export const personHasW2s = (count: number): W2Error =>
-  new W2Error(409, 'PERSON_HAS_W2S', `${count} ${count === 1 ? 'W-2 is' : 'W-2s are'} this person’s. Delete them first.`, { w2_count: count });
+  new W2Error(409, 'PERSON_HAS_W2S', `${plural(count, 'W-2 is', 'W-2s are')} this person’s. Delete them first.`, { w2_count: count });
 
 /**
  * `write`, with a value its table can't keep refused (400) rather than failing: a text longer than

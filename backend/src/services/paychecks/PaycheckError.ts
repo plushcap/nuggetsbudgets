@@ -1,4 +1,4 @@
-import { paycheckAmount } from '@nuggets/shared';
+import { paycheckAmount, plural } from '@nuggets/shared';
 import { errorCode } from '../../utils/errors.js';
 import { centsToAmount } from '../../utils/money.js';
 import { DomainError } from '../domainErrors.js';
@@ -67,7 +67,7 @@ export const categoryInUse = (lines: number, categories: number): PaycheckError 
     'CATEGORY_IN_USE',
     categories > 0
       ? 'This group has categories. Move, merge or delete them first, or merge the group into another.'
-      : `${lines} paycheck line ${lines === 1 ? 'item is' : 'items are'} filed under this category. Merge it into another category instead.`,
+      : `${plural(lines, 'paycheck line item is', 'paycheck line items are')} filed under this category. Merge it into another category instead.`,
     { line_count: lines, category_count: categories },
   );
 
@@ -76,7 +76,7 @@ export const categoryEffectLocked = (lines: number, field: string): PaycheckErro
   new PaycheckError(
     409,
     'CATEGORY_EFFECT_LOCKED',
-    `${lines} paycheck line ${lines === 1 ? 'item is' : 'items are'} filed here, and their totals were saved by this group’s effect on pay. Keep the effect, or move the category to a group with the same one.`,
+    `${plural(lines, 'paycheck line item is', 'paycheck line items are')} filed here, and their totals were saved by this group’s effect on pay. Keep the effect, or move the category to a group with the same one.`,
     { line_count: lines, field },
   );
 
@@ -103,10 +103,10 @@ export const employerNameTaken = (): PaycheckError =>
   new PaycheckError(409, 'EMPLOYER_NAME_TAKEN', 'Another employer already has that name.', { field: 'name' });
 
 export const employerHasPaychecks = (count: number): PaycheckError =>
-  new PaycheckError(409, 'EMPLOYER_HAS_PAYCHECKS', `${count} ${count === 1 ? 'paycheck is' : 'paychecks are'} from this employer. Archive it instead.`, { paycheck_count: count });
+  new PaycheckError(409, 'EMPLOYER_HAS_PAYCHECKS', `${plural(count, 'paycheck is', 'paychecks are')} from this employer. Archive it instead.`, { paycheck_count: count });
 
 export const personHasPaychecks = (count: number): PaycheckError =>
-  new PaycheckError(409, 'PERSON_HAS_PAYCHECKS', `${count} ${count === 1 ? 'paycheck is' : 'paychecks are'} this person’s. Delete them first.`, { paycheck_count: count });
+  new PaycheckError(409, 'PERSON_HAS_PAYCHECKS', `${plural(count, 'paycheck is', 'paychecks are')} this person’s. Delete them first.`, { paycheck_count: count });
 
 export const ruleExists = (uuid: string): PaycheckError =>
   new PaycheckError(409, 'RULE_EXISTS', 'This employer already has a rule for that description. Change that rule instead.', { uuid });

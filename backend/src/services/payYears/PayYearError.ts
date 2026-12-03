@@ -1,3 +1,4 @@
+import { plural } from '@nuggets/shared';
 import { DomainError } from '../domainErrors.js';
 
 /**
@@ -36,6 +37,6 @@ export const personHasClosedPayYears = (count: number): PayYearError =>
   new PayYearError(
     409,
     'PERSON_HAS_CLOSED_PAY_YEARS',
-    `${count} closed pay ${count === 1 ? 'year is' : 'years are'} this person’s. A tenant admin reopens ${count === 1 ? 'it' : 'them'} first.`,
+    `${plural(count, 'closed pay year is', 'closed pay years are')} this person’s. A tenant admin reopens ${count === 1 ? 'it' : 'them'} first.`,
     { pay_year_count: count },
   );

@@ -2,6 +2,7 @@ import { Router, type Response } from 'express';
 import {
   DEPLOYMENT_TIME_ZONE_ERROR,
   deploymentSettingsUpdateSchema,
+  plural,
   type DeploymentSettings,
   type DeploymentSettingsUpdateInput,
 } from '@nuggets/shared';
@@ -68,7 +69,7 @@ export function createDeploymentSettingsRoutes({ lifecycleService }: Pick<RouteD
       if (failed > 0) {
         notice = {
           tenants_not_clamped: failed,
-          notice: `${failed} ${failed === 1 ? "tenant's" : "tenants'"} goal history could not be moved to the new time zone; ${retry}`,
+          notice: `${plural(failed, "tenant's", "tenants'")} goal history could not be moved to the new time zone; ${retry}`,
         };
       }
     } catch (err) {

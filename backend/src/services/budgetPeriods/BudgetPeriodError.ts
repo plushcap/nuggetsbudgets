@@ -1,3 +1,4 @@
+import { plural } from '@nuggets/shared';
 import { DomainError } from '../domainErrors.js';
 
 /**
@@ -31,6 +32,6 @@ export const budgetPeriodHasTransactions = (name: string, transactionCount: numb
   new BudgetPeriodError(
     409,
     'BUDGET_PERIOD_HAS_TRANSACTIONS',
-    `${name} has ${transactionCount} ${transactionCount === 1 ? 'transaction' : 'transactions'}, so it can't be deleted. Archive it to hide it instead.`,
+    `${name} has ${plural(transactionCount, 'transaction', 'transactions')}, so it can't be deleted. Archive it to hide it instead.`,
     { transaction_count: transactionCount },
   );

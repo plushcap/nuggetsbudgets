@@ -1,3 +1,4 @@
+import { plural } from '@nuggets/shared';
 import { DomainError } from '../domainErrors.js';
 
 /**
@@ -11,9 +12,9 @@ import { DomainError } from '../domainErrors.js';
 
 /** "5 seconds", "3 minutes": how long a throttled sign-in has to wait. */
 function formatWait(seconds: number): string {
-  if (seconds < 60) return `${seconds} second${seconds === 1 ? '' : 's'}`;
+  if (seconds < 60) return plural(seconds, 'second', 'seconds');
   const minutes = Math.ceil(seconds / 60);
-  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+  return plural(minutes, 'minute', 'minutes');
 }
 
 export class AuthError extends DomainError {
