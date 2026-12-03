@@ -320,13 +320,30 @@ describe("A bank sync's budget periods once it holds transaction locks", () => {
     // The month's period is made by something that takes in no transactions (another account's
     // sync, the next month's first sync), and the bank no longer sends the row.
     const [year, month] = laterDay.split('-').map(Number) as [number, number];
-    expect(await withTenant(tenant.tenantId, () => new BudgetService().createBudgetPeriod(year, month, tenant.userId))).toMatchObject({ created: true });
+    const made = await withTenant(tenant.tenantId, () => new BudgetService().createBudgetPeriod(year, month, tenant.userId));
+    expect(made).toMatchObject({ created: true });
     // An imported row the sync wrote after the period was made, with no period (the account
     // didn't assign them then), is left alone too.
+    //
+    // The sweep tells "made since" by the period's created_at against each row's last write,
+    // all of them transaction start times, and these come a fraction of a second apart. A clock
+    // that steps back (a VM's does, by about a second every half minute) can put the period
+    // before the rows written above, or the row below before the period. So the period is
+    // dated just after the rows above (or now, if later: still before the sync below, as it
+    // would be), and the row just after the period. One statement: the row's updated_at is
+    // that statement's now(), before the period, so only its import stamp is after it.
     const afterwards = (await one<{ id: number }>(
-      `INSERT INTO transactions (account_id, amount, transaction_date, type, description, import_transaction_id, is_import, import_provider, import_imported_at)
-       VALUES ($1, -17, $2, 'expense', 'Later', $3, true, 'simplefin', now() + interval '1 second') RETURNING id`,
-      [accountId, laterDay, `${importId}-LATER`]
+      `WITH dated AS (
+         UPDATE budget_period
+            SET created_at = GREATEST((SELECT max(GREATEST(import_imported_at, updated_at)) FROM transactions WHERE account_id = ANY($5::int[])), now())
+                             + interval '1 millisecond'
+          WHERE id = $4
+         RETURNING created_at
+       )
+       INSERT INTO transactions (account_id, amount, transaction_date, type, description, import_transaction_id, is_import, import_provider, import_imported_at)
+       SELECT $1, -17, $2::date, 'expense', 'Later', $3, true, 'simplefin', created_at + interval '1 millisecond' FROM dated
+       RETURNING id`,
+      [accountId, laterDay, `${importId}-LATER`, made.periodId, [accountId, other.id]]
     )).id;
     leftAlone.push(afterwards);
 
