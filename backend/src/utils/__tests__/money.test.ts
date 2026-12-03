@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   toCents, readCents, fitsAmount, invalidAmountAnswer, centsToAmount, centsToNumber, numericToCents, MAX_AMOUNT_CENTS,
 } from '../money.js';
-import { DECIMAL_TEXT_MAX_LENGTH } from '@nuggets/shared';
+import { DECIMAL_TEXT_MAX_LENGTH, readDecimal } from '@nuggets/shared';
 
 describe('money', () => {
   it('reads numbers and decimal strings as exact cents', () => {
@@ -106,5 +106,54 @@ describe('money', () => {
     expect(numericToCents('123456789012.34')).toBe(12345678901234);
     expect(numericToCents('-0.10')).toBe(-10);
     expect(numericToCents(null)).toBe(0);
+  });
+});
+
+/**
+ * readCents and shared readDecimal(value, 2, 12) read money the same way, and say why the same
+ * way once readDecimal's `scale` (too many decimals) is read as readCents's `format`: but for a
+ * JSON number of 1e10 or more with more than two decimals, which readCents calls out of range
+ * (it checks a number's size first) and readDecimal calls too precise. So readCents stays: the
+ * two answer a request differently there (invalidAmountAnswer's text follows the problem).
+ */
+describe('readCents and readDecimal(value, 2, 12)', () => {
+  const asReadCents = (value: unknown) => {
+    const read = readDecimal(value, 2, 12);
+    if ('units' in read) return { cents: Number(read.units) };
+    return { problem: read.problem === 'scale' ? 'format' : read.problem };
+  };
+
+  it('answer alike for every kind of input but a large number with more than two decimals', () => {
+    const inputs: unknown[] = [
+      // Numbers: plain, at and past the column's bounds, past 1e21 (written with an exponent),
+      // tiny ones written with an exponent, and those that aren't finite.
+      0, -0, 1, -1, 0.5, 0.05, 0.005, 12.34, -12.34, 12.345, 0.1 + 0.2, 9999999999.99, -9999999999.99,
+      9999999999.999, 1e10, -1e10, 12345678901.23, 1e15, 1e20, 1e21, 1e22, 1.5e300,
+      Number.MAX_SAFE_INTEGER, Number.MAX_VALUE, 1e-7, 1.5e-7, -1e-7, 1e-6, 5e-324, NaN, Infinity, -Infinity,
+      // Text: signs, a leading or trailing point, whitespace, zeros, exponents, other notations.
+      '0', '-0', '+0', '00', '0.0', '.5', '5.', '.', '', ' ', '+', '-', '+.5', '-.5', '+5', ' 12.34 ', '\t12.34\n',
+      ' 12 ', '12​', '12.340', '12.345', '12.3400000000000001', '1e2', '1E2', '0x10', '1_000',
+      '1,000', 'abc', '12.34.56', '--1', '+-1', '١٢', '9999999999.99', '9999999999.999', '99999999999.999',
+      '10000000000', '-10000000000', '1234567890123.4', '0000000000009999999999.99',
+      // Text at and past DECIMAL_TEXT_MAX_LENGTH, which neither reads.
+      '1'.padEnd(DECIMAL_TEXT_MAX_LENGTH, '0'), '1'.padEnd(DECIMAL_TEXT_MAX_LENGTH + 1, '0'),
+      ` ${'1'.padEnd(DECIMAL_TEXT_MAX_LENGTH, '0')} `, '12.3'.padEnd(DECIMAL_TEXT_MAX_LENGTH, '0'),
+      `${'0'.repeat(DECIMAL_TEXT_MAX_LENGTH - 1)}1`,
+      // Not a number or text.
+      true, false, null, undefined, {}, [], [1], 5n, new Number(5), new String('5'), { valueOf: () => 5 }, () => 1,
+    ];
+    for (const value of inputs) {
+      expect(readCents(value), String(value)).toEqual(asReadCents(value));
+    }
+  });
+
+  it('differ on a number of 1e10 or more with more than two decimals: out of range, or too precise', () => {
+    for (const value of [12345678901.234, -12345678901.234, 1e10 + 0.125, 99999999999.999]) {
+      expect(readCents(value), String(value)).toEqual({ problem: 'range' });
+      expect(readDecimal(value, 2, 12), String(value)).toEqual({ problem: 'scale' });
+    }
+    // As text, both find the decimals first.
+    expect(readCents('12345678901.234')).toEqual({ problem: 'format' });
+    expect(readDecimal('12345678901.234', 2, 12)).toEqual({ problem: 'scale' });
   });
 });
