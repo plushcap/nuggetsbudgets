@@ -33,6 +33,7 @@ export const PAY_YEAR_TOOLS = defineTools({ untrustedFields: PAY_YEAR_UNTRUSTED_
       ' Read one with get_pay_year.',
     inputSchema: { personUuid: uuid.optional() },
     readOnly: true,
+    routes: ['GET /api/pay-years'],
     handler: async (args, { client }) => client.get('/api/pay-years', queryString(payYearListQuery, { person: args.personUuid })),
   });
 
@@ -48,6 +49,7 @@ export const PAY_YEAR_TOOLS = defineTools({ untrustedFields: PAY_YEAR_UNTRUSTED_
       ' 404 for a person not of this ledger.',
     inputSchema: { personUuid: uuid, year: z.coerce.number().int().min(PAY_YEAR_TAX_YEARS.min).max(PAY_YEAR_TAX_YEARS.max) },
     readOnly: true,
+    routes: ['GET /api/pay-years/:personUuid/:year'],
     handler: async ({ personUuid, year }, { client }) => client.get(apiPath`/api/pay-years/${personUuid}/${year}`),
   });
 });

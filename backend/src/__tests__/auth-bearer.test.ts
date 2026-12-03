@@ -92,7 +92,11 @@ const livePat = (overrides: Record<string, unknown> = {}) => ({
   id: 1,
   user_id: 42,
   tenant_id: 7,
-  scope: 'read_write',
+  access_level: 4,
+  raised_level: null,
+  raised_until: null,
+  raise_active: false,
+  tool_overrides: [],
   revoked_at: null,
   expires_at: new Date(Date.now() + DAY_MS),
   last_used_at: null,
@@ -105,7 +109,7 @@ const livePat = (overrides: Record<string, unknown> = {}) => ({
 
 function mintToken(overrides: { jti?: string; userId?: number; tenantId?: number } = {}) {
   return signPersonalAccessToken(
-    { userId: overrides.userId ?? 42, email: 'a@b.c', tenantId: overrides.tenantId ?? 7, scope: 'read_write' },
+    { userId: overrides.userId ?? 42, email: 'a@b.c', tenantId: overrides.tenantId ?? 7 },
     { expiresIn: '365d', jwtid: overrides.jti ?? 'test-jti' }
   );
 }
@@ -129,7 +133,10 @@ describe('signPersonalAccessToken', () => {
     const header = JSON.parse(Buffer.from(token.split('.')[0], 'base64url').toString());
     expect(header.alg).toBe('HS256');
     const decoded = verifyPersonalAccessToken(token);
-    expect(decoded).toMatchObject({ userId: 42, tenantId: 7, scope: 'read_write', aud: 'mcp', iss: 'nuggets', jti: 'test-jti' });
+    expect(decoded).toMatchObject({ userId: 42, tenantId: 7, aud: 'mcp', iss: 'nuggets', jti: 'test-jti' });
+    // What the token may do is its row's level, never a claim.
+    expect(decoded).not.toHaveProperty('scope');
+    expect(decoded).not.toHaveProperty('level');
   });
 
   it('verifies a token without an issuer (minted before it was set) but not one with another issuer', () => {
@@ -148,7 +155,7 @@ describe('authenticateSession Bearer path', () => {
     expect(req.user).toEqual({ userId: 42, email: 'a@b.c' });
     expect(req.tokenTenantId).toBe(7);
     expect(req.patId).toBe(1);
-    expect(req.patScope).toBe('read_write');
+    expect(req.patAccess).toEqual({ level: 4, raisedUntil: null, fallbackLevel: null, toolLevels: expect.any(Map) });
     expect(req.isDeploymentAdmin).toBe(false);
     expect(res.statusCode).toBeUndefined();
   });
@@ -257,17 +264,67 @@ describe('authenticateSession Bearer path', () => {
     expect(req.user).toBeUndefined();
   });
 
-  it('refuses a write by a read token (403 TOKEN_READ_ONLY) but lets it read and call /api/mcp', async () => {
-    takeFirstQueue.push(livePat({ scope: 'read' }));
-    const write = await authenticate(mintToken(), { method: 'PUT', url: `/api/transactions/${UUID}` });
-    expect(write.res.statusCode).toBe(403);
-    expect(write.res.body?.code).toBe('TOKEN_READ_ONLY');
+  it("lets a token use a route at the route's level or above, and refuses it below (403 TOKEN_LEVEL_TOO_LOW)", async () => {
+    const at = async (level: number, method: string, url: string) => {
+      takeFirstQueue.push(livePat({ access_level: level }));
+      const { req, res, next } = await authenticate(mintToken(), { method, url });
+      if (vi.mocked(next).mock.calls.length === 1) return { allowed: true, level: req.patAccess?.level };
+      return { allowed: false, status: res.statusCode, body: res.body };
+    };
+    // Reading the transaction needs 1, changing it 2 (classify_transaction), deleting it 4.
+    expect(await at(1, 'GET', `/api/transactions/${UUID}`)).toEqual({ allowed: true, level: 1 });
+    expect(await at(1, 'PUT', `/api/transactions/${UUID}`)).toEqual({
+      allowed: false,
+      status: 403,
+      body: expect.objectContaining({ code: 'TOKEN_LEVEL_TOO_LOW', needed_level: 2, token_level: 1 }),
+    });
+    expect(await at(2, 'PUT', `/api/transactions/${UUID}`)).toEqual({ allowed: true, level: 2 });
+    expect(await at(3, 'DELETE', `/api/transactions/${UUID}`)).toMatchObject({ allowed: false, body: { needed_level: 4, token_level: 3 } });
+    expect(await at(4, 'DELETE', `/api/transactions/${UUID}`)).toEqual({ allowed: true, level: 4 });
 
-    takeFirstQueue.push(livePat({ scope: 'read' }));
-    expect((await authenticate(mintToken(), { method: 'GET', url: `/api/transactions/${UUID}` })).next).toHaveBeenCalledOnce();
+    // Off reaches no route, a read included, but still the MCP endpoint, which lists the tools.
+    expect(await at(0, 'GET', `/api/transactions/${UUID}`)).toMatchObject({
+      allowed: false,
+      body: { code: 'TOKEN_LEVEL_TOO_LOW', needed_level: 1, token_level: 0, error: expect.stringMatching(/Off/) },
+    });
+    expect(await at(0, 'POST', '/api/mcp')).toEqual({ allowed: true, level: 0 });
+  });
 
-    takeFirstQueue.push(livePat({ scope: 'read' }));
-    expect((await authenticate(mintToken(), { method: 'POST', url: '/api/mcp' })).next).toHaveBeenCalledOnce();
+  it('uses the raised level while a raise for a while lasts, and the lasting level once it has ended', async () => {
+    const until = new Date(Date.now() + 3_600_000);
+    takeFirstQueue.push(livePat({ access_level: 1, raised_level: 4, raised_until: until, raise_active: true }));
+    const raised = await authenticate(mintToken(), { method: 'DELETE', url: `/api/transactions/${UUID}` });
+    expect(raised.next).toHaveBeenCalledOnce();
+    expect(raised.req.patAccess).toMatchObject({ level: 4, raisedUntil: until.toISOString(), fallbackLevel: 1 });
+
+    // The database says the raise has ended (raise_active false): the row isn't rewritten, and the lasting level counts.
+    takeFirstQueue.push(livePat({ access_level: 1, raised_level: 4, raised_until: new Date(Date.now() - 1000), raise_active: false }));
+    const ended = await authenticate(mintToken(), { method: 'DELETE', url: `/api/transactions/${UUID}` });
+    expect(ended.next).not.toHaveBeenCalled();
+    expect(ended.res.body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', needed_level: 4, token_level: 1 });
+  });
+
+  it("applies a deployment admin's move of a tool to the routes it calls, with the tools it moves with", async () => {
+    // update_transaction moves with classify_transaction, accept_task and add_tag_to_transaction,
+    // which share PUT /api/transactions/:uuid: at 3, a level-2 token can't change a transaction.
+    takeFirstQueue.push(livePat({ access_level: 2, tool_overrides: [{ tool_name: 'update_transaction', level: 3 }] }));
+    const moved = await authenticate(mintToken(), { method: 'PUT', url: `/api/transactions/${UUID}` });
+    expect(moved.next).not.toHaveBeenCalled();
+    expect(moved.res.body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', needed_level: 3, token_level: 2 });
+
+    // delete_transaction moved down to 2: a level-2 token may delete, and the MCP layer is told.
+    takeFirstQueue.push(livePat({ access_level: 2, tool_overrides: [{ tool_name: 'delete_transaction', level: 2 }] }));
+    const down = await authenticate(mintToken(), { method: 'DELETE', url: `/api/transactions/${UUID}` });
+    expect(down.next).toHaveBeenCalledOnce();
+    expect(down.req.patAccess?.toolLevels.get('delete_transaction')).toBe(2);
+  });
+
+  it('refuses a token whose row holds a level it doesn\'t know, rather than guess one', async () => {
+    takeFirstQueue.push(livePat({ access_level: 7 }));
+    const { res, next } = await authenticate(mintToken());
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(401);
+    expect(res.body?.code).toBe('INVALID_TOKEN');
   });
 
   it('lets a token reach only listed routes, with ids where the route has parameters', async () => {
@@ -303,7 +360,7 @@ describe('requireInteractiveSession and requireRecentReauth', () => {
   ])('%s refuses a request that authenticated with a token, and one with no session', async (_name, guard) => {
     for (const req of [
       // (A token request never has a session; this one does, to test the token check alone.)
-      asRequest({ user: { userId: 42, email: 'a@b.c' }, patId: 1, patScope: 'read_write', session: { id: 5, needsRotation: false, activeTenantId: null } }),
+      asRequest({ user: { userId: 42, email: 'a@b.c' }, patId: 1, patAccess: { level: 4, raisedUntil: null, fallbackLevel: null, toolLevels: new Map() }, session: { id: 5, needsRotation: false, activeTenantId: null } }),
       asRequest({ user: { userId: 42, email: 'a@b.c' } }),
     ]) {
       const res = mockRes();

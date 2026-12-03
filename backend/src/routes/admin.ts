@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { createLogger } from '../utils/logger.js';
 import { setUserDeploymentAdmin } from '../services/DeploymentAdminService.js';
 import { validateBody } from '../middleware/validate.js';
-import { adminOrgUpdateSchema, createOrgSchema } from '@nuggets/shared';
+import { adminOrgUpdateSchema, createOrgSchema, mcpToolLevelUpdateSchema, type McpToolLevelUpdateInput } from '@nuggets/shared';
 import {
   assertOrgAdmin,
   createOrganization,
@@ -27,7 +27,9 @@ import {
 } from '../services/UserService.js';
 import { imageFileFilter, IMAGE_UPLOAD_LIMITS } from '../utils/imageUpload.js';
 import { requireWellFormedIds } from '../middleware/routeParams.js';
-import { requireRecentReauth } from '../middleware/auth.js';
+import { requireInteractiveSession, requireRecentReauth } from '../middleware/auth.js';
+import { resetAllToolLevels, resetToolLevel, setToolLevel } from '../services/mcpToolLevels.js';
+import { browserSessionId } from './auth.js';
 import { authHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
 import { refuseNulFields } from '../middleware/nulText.js';
 
@@ -189,6 +191,34 @@ export function createAdminRoutes(): Router {
     const org = await updateOrganization(orgId, req.body);
     logger.info({ adminId: req.user.userId, orgUuid: req.params.uuid }, 'Organization updated (deployment)');
     res.json(org);
+  }));
+
+  // ==========================================================================
+  // MCP tools' access levels, for every token in the deployment (Settings → MCP Access, "What
+  // each level allows"; GET /api/auth/mcp-tool-levels lists them). A move that lets tokens do
+  // more (a tool to a lower level) needs a recent password or passkey (403 REAUTH_REQUIRED).
+  // Each answers the tools' list as it is now.
+  // ==========================================================================
+
+  /** Move a tool, and the tools it moves with, to `{ level }` (1 to 4). */
+  router.put(
+    '/mcp-tool-levels/:toolName',
+    requireInteractiveSession,
+    validateBody(mcpToolLevelUpdateSchema, { codes: { level: 'INVALID_LEVEL' } }),
+    authHandler(async (req: AuthenticatedRequest, res: Response) => {
+      const { level } = req.body as McpToolLevelUpdateInput;
+      res.json(await setToolLevel({ userId: req.user.userId, sessionId: browserSessionId(req) }, String(req.params.toolName), level));
+    })
+  );
+
+  /** Put a tool, and the tools it moves with, back at its own level. */
+  router.delete('/mcp-tool-levels/:toolName', requireInteractiveSession, authHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await resetToolLevel({ userId: req.user.userId, sessionId: browserSessionId(req) }, String(req.params.toolName)));
+  }));
+
+  /** Put every tool back at its own level. */
+  router.delete('/mcp-tool-levels', requireInteractiveSession, authHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await resetAllToolLevels({ userId: req.user.userId, sessionId: browserSessionId(req) }));
   }));
 
   return router;

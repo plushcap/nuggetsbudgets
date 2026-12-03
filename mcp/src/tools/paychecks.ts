@@ -120,6 +120,7 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       limit: z.coerce.number().int().min(1).max(200).optional(),
     },
     readOnly: true,
+    routes: ['GET /api/paychecks'],
     handler: async (args, { client }) =>
       client.get(
         '/api/paychecks',
@@ -141,6 +142,7 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
     description: 'One paycheck by its uuid, with every line item and its linked deposits. ' + PAYCHECK_ANSWER,
     inputSchema: { uuid },
     readOnly: true,
+    routes: ['GET /api/paychecks/:uuid'],
     handler: async ({ uuid: id }, { client }) => client.get(apiPath`/api/paychecks/${id}`),
   });
 
@@ -159,6 +161,7 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       to: calendarDay.optional(),
     },
     readOnly: true,
+    routes: ['GET /api/paychecks/summary'],
     handler: async (args, { client }) =>
       client.get(
         '/api/paychecks/summary',
@@ -176,6 +179,7 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       EFFECTS,
     inputSchema: {},
     readOnly: true,
+    routes: ['GET /api/paycheck-categories'],
     handler: async (_args, { client }) => client.get('/api/paycheck-categories'),
   });
 
@@ -185,6 +189,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
     description: 'Add a group of paycheck categories: its name (unique among the groups: 409 CATEGORY_NAME_TAKEN) and its effect. ' + EFFECTS + ' Ask the user which effect, never choose one. ' + ADMIN + ' Answers the group.',
     inputSchema: { name: z.string().min(1).max(100), effect: z.enum(PAYCHECK_EFFECTS) },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/paycheck-categories'],
     handler: async (args, { client }) => client.post('/api/paycheck-categories', args),
   });
 
@@ -204,6 +210,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       counts_as: z.enum(PAYCHECK_COUNTS_AS).nullable().optional(),
     },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/paycheck-categories'],
     handler: async (args, { client }) => client.post('/api/paycheck-categories', args),
   });
 
@@ -215,6 +223,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       ADMIN,
     inputSchema: { uuid, name: z.string().min(1).max(100).optional(), effect: z.enum(PAYCHECK_EFFECTS).optional() },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/paycheck-categories/:uuid'],
     handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paycheck-categories/${id}`, body),
   });
 
@@ -234,6 +244,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       counts_as: z.enum(PAYCHECK_COUNTS_AS).nullable().optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/paycheck-categories/:uuid'],
     handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paycheck-categories/${id}`, body),
   });
 
@@ -245,6 +257,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       ADMIN,
     inputSchema: { uuid },
     destructive: true,
+    level: 4,
+    routes: ['DELETE /api/paycheck-categories/:uuid'],
     handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/paycheck-categories/${id}`),
   });
 
@@ -256,6 +270,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       ADMIN,
     inputSchema: { uuid, into_uuid: uuid },
     destructive: true,
+    level: 4,
+    routes: ['POST /api/paycheck-categories/:uuid/merge'],
     handler: async ({ uuid: id, ...body }, { client }) => client.post(apiPath`/api/paycheck-categories/${id}/merge`, body),
   });
 
@@ -265,6 +281,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
     description: 'Put every group, or every category of one group, in a new order: uuids, all of them, in the order to show them. Answers the tree. ' + ADMIN,
     inputSchema: { uuids: z.array(uuid).min(1).max(200) },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/paycheck-categories/order'],
     handler: async (args, { client }) => client.put('/api/paycheck-categories/order', args),
   });
 
@@ -276,6 +294,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       ADMIN,
     inputSchema: {},
     destructive: false,
+    level: 3,
+    routes: ['POST /api/paycheck-categories/restore-defaults'],
     handler: async (_args, { client }) => client.post('/api/paycheck-categories/restore-defaults', {}),
   });
 
@@ -288,6 +308,7 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       'The ledger’s employers by name (uuid, name, ein, notes, archived, paycheck_count, w2_count); the archived ones only with includeArchived. ein is the employer identification number its W-2s print in box b (12-3456789), or null: match a W-2 to its employer by the ein first, then by name (a payroll company’s name may differ).',
     inputSchema: { includeArchived: booleanInput.optional() },
     readOnly: true,
+    routes: ['GET /api/employers'],
     handler: async (args, { client }) => client.get('/api/employers', queryString(employerListQuery, { include_archived: args.includeArchived })),
   });
 
@@ -302,6 +323,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       notes: z.string().max(1000).nullable().optional(),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/employers'],
     handler: async (args, { client }) => client.post('/api/employers', args),
   });
 
@@ -317,6 +340,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       notes: z.string().max(1000).nullable().optional(),
     },
     destructive: true,
+    level: 2,
+    routes: ['PUT /api/employers/:uuid'],
     handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/employers/${id}`, body),
   });
 
@@ -330,6 +355,7 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       OPPOSITE_SIGNS,
     inputSchema: { employerUuid: uuid.optional() },
     readOnly: true,
+    routes: ['GET /api/paycheck-category-rules'],
     handler: async (args, { client }) => client.get('/api/paycheck-category-rules', queryString(paycheckCategoryRuleListQuery, { employer: args.employerUuid })),
   });
 
@@ -340,6 +366,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       'File an employer’s line item description (as printed on its stubs) under a category (category_uuid, from list_paycheck_categories; never a group) from now on. One per employer and description: 409 RULE_EXISTS (with the rule’s uuid) when there is one.',
     inputSchema: { employer_uuid: uuid, description: z.string().min(1).max(200), category_uuid: uuid },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/paycheck-category-rules'],
     handler: async (args, { client }) => client.post('/api/paycheck-category-rules', args),
   });
 
@@ -351,6 +379,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       'Only when the user asked for this rule to change: a line item filed differently on one paycheck doesn’t make it wrong. Refused: 404 NOT_FOUND (no such rule), 400 INVALID_REFERENCE (a category that isn’t this ledger’s), 400 GROUP_NOT_CATEGORY (a group’s uuid).',
     inputSchema: { uuid, category_uuid: uuid },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/paycheck-category-rules/:uuid'],
     handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paycheck-category-rules/${id}`, body),
   });
 
@@ -361,6 +391,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       'Delete a rule by its uuid (from list_paycheck_category_rules). Line items already saved keep their category; the next paycheck that files the description makes a new rule from that line item. Only when the user asked for it. Answers { deleted: true }; 404 NOT_FOUND when there is no such rule.',
     inputSchema: { uuid },
     destructive: true,
+    level: 4,
+    routes: ['DELETE /api/paycheck-category-rules/:uuid'],
     handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/paycheck-category-rules/${id}`),
   });
 
@@ -379,6 +411,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       paychecks: z.array(z.object({ ...paycheckArg, deposit_transaction_uuids: z.array(uuid).max(10).optional() })).min(1).max(100),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/paychecks/bulk'],
     handler: async ({ paychecks }, { client }) => client.post('/api/paychecks/bulk', { paychecks }),
   });
 
@@ -393,6 +427,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       sequence: z.coerce.number().int().min(1).max(99).optional().describe('Left out, the paycheck keeps its sequence; 2 for a second check of the day, such as a bonus check.'),
     },
     destructive: true,
+    level: 2,
+    routes: ['PUT /api/paychecks/:uuid'],
     handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paychecks/${id}`, body),
   });
 
@@ -402,6 +438,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
     description: 'Add line items to a paycheck, after its others, with the gross_pay and net_pay all its line items make now. ' + LINE_ITEMS + ' ' + REFUSALS,
     inputSchema: { uuid, line_items: z.array(lineItemArg).min(1).max(100), gross_pay: decimalArg(), net_pay: decimalArg() },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/paychecks/:uuid/line-items'],
     handler: async ({ uuid: id, ...body }, { client }) => client.post(apiPath`/api/paychecks/${id}/line-items`, body),
   });
 
@@ -411,6 +449,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
     description: 'Replace every line item of a paycheck, with the gross_pay and net_pay they make. ' + LINE_ITEMS + ' ' + REFUSALS,
     inputSchema: { uuid, line_items: z.array(lineItemArg).min(1).max(100), gross_pay: decimalArg(), net_pay: decimalArg() },
     destructive: true,
+    level: 2,
+    routes: ['PUT /api/paychecks/:uuid/line-items'],
     handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/paychecks/${id}/line-items`, body),
   });
 
@@ -421,6 +461,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       'Set the deposits a paycheck went to: this ledger’s transactions (transactionUuids, all of them; [] unlinks every one), such as a split direct deposit’s two. Find them with list_transactions around the pay date, once they have synced. A link is a reference only: no transfer, and nothing in the budget changes. The answer’s deposits_total is what they add up to: tell the user when it isn’t the net_pay. Works in a closed pay year too: a link is no figure of the year.',
     inputSchema: { uuid, transactionUuids: z.array(uuid).max(10) },
     destructive: true,
+    level: 2,
+    routes: ['PUT /api/paychecks/:uuid/deposits'],
     handler: async ({ uuid: id, transactionUuids }, { client }) => client.put(apiPath`/api/paychecks/${id}/deposits`, { transaction_uuids: transactionUuids }),
   });
 
@@ -430,6 +472,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
     description: 'Delete a paycheck by its uuid, with its lines, deposit links and attached documents. Its deposits (transactions) stay. ' + PAY_YEAR_CLOSED,
     inputSchema: { uuid },
     destructive: true,
+    level: 4,
+    routes: ['DELETE /api/paychecks/:uuid'],
     handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/paychecks/${id}`),
   });
 
@@ -445,6 +489,8 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
       notes: z.string().max(1000).nullable().optional(),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/paychecks/:uuid/attachments/base64'],
     handler: async ({ uuid: id, ...body }, { client }) => client.post(apiPath`/api/paychecks/${id}/attachments/base64`, body),
   });
 });

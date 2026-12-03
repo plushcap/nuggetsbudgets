@@ -6,6 +6,30 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Security
 
+- **Each MCP token has an access level: Off, or 1 to 4**, in place of read-only or read and
+  write. Level 1 only reads; 2 adds the day-to-day work (filing, categorizing and tagging
+  transactions, adding merchants, tags and paychecks); 3 changes the setup (rules, budget
+  items, categories, accounts, settings); 4 deletes and merges. Pick a token's level when you
+  make it, and change it in Settings → MCP Access at any time: the token's next call follows
+  it. Lowering a level, or turning a token Off, takes effect at once; raising one asks for your
+  password or passkey. The page's **What each level allows** lists every tool by level. An
+  agent still sees every tool, each description ending with the level it needs, and a call
+  above the token's level is refused (`TOKEN_LEVEL_TOO_LOW`): by the MCP server before the
+  tool calls anything, and by the API on each route. No token can change a level.
+
+  **Upgrading:** a read-only token becomes level 1 and a read-and-write one level 4, so each
+  does what it did. Lower the ones that don't need deletes.
+- **Raise an MCP token for a while.** Raising a token's level asks how long: 15 minutes, an
+  hour, a day, or until you change it. A raise for a while ends by itself, and the token is
+  back at its level from its next call; the token's row shows when. Choosing the token's own
+  level ends a raise early. An agent can read its token's level, and when a raise ends, with
+  the new `get_token_access` tool.
+- **Turn all off** in Settings → MCP Access turns every one of your tokens Off at once, raises
+  included, when something looks wrong. Turning one back on asks for your password or passkey.
+- **Deployment admins can move an MCP tool to another level**, for every token, from **What each
+  level allows**: a tool that changes something never goes to level 1, tools that make the same
+  change move together, and a move to a lower level asks for your password or passkey. A moved
+  tool is marked with the level it came from, and **Put every tool back** undoes every move.
 - Backups are now encrypted with [age](https://age-encryption.org) to your own **public**
   keys, and the private keys that open them stay with you: the server can't read the backups
   it makes. Settings → Database Backup has a **Backup keys** card: make a key pair there (the
@@ -79,8 +103,7 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 - **An agent can delete a transaction.** The MCP tool `delete_transaction` deletes one, as a
   transaction page's Delete does: its splits and the other side of a transfer, payment or savings
-  move go with it, and a closed period refuses it. Only a read-and-write MCP token may; a
-  read-only one is refused. The tool tells the agent to delete only what you asked it to, that a
+  move go with it, and a closed period refuses it. Only an MCP token at level 4 may. The tool tells the agent to delete only what you asked it to, that a
   transaction your bank sent comes back with the next sync while the bank still sends it, and to
   ask you which of two copies of one charge to keep.
 - **An account's number, by its last four.** Wherever you pick or look at one account, its

@@ -221,8 +221,8 @@ describeDb('Tenant isolation through the API', () => {
     ).uuid;
     ids.tokenUuid = (
       await first<{ uuid: string }>(
-        `INSERT INTO personal_access_tokens (user_id, tenant_id, jti, label, audience, expires_at)
-         VALUES ($1, $2, $3, $4, 'mcp', now() + interval '1 day') RETURNING uuid`,
+        `INSERT INTO personal_access_tokens (user_id, tenant_id, jti, label, audience, expires_at, access_level)
+         VALUES ($1, $2, $3, $4, 'mcp', now() + interval '1 day', 4) RETURNING uuid`,
         [a.userId, a.tenantId, `isolation-${stamp}`, `${marker}-token`]
       )
     ).uuid;

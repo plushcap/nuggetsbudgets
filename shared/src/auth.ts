@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { LOGIN_PASSWORD_MAX_LENGTH } from './passwordPolicy.js';
 import { UUID_PATTERN } from './primitives.js';
-import { PERSONAL_ACCESS_TOKEN_SCOPES } from './vocabulary.js';
+import { MCP_DEFAULT_ACCESS_LEVEL, mcpAccessLevel } from './mcpAccess.js';
 
 /**
  * POST /auth/login body. Replaces the express-validator chain on the login
@@ -99,15 +99,15 @@ export const reauthenticateSchema = z.object({
 });
 export type ReauthenticateInput = z.infer<typeof reauthenticateSchema>;
 
-/** The lifetimes and scopes a personal access token may be minted with. */
+/** The lifetimes a personal access token may be minted with. */
 export const PERSONAL_ACCESS_TOKEN_LIFETIMES = ['30d', '90d', '365d'] as const;
 export const PERSONAL_ACCESS_TOKEN_DEFAULT_LIFETIME = '365d' satisfies (typeof PERSONAL_ACCESS_TOKEN_LIFETIMES)[number];
 const TENANT_NEEDED = 'A tenant is required for the token';
 
 /**
  * POST /api/auth/mcp-token body: a label (trimmed, at most 100 characters; 'mcp' when there
- * is none), a lifetime (365 days when not given), a scope (`read` when not given) and the
- * ledger the token is pinned to, by uuid.
+ * is none), a lifetime (365 days when not given), an access level (0 for Off, or 1 to 4; 1 when
+ * not given) and the ledger the token is pinned to, by uuid.
  */
 export const mcpTokenCreateSchema = z.object({
   label: z.unknown().optional().transform((label) => (typeof label === 'string' && label.trim() ? label.trim().slice(0, 100) : 'mcp')),
@@ -115,10 +115,7 @@ export const mcpTokenCreateSchema = z.object({
     .enum(PERSONAL_ACCESS_TOKEN_LIFETIMES, { error: `expiresIn must be one of ${PERSONAL_ACCESS_TOKEN_LIFETIMES.join(', ')}` })
     .nullish()
     .transform((lifetime) => lifetime ?? PERSONAL_ACCESS_TOKEN_DEFAULT_LIFETIME),
-  scope: z
-    .enum(PERSONAL_ACCESS_TOKEN_SCOPES, { error: `scope must be one of ${PERSONAL_ACCESS_TOKEN_SCOPES.join(', ')}` })
-    .nullish()
-    .transform((scope) => scope ?? 'read'),
+  level: mcpAccessLevel.nullish().transform((level) => level ?? MCP_DEFAULT_ACCESS_LEVEL),
   tenantUuid: z
     .string({ error: TENANT_NEEDED })
     .trim()

@@ -32,8 +32,6 @@ export interface JWTPayload {
   email?: unknown;
   /** The ledger (tenant id) the token is pinned to. */
   tenantId?: unknown;
-  /** What the token may do: 'read' or 'read_write'. Informational; the DB row is what's enforced. */
-  scope?: unknown;
   iat?: number | undefined;
   exp?: number | undefined;
   aud?: string | string[] | undefined;
@@ -60,7 +58,7 @@ function getJWTSecret(): string {
  * `jti` (its personal_access_tokens row) and lifetime.
  */
 export const signPersonalAccessToken = (
-  payload: { userId: number; email: string; tenantId: number; scope: string },
+  payload: { userId: number; email: string; tenantId: number },
   options: { expiresIn: string; jwtid: string }
 ): string => {
   const secret = getJWTSecret();

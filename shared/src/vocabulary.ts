@@ -198,11 +198,6 @@ export type BudgetEventSource = z.infer<typeof budgetEventSource>;
 
 // Control-plane tables (not a ledger's data), which CHECK their lists too.
 
-/** personal_access_tokens.scope: a read token may only read (middleware/tokenAccess.ts). */
-export const PERSONAL_ACCESS_TOKEN_SCOPES = ['read', 'read_write'] as const;
-export const personalAccessTokenScope = z.enum(PERSONAL_ACCESS_TOKEN_SCOPES);
-export type PersonalAccessTokenScope = z.infer<typeof personalAccessTokenScope>;
-
 /** webauthn_challenges.purpose: the passkey ceremony a stored challenge is for. */
 export const WEBAUTHN_CHALLENGE_PURPOSES = ['registration', 'authentication', 'reauthentication'] as const;
 export const webauthnChallengePurpose = z.enum(WEBAUTHN_CHALLENGE_PURPOSES);
@@ -339,7 +334,6 @@ export const backupVerifyOutcome = z.enum(BACKUP_VERIFY_OUTCOMES);
  * (tenant_settings.setting_key's list is the backend's TENANT_SETTING_KEYS.)
  */
 export const CONTROL_PLANE_VOCABULARIES = {
-  'personal_access_tokens.scope': PERSONAL_ACCESS_TOKEN_SCOPES,
   'webauthn_challenges.purpose': WEBAUTHN_CHALLENGE_PURPOSES,
   'backup_recipients.kind': BACKUP_KEY_KINDS,
   'backup_runs.trigger': BACKUP_RUN_TRIGGERS,
@@ -511,11 +505,6 @@ export const CORPORATE_ACTION_TYPE_LABELS: VocabularyLabels<typeof CORPORATE_ACT
 export const TAG_REPORT_FLOW_MEASURE_LABELS: VocabularyLabels<typeof TAG_REPORT_FLOW_MEASURES> = {
   actual: 'Actual',
   allocated: 'Planned',
-};
-
-export const PERSONAL_ACCESS_TOKEN_SCOPE_LABELS: VocabularyLabels<typeof PERSONAL_ACCESS_TOKEN_SCOPES> = {
-  read: 'Read only',
-  read_write: 'Read and write',
 };
 
 export const BACKUP_KEY_KIND_LABELS: VocabularyLabels<typeof BACKUP_KEY_KINDS> = {

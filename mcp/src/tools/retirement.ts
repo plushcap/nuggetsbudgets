@@ -208,6 +208,7 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       'A retirement plan models some of them (see get_retirement_plan_model); the others are there for milestones (a child’s age, say).',
     inputSchema: {},
     readOnly: true,
+    routes: ['GET /api/household-people'],
     handler: async (_args, { client }) => client.get('/api/household-people'),
   });
 
@@ -237,6 +238,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
         .optional(),
     },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/household-people'],
     handler: async (args, { client }) => client.post('/api/household-people', args),
   });
 
@@ -265,6 +268,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
         .optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/household-people/:uuid'],
     handler: async ({ uuid, ...body }, { client }) => client.put(apiPath`/api/household-people/${uuid}`, body),
   });
 
@@ -275,6 +280,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       'Delete a household person by uuid. Refused (409 PERSON_IN_USE) while any plan models them (in_plan true) or a spending milestone or cash flow names them: take them out of those first. A plan’s row that keeps them out of the plan (in_plan false) goes with them. An account they own is left with no owner. Also refused while their paychecks, W-2s or a closed pay year are kept (409 PERSON_HAS_PAYCHECKS, PERSON_HAS_W2S, PERSON_HAS_CLOSED_PAY_YEARS).',
     inputSchema: { uuid },
     destructive: true,
+    level: 4,
+    routes: ['DELETE /api/household-people/:uuid'],
     handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/household-people/${uuid}`),
   });
 
@@ -292,6 +299,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       xml: z.string().min(1).max(SS_STATEMENT_MAX_BYTES).describe('The whole Statement data XML file, as text.'),
     },
     destructive: true,
+    level: 3,
+    routes: ['POST /api/household-people/:uuid/social-security-statement'],
     handler: async ({ uuid, xml }, { client }) => client.post(apiPath`/api/household-people/${uuid}/social-security-statement`, { xml }),
   });
 
@@ -304,6 +313,7 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       'The benefit a plan uses with it is in get_retirement_projection’s people (ss_benefit_source statement, ss_benefit_at_fra).',
     inputSchema: { uuid },
     readOnly: true,
+    routes: ['GET /api/household-people/:uuid/social-security-statement'],
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/household-people/${uuid}/social-security-statement`),
   });
 
@@ -314,6 +324,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
     description: 'Remove a household person’s SSA Statement (404 when they have none): plans go back to their typed ss_benefit_at_fra.',
     inputSchema: { uuid },
     destructive: true,
+    level: 4,
+    routes: ['DELETE /api/household-people/:uuid/social-security-statement'],
     handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/household-people/${uuid}/social-security-statement`),
   });
 
@@ -326,6 +338,7 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       'Use get_retirement_projection for a plan’s answers and get_retirement_plan_model for its inputs.',
     inputSchema: {},
     readOnly: true,
+    routes: ['GET /api/retirement/plans'],
     handler: async (_args, { client }) => client.get('/api/retirement/plans'),
   });
 
@@ -343,6 +356,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       copy_from_plan_uuid: uuid.optional().describe('A scenario of the same base plan to duplicate (with parent_plan_uuid).'),
     },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/retirement/plans'],
     handler: async (args, { client }) => client.post('/api/retirement/plans', args),
   });
 
@@ -362,6 +377,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       settings_mode: z.enum(['merge', 'replace']).optional().describe('merge (default) or replace.'),
     },
     destructive: true,
+    level: 3,
+    routes: ['GET /api/retirement/plans', 'PUT /api/retirement/plans/:uuid'],
     handler: async ({ uuid, settings, settings_mode, ...rest }, { client }) => {
       const body: Record<string, unknown> = { ...rest };
       if (settings !== undefined) {
@@ -391,6 +408,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       'This tool can’t delete the base plan (code NOT_A_SCENARIO): that removes every scenario, setting and cash flow with no undo, so it takes a ledger admin, in the app (Retirement page, Plan menu).',
     inputSchema: { uuid },
     destructive: true,
+    level: 4,
+    routes: ['DELETE /api/retirement/scenarios/:uuid'],
     handler: async ({ uuid }, { client }) => client.request('DELETE', apiPath`/api/retirement/scenarios/${uuid}`),
   });
 
@@ -407,6 +426,7 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       'Money here is integer cents (*_cents) in today’s money, unlike get_retirement_projection’s decimal amounts. The ids the set_* tools take (people’s, accounts’ and budget items’ uuids) are here.',
     inputSchema: { uuid },
     readOnly: true,
+    routes: ['GET /api/retirement/plans/:uuid/model'],
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/retirement/plans/${uuid}/model`),
   });
 
@@ -422,6 +442,7 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       TODAYS_DOLLARS + ' It takes a second or a few; one runs at a time for a user, with get_retirement_projection (429 PROJECTION_IN_PROGRESS while another runs).',
     inputSchema: { uuid },
     readOnly: true,
+    routes: ['GET /api/retirement/plans/:uuid/claiming'],
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/retirement/plans/${uuid}/claiming`),
   });
 
@@ -446,6 +467,7 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       seed: z.coerce.number().int().min(1).max(SIMULATION_SEED_MAX).optional().describe('The simulation’s seed, in place of the plan’s: another seed is another run.'),
     },
     readOnly: true,
+    routes: ['GET /api/retirement/plans/:uuid/projection'],
     handler: async ({ uuid, detail, simulate, paths, seed }, { client }) =>
       client.get(apiPath`/api/retirement/plans/${uuid}/projection`, queryString(retirementProjectionQuery, { detail, simulate, paths, seed })),
   });
@@ -485,6 +507,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       ss_benefit_as_of: calendarDay.nullable().optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/retirement/plans/:uuid/people/:personUuid'],
     handler: async ({ plan_uuid, person_uuid, ...body }, { client }) =>
       client.put(apiPath`/api/retirement/plans/${plan_uuid}/people/${person_uuid}`, body),
   });
@@ -496,6 +520,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       'Delete a plan’s row for a person. In the base plan the person is no longer modelled and their figures there are gone (they stay in the household; to take them out of the plan but keep their figures, set in_plan false with set_retirement_plan_person); in a scenario the base plan’s row applies again ("use base"), or with fields only those fields.',
     inputSchema: { plan_uuid: uuid, person_uuid: uuid, fields: resetFieldsArg() },
     destructive: true,
+    level: 3,
+    routes: ['DELETE /api/retirement/plans/:uuid/people/:personUuid'],
     handler: async ({ plan_uuid, person_uuid, fields }, { client }) =>
       client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/people/${person_uuid}`, { query: queryString(retirementPersonFieldsQuery, { fields: fieldsText(fields) }) }),
   });
@@ -527,6 +553,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       cash_percent: movedArg(MIX_MOVED),
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/retirement/plans/:uuid/accounts/:accountUuid'],
     handler: async ({ plan_uuid, account_uuid, ...body }, { client }) =>
       client.put(apiPath`/api/retirement/plans/${plan_uuid}/accounts/${account_uuid}`, body),
   });
@@ -538,6 +566,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       'Delete a plan’s settings for an account: in the base plan the defaults apply again; in a scenario the base plan’s settings ("use base"), or with fields only those fields. Refused (409 PLAN_ACCOUNT_LIMIT) when it would leave out an account the plan keeps at its 40-account limit.',
     inputSchema: { plan_uuid: uuid, account_uuid: uuid, fields: resetFieldsArg() },
     destructive: true,
+    level: 3,
+    routes: ['DELETE /api/retirement/plans/:uuid/accounts/:accountUuid'],
     handler: async ({ plan_uuid, account_uuid, fields }, { client }) =>
       client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/accounts/${account_uuid}`, { query: queryString(retirementAccountFieldsQuery, { fields: fieldsText(fields) }) }),
   });
@@ -562,6 +592,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       use_look_through: booleanInput.optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/accounts/:uuid/retirement'],
     handler: async ({ account_uuid, ...body }, { client }) => client.put(apiPath`/api/accounts/${account_uuid}/retirement`, body),
   });
 
@@ -588,6 +620,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       follows_curve: booleanInput.optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/retirement/plans/:uuid/spending/:budgetItemUuid'],
     handler: async ({ plan_uuid, budget_item_uuid, ...body }, { client }) =>
       client.put(apiPath`/api/retirement/plans/${plan_uuid}/spending/${budget_item_uuid}`, body),
   });
@@ -598,6 +632,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
     description: 'Delete a plan’s fate for a budget item: in the base plan the default fate applies again; in a scenario the base plan’s ("use base"), or with fields only those fields.',
     inputSchema: { plan_uuid: uuid, budget_item_uuid: uuid, fields: resetFieldsArg() },
     destructive: true,
+    level: 3,
+    routes: ['DELETE /api/retirement/plans/:uuid/spending/:budgetItemUuid'],
     handler: async ({ plan_uuid, budget_item_uuid, fields }, { client }) =>
       client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/spending/${budget_item_uuid}`, { query: queryString(retirementSpendingFieldsQuery, { fields: fieldsText(fields) }) }),
   });
@@ -621,6 +657,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       follows_curve: booleanInput.optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/retirement/plans/:uuid/spending'],
     handler: async ({ plan_uuid, ...body }, { client }) => client.put(apiPath`/api/retirement/plans/${plan_uuid}/spending`, body),
   });
 
@@ -632,6 +670,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       'An item the plan has no fate for is left as it is. Answers { reset, unchanged }.',
     inputSchema: { plan_uuid: uuid, budget_item_uuids: z.array(uuid).min(1).max(500) },
     destructive: true,
+    level: 3,
+    routes: ['POST /api/retirement/plans/:uuid/spending/reset'],
     handler: async ({ plan_uuid, budget_item_uuids }, { client }) =>
       client.post(apiPath`/api/retirement/plans/${plan_uuid}/spending/reset`, { budget_item_uuids }),
   });
@@ -645,6 +685,7 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       'A scenario’s are only its changes: a row with overrides_cash_flow_id changes the fields of that base flow listed in its overridden_fields (excluded: true removes it), one without adds a flow. get_retirement_plan_model has the merged list.',
     inputSchema: { plan_uuid: uuid },
     readOnly: true,
+    routes: ['GET /api/retirement/plans/:uuid/cash-flows'],
     handler: async ({ plan_uuid }, { client }) => client.get(apiPath`/api/retirement/plans/${plan_uuid}/cash-flows`),
   });
 
@@ -661,6 +702,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       overrides_cash_flow_id: rowId().nullable().optional(),
     },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/retirement/plans/:uuid/cash-flows'],
     handler: async ({ plan_uuid, ...body }, { client }) => client.post(apiPath`/api/retirement/plans/${plan_uuid}/cash-flows`, body),
   });
 
@@ -671,6 +714,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       'Change a plan’s cash flow (by its uuid, under the plan it belongs to): only the fields sent, and the row is then checked whole (a monthly flow takes no every_n_years; a flow can’t end before it starts). In a scenario’s change of a base flow, the fields sent join the fields it changes; the rest keep following the base flow. ' + TODAYS_DOLLARS,
     inputSchema: { plan_uuid: uuid, cash_flow_uuid: uuid, ...cashFlowArgs },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/retirement/plans/:uuid/cash-flows/:flowUuid'],
     handler: async ({ plan_uuid, cash_flow_uuid, ...body }, { client }) =>
       client.put(apiPath`/api/retirement/plans/${plan_uuid}/cash-flows/${cash_flow_uuid}`, body),
   });
@@ -682,6 +727,8 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       'Delete a plan’s cash flow. In a scenario, deleting its change to a base flow (a replacement or an exclusion) brings the base flow back ("use base"); with fields, only those fields of its change go back to the base flow’s (code NO_BASE_ROW for a scenario’s own flow, which changes no base flow). Deleting a base flow deletes the scenarios’ changes to it with it.',
     inputSchema: { plan_uuid: uuid, cash_flow_uuid: uuid, fields: resetFieldsArg() },
     destructive: true,
+    level: 4,
+    routes: ['DELETE /api/retirement/plans/:uuid/cash-flows/:flowUuid'],
     handler: async ({ plan_uuid, cash_flow_uuid, fields }, { client }) =>
       client.request('DELETE', apiPath`/api/retirement/plans/${plan_uuid}/cash-flows/${cash_flow_uuid}`, { query: queryString(retirementCashFlowFieldsQuery, { fields: fieldsText(fields) }) }),
   });
@@ -700,6 +747,7 @@ export const RETIREMENT_TOOLS = defineTools({ untrustedFields: RETIREMENT_UNTRUS
       claim_age_months: wholeNumber(SS_MIN_CLAIM_AGE_MONTHS, SS_MAX_CLAIM_AGE_MONTHS).optional(),
     },
     readOnly: true,
+    routes: [],
     handler: async ({ birth_date, benefit_at_fra, claim_age_months }) => {
       const cents = exactCents(benefit_at_fra);
       if (cents === null) throw new Error('benefit_at_fra must be an amount of zero or more with at most 2 decimals');

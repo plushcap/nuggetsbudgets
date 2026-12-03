@@ -45,7 +45,7 @@ import request from 'supertest';
 import { Pool } from 'pg';
 import { buildApp, type Endpoint } from '../test/routeTable.js';
 import { sessionService } from '../middleware/auth.js';
-import { READ_ONLY_POSTS, TOKEN_ROUTES } from '../middleware/tokenAccess.js';
+import { TOKEN_ROUTE_LEVELS, TOKEN_ROUTES } from '../middleware/tokenAccess.js';
 import { SESSION_COOKIE_NAME } from '../utils/session-cookie-config.js';
 // The CSRF token is bound to the session.
 import { csrfTokenFor } from '../utils/csrfToken.js';
@@ -77,8 +77,8 @@ import { SIGNED_IN_HANDLERS } from '../utils/routeHandler.js';
  *   - first-run admin setup refuses once the deployment has users;
  *   - no upload parser (multer) runs before a route's last guard middleware;
  *   - a personal access token is refused (403 INTERACTIVE_SESSION_REQUIRED) on every
- *     route TOKEN_ROUTES doesn't open to tokens, and a read-only one is refused
- *     (403 TOKEN_READ_ONLY) on every write to a route it does open.
+ *     route TOKEN_ROUTES doesn't open to tokens, and one at level 1 is refused
+ *     (403 TOKEN_LEVEL_TOO_LOW) on every route it does open that needs more.
  *
  * A route that matches no ACCESS entry fails the test, as does an entry that decides no
  * route. A new route under an existing `/path/*` entry inherits its level, so the full list
@@ -86,7 +86,8 @@ import { SIGNED_IN_HANDLERS } from '../utils/routeHandler.js';
  * route fails the test until that file is updated (`npx vitest run -u <this file>`), and the
  * diff shows the level it got. An entry that pins a known gap at today's level says so in
  * its comment. The routes a token may reach
- * (TOKEN_ROUTES) are kept the same way in __snapshots__/route-authorization.token-routes.txt.
+ * (TOKEN_ROUTES), with the level each needs, are kept the same way in
+ * __snapshots__/route-authorization.token-routes.txt.
  */
 
 const connectionString = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
@@ -319,7 +320,7 @@ describeDb('Route authorization matrix', () => {
   let orgUuid: string;
   const extraUserIds: number[] = [];
   const sessions = new Map<Role, { id: number; token: string }>();
-  let memberReadToken: string; // a read-only personal access token of the member, for this ledger
+  let memberToken: string; // the member's personal access token for this ledger, at level 1 (it changes nothing)
 
   beforeAll(async () => {
     const built = buildApp(lifecycleStub);
@@ -386,7 +387,7 @@ describeDb('Route authorization matrix', () => {
       sessions.set(role, { id: sessionId, token });
     }
 
-    // The member's read-only token, minted as Settings → MCP Access does (signing in
+    // The member's level 1 token, minted as Settings → MCP Access does (signing in
     // counts as the fresh re-authentication minting needs). A token's refusals come
     // before any role check, so the member's token shows them on every route; and if
     // they were missing, the role checks would still keep it out of admin handlers.
@@ -396,9 +397,9 @@ describeDb('Route authorization matrix', () => {
       .post('/api/auth/mcp-token')
       .set('Cookie', `${SESSION_COOKIE_NAME}=${sessions.get('member')!.token}; csrf_token=${CSRF_TOKEN}`)
       .set('X-CSRF-Token', csrfTokenFor(sessions.get('member')!.token))
-      .send({ label: 'route-authorization', tenantUuid, scope: 'read', expiresIn: '30d' });
+      .send({ label: 'route-authorization', tenantUuid, level: 1, expiresIn: '30d' });
     if (minted.status !== 201) throw new Error(`Minting the member's token failed: ${minted.status} ${JSON.stringify(minted.body)}`);
-    memberReadToken = minted.body.token;
+    memberToken = minted.body.token;
   }, 60_000);
 
   afterAll(async () => {
@@ -735,13 +736,13 @@ describeDb('Route authorization matrix', () => {
       expect(res.status, path).toBe(403);
       expect(res.body.code, path).toBe('CSRF_TOKEN_INVALID');
     }
-    const asToken = (req: request.Test) => req.set('Authorization', `Bearer ${memberReadToken}`);
+    const asToken = (req: request.Test) => req.set('Authorization', `Bearer ${memberToken}`);
     // A listed route, spelled another way, is still the route tokens may read.
     for (const path of ['/API/Accounts', '/api/accounts/', '/Api/Accounts/']) {
       const res = await asToken(request(server).get(path));
       expect(res.status, path).toBe(200);
     }
-    // An unlisted route stays closed to tokens, and a listed write to a read-only one.
+    // An unlisted route stays closed to tokens, and a listed write to a level 1 one.
     for (const path of ['/API/AUTH/SESSIONS', '/api/auth/sessions/', '/Api/Settings']) {
       const res = await asToken(request(server).get(path));
       expect(res.status, path).toBe(403);
@@ -750,11 +751,11 @@ describeDb('Route authorization matrix', () => {
     for (const path of ['/API/Tags', '/api/tags/']) {
       const res = await asToken(request(server).post(path)).send({ name: 'case-variant' });
       expect(res.status, path).toBe(403);
-      expect(res.body.code, path).toBe('TOKEN_READ_ONLY');
+      expect(res.body.code, path).toBe('TOKEN_LEVEL_TOO_LOW');
     }
     // A read-only POST stays one.
     const dryRun = await asToken(request(server).post(`/API/Merchants/${NIL_UUID}/Test-Rules/`)).send({});
-    expect(dryRun.body.code).not.toBe('TOKEN_READ_ONLY');
+    expect(dryRun.body.code).not.toBe('TOKEN_LEVEL_TOO_LOW');
     expect(dryRun.body.code).not.toBe('INTERACTIVE_SESSION_REQUIRED');
   });
 
@@ -767,7 +768,7 @@ describeDb('Route authorization matrix', () => {
       const res = await send(role, 'GET', image, 'missing');
       expect(res.status, role).toBe(404);
     }
-    const byToken = await request(server).get(image).set('Authorization', `Bearer ${memberReadToken}`);
+    const byToken = await request(server).get(image).set('Authorization', `Bearer ${memberToken}`);
     expect(byToken.status).toBe(404);
   });
 
@@ -779,39 +780,41 @@ describeDb('Route authorization matrix', () => {
     const lines = endpoints
       .filter(tokenMayReach)
       .sort(byPathThenMethod)
-      .map((e) => `${(isMcpEndpoint(e) ? 'mcp' : SAFE_METHODS.has(e.method) ? 'read' : 'write').padEnd(7)}${e.method.padEnd(7)}${e.path}`);
+      .map((e) => `${(isMcpEndpoint(e) ? 'mcp' : String(TOKEN_ROUTE_LEVELS.get(describeEndpoint(e)))).padEnd(5)}${e.method.padEnd(7)}${e.path}`);
     const header = [
       '# Every route a personal access token (an MCP token) may reach, per TOKEN_ROUTES in',
-      '# middleware/tokenAccess.ts; every other route refuses tokens. mcp: the MCP endpoint (any',
-      '# token); read: any token; write: read-and-write tokens only. Regenerate with:',
+      '# middleware/tokenAccess.ts (the routes the MCP tools list); every other route refuses',
+      '# tokens. mcp: the MCP endpoint (any token, Off included); 1 to 4: the access level a',
+      '# token needs, the lowest of the tools that call the route, at the tools\' own levels (a',
+      '# deployment admin may move a tool: mcp_tool_level_overrides). Regenerate with:',
       '#   npx vitest run -u src/__tests__/route-authorization.test.ts',
-      '# A new route here is open to tokens: check that an MCP tool calls it.',
+      '# A new route here is open to tokens: check that an MCP tool calls it, at that level.',
     ];
     await expect([...header, ...lines, ''].join('\n')).toMatchFileSnapshot(
       './__snapshots__/route-authorization.token-routes.txt'
     );
   });
 
-  it('refuses a personal access token on every route it may not reach, and a read-only one on every write', async () => {
-    const TOKEN_CODES = new Set(['INTERACTIVE_SESSION_REQUIRED', 'TOKEN_READ_ONLY']);
+  it('refuses a personal access token on every route it may not reach, and a level 1 one on every route above 1', async () => {
+    const TOKEN_CODES = new Set(['INTERACTIVE_SESSION_REQUIRED', 'TOKEN_LEVEL_TOO_LOW']);
     const wrong: string[] = [];
     for (const e of endpoints) {
       if (levelOf(e) === 'public') continue; // no sign-in, so nothing reads the token
       if (GET_SIDE_EFFECTS.has(describeEndpoint(e))) continue; // /api/push: refused like the rest of its router
       const verb = (e.method === 'ALL' ? 'post' : e.method.toLowerCase()) as 'get';
-      const req = request(server)[verb](urlFor(e)).set('Authorization', `Bearer ${memberReadToken}`);
+      const req = request(server)[verb](urlFor(e)).set('Authorization', `Bearer ${memberToken}`);
       const res = await (SAFE_METHODS.has(e.method) ? req : req.send({}));
       const code = res.body?.code;
       const expected = !tokenMayReach(e)
         ? 'INTERACTIVE_SESSION_REQUIRED'
-        : !isMcpEndpoint(e) && !SAFE_METHODS.has(e.method) && !READ_ONLY_POSTS.includes(`${e.method} ${e.path}`)
-          ? 'TOKEN_READ_ONLY'
+        : !isMcpEndpoint(e) && (TOKEN_ROUTE_LEVELS.get(describeEndpoint(e)) ?? 1) > 1
+          ? 'TOKEN_LEVEL_TOO_LOW'
           : null;
       if (expected) {
-        if (res.status !== 403 || code !== expected) wrong.push(`${outcome(e, 'member', res)} (read token; want ${expected})`);
+        if (res.status !== 403 || code !== expected) wrong.push(`${outcome(e, 'member', res)} (level 1 token; want ${expected})`);
       } else if (res.status === 401 || res.status === 403 || TOKEN_CODES.has(code) || GUARD_FAILURE_CODES.has(code)) {
         // A token may read these routes, and the member may use them.
-        wrong.push(`${outcome(e, 'member', res)} (read token; want it let through)`);
+        wrong.push(`${outcome(e, 'member', res)} (level 1 token; want it let through)`);
       }
     }
     expect(wrong).toEqual([]);

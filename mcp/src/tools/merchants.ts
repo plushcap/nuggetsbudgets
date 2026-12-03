@@ -18,6 +18,7 @@ export const MERCHANT_TOOLS = defineTools((tool) => {
       lite: z.boolean().optional().describe('Skip the (expensive) transaction_count / rule_count aggregation; return id, uuid, name, website, image only.'),
     },
     readOnly: true,
+    routes: ['GET /api/merchants/paginated'],
     // A merchant made from a bank's payee is named by it.
     untrustedFields: ['name'],
     handler: async (args, { client }) =>
@@ -42,6 +43,7 @@ export const MERCHANT_TOOLS = defineTools((tool) => {
       q: z.string().min(1),
     },
     readOnly: true,
+    routes: ['GET /api/merchants/search'],
     // A merchant made from a bank's payee is named by it.
     untrustedFields: ['name'],
     handler: async (args, { client }) => client.get('/api/merchants/search', queryString(merchantSearchQuery, { q: args.q })),
@@ -53,6 +55,7 @@ export const MERCHANT_TOOLS = defineTools((tool) => {
     description: 'Fetch a single merchant by UUID.',
     inputSchema: { uuid: z.string().uuid() },
     readOnly: true,
+    routes: ['GET /api/merchants/:uuid'],
     // A merchant made from a bank's payee is named by it.
     untrustedFields: ['name'],
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/merchants/${uuid}`),
@@ -70,6 +73,8 @@ export const MERCHANT_TOOLS = defineTools((tool) => {
       instructions: z.string().optional().describe('Free-form context for AI agents. Distinct from user-facing notes; the agent reads this when working with the merchant.'),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/merchants'],
     handler: async (args, { client }) =>
       client.post('/api/merchants', {
         name: args.name,
@@ -94,6 +99,8 @@ export const MERCHANT_TOOLS = defineTools((tool) => {
       instructions: z.string().nullable().optional().describe('Free-form context for AI agents (replaces any existing instructions; pass null to clear).'),
     },
     destructive: true,
+    level: 2,
+    routes: ['GET /api/merchants/:uuid', 'PUT /api/merchants/:uuid'],
     handler: async (args, { client }) => {
       const current = await client.get<{
         name?: string;
@@ -124,6 +131,7 @@ export const MERCHANT_TOOLS = defineTools((tool) => {
     description: 'Return the auto-match rules for a merchant.',
     inputSchema: { uuid: z.string().uuid() },
     readOnly: true,
+    routes: ['GET /api/merchants/:uuid/rules'],
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/merchants/${uuid}/rules`),
   });
 
@@ -138,6 +146,8 @@ export const MERCHANT_TOOLS = defineTools((tool) => {
       matchingText: z.string().min(1),
     },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/merchants/:uuid/rules'],
     handler: async (args, { client }) =>
       client.post(apiPath`/api/merchants/${args.uuid}/rules`, {
         method: args.method,
@@ -156,6 +166,8 @@ export const MERCHANT_TOOLS = defineTools((tool) => {
       matchingText: z.string().min(1),
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/merchants/rules/:uuid'],
     handler: async (args, { client }) =>
       client.put(apiPath`/api/merchants/rules/${args.ruleUuid}`, {
         method: args.method,
@@ -172,6 +184,8 @@ export const MERCHANT_TOOLS = defineTools((tool) => {
       ruleUuid: z.string().uuid(),
     },
     destructive: true,
+    level: 4,
+    routes: ['DELETE /api/merchants/rules/:uuid'],
     handler: async ({ ruleUuid }, { client }) =>
       client.request('DELETE', apiPath`/api/merchants/rules/${ruleUuid}`),
   });
@@ -182,6 +196,7 @@ export const MERCHANT_TOOLS = defineTools((tool) => {
     description: 'Preview which existing transactions would be matched by a merchant’s rules, without applying. Rules match each transaction’s import_payee when set, otherwise its description (same signal the import sync uses).',
     inputSchema: { uuid: z.string().uuid() },
     readOnly: true,
+    routes: ['POST /api/merchants/:uuid/test-rules'],
     handler: async ({ uuid }, { client }) => client.post(apiPath`/api/merchants/${uuid}/test-rules`),
   });
 
@@ -196,6 +211,8 @@ export const MERCHANT_TOOLS = defineTools((tool) => {
       transactionIds: z.array(z.coerce.number().int().positive().max(INT4_MAX)).min(1).describe('Transaction ids, from test_merchant_rules.'),
     },
     destructive: true,
+    level: 3,
+    routes: ['POST /api/merchants/:uuid/apply-rules'],
     // The route takes the ids to give the merchant (merchantApplyRulesSchema): a call without them was refused.
     handler: async ({ uuid, transactionIds }, { client }) =>
       client.post(apiPath`/api/merchants/${uuid}/apply-rules`, { transactionIds }),
@@ -211,6 +228,8 @@ export const MERCHANT_TOOLS = defineTools((tool) => {
       targetUuid: z.string().uuid().describe('The merchant that survives and inherits everything from source.'),
     },
     destructive: true,
+    level: 4,
+    routes: ['POST /api/merchants/:uuid/merge'],
     handler: async ({ sourceUuid, targetUuid }, { client }) => {
       if (sourceUuid === targetUuid) {
         throw new Error('sourceUuid and targetUuid must differ — cannot merge a merchant with itself.');

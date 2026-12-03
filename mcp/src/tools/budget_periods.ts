@@ -17,6 +17,7 @@ export const BUDGET_PERIOD_TOOLS = defineTools((tool) => {
       openOnly: z.boolean().optional().describe('true: only the periods a transaction can be filed under (not closed, not archived).'),
     },
     readOnly: true,
+    routes: ['GET /api/budget-periods/management'],
     handler: async ({ openOnly }, { client }) =>
       openOnly ? client.get('/api/budget-periods/management', { open: 'true' }) : client.get('/api/budget-periods/management'),
   });
@@ -27,6 +28,7 @@ export const BUDGET_PERIOD_TOOLS = defineTools((tool) => {
     description: 'Return the spending/allocation summary for a budget period, per budget item.',
     inputSchema: { uuid: z.string().uuid() },
     readOnly: true,
+    routes: ['GET /api/budgets/periods/:uuid/summary'],
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/budgets/periods/${uuid}/summary`),
   });
 
@@ -42,6 +44,7 @@ export const BUDGET_PERIOD_TOOLS = defineTools((tool) => {
       'a row’s calculated_budget, its planned amount, is positive for income and expense lines alike, and set_budget_period_item_budget sets it by the row’s uuid.',
     inputSchema: { uuid: z.string().uuid() },
     readOnly: true,
+    routes: ['GET /api/budgets/periods/:uuid/items'],
     handler: async ({ uuid }, { client }) => {
       const answer = await client.get<{ success?: boolean; data?: unknown }>(apiPath`/api/budgets/periods/${uuid}/items`);
       // The same figures, from the same code, as the Budget page's.
@@ -65,7 +68,7 @@ export const BUDGET_PERIOD_TOOLS = defineTools((tool) => {
       'The planned amount is positive for an income line and an expense line alike (unlike a transaction, not pre-signed: plan 400 for groceries as 400, not -400), ' +
       "in the tenant's currency (get_general_settings), with at most 2 decimal places (more answers 400 INVALID_AMOUNT). " +
       'An archived item answers 400 BUDGET_ITEM_ARCHIVED. A closed period answers 409 BUDGET_PERIOD_CLOSED and changes nothing: don’t retry it or choose another period. ' +
-      'A read-only token answers 403 TOKEN_READ_ONLY. Answers { success, eventUuid }; list_budget_period_items shows the new figures.',
+      'Answers { success, eventUuid }; list_budget_period_items shows the new figures.',
     inputSchema: {
       periodItemUuid: z.string().uuid().describe('A row’s `uuid` in list_budget_period_items: one budget item in one period.'),
       // The route's own field: a number, or decimal text sent on as it came, never through a
@@ -74,6 +77,8 @@ export const BUDGET_PERIOD_TOOLS = defineTools((tool) => {
       description: budgetAmountUpdateSchema.shape.description.describe('A note for the item’s budget history. Default: "Budget updated to <amount>".'),
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/budgets/period-items/:uuid/budget'],
     handler: async ({ periodItemUuid, amount, description }, { client }) =>
       client.put(apiPath`/api/budgets/period-items/${periodItemUuid}/budget`, { amount, description }),
   });

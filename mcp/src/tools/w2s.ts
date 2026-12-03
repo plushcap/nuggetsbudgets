@@ -124,6 +124,7 @@ export const W2_TOOLS = defineTools({ untrustedFields: W2_UNTRUSTED_FIELDS }, (t
       limit: z.coerce.number().int().min(1).max(200).optional(),
     },
     readOnly: true,
+    routes: ['GET /api/w2s'],
     handler: async (args, { client }) =>
       client.get(
         '/api/w2s',
@@ -145,6 +146,7 @@ export const W2_TOOLS = defineTools({ untrustedFields: W2_UNTRUSTED_FIELDS }, (t
     description: 'One W-2 by its uuid, with every line and its attached documents. ' + W2_ANSWER,
     inputSchema: { uuid },
     readOnly: true,
+    routes: ['GET /api/w2s/:uuid'],
     handler: async ({ uuid: id }, { client }) => client.get(apiPath`/api/w2s/${id}`),
   });
 
@@ -164,6 +166,8 @@ export const W2_TOOLS = defineTools({ untrustedFields: W2_UNTRUSTED_FIELDS }, (t
       W2_ANSWER,
     inputSchema: { ...w2Arg, sequence: z.coerce.number().int().min(1).max(99).optional() },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/w2s'],
     handler: async (args, { client }) => client.post('/api/w2s', args),
   });
 
@@ -186,6 +190,8 @@ export const W2_TOOLS = defineTools({ untrustedFields: W2_UNTRUSTED_FIELDS }, (t
       sequence: z.coerce.number().int().min(1).max(99).optional().describe('Left out, the W-2 keeps its sequence.'),
     },
     destructive: true,
+    level: 2,
+    routes: ['PUT /api/w2s/:uuid'],
     handler: async ({ uuid: id, ...body }, { client }) => client.put(apiPath`/api/w2s/${id}`, body),
   });
 
@@ -195,6 +201,8 @@ export const W2_TOOLS = defineTools({ untrustedFields: W2_UNTRUSTED_FIELDS }, (t
     description: 'Delete a W-2 by its uuid, with its lines and attached documents. Only when the user asked for it: a W-2c replaces figures with update_w2, never by a delete and a create. ' + PAY_YEAR_CLOSED,
     inputSchema: { uuid },
     destructive: true,
+    level: 4,
+    routes: ['DELETE /api/w2s/:uuid'],
     handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/w2s/${id}`),
   });
 
@@ -210,6 +218,8 @@ export const W2_TOOLS = defineTools({ untrustedFields: W2_UNTRUSTED_FIELDS }, (t
       notes: z.string().max(1000).nullable().optional(),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/w2s/:uuid/attachments/base64'],
     handler: async ({ uuid: id, ...body }, { client }) => client.post(apiPath`/api/w2s/${id}/attachments/base64`, body),
   });
 });

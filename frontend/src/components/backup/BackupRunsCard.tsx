@@ -46,27 +46,6 @@ function sizeOf(bytes: number): string {
 export const shownInstant = (instant: string) =>
   formatInstantDate(instant, undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-/**
- * An instant as the summary band says it: "Today 3:00 AM", "Tomorrow 3:00 AM", "Nov 12, 3:00 AM",
- * with the year only when it isn't this one.
- */
-export function shortInstant(instant: string): string {
-  const then = new Date(instant);
-  if (Number.isNaN(then.getTime())) return instant;
-  const now = new Date();
-  const time = then.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  const dayFromNow = (days: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days).toDateString();
-  if (then.toDateString() === dayFromNow(0)) return `Today ${time}`;
-  if (then.toDateString() === dayFromNow(1)) return `Tomorrow ${time}`;
-  if (then.toDateString() === dayFromNow(-1)) return `Yesterday ${time}`;
-  const day = formatInstantDate(instant, undefined, {
-    month: 'short',
-    day: 'numeric',
-    ...(then.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
-  });
-  return `${day}, ${time}`;
-}
-
 type Verify = Pick<BackupRun, 'verifiedAt' | 'verifiedBy' | 'verifyOutcome' | 'passedVerifyAt'>;
 
 /**

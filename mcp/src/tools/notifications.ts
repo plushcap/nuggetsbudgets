@@ -36,6 +36,7 @@ export const NOTIFICATION_TOOLS = defineTools((tool) => {
     description: `Return the active tenant's notification rules (its saved ones, or the defaults). ${describesRules}`,
     inputSchema: {},
     readOnly: true,
+    routes: ['GET /api/notifications/rules'],
     handler: async (_args, { client }) => client.get('/api/notifications/rules'),
   });
 
@@ -48,6 +49,8 @@ export const NOTIFICATION_TOOLS = defineTools((tool) => {
       describesRules,
     inputSchema: { rules: notificationRulesSchema.shape.rules },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/notifications/rules'],
     handler: async ({ rules }, { client }) => client.put('/api/notifications/rules', { rules }),
   });
 
@@ -58,6 +61,7 @@ export const NOTIFICATION_TOOLS = defineTools((tool) => {
       'Return each enabled notification rule of the active tenant with the channels it sends by (`sendBy`) and whether the caller wants it by email and by push (phone/browser); a channel only counts when the rule sends by it. `emailAvailable` is false while no email server is set up.',
     inputSchema: {},
     readOnly: true,
+    routes: ['GET /api/notifications/preferences'],
     handler: async (_args, { client }) => client.get('/api/notifications/preferences'),
   });
 
@@ -68,6 +72,8 @@ export const NOTIFICATION_TOOLS = defineTools((tool) => {
       'Turn email and/or push on or off for some of the active tenant’s notification rules, for the caller only. `rules` is a list of { rule: <rule key>, email?: boolean, push?: boolean }; a channel left out keeps its current setting. Refuses a rule key the tenant doesn’t have. Returns the caller’s preferences.',
     inputSchema: { rules: setNotificationPreferencesRequestSchema.shape.rules },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/notifications/preferences'],
     handler: async ({ rules }, { client }) => client.put('/api/notifications/preferences', { rules }),
   });
 });

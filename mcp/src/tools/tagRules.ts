@@ -230,6 +230,7 @@ export const TAG_RULE_TOOLS = defineTools({ untrustedFields: TAG_RULE_UNTRUSTED_
       gives: z.enum(TAG_RULE_GIVES).optional().describe('tag: only the rules giving tags; category: only the category rules. Both when left out.'),
     },
     readOnly: true,
+    routes: ['GET /api/tag-rules'],
     handler: async (args, { client }) =>
       client.get(
         '/api/tag-rules',
@@ -250,6 +251,7 @@ export const TAG_RULE_TOOLS = defineTools({ untrustedFields: TAG_RULE_UNTRUSTED_
     description: 'Fetch one tag rule by uuid. ' + RULE_ANSWER,
     inputSchema: { uuid },
     readOnly: true,
+    routes: ['GET /api/tag-rules/:uuid'],
     handler: async ({ uuid: ruleUuid }, { client }) => client.get(apiPath`/api/tag-rules/${ruleUuid}`),
   });
 
@@ -266,6 +268,7 @@ export const TAG_RULE_TOOLS = defineTools({ untrustedFields: TAG_RULE_UNTRUSTED_
       conditions: conditionsArg,
     },
     readOnly: true,
+    routes: ['POST /api/tag-rules/test'],
     handler: async (args, { client }) =>
       client.post('/api/tag-rules/test', {
         ...definedFields(args, { appliesTo: 'applies_to' }),
@@ -287,6 +290,7 @@ export const TAG_RULE_TOOLS = defineTools({ untrustedFields: TAG_RULE_UNTRUSTED_
       'Refused: 404 TAG_RULE_NOT_FOUND (no such rule in this ledger), 400 TAG_RULE_NOT_CATEGORY_RULE (a rule giving a tag), 409 TAG_RULE_HAS_PROBLEM (the rule names something that was deleted: fix and save it with update_tag_rule first).',
     inputSchema: { uuid: uuid.describe('The category rule (list_tag_rules with gives: category).') },
     readOnly: true,
+    routes: ['GET /api/tag-rules/:uuid/category-review'],
     untrustedFields: CATEGORY_REVIEW_UNTRUSTED_FIELDS,
     handler: async ({ uuid: ruleUuid }, { client }) => client.get(apiPath`/api/tag-rules/${ruleUuid}/category-review`),
   });
@@ -313,6 +317,8 @@ export const TAG_RULE_TOOLS = defineTools({ untrustedFields: TAG_RULE_UNTRUSTED_
         .describe('The transactions to put in the rule’s category: uuids from review_category_rule’s transactions, the ones the user chose.'),
     },
     destructive: true,
+    level: 3,
+    routes: ['POST /api/tag-rules/:uuid/assign-category'],
     handler: async ({ uuid: ruleUuid, transactionUuids }, { client }) =>
       client.post(apiPath`/api/tag-rules/${ruleUuid}/assign-category`, { uuids: transactionUuids }),
   });
@@ -334,6 +340,8 @@ export const TAG_RULE_TOOLS = defineTools({ untrustedFields: TAG_RULE_UNTRUSTED_
       conditions: conditionsArg,
     },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/tag-rules'],
     handler: async (args, { client }) => client.post('/api/tag-rules', ruleBody(args)),
   });
 
@@ -356,6 +364,8 @@ export const TAG_RULE_TOOLS = defineTools({ untrustedFields: TAG_RULE_UNTRUSTED_
       conditions: conditionsArg,
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/tag-rules/:uuid'],
     handler: async ({ uuid: ruleUuid, ...rule }, { client }) => client.put(apiPath`/api/tag-rules/${ruleUuid}`, ruleBody(rule)),
   });
 
@@ -368,6 +378,8 @@ export const TAG_RULE_TOOLS = defineTools({ untrustedFields: TAG_RULE_UNTRUSTED_
       'Every rule runs again before it answers (seconds on a big ledger).',
     inputSchema: { uuid },
     destructive: true,
+    level: 4,
+    routes: ['DELETE /api/tag-rules/:uuid'],
     handler: async ({ uuid: ruleUuid }, { client }) => client.request('DELETE', apiPath`/api/tag-rules/${ruleUuid}`),
   });
 
@@ -385,6 +397,8 @@ export const TAG_RULE_TOOLS = defineTools({ untrustedFields: TAG_RULE_UNTRUSTED_
       gives: z.enum(TAG_RULE_GIVES).optional().describe('Reorder only the rules giving tags, or only the category rules; the others keep their places.'),
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/tag-rules/order'],
     handler: async ({ uuids, gives }, { client }) => client.put('/api/tag-rules/order', gives === undefined ? { uuids } : { uuids, gives }),
   });
 });

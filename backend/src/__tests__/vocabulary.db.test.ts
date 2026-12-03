@@ -178,7 +178,7 @@ describeDb('shared vocabularies match the database', () => {
     expect(triggers.size).toBeGreaterThanOrEqual(19);
     // The budget event log's 4, the bill, investment and tag lists, and the control plane's.
     expect(checks.size).toBeGreaterThanOrEqual(19);
-    for (const column of ['budget_period_transactions.type', 'holding_events.fee_type', 'tax_lots.acquisition_method', 'budget_items.status', 'personal_access_tokens.scope']) {
+    for (const column of ['budget_period_transactions.type', 'holding_events.fee_type', 'tax_lots.acquisition_method', 'budget_items.status']) {
       expect(checks.has(column), column).toBe(true);
     }
   });

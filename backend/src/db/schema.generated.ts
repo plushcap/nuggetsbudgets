@@ -884,6 +884,18 @@ export interface LotConsumptions {
   uuid: Generated<string>;
 }
 
+export interface McpToolLevelOverrides {
+  id: Generated<number>;
+  /**
+   * The access level the tool needs instead of its own: 1 to 4 (1 only for a tool that changes nothing).
+   */
+  level: number;
+  set_at: Generated<Timestamp>;
+  set_by_user_id: number | null;
+  tool_name: string;
+  uuid: Generated<string>;
+}
+
 export interface MerchantMatchingRules {
   created_at: Generated<Timestamp>;
   id: Generated<number>;
@@ -1314,6 +1326,10 @@ export interface PayYears {
 }
 
 export interface PersonalAccessTokens {
+  /**
+   * What the token may do: 0 (Off) or 1 to 4; it reaches a tool or route that needs at most this level. While a raise lasts (raised_until in the future) raised_level applies instead, and this is the level it goes back to.
+   */
+  access_level: number;
   audience: Generated<string>;
   created_at: Generated<Timestamp>;
   expires_at: Timestamp;
@@ -1321,12 +1337,16 @@ export interface PersonalAccessTokens {
   jti: string;
   label: Generated<string>;
   last_used_at: Timestamp | null;
+  /**
+   * The level a raise for a while gives the token, above access_level, until raised_until; NULL without a raise.
+   */
+  raised_level: number | null;
+  /**
+   * When the raise ends and the token is back at access_level (nothing is written then); NULL without a raise.
+   */
+  raised_until: Timestamp | null;
   revoked_at: Timestamp | null;
   revoked_reason: string | null;
-  /**
-   * What the token may do on the routes it reaches: read (GET/HEAD only) or read_write.
-   */
-  scope: Generated<string>;
   tenant_id: number;
   user_id: number;
   uuid: Generated<string>;
@@ -2417,6 +2437,7 @@ export interface DB {
   import_sync_log: ImportSyncLog;
   login_throttles: LoginThrottles;
   lot_consumptions: LotConsumptions;
+  mcp_tool_level_overrides: McpToolLevelOverrides;
   merchant_matching_rules: MerchantMatchingRules;
   merchants: Merchants;
   net_worth_accounts: NetWorthAccounts;

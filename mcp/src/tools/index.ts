@@ -20,30 +20,35 @@ import { RETIREMENT_BASIS_TOOLS } from './retirementBasis.js';
 import { PAYCHECK_TOOLS } from './paychecks.js';
 import { W2_TOOLS } from './w2s.js';
 import { PAY_YEAR_TOOLS } from './payYears.js';
+import { TOKEN_ACCESS_TOOLS } from './tokenAccess.js';
 
-/** Every tool, in the order tools/list answers them: built once, when the modules load. */
-export const ALL_TOOLS: readonly Tool[] = Object.freeze([
-  ...TASK_TOOLS,
-  ...TRANSACTION_TOOLS,
-  ...MERCHANT_TOOLS,
-  ...BUDGET_ITEM_TOOLS,
-  ...BUDGET_PERIOD_TOOLS,
-  ...ACCOUNT_TOOLS,
-  ...GOAL_TOOLS,
-  ...TAG_TOOLS,
-  ...TAG_RULE_TOOLS,
-  ...BUDGET_MATCHING_RULE_TOOLS,
-  ...TRANSFER_TOOLS,
-  ...INVESTMENT_TOOLS,
-  ...ANNOTATION_TOOLS,
-  ...NOTIFICATION_TOOLS,
-  ...SETTINGS_TOOLS,
-  ...RETIREMENT_TOOLS,
-  ...RETIREMENT_BASIS_TOOLS,
-  ...PAYCHECK_TOOLS,
-  ...W2_TOOLS,
-  ...PAY_YEAR_TOOLS,
+/** Every tool by the area of the app it works in, in the order tools/list answers them: built once, when the modules load. */
+export const TOOL_AREAS: readonly { readonly area: string; readonly tools: readonly Tool[] }[] = Object.freeze([
+  { area: 'Tasks', tools: TASK_TOOLS },
+  { area: 'Transactions', tools: TRANSACTION_TOOLS },
+  { area: 'Merchants', tools: MERCHANT_TOOLS },
+  { area: 'Budget items and categories', tools: BUDGET_ITEM_TOOLS },
+  { area: 'Budget periods', tools: BUDGET_PERIOD_TOOLS },
+  { area: 'Accounts', tools: ACCOUNT_TOOLS },
+  { area: 'Goals', tools: GOAL_TOOLS },
+  { area: 'Tags', tools: TAG_TOOLS },
+  { area: 'Tag and category rules', tools: TAG_RULE_TOOLS },
+  { area: 'Budget matching rules', tools: BUDGET_MATCHING_RULE_TOOLS },
+  { area: 'Transfers', tools: TRANSFER_TOOLS },
+  { area: 'Investments', tools: INVESTMENT_TOOLS },
+  { area: 'Annotations', tools: ANNOTATION_TOOLS },
+  { area: 'Notifications', tools: NOTIFICATION_TOOLS },
+  { area: 'Settings', tools: SETTINGS_TOOLS },
+  { area: 'Retirement', tools: RETIREMENT_TOOLS },
+  { area: 'Retirement tax sources', tools: RETIREMENT_BASIS_TOOLS },
+  { area: 'Paychecks', tools: PAYCHECK_TOOLS },
+  { area: 'W-2s', tools: W2_TOOLS },
+  { area: 'Pay years', tools: PAY_YEAR_TOOLS },
+  { area: 'MCP access', tools: TOKEN_ACCESS_TOOLS },
 ]);
+
+/** Every tool, in the order tools/list answers them. */
+export const ALL_TOOLS: readonly Tool[] = Object.freeze(TOOL_AREAS.flatMap(({ tools }) => tools));
 
 /** Register every tool on a request's server, calling the API as that request (`ctx`). */
 export function registerAllTools(server: McpServer, ctx: ToolContext): void {

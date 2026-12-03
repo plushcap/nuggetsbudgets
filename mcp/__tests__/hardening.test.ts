@@ -269,12 +269,12 @@ describe('MCP-layer failures are logged', () => {
     expect(log.warn.mock.calls[0][0]).toMatchObject({ tool: 'resolve_annotation' });
   });
 
-  it('leaves the API’s own answers (a 404, a read-only refusal) to the caller', async () => {
+  it('leaves the API’s own answers (a 404, a token level refusal) to the caller', async () => {
     const log = logger();
-    const stub = makeFetchStub({ status: 403, body: { code: 'TOKEN_READ_ONLY', error: 'This token is read-only' } });
+    const stub = makeFetchStub({ status: 403, body: { code: 'TOKEN_LEVEL_TOO_LOW', error: 'This needs access level 3', needed_level: 3, token_level: 1 } });
     const result = await callTool(stub.fetchImpl, 'create_category', { name: 'x', icon: 'Tag' }, log);
     expect(result.isError).toBe(true);
-    expect(resultJson(result)).toMatchObject({ status: 403, code: 'TOKEN_READ_ONLY' });
+    expect(resultJson(result)).toMatchObject({ status: 403, code: 'TOKEN_LEVEL_TOO_LOW' });
     expect(log.warn).not.toHaveBeenCalled();
     expect(log.error).not.toHaveBeenCalled();
   });

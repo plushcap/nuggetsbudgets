@@ -16,13 +16,14 @@
  * - Automatic session extension (sliding expiration)
  * - Account lock detection, for sessions and Bearer tokens alike
  * - Password change invalidation
- * - Personal access tokens: strict verification, an allowlist of routes, and scopes
+ * - Personal access tokens: strict verification, an allowlist of routes, and access levels
  */
 
 import { Request, Response, NextFunction } from 'express';
 import { sql } from 'kysely';
 import { db } from '../db.js';
 import { SessionService } from '../services/SessionService.js';
+import { AuthError } from '../services/auth/authErrors.js';
 import {
   getSessionFromCookies,
   setSessionCookie,
@@ -33,7 +34,8 @@ import {
   extractTokenFromHeader,
   PAT_AUDIENCE,
 } from '../utils/jwt-helper.js';
-import { toTokenScope, tokenRefusal, type TokenScope } from './tokenAccess.js';
+import type { McpTokenAccess, McpToolLevel } from '@nuggets/shared';
+import { raiseActive, tokenAccessOf, tokenRefusal, toolLevelTableOf, type ToolLevelOverride } from './tokenAccess.js';
 import { withoutTrailingSlashes } from './security-enhanced.js';
 import { createLogger, pathOnly } from '../utils/logger.js';
 import { noteRequestUser } from '../context/requestContext.js';
@@ -96,9 +98,13 @@ declare global {
 export interface AuthenticatedRequest extends Request {
   /** The ledger a Bearer/MCP token is pinned to (its row's tenant_id); read by resolveTenant. */
   tokenTenantId?: number | null;
-  /** The personal_access_tokens row a Bearer/MCP request authenticated with, and its scope. */
+  /** The personal_access_tokens row a Bearer/MCP request authenticated with. */
   patId?: number;
-  patScope?: TokenScope;
+  /**
+   * That token's access for this request: its level now (raised for a while or not), and the
+   * levels of the tools a deployment admin moved (each tool's, moves applied).
+   */
+  patAccess?: McpTokenAccess & { toolLevels: ReadonlyMap<string, McpToolLevel> };
   /**
    * Whether the user is a deployment admin (deployment_users.role = 'admin'), read with the
    * session or the token; resolveTenant, requireDeploymentAdmin and the routes read it.
@@ -157,9 +163,16 @@ export const authenticateSession = async (
           .selectFrom('personal_access_tokens as p')
           .leftJoin('users as u', 'u.id', 'p.user_id')
           .select([
-            'p.id', 'p.user_id', 'p.tenant_id', 'p.scope', 'p.revoked_at', 'p.expires_at', 'p.last_used_at',
+            'p.id', 'p.user_id', 'p.tenant_id', 'p.access_level', 'p.raised_level', 'p.raised_until', 'p.revoked_at', 'p.expires_at', 'p.last_used_at',
             'u.id as account_id', 'u.email', 'u.is_locked',
           ])
+          .select(raiseActive)
+          // The deployment admin's moves of tools, with the row, so a move applies from the next request.
+          .select(
+            sql<ToolLevelOverride[]>`(SELECT coalesce(json_agg(json_build_object('tool_name', o.tool_name, 'level', o.level) ORDER BY o.tool_name), '[]'::json) FROM mcp_tool_level_overrides o)`.as(
+              'tool_overrides'
+            )
+          )
           .select((eb) =>
             eb
               .exists(
@@ -226,16 +239,19 @@ export const authenticateSession = async (
             .catch((err) => logger.warn({ err, jti }, 'Failed to update PAT last_used_at'));
         }
 
-        // A token reaches only the MCP endpoint and the ledger routes its tools call, and
-        // a read token may only read them (tokenAccess.ts). The row's scope is what counts.
-        const scope = toTokenScope(pat.scope);
-        const refusal = tokenRefusal(req.method, req.originalUrl, scope);
+        // A token reaches only the MCP endpoint and the ledger routes its tools call, each
+        // only at the route's level or above (tokenAccess.ts). The row's level is what counts,
+        // read on every request, so a change of it, or a raise ending, applies from the next one.
+        const access = tokenAccessOf(pat);
+        const level = access.level;
+        const table = toolLevelTableOf(pat.tool_overrides);
+        const refusal = tokenRefusal(req.method, req.originalUrl, level, table.routes);
         if (refusal) {
           logger.warn(
-            { userId: user.id, patId, scope, method: req.method, url: pathOnly(req.originalUrl), code: refusal.code },
+            { userId: user.id, patId, level, method: req.method, url: pathOnly(req.originalUrl), code: refusal.body.code },
             'Personal access token refused on this route'
           );
-          return res.status(refusal.status).json({ error: refusal.error, code: refusal.code });
+          return res.status(refusal.status).json(refusal.body);
         }
 
         req.user = {
@@ -245,9 +261,9 @@ export const authenticateSession = async (
         noteRequestUser(user.id);
         req.tokenTenantId = pat.tenant_id;
         req.patId = patId;
-        req.patScope = scope;
+        req.patAccess = { ...access, toolLevels: table.tools };
         req.isDeploymentAdmin = pat.is_deployment_admin;
-        logger.debug({ userId: user.id, scope, url: pathOnly(req.originalUrl) }, 'Bearer JWT auth successful');
+        logger.debug({ userId: user.id, level, url: pathOnly(req.originalUrl) }, 'Bearer JWT auth successful');
         return next();
       } catch (jwtError) {
         logger.warn({
@@ -419,10 +435,8 @@ export const requireRecentReauth = async (req: AuthenticatedRequest, res: Respon
   try {
     if (!(await sessionService.isRecentlyReauthenticated(req.session.id))) {
       logger.info({ userId: req.user.userId, url: pathOnly(req.originalUrl) }, 'Step-up required: no recent re-authentication');
-      return res.status(403).json({
-        error: 'Confirm your password or passkey to continue',
-        code: 'REAUTH_REQUIRED',
-      });
+      const refusal = AuthError.reauthRequired();
+      return res.status(refusal.status).json({ error: refusal.message, code: refusal.code });
     }
     return next();
   } catch (err) {

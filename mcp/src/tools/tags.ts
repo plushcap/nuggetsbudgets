@@ -48,6 +48,7 @@ export const TAG_TOOLS = defineTools((tool) => {
       'Return all tags with hierarchy info (level, parent, transaction count). Use this to find tag uuids before adding them to transactions, or to find parent ids before creating child tags.',
     inputSchema: {},
     readOnly: true,
+    routes: ['GET /api/tags'],
     handler: async (_args, { client }) => client.get('/api/tags'),
   });
 
@@ -57,6 +58,7 @@ export const TAG_TOOLS = defineTools((tool) => {
     description: 'Fetch a single tag by uuid, including hierarchy path and counts.',
     inputSchema: { uuid: z.string().uuid() },
     readOnly: true,
+    routes: ['GET /api/tags/:uuid'],
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/tags/${uuid}`),
   });
 
@@ -75,6 +77,8 @@ export const TAG_TOOLS = defineTools((tool) => {
       isActive: z.boolean().optional(),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/tags'],
     handler: async (args, { client }) =>
       client.post('/api/tags', {
         name: args.name,
@@ -105,6 +109,8 @@ export const TAG_TOOLS = defineTools((tool) => {
       isActive: z.boolean().optional(),
     },
     destructive: true,
+    level: 3,
+    routes: ['GET /api/tags/:uuid', 'PUT /api/tags/:uuid'],
     handler: async (args, { client }) => {
       const current = await client.get<{
         name?: string;
@@ -138,6 +144,7 @@ export const TAG_TOOLS = defineTools((tool) => {
     description: 'Return all tags currently associated with a transaction, by name, with their hierarchy path. ' + TAGGING_ORIGIN,
     inputSchema: { transactionUuid: z.string().uuid() },
     readOnly: true,
+    routes: ['GET /api/tags/transaction/:transactionUuid'],
     untrustedFields: TAGGING_UNTRUSTED_FIELDS,
     handler: async ({ transactionUuid }, { client }) =>
       client.get(apiPath`/api/tags/transaction/${transactionUuid}`),
@@ -153,6 +160,8 @@ export const TAG_TOOLS = defineTools((tool) => {
       tagUuid: z.string().uuid(),
     },
     destructive: false,
+    level: 2,
+    routes: ['POST /api/transactions/:uuid/tags/:tagUuid'],
     handler: async ({ transactionUuid, tagUuid }, { client }) =>
       client.post(apiPath`/api/transactions/${transactionUuid}/tags/${tagUuid}`),
   });
@@ -167,6 +176,8 @@ export const TAG_TOOLS = defineTools((tool) => {
       tagUuid: z.string().uuid(),
     },
     destructive: true,
+    level: 2,
+    routes: ['DELETE /api/transactions/:uuid/tags/:tagUuid'],
     handler: async ({ transactionUuid, tagUuid }, { client }) =>
       client.request('DELETE', apiPath`/api/transactions/${transactionUuid}/tags/${tagUuid}`),
   });
@@ -180,6 +191,7 @@ export const TAG_TOOLS = defineTools((tool) => {
       'Return all tags marked as report roots (report namespaces, is_report_root = true), with their flow measure, descendant count, and how many budget items are tagged inside the root (budget_item_tagging_count). Use this to discover the roots before tagging transactions or budget items, writing tag rules for them, or running a Sankey report. A transaction or budget item has at most one tag of each root.',
     inputSchema: {},
     readOnly: true,
+    routes: ['GET /api/tags/report-roots'],
     handler: async (_args, { client }) => client.get('/api/tags/report-roots'),
   });
 
@@ -195,6 +207,8 @@ export const TAG_TOOLS = defineTools((tool) => {
         .describe('Only meaningful when isReportRoot is true: "actual" (the default) or "allocated".'),
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/tags/:uuid/report-root'],
     handler: async (args, { client }) =>
       client.put(apiPath`/api/tags/${args.uuid}/report-root`, {
         is_report_root: args.isReportRoot,
@@ -211,6 +225,7 @@ export const TAG_TOOLS = defineTools((tool) => {
       'Return all tags currently applied to the given budget item, by report root (report_root_id / report_root_uuid / report_root_name; none last), then name. ' + TAGGING_ORIGIN,
     inputSchema: { budgetItemUuid: z.string().uuid() },
     readOnly: true,
+    routes: ['GET /api/tags/budget-items/:budgetItemUuid/tags'],
     untrustedFields: TAGGING_UNTRUSTED_FIELDS,
     handler: async ({ budgetItemUuid }, { client }) =>
       client.get(apiPath`/api/tags/budget-items/${budgetItemUuid}/tags`),
@@ -226,6 +241,8 @@ export const TAG_TOOLS = defineTools((tool) => {
       tagId: z.coerce.number().int().describe('Numeric id of the tag (from list_tags).'),
     },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/tags/budget-items/:budgetItemUuid/tags'],
     handler: async ({ budgetItemUuid, tagId }, { client }) =>
       client.post(apiPath`/api/tags/budget-items/${budgetItemUuid}/tags`, { tag_id: tagId }),
   });
@@ -240,6 +257,8 @@ export const TAG_TOOLS = defineTools((tool) => {
       tagId: z.coerce.number().int().describe('Numeric id of the tag to remove (from list_budget_item_tags).'),
     },
     destructive: true,
+    level: 3,
+    routes: ['DELETE /api/tags/budget-items/:budgetItemUuid/tags/:tagId'],
     handler: async ({ budgetItemUuid, tagId }, { client }) =>
       client.request('DELETE', apiPath`/api/tags/budget-items/${budgetItemUuid}/tags/${tagId}`),
   });

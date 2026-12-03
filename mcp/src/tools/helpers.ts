@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z, type ZodRawShape } from 'zod';
-import { QueryStringError, UUID_PATTERN } from '@nuggets/shared';
+import { QueryStringError, UUID_PATTERN, mcpLevelRefusal, type McpTokenAccess, type McpToolLevel } from '@nuggets/shared';
 import { NuggetsApiClient, NuggetsApiError } from '../client.js';
 
 /** The logging the MCP layer needs (pino's signature), so it can log through the host's logger. */
@@ -15,6 +15,20 @@ export interface ToolContext {
   logger?: McpLogger | undefined;
   /** The inbound MCP request's id, for those logs. */
   requestId?: string | undefined;
+  /**
+   * The calling token's access, as the API read it for this request: a tool that needs more than
+   * its level is refused before it calls the API. Unknown (undefined), only the API's own checks
+   * refuse.
+   */
+  access?: ToolAccess | undefined;
+}
+
+/**
+ * A token's access level now (raised for a while or not: McpTokenAccess), and the levels of the
+ * tools a deployment admin moved from their own (`toolLevels`; a tool not in it needs its own).
+ */
+export interface ToolAccess extends McpTokenAccess {
+  toolLevels?: ReadonlyMap<string, McpToolLevel> | undefined;
 }
 
 export type ToolHandler<Args> = (args: Args, ctx: ToolContext) => Promise<unknown>;
@@ -28,14 +42,32 @@ export type ToolArgs<Shape extends ZodRawShape> = { [K in keyof Shape]: z.infer<
  * `destructive`, true when it may change or remove what's there (an update, a delete, a
  * merge, a replace) and false when it only adds (a create, a record, a reply). MCP clients
  * take a write tool that doesn't say as destructive.
+ *
+ * And the access level a token needs to call it (@nuggets/shared's mcpAccess.ts): 1 for a tool
+ * that changes nothing; a tool that changes something states 2, 3 or 4. Roughly: 2 for working
+ * the inbox and the small records filing needs, 3 for what reaches records nobody named one by one
+ * or changes how the ledger works (rules, the budget, categories, accounts, settings, plans, bulk
+ * imports), 4 for deletes and merges. A level means the tools at it, which the MCP Access page
+ * lists; move a tool when it belongs elsewhere.
  */
-type ToolEffect = { readOnly: true; destructive?: undefined } | { readOnly?: false; destructive: boolean };
+type ToolEffect =
+  | { readOnly: true; destructive?: undefined; level?: undefined }
+  | { readOnly?: false; destructive: boolean; level: Exclude<McpToolLevel, 1> };
+
+/** An API route a tool calls, as `METHOD /path` in Express's notation (the route's own pattern, as the backend mounts it). */
+export type ToolRoute = `${'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'} /api/${string}`;
 
 export type ToolDefinition<Shape extends ZodRawShape> = ToolEffect & {
   name: string;
   title: string;
   description: string;
   inputSchema: Shape;
+  /**
+   * Every API route the tool may call. A token reaches only the routes some tool lists, each at the
+   * lowest level of the tools that list it (the backend's tokenAccess.ts), so a call left out is
+   * refused; tool-coverage.test.ts checks each case's requests against the list.
+   */
+  routes: readonly ToolRoute[];
   /**
    * Fields of this tool's result, besides UNTRUSTED_FIELDS, whose text people outside the
    * household can write (a merchant's `name`, which a bank's payee can create); in place of its
@@ -200,6 +232,14 @@ export interface ToolSetOptions {
  */
 export interface Tool {
   readonly name: string;
+  /** The access level a token needs to call it, unless a deployment admin moved it. */
+  readonly level: McpToolLevel;
+  /** Whether it changes nothing (`readOnly: true`): only such a tool may be at level 1. */
+  readonly readOnly: boolean;
+  /** Its description without the sentence that states its level ({@link levelSentence}). */
+  readonly summary: string;
+  /** The API routes it may call ({@link ToolDefinition.routes}). */
+  readonly routes: readonly ToolRoute[];
   readonly config: {
     readonly title: string;
     readonly description: string;
@@ -214,10 +254,15 @@ export interface Tool {
 function toolOf<Shape extends ZodRawShape>(def: ToolDefinition<Shape>, options: ToolSetOptions): Tool {
   const annotations: Tool['config']['annotations'] =
     def.readOnly === true ? { title: def.title, readOnlyHint: true } : { title: def.title, readOnlyHint: false, destructiveHint: def.destructive };
+  const level: McpToolLevel = def.readOnly === true ? 1 : def.level;
   return Object.freeze({
     name: def.name,
+    level,
+    readOnly: def.readOnly === true,
+    summary: def.description,
+    routes: Object.freeze([...def.routes]),
     // The SDK parses the arguments with this shape, so the handler gets its ToolArgs.
-    config: Object.freeze({ title: def.title, description: def.description, inputSchema: Object.freeze(def.inputSchema), annotations: Object.freeze(annotations) }),
+    config: Object.freeze({ title: def.title, description: def.description + levelSentence(level), inputSchema: Object.freeze(def.inputSchema), annotations: Object.freeze(annotations) }),
     untrusted: new Set([...UNTRUSTED_FIELDS, ...(def.untrustedFields ?? options.untrustedFields ?? [])]),
     handler: def.handler as ToolHandler<unknown>,
   });
@@ -245,15 +290,30 @@ export function defineTools(
   return Object.freeze(tools);
 }
 
-/** Register `tools` on a request's server, each handler calling the API as that request (`ctx`). */
+/** The sentence that ends a tool's description: the model reads its level there, so it can ask for it before trying. */
+export const levelSentence = (level: McpToolLevel): string => ` Needs access level ${level}.`;
+
+/**
+ * Register `tools` on a request's server, each handler calling the API as that request (`ctx`),
+ * each at its level for the request (a deployment admin's move, else its own), which its
+ * description states.
+ */
 export function registerTools(server: McpServer, ctx: ToolContext, tools: readonly Tool[]): void {
   for (const tool of tools) {
-    server.registerTool(tool.name, tool.config, async (args) => {
+    const level = ctx.access?.toolLevels?.get(tool.name) ?? tool.level;
+    const config = level === tool.level ? tool.config : { ...tool.config, description: tool.summary + levelSentence(level) };
+    server.registerTool(tool.name, config, async (args) => {
+      // A token below the tool's level is refused before the tool's first call, so a tool that
+      // calls the API more than once never stops halfway; the API refuses each call anyway.
+      if (ctx.access !== undefined && ctx.access.level < level) {
+        const refusal = mcpLevelRefusal(level, ctx.access.level);
+        return errorContent(new NuggetsApiError(403, refusal.code, refusal.error, refusal));
+      }
       try {
         const result = await tool.handler(args, ctx);
         return jsonContent(markUntrusted(result ?? { ok: true }, tool.untrusted));
       } catch (err) {
-        // The API's own answers (a 404, a 403 for a read-only token) are the caller's to
+        // The API's own answers (a 404, a 403 for a token below a route's level) are the caller's to
         // read; anything else (the API unreachable, a refused path, a bug) is the operator's.
         if (!(err instanceof NuggetsApiError) && !(err instanceof QueryStringError)) {
           ctx.logger?.warn({ err, tool: tool.name, requestId: ctx.requestId }, 'MCP tool call failed');

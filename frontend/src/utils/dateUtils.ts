@@ -175,6 +175,27 @@ export function formatInstantDate(value: DateInput, locale?: string, options?: I
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString(locale, options);
 }
 
+/**
+ * An instant, short, as a summary says it: "Today 3:00 AM", "Tomorrow 3:00 AM", "Nov 12, 3:00 AM",
+ * with the year only when it isn't this one.
+ */
+export function shortInstant(instant: string): string {
+  const then = new Date(instant);
+  if (Number.isNaN(then.getTime())) return instant;
+  const now = new Date();
+  const time = then.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const dayFromNow = (days: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days).toDateString();
+  if (then.toDateString() === dayFromNow(0)) return `Today ${time}`;
+  if (then.toDateString() === dayFromNow(1)) return `Tomorrow ${time}`;
+  if (then.toDateString() === dayFromNow(-1)) return `Yesterday ${time}`;
+  const day = formatInstantDate(instant, undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(then.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+  });
+  return `${day}, ${time}`;
+}
+
 /** Display presets for calendar dates, built on the helpers above. */
 export class DateUtils {
   /**

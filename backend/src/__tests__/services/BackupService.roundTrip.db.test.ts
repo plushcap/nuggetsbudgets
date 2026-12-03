@@ -476,7 +476,7 @@ describe.skipIf(!runnable)(`backup and restore round trip (pg_dump ${tools}, ser
       // What every restore ends.
       await live(`INSERT INTO sessions (session_token_hash, user_id, expires_at) VALUES (${hex('carry-session')}, $1, now() + interval '1 day')`, [b.id]);
       await live(`INSERT INTO webauthn_challenges (browser_hash, challenge, expires_at, purpose) VALUES (${hex('carry-browser')}, 'carry-challenge', now() + interval '5 minutes', 'authentication')`);
-      await live("INSERT INTO personal_access_tokens (jti, tenant_id, user_id, expires_at) VALUES ('carry-jti', 1, $1, now() + interval '30 days')", [b.id]);
+      await live("INSERT INTO personal_access_tokens (jti, tenant_id, user_id, expires_at, access_level) VALUES ('carry-jti', 1, $1, now() + interval '30 days', 1)", [b.id]);
       await live(`INSERT INTO organization_invitations (email, expires_at, organization_id, token_hash) VALUES ('invitee@carry.test', now() + interval '7 days', $1, ${hex('carry-token')})`, [org]);
       await live(
         "INSERT INTO notifications (tenant_id, user_id, notification_type, recipient_email, subject, template_data, status) VALUES (1, $1, 'budget_alert', 'c@carry.test', 'queued', '{}', 'pending')",

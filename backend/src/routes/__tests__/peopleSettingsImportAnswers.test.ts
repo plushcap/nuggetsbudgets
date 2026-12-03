@@ -425,7 +425,7 @@ describeDb('People, sign-in, settings, import and notification answers', () => {
       expectAnswer(await call('delete', `/api/auth/sessions/${other.uuid}`, undefined, own), 200, authMessageResponseSchema, 'end a session');
 
       expectAnswer(await call('post', '/api/auth/reauthenticate', { password }, own), 200, reauthenticatedResponseSchema, 'reauthenticate');
-      const minted = await call('post', '/api/auth/mcp-token', { label: 'Answers', tenantUuid, scope: 'read' }, own);
+      const minted = await call('post', '/api/auth/mcp-token', { label: 'Answers', tenantUuid, level: 1 }, own);
       expectAnswer(minted, 201, personalAccessTokenMintedResponseSchema, 'mint token');
       expectAnswer(await call('get', '/api/auth/mcp-tokens', undefined, own), 200, personalAccessTokenListResponseSchema, 'tokens');
       expectAnswer(await call('get', `/api/admin/users/${person.uuid}/tokens`), 200, personalAccessTokenListResponseSchema, "an account's tokens");

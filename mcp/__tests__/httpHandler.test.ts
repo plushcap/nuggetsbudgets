@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createMcpHttpHandler } from '../src/httpHandler.js';
 import { makeFetchStub, registeredTools } from './harness.js';
+import type { McpAccessLevel, McpToolLevel } from '@nuggets/shared';
 
 /**
  * The MCP HTTP transport, as the backend mounts it (express.json() in front, the handler
@@ -44,6 +45,21 @@ beforeAll(async () => {
       // The stub is replaced per test; the handler keeps this indirection.
       fetchImpl: ((...args: Parameters<typeof fetch>) => api.fetchImpl(...args)) as typeof fetch,
       logger,
+      // The backend gives the token's access (req.patAccess); here headers stand in for it: the
+      // level, a raise's end, and the tools a deployment admin moved (as JSON).
+      tokenAccessOf: (req) => {
+        const { headers } = req as express.Request;
+        const level = headers['x-test-level'];
+        if (level === undefined) return undefined;
+        const until = headers['x-test-raised-until'];
+        const moves = headers['x-test-moves'];
+        return {
+          level: Number(level) as McpAccessLevel,
+          raisedUntil: typeof until === 'string' ? until : null,
+          fallbackLevel: typeof until === 'string' ? 1 : null,
+          toolLevels: typeof moves === 'string' ? new Map(Object.entries(JSON.parse(moves) as Record<string, McpToolLevel>)) : undefined,
+        };
+      },
     }) as express.RequestHandler
   );
   server = http.createServer(app);
@@ -151,14 +167,72 @@ describe('the HTTP transport', () => {
     }
   });
 
-  it('hands the API’s refusal back as the tool’s error, as a read-only token gets it', async () => {
-    api = makeFetchStub({ status: 403, body: { code: 'TOKEN_READ_ONLY', error: 'This token is read-only, so it cannot make changes.' } });
+  it('hands the API’s refusal back as the tool’s error, as a token below the route’s level gets it', async () => {
+    api = makeFetchStub({ status: 403, body: { code: 'TOKEN_LEVEL_TOO_LOW', error: 'This needs access level 3.', needed_level: 3, token_level: 1 } });
     const client = await connect();
     try {
       const result = await client.callTool({ name: 'create_category', arguments: { name: 'Food', icon: 'Utensils' } });
       expect(result.isError).toBe(true);
-      expect(JSON.parse(text(result))).toMatchObject({ status: 403, code: 'TOKEN_READ_ONLY' });
+      expect(JSON.parse(text(result))).toMatchObject({ status: 403, code: 'TOKEN_LEVEL_TOO_LOW' });
       expect(logger.warn).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('lists every tool whatever the token’s level, and refuses one above it before calling the API', async () => {
+    const at = (level: string) => connect({ Authorization: 'Bearer pat', 'X-Test-Level': level });
+    const reader = await at('1');
+    try {
+      const { tools } = await reader.listTools();
+      expect(tools.map((t) => t.name).sort()).toEqual([...registeredTools(api.fetchImpl).keys()].sort());
+      expect(tools.find((t) => t.name === 'create_category')!.description).toMatch(/ Needs access level 3\.$/);
+      const refused = await reader.callTool({ name: 'create_category', arguments: { name: 'Food', icon: 'Utensils' } });
+      expect(refused.isError).toBe(true);
+      expect(JSON.parse(text(refused))).toMatchObject({ status: 403, code: 'TOKEN_LEVEL_TOO_LOW', body: { needed_level: 3, token_level: 1 } });
+      expect(api.calls).toHaveLength(0);
+      expect((await reader.callTool({ name: 'list_accounts', arguments: {} })).isError).toBeFalsy();
+      expect(api.calls).toHaveLength(1);
+    } finally {
+      await reader.close();
+    }
+    // Off: the client still connects and lists the tools, but every call is refused.
+    const off = await at('0');
+    try {
+      expect((await off.listTools()).tools.length).toBeGreaterThan(100);
+      const refused = await off.callTool({ name: 'list_accounts', arguments: {} });
+      expect(JSON.parse(text(refused))).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', body: { needed_level: 1, token_level: 0 } });
+      expect(api.calls).toHaveLength(1);
+    } finally {
+      await off.close();
+    }
+    // At the tool's level it runs; a value that isn't a level leaves the API to decide.
+    for (const level of ['3', '7']) {
+      const client = await at(level);
+      try {
+        expect((await client.callTool({ name: 'create_category', arguments: { name: 'Food', icon: 'Utensils' } })).isError, level).toBeFalsy();
+      } finally {
+        await client.close();
+      }
+    }
+    expect(api.calls).toHaveLength(3);
+  });
+
+  it('lists a moved tool at its new level and refuses it below that, and tells the token its own access', async () => {
+    const client = await connect({
+      Authorization: 'Bearer pat',
+      'X-Test-Level': '3',
+      'X-Test-Raised-Until': '2026-12-03T21:00:00.000Z',
+      'X-Test-Moves': JSON.stringify({ create_category: 4 }),
+    });
+    try {
+      const { tools } = await client.listTools();
+      expect(tools.find((t) => t.name === 'create_category')!.description).toMatch(/ Needs access level 4\.$/);
+      const refused = await client.callTool({ name: 'create_category', arguments: { name: 'Food', icon: 'Utensils' } });
+      expect(JSON.parse(text(refused))).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', body: { needed_level: 4, token_level: 3 } });
+      const access = await client.callTool({ name: 'get_token_access', arguments: {} });
+      expect(JSON.parse(text(access))).toEqual({ level: 3, levelName: 'Level 3', raisedUntil: '2026-12-03T21:00:00.000Z', fallbackLevel: 1 });
+      expect(api.calls).toHaveLength(0);
     } finally {
       await client.close();
     }

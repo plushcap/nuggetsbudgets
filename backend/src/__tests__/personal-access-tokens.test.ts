@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 
 // Refused requests log warnings; keep them out of the test output unless asked for.
 vi.hoisted(() => {
@@ -43,11 +43,13 @@ import { initializeSecrets } from '../utils/docker-secrets.js';
 import { getDirname } from '../utils/esm-compat.js';
 import type { ApplicationLifecycleService } from '../services/ApplicationLifecycleService.js';
 import { createTestTenant, type TestTenant } from '../test/testTenant.js';
-import { READ_ONLY_POSTS } from '../middleware/tokenAccess.js';
+import { TOKEN_ROUTE_LEVELS, tokenRouteAccess } from '../middleware/tokenAccess.js';
+import { ALL_TOOLS } from 'nuggets-mcp/tools';
+import type { McpAccessLevel } from '@nuggets/shared';
 
 /**
- * Personal access tokens (MCP tokens): what they reach, what their scope lets
- * them do, how strictly they are verified, and the step-up that minting one or enrolling
+ * Personal access tokens (MCP tokens): what they reach, what their access level lets
+ * them do, changing a level, how strictly they are verified, and the step-up that minting one or enrolling
  * a passkey needs.
  *
  * Runs through the real app (createApp + mountRoutes) and the real MCP handler, as the
@@ -145,7 +147,7 @@ function mcpToolCalls(): Array<{ method: string; path: string; where: string }> 
   return calls;
 }
 
-describeDb('Personal access tokens: reach, scopes, verification and step-up', () => {
+describeDb('Personal access tokens: reach, levels, verification and step-up', () => {
   let owner: Pool;
   let a: TestTenant;
   let b: TestTenant;
@@ -172,8 +174,8 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
     server.on('request', app);
 
     owner = new Pool({ connectionString, max: 2 });
-    a = await createTestTenant('PAT scopes A');
-    b = await createTestTenant('PAT scopes B');
+    a = await createTestTenant('PAT levels A');
+    b = await createTestTenant('PAT levels B');
     const uuidOf = async (table: 'tenants' | 'organizations', id: number) =>
       (await owner.query<{ uuid: string }>(`SELECT uuid FROM ${table} WHERE id = $1`, [id])).rows[0].uuid;
     aUuid = await uuidOf('tenants', a.tenantId);
@@ -247,13 +249,13 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
     withCookie(request(server).post('/api/auth/mcp-token'), sessionToken).send(body);
 
   async function mint(
-    scope: 'read' | 'read_write',
+    level: McpAccessLevel,
     opts: { session?: string; tenantUuid?: string } = {}
   ): Promise<{ token: string; jti: string; uuid: string }> {
     const res = await mintRequest(opts.session ?? memberSession, {
-      label: `pat-${scope}`,
+      label: `pat-${level}`,
       tenantUuid: opts.tenantUuid ?? aUuid,
-      scope,
+      level,
       expiresIn: '30d',
     });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -280,14 +282,14 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
 
   describe('reproduction: a token minted tokens and reached every route', () => {
     it('cannot mint a 100-year token for another ledger, nor read the session list', async () => {
-      const { token } = await mint('read_write');
+      const { token } = await mint(4);
       const before = await tokenCount(a.userId);
 
       const again = await bearer(request(server).post('/api/auth/mcp-token'), token).send({
         label: 'persist',
         tenantUuid: bUuid,
         expiresIn: '100y',
-        scope: 'read_write',
+        level: 4,
       });
       expect(again.status).toBe(403);
       expect(again.body.code).toBe('INTERACTIVE_SESSION_REQUIRED');
@@ -301,7 +303,7 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
     });
   });
 
-  describe('scopes', () => {
+  describe('access levels', () => {
     async function createCategory(name: string) {
       const res = await withCookie(request(server).post('/api/categories'), memberSession).send({ name, icon: 'tag' });
       expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -310,82 +312,439 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
     const categoryName = async (uuid: string) =>
       (await a.pool.query<{ name: string }>('SELECT name FROM categories WHERE uuid = $1', [uuid])).rows[0]?.name;
 
-    it('lets a read token read but refuses its writes (403 TOKEN_READ_ONLY) and changes nothing', async () => {
-      const { token } = await mint('read');
-      const uuid = await createCategory('Read scope probe');
+    it('lets a level 1 token read but refuses every change (403 TOKEN_LEVEL_TOO_LOW) and changes nothing', async () => {
+      const { token } = await mint(1);
+      const uuid = await createCategory('Level 1 probe');
 
       expect((await bearer(request(server).get('/api/categories'), token)).status).toBe(200);
       expect((await bearer(request(server).head('/api/categories'), token)).status).toBe(200);
       expect((await bearer(request(server).get(`/api/transactions/${NIL_UUID}`), token)).status).toBe(404);
 
-      for (const res of [
-        await bearer(request(server).post('/api/categories'), token).send({ name: 'Read scope new', icon: 'tag' }),
-        await bearer(request(server).put(`/api/categories/${uuid}`), token).send({ name: 'Read scope renamed', icon: 'tag' }),
-        await bearer(request(server).delete(`/api/budgets/item-matching-rules/${NIL_UUID}`), token),
-        await bearer(request(server).patch(`/api/annotations/${NIL_UUID}`), token).send({ status: 'resolved' }),
-      ]) {
+      for (const [res, needed] of [
+        [await bearer(request(server).post('/api/categories'), token).send({ name: 'Level 1 new', icon: 'tag' }), 3],
+        [await bearer(request(server).put(`/api/categories/${uuid}`), token).send({ name: 'Level 1 renamed', icon: 'tag' }), 3],
+        [await bearer(request(server).delete(`/api/budgets/item-matching-rules/${NIL_UUID}`), token), 4],
+        [await bearer(request(server).patch(`/api/annotations/${NIL_UUID}`), token).send({ status: 'resolved' }), 2],
+      ] as const) {
         expect(res.status, JSON.stringify(res.body)).toBe(403);
-        expect(res.body.code).toBe('TOKEN_READ_ONLY');
+        expect(res.body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', needed_level: needed, token_level: 1 });
+        expect(res.body.error).toMatch(new RegExp(`needs access level ${needed}`));
       }
-      expect(await categoryName(uuid)).toBe('Read scope probe');
-      const created = await a.pool.query('SELECT 1 FROM categories WHERE name = $1', ['Read scope new']);
+      expect(await categoryName(uuid)).toBe('Level 1 probe');
+      const created = await a.pool.query('SELECT 1 FROM categories WHERE name = $1', ['Level 1 new']);
       expect(created.rowCount).toBe(0);
     });
 
-    it("lets a read token run a merchant's rules as a dry run, a POST that only reads", async () => {
-      const { token } = await mint('read');
+    it("lets a level 1 token run a merchant's rules as a dry run, a POST that only reads", async () => {
+      const { token } = await mint(1);
       // A merchant that doesn't exist answers 404, past the token check.
       const res = await bearer(request(server).post(`/api/merchants/${NIL_UUID}/test-rules`), token);
       expect(res.status, JSON.stringify(res.body)).toBe(404);
     });
 
-    it('lets a read-and-write token write', async () => {
-      const { token } = await mint('read_write');
-      const created = await bearer(request(server).post('/api/categories'), token).send({ name: 'RW scope probe', icon: 'tag' });
+    it('lets a token do what its level allows and no more: 2 works the inbox, 3 changes the setup, 4 deletes', async () => {
+      const two = await mint(2);
+      // An annotation that doesn't exist answers 404, past the token check (resolve_annotation is 2).
+      expect((await bearer(request(server).patch(`/api/annotations/${NIL_UUID}`), two.token).send({ status: 'resolved' })).status).toBe(404);
+      const refused = await bearer(request(server).post('/api/categories'), two.token).send({ name: 'Level 2 new', icon: 'tag' });
+      expect(refused.status).toBe(403);
+      expect(refused.body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', needed_level: 3, token_level: 2 });
+
+      const three = await mint(3);
+      const created = await bearer(request(server).post('/api/categories'), three.token).send({ name: 'Level 3 probe', icon: 'tag' });
       expect(created.status, JSON.stringify(created.body)).toBe(201);
       const uuid = created.body.uuid as string;
-      const updated = await bearer(request(server).put(`/api/categories/${uuid}`), token).send({ name: 'RW scope renamed', icon: 'tag' });
+      const updated = await bearer(request(server).put(`/api/categories/${uuid}`), three.token).send({ name: 'Level 3 renamed', icon: 'tag' });
       expect(updated.status, JSON.stringify(updated.body)).toBe(200);
-      expect(await categoryName(uuid)).toBe('RW scope renamed');
+      expect(await categoryName(uuid)).toBe('Level 3 renamed');
+      const notYet = await bearer(request(server).delete(`/api/budgets/item-matching-rules/${NIL_UUID}`), three.token);
+      expect(notYet.status).toBe(403);
+      expect(notYet.body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', needed_level: 4, token_level: 3 });
+
+      const four = await mint(4);
       // A delete an MCP tool makes reaches its handler (nothing to delete here).
-      const deleted = await bearer(request(server).delete(`/api/budgets/item-matching-rules/${NIL_UUID}`), token);
+      const deleted = await bearer(request(server).delete(`/api/budgets/item-matching-rules/${NIL_UUID}`), four.token);
       expect(deleted.status, JSON.stringify(deleted.body)).toBe(404);
-      // Deleting a category is a ledger route no MCP tool calls, so a token can't.
-      const notATool = await bearer(request(server).delete(`/api/categories/${uuid}`), token);
+      // Deleting a category is a ledger route no MCP tool calls, so a token can't, at any level.
+      const notATool = await bearer(request(server).delete(`/api/categories/${uuid}`), four.token);
       expect(notATool.status).toBe(403);
       expect(notATool.body.code).toBe('INTERACTIVE_SESSION_REQUIRED');
-      expect(await categoryName(uuid)).toBe('RW scope renamed');
+      expect(await categoryName(uuid)).toBe('Level 3 renamed');
     });
 
-    it('enforces the scope in the token’s row, not its claim', async () => {
-      const read = await mint('read');
-      const rw = await mint('read_write');
-      // Same jti, user and ledger, but the claim says the opposite of the row.
-      const claimsWrite = forge({ userId: a.userId, email: 'x', tenantId: a.tenantId, scope: 'read_write' }, { audience: 'mcp', issuer: 'nuggets', jwtid: read.jti });
-      const claimsRead = forge({ userId: a.userId, email: 'x', tenantId: a.tenantId, scope: 'read' }, { audience: 'mcp', issuer: 'nuggets', jwtid: rw.jti });
-      const refused = await bearer(request(server).post('/api/categories'), claimsWrite).send({ name: 'Claim says write', icon: 'tag' });
+    it('refuses an Off token every route, a read included, but lets it reach the MCP endpoint', async () => {
+      const { token } = await mint(0);
+      const res = await bearer(request(server).get('/api/categories'), token);
+      expect(res.status).toBe(403);
+      expect(res.body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', needed_level: 1, token_level: 0 });
+      expect(res.body.error).toMatch(/Off/);
+      expect((await mcpCall(token, 'tools/list')).status).toBe(200);
+    });
+
+    it('enforces the level in the token’s row, not its claims', async () => {
+      const one = await mint(1);
+      const four = await mint(4);
+      // Same jti, user and ledger, but the claims say the opposite of the row.
+      const claimsFour = forge({ userId: a.userId, email: 'x', tenantId: a.tenantId, level: 4, scope: 'read_write' }, { audience: 'mcp', issuer: 'nuggets', jwtid: one.jti });
+      const claimsOne = forge({ userId: a.userId, email: 'x', tenantId: a.tenantId, level: 1, scope: 'read' }, { audience: 'mcp', issuer: 'nuggets', jwtid: four.jti });
+      const refused = await bearer(request(server).post('/api/categories'), claimsFour).send({ name: 'Claim says four', icon: 'tag' });
       expect(refused.status).toBe(403);
-      expect(refused.body.code).toBe('TOKEN_READ_ONLY');
-      const allowed = await bearer(request(server).post('/api/categories'), claimsRead).send({ name: 'Row says write', icon: 'tag' });
+      expect(refused.body.code).toBe('TOKEN_LEVEL_TOO_LOW');
+      const allowed = await bearer(request(server).post('/api/categories'), claimsOne).send({ name: 'Row says four', icon: 'tag' });
       expect(allowed.status, JSON.stringify(allowed.body)).toBe(201);
     });
 
-    it('records the scope and shows it in the token list', async () => {
-      const read = await mint('read');
-      const rw = await mint('read_write');
-      const rows = await owner.query<{ jti: string; scope: string }>(
-        'SELECT jti, scope FROM personal_access_tokens WHERE jti = ANY($1)',
-        [[read.jti, rw.jti]]
+    it('records the level and shows it in the token list, never in the token', async () => {
+      const one = await mint(1);
+      const four = await mint(4);
+      const rows = await owner.query<{ jti: string; access_level: number }>(
+        'SELECT jti, access_level FROM personal_access_tokens WHERE jti = ANY($1)',
+        [[one.jti, four.jti]]
       );
-      expect(Object.fromEntries(rows.rows.map((r) => [r.jti, r.scope]))).toEqual({ [read.jti]: 'read', [rw.jti]: 'read_write' });
-      const claims = jwt.decode(read.token) as Record<string, unknown>;
-      expect(claims).toMatchObject({ aud: 'mcp', iss: 'nuggets', scope: 'read', tenantId: a.tenantId, jti: read.jti });
+      expect(Object.fromEntries(rows.rows.map((r) => [r.jti, r.access_level]))).toEqual({ [one.jti]: 1, [four.jti]: 4 });
+      const claims = jwt.decode(one.token) as Record<string, unknown>;
+      expect(claims).toMatchObject({ aud: 'mcp', iss: 'nuggets', tenantId: a.tenantId, jti: one.jti });
+      expect(claims).not.toHaveProperty('level');
+      expect(claims).not.toHaveProperty('scope');
 
       const list = await withCookie(request(server).get('/api/auth/mcp-tokens'), memberSession);
       expect(list.status).toBe(200);
-      const byUuid = Object.fromEntries(list.body.map((t: { uuid: string; scope: string }) => [t.uuid, t.scope]));
-      expect(byUuid[read.uuid]).toBe('read');
-      expect(byUuid[rw.uuid]).toBe('read_write');
+      const byUuid = Object.fromEntries(list.body.map((t: { uuid: string; level: number }) => [t.uuid, t.level]));
+      expect(byUuid[one.uuid]).toBe(1);
+      expect(byUuid[four.uuid]).toBe(4);
+    });
+  });
+
+  describe('changing a token’s level', () => {
+    const setLevel = (sessionToken: string, uuid: string, level: unknown) =>
+      withCookie(request(server).put(`/api/auth/mcp-tokens/${uuid}/level`), sessionToken).send({ level });
+    const levelOf = async (uuid: string) =>
+      (await owner.query<{ access_level: number }>('SELECT access_level FROM personal_access_tokens WHERE uuid = $1', [uuid])).rows[0]?.access_level;
+    const newCategory = (token: string, name: string) => bearer(request(server).post('/api/categories'), token).send({ name, icon: 'tag' });
+
+    it('lowers a level at once, from the token’s next request, without a fresh re-authentication', async () => {
+      const session = await signIn(stepUser.id, a.tenantId);
+      const { token, uuid } = await mint(4, { session });
+      expect((await newCategory(token, `Lowered before ${Date.now()}`)).status).toBe(201);
+      await setReauthenticatedAt(session, 'NULL');
+
+      const lowered = await setLevel(session, uuid, 1);
+      expect(lowered.status, JSON.stringify(lowered.body)).toBe(200);
+      expect(lowered.body).toMatchObject({ uuid, level: 1 });
+      expect(await levelOf(uuid)).toBe(1);
+      const refused = await newCategory(token, 'Lowered after');
+      expect(refused.status).toBe(403);
+      expect(refused.body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', needed_level: 3, token_level: 1 });
+      expect((await bearer(request(server).get('/api/categories'), token)).status).toBe(200);
+
+      // Off: nothing at all, and the same level again is no change, so it needs nothing either.
+      expect((await setLevel(session, uuid, 0)).status).toBe(200);
+      expect((await bearer(request(server).get('/api/categories'), token)).body.code).toBe('TOKEN_LEVEL_TOO_LOW');
+      expect((await setLevel(session, uuid, 0)).status).toBe(200);
+      expect(await levelOf(uuid)).toBe(0);
+    });
+
+    it('raises a level only after a fresh re-authentication (403 REAUTH_REQUIRED), as minting does', async () => {
+      const session = await signIn(stepUser.id, a.tenantId);
+      const { token, uuid } = await mint(1, { session });
+      await setReauthenticatedAt(session, `NOW() - interval '6 minutes'`);
+
+      const refused = await setLevel(session, uuid, 3);
+      expect(refused.status).toBe(403);
+      expect(refused.body.code).toBe('REAUTH_REQUIRED');
+      expect(await levelOf(uuid)).toBe(1);
+      expect((await newCategory(token, 'Not raised')).status).toBe(403);
+
+      await setReauthenticatedAt(session, 'NOW()');
+      const raised = await setLevel(session, uuid, 3);
+      expect(raised.status, JSON.stringify(raised.body)).toBe(200);
+      expect(await levelOf(uuid)).toBe(3);
+      expect((await newCategory(token, `Raised ${Date.now()}`)).status).toBe(201);
+    });
+
+    it('applies a raise to an MCP session already open: the tool refused before runs after', async () => {
+      const session = await signIn(stepUser.id, a.tenantId);
+      const { token, uuid } = await mint(1, { session });
+      const name = `MCP raised ${Date.now()}`;
+      const call = () => mcpCall(token, 'tools/call', { name: 'create_category', arguments: { name, icon: 'tag' } });
+      const text = (res: request.Response) => (res.body?.result?.content ?? []).map((c: { text?: string }) => c.text ?? '').join('\n');
+
+      const before = await call();
+      expect(before.body.result.isError).toBe(true);
+      expect(JSON.parse(text(before))).toMatchObject({ status: 403, code: 'TOKEN_LEVEL_TOO_LOW', body: { needed_level: 3, token_level: 1 } });
+
+      await setReauthenticatedAt(session, 'NOW()');
+      expect((await setLevel(session, uuid, 3)).status).toBe(200);
+      const after = await call();
+      expect(after.body.result.isError, text(after)).toBeFalsy();
+      expect((await a.pool.query('SELECT 1 FROM categories WHERE name = $1', [name])).rowCount).toBe(1);
+    });
+
+    it('never lets a token change a level, its own or another’s', async () => {
+      const one = await mint(1);
+      const res = await bearer(request(server).put(`/api/auth/mcp-tokens/${one.uuid}/level`), one.token).send({ level: 4 });
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('INTERACTIVE_SESSION_REQUIRED');
+      expect(await levelOf(one.uuid)).toBe(1);
+    });
+
+    it('changes only the caller’s own token that still works (404 TOKEN_NOT_FOUND)', async () => {
+      const theirs = await mint(1, { session: adminSession });
+      const notMine = await setLevel(memberSession, theirs.uuid, 0);
+      expect(notMine.status).toBe(404);
+      expect(notMine.body.code).toBe('TOKEN_NOT_FOUND');
+      expect(await levelOf(theirs.uuid)).toBe(1);
+
+      const revoked = await mint(2);
+      await owner.query('UPDATE personal_access_tokens SET revoked_at = NOW() WHERE uuid = $1', [revoked.uuid]);
+      expect((await setLevel(memberSession, revoked.uuid, 0)).status).toBe(404);
+      expect((await setLevel(memberSession, NIL_UUID, 0)).status).toBe(404);
+    });
+
+    it('takes a level 0 to 4 only (400 INVALID_LEVEL)', async () => {
+      const { uuid } = await mint(2);
+      for (const level of [5, -1, 1.5, '1', 'off', null, true]) {
+        const res = await setLevel(memberSession, uuid, level);
+        expect(res.status, JSON.stringify(level)).toBe(400);
+        expect(res.body.code).toBe('INVALID_LEVEL');
+      }
+      expect(await levelOf(uuid)).toBe(2);
+    });
+
+    it('lists every MCP tool with the level it needs, the ones that change nothing at 1', async () => {
+      const res = await withCookie(request(server).get('/api/auth/mcp-tool-levels'), memberSession);
+      expect(res.status).toBe(200);
+      expect(res.body).toHaveLength(ALL_TOOLS.length);
+      const byName = new Map((res.body as Array<{ name: string; level: number }>).map((t) => [t.name, t]));
+      for (const tool of ALL_TOOLS) {
+        expect(byName.get(tool.name), tool.name).toMatchObject({
+          name: tool.name,
+          title: tool.config.title,
+          area: expect.any(String),
+          level: tool.level,
+          defaultLevel: tool.level,
+          movableLevels: tool.level === 1 ? [1, 2, 3, 4] : [2, 3, 4],
+        });
+        expect(tool.level === 1, tool.name).toBe(tool.config.annotations.readOnlyHint);
+      }
+      expect(byName.get('list_categories')?.level).toBe(1);
+      expect(byName.get('delete_transaction')?.level).toBe(4);
+    });
+  });
+
+  describe('raising a token for a while', () => {
+    const setLevel = (sessionToken: string, uuid: string, body: Record<string, unknown>) =>
+      withCookie(request(server).put(`/api/auth/mcp-tokens/${uuid}/level`), sessionToken).send(body);
+    const columnsOf = async (uuid: string) =>
+      (
+        await owner.query<{ access_level: number; raised_level: number | null; raised_until: Date | null }>(
+          'SELECT access_level, raised_level, raised_until FROM personal_access_tokens WHERE uuid = $1',
+          [uuid]
+        )
+      ).rows[0];
+    const newCategory = (token: string, name: string) => bearer(request(server).post('/api/categories'), token).send({ name, icon: 'tag' });
+    const listed = async (session: string, uuid: string) =>
+      ((await withCookie(request(server).get('/api/auth/mcp-tokens'), session)).body as Array<{ uuid: string }>).find((t) => t.uuid === uuid);
+
+    it('raises a token for a while after a fresh re-authentication, and it is back at its level when the raise ends', async () => {
+      const session = await signIn(stepUser.id, a.tenantId);
+      const { token, uuid } = await mint(1, { session });
+      await setReauthenticatedAt(session, 'NOW()');
+
+      const raised = await setLevel(session, uuid, { level: 3, raiseFor: '15m' });
+      expect(raised.status, JSON.stringify(raised.body)).toBe(200);
+      expect(raised.body).toMatchObject({ uuid, level: 3, fallbackLevel: 1 });
+      const ends = Date.parse(raised.body.raisedUntil);
+      expect(ends - Date.now()).toBeGreaterThan(14 * 60_000);
+      expect(ends - Date.now()).toBeLessThan(16 * 60_000);
+      expect(await columnsOf(uuid)).toMatchObject({ access_level: 1, raised_level: 3 });
+      expect((await newCategory(token, `Raised for a while ${Date.now()}`)).status).toBe(201);
+      expect(await listed(session, uuid)).toMatchObject({ level: 3, raisedUntil: raised.body.raisedUntil, fallbackLevel: 1 });
+
+      // The agent can read its own access, and no tool changes it.
+      const access = await mcpCall(token, 'tools/call', { name: 'get_token_access', arguments: {} });
+      const text = (access.body?.result?.content ?? []).map((c: { text?: string }) => c.text ?? '').join('');
+      expect(JSON.parse(text)).toEqual({ level: 3, levelName: 'Level 3', raisedUntil: raised.body.raisedUntil, fallbackLevel: 1 });
+
+      // The raise ends: nothing is written, and the token is at 1 from its next request.
+      await owner.query(`UPDATE personal_access_tokens SET raised_until = NOW() - interval '1 second' WHERE uuid = $1`, [uuid]);
+      const after = await newCategory(token, 'After the raise');
+      expect(after.status).toBe(403);
+      expect(after.body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', needed_level: 3, token_level: 1 });
+      expect(await listed(session, uuid)).toMatchObject({ level: 1, raisedUntil: null, fallbackLevel: null });
+    });
+
+    it('needs a fresh re-authentication for every raise, and refuses one that isn’t above the token’s level', async () => {
+      const session = await signIn(stepUser.id, a.tenantId);
+      const { uuid } = await mint(2, { session });
+      await setReauthenticatedAt(session, `NOW() - interval '6 minutes'`);
+      const stale = await setLevel(session, uuid, { level: 3, raiseFor: '1h' });
+      expect(stale.status).toBe(403);
+      expect(stale.body.code).toBe('REAUTH_REQUIRED');
+
+      await setReauthenticatedAt(session, 'NOW()');
+      for (const level of [0, 1, 2]) {
+        const res = await setLevel(session, uuid, { level, raiseFor: '1h' });
+        expect(res.status, String(level)).toBe(400);
+        expect(res.body.code).toBe('RAISE_NOT_ABOVE');
+      }
+      for (const raiseFor of ['2h', 15, null]) {
+        const res = await setLevel(session, uuid, { level: 3, raiseFor });
+        expect(res.status, JSON.stringify(raiseFor)).toBe(400);
+        expect(res.body.code).toBe('INVALID_RAISE_FOR');
+      }
+      expect(await columnsOf(uuid)).toEqual({ access_level: 2, raised_level: null, raised_until: null });
+    });
+
+    it('ends a raise early when its level is set again, and asks again before a level above it is kept', async () => {
+      const session = await signIn(stepUser.id, a.tenantId);
+      const { token, uuid } = await mint(1, { session });
+      await setReauthenticatedAt(session, 'NOW()');
+      expect((await setLevel(session, uuid, { level: 4, raiseFor: '1d' })).status).toBe(200);
+      await setReauthenticatedAt(session, 'NULL');
+
+      // Keeping 3 for good is above its level of 1, so it asks again, raise or not.
+      const keep = await setLevel(session, uuid, { level: 3 });
+      expect(keep.status).toBe(403);
+      expect(keep.body.code).toBe('REAUTH_REQUIRED');
+
+      const ended = await setLevel(session, uuid, { level: 1 });
+      expect(ended.status, JSON.stringify(ended.body)).toBe(200);
+      expect(ended.body).toMatchObject({ level: 1, raisedUntil: null, fallbackLevel: null });
+      expect(await columnsOf(uuid)).toEqual({ access_level: 1, raised_level: null, raised_until: null });
+      expect((await newCategory(token, 'Raise ended')).body.code).toBe('TOKEN_LEVEL_TOO_LOW');
+    });
+  });
+
+  describe('Pause all', () => {
+    const working = async (userId: number) =>
+      (
+        await owner.query<{ uuid: string; access_level: number; raise_active: boolean }>(
+          'SELECT uuid, access_level, coalesce(raised_until > NOW(), false) AS raise_active FROM personal_access_tokens WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()',
+          [userId]
+        )
+      ).rows;
+
+    it('turns every one of the caller’s tokens Off at once, raises included, and no one else’s', async () => {
+      const session = await signIn(stepUser.id, a.tenantId);
+      const two = await mint(2, { session });
+      const raised = await mint(1, { session });
+      await setReauthenticatedAt(session, 'NOW()');
+      expect((await withCookie(request(server).put(`/api/auth/mcp-tokens/${raised.uuid}/level`), session).send({ level: 4, raiseFor: '1h' })).status).toBe(200);
+      const theirs = await mint(1, { session: adminSession });
+      // Off, with a raise that has ended: not on, so not counted.
+      const ended = await mint(1, { session });
+      await owner.query(
+        "UPDATE personal_access_tokens SET access_level = 0, raised_level = 2, raised_until = NOW() - interval '1 minute' WHERE uuid = $1",
+        [ended.uuid]
+      );
+      const on = (await working(stepUser.id)).filter((t) => t.access_level > 0 || t.raise_active).length;
+
+      // A token can't pause anything.
+      const byToken = await bearer(request(server).post('/api/auth/mcp-tokens/pause-all'), two.token);
+      expect(byToken.status).toBe(403);
+      expect(byToken.body.code).toBe('INTERACTIVE_SESSION_REQUIRED');
+
+      await setReauthenticatedAt(session, 'NULL');
+      const paused = await withCookie(request(server).post('/api/auth/mcp-tokens/pause-all'), session);
+      expect(paused.status, JSON.stringify(paused.body)).toBe(200);
+      expect(paused.body).toEqual({ paused: on });
+      expect((await working(stepUser.id)).every((t) => t.access_level === 0 && !t.raise_active)).toBe(true);
+      for (const { token } of [two, raised]) {
+        expect((await bearer(request(server).get('/api/categories'), token)).body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', token_level: 0 });
+      }
+      expect((await working(adminId)).find((t) => t.uuid === theirs.uuid)?.access_level).toBe(1);
+      // Again: nothing is on.
+      expect((await withCookie(request(server).post('/api/auth/mcp-tokens/pause-all'), session)).body).toEqual({ paused: 0 });
+    });
+  });
+
+  describe("a deployment admin's moves of tools", () => {
+    // Moves apply to every token in the deployment, and other files' tokens run at the same
+    // time: these move only write tools up from 2 or 3, or delete_transaction down, which no
+    // other file's tokens use at those levels, and put them back after each test.
+    const MOVED = ['create_category', 'delete_transaction', 'update_transaction', 'classify_transaction', 'accept_task', 'add_tag_to_transaction'];
+    afterEach(async () => {
+      await owner.query('DELETE FROM mcp_tool_level_overrides WHERE tool_name = ANY($1)', [MOVED]);
+      // The admin's session re-authenticated, as signing in left it, for the tests that mint with it.
+      await setReauthenticatedAt(adminSession, 'NOW()');
+    });
+    const move = (session: string, tool: string, level: unknown) =>
+      withCookie(request(server).put(`/api/admin/mcp-tool-levels/${tool}`), session).send({ level });
+    const reset = (session: string, tool: string) => withCookie(request(server).delete(`/api/admin/mcp-tool-levels/${tool}`), session);
+    const entry = (list: Array<{ name: string }>, name: string) => list.find((t) => t.name === name);
+    const newCategory = (token: string, name: string) => bearer(request(server).post('/api/categories'), token).send({ name, icon: 'tag' });
+    const toolText = (res: request.Response) => (res.body?.result?.content ?? []).map((c: { text?: string }) => c.text ?? '').join('\n');
+
+    it('moves a tool up at once for every token, in the API and the MCP layer, and back with a fresh re-authentication', async () => {
+      const { token } = await mint(3);
+      expect((await newCategory(token, `Before the move ${Date.now()}`)).status).toBe(201);
+      await setReauthenticatedAt(adminSession, 'NULL');
+
+      const moved = await move(adminSession, 'create_category', 4);
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      expect(entry(moved.body, 'create_category')).toMatchObject({ level: 4, defaultLevel: 3 });
+      const refused = await newCategory(token, 'After the move');
+      expect(refused.status).toBe(403);
+      expect(refused.body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', needed_level: 4, token_level: 3 });
+      const list = await mcpCall(token, 'tools/list');
+      const description = (list.body.result.tools as Array<{ name: string; description: string }>).find((t) => t.name === 'create_category')?.description;
+      expect(description).toMatch(/Needs access level 4[.]$/);
+      const call = await mcpCall(token, 'tools/call', { name: 'create_category', arguments: { name: 'Via MCP', icon: 'tag' } });
+      expect(JSON.parse(toolText(call))).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', body: { needed_level: 4, token_level: 3 } });
+      const shown = await withCookie(request(server).get('/api/auth/mcp-tool-levels'), memberSession);
+      expect(entry(shown.body, 'create_category')).toMatchObject({ level: 4, defaultLevel: 3 });
+
+      // Back to 3 lets tokens do more: it asks again first.
+      expect((await reset(adminSession, 'create_category')).body.code).toBe('REAUTH_REQUIRED');
+      await setReauthenticatedAt(adminSession, 'NOW()');
+      const back = await reset(adminSession, 'create_category');
+      expect(back.status, JSON.stringify(back.body)).toBe(200);
+      expect(entry(back.body, 'create_category')).toMatchObject({ level: 3, defaultLevel: 3 });
+      expect((await newCategory(token, `After the reset ${Date.now()}`)).status).toBe(201);
+    });
+
+    it('moves a tool down only after a fresh re-authentication, never a tool that changes data to 1, and only a tool there is', async () => {
+      const { token } = await mint(2);
+      await setReauthenticatedAt(adminSession, `NOW() - interval '6 minutes'`);
+      expect((await move(adminSession, 'delete_transaction', 2)).body.code).toBe('REAUTH_REQUIRED');
+      expect((await bearer(request(server).delete(`/api/transactions/${NIL_UUID}`), token)).body.code).toBe('TOKEN_LEVEL_TOO_LOW');
+
+      await setReauthenticatedAt(adminSession, 'NOW()');
+      const toOne = await move(adminSession, 'create_category', 1);
+      expect(toOne.status).toBe(400);
+      expect(toOne.body).toMatchObject({ code: 'MCP_TOOL_CHANGES_DATA', tools: ['create_category'] });
+      expect((await move(adminSession, 'no_such_tool', 2)).status).toBe(404);
+      expect((await move(adminSession, 'create_category', 5)).body.code).toBe('INVALID_LEVEL');
+
+      expect((await move(adminSession, 'delete_transaction', 2)).status).toBe(200);
+      // At 2 the route lets the token through, to a transaction that isn't there.
+      expect((await bearer(request(server).delete(`/api/transactions/${NIL_UUID}`), token)).status).toBe(404);
+
+      // Putting every tool back raises delete_transaction again, which needs nothing more.
+      await setReauthenticatedAt(adminSession, 'NULL');
+      const all = await withCookie(request(server).delete('/api/admin/mcp-tool-levels'), adminSession);
+      expect(all.status, JSON.stringify(all.body)).toBe(200);
+      expect(entry(all.body, 'delete_transaction')).toMatchObject({ level: 4, defaultLevel: 4 });
+      expect((await bearer(request(server).delete(`/api/transactions/${NIL_UUID}`), token)).body.code).toBe('TOKEN_LEVEL_TOO_LOW');
+    });
+
+    it('moves the tools that share a route that changes something together', async () => {
+      const { token } = await mint(2);
+      const moved = await move(adminSession, 'update_transaction', 3);
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      for (const name of ['update_transaction', 'classify_transaction', 'accept_task', 'add_tag_to_transaction']) {
+        expect(entry(moved.body, name), name).toMatchObject({ level: 3, defaultLevel: 2 });
+      }
+      expect(entry(moved.body, 'update_transaction')).toMatchObject({ movesWith: expect.arrayContaining(['classify_transaction', 'accept_task']) });
+      const refused = await bearer(request(server).put(`/api/transactions/${NIL_UUID}`), token).send({ description: 'x' });
+      expect(refused.body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', needed_level: 3, token_level: 2 });
+    });
+
+    it('lets only a deployment admin move a tool', async () => {
+      const res = await move(memberSession, 'create_category', 4);
+      expect(res.status).toBe(403);
+      expect((await owner.query('SELECT 1 FROM mcp_tool_level_overrides WHERE tool_name = $1', ['create_category'])).rowCount).toBe(0);
     });
   });
 
@@ -393,12 +752,14 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
     const toolText = (res: request.Response) =>
       (res.body?.result?.content ?? []).map((c: { text?: string }) => c.text ?? '').join('\n');
 
-    it('serves a read token, whose write tools are refused at the REST layer with a clear message', async () => {
-      const { token } = await mint('read');
+    it('lists every tool to a level 1 token, and refuses one above its level before it calls the API', async () => {
+      const { token } = await mint(1);
       const list = await mcpCall(token, 'tools/list');
       expect(list.status, JSON.stringify(list.body)).toBe(200);
       const names = (list.body.result.tools as Array<{ name: string }>).map((t) => t.name);
       expect(names).toEqual(expect.arrayContaining(['list_categories', 'create_category']));
+      const description = (list.body.result.tools as Array<{ name: string; description: string }>).find((t) => t.name === 'create_category')?.description;
+      expect(description).toMatch(/Needs access level 3[.]$/);
 
       const read = await mcpCall(token, 'tools/call', { name: 'list_categories', arguments: {} });
       expect(read.status).toBe(200);
@@ -408,23 +769,23 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
       expect(write.status).toBe(200);
       expect(write.body.result.isError).toBe(true);
       const reported = JSON.parse(toolText(write));
-      expect(reported).toMatchObject({ status: 403, code: 'TOKEN_READ_ONLY' });
+      expect(reported).toMatchObject({ status: 403, code: 'TOKEN_LEVEL_TOO_LOW', body: { needed_level: 3, token_level: 1 } });
       // A refusal's text is marked untrusted, as every refusal's is (it can quote names others wrote); its code is plain.
-      expect(reported.message).toEqual({ untrusted: expect.stringMatching(/read-only/) });
+      expect(reported.message).toEqual({ untrusted: expect.stringMatching(/needs access level 3/) });
       expect((await a.pool.query('SELECT 1 FROM categories WHERE name = $1', ['MCP read write'])).rowCount).toBe(0);
     });
 
-    it('lets a read-and-write token’s write tools change data', async () => {
-      const { token } = await mint('read_write');
+    it('lets a level 4 token’s write tools change data', async () => {
+      const { token } = await mint(4);
       const write = await mcpCall(token, 'tools/call', { name: 'create_category', arguments: { name: 'MCP rw write', icon: 'tag' } });
       expect(write.status).toBe(200);
       expect(write.body.result.isError, toolText(write)).toBeFalsy();
       expect((await a.pool.query('SELECT 1 FROM categories WHERE name = $1', ['MCP rw write'])).rowCount).toBe(1);
     });
 
-    it('sets one period item’s planned amount with set_budget_period_item_budget, as the Budget page does; a read token and a closed period change nothing', async () => {
-      const rw = await mint('read_write');
-      const read = await mint('read');
+    it('sets one period item’s planned amount with set_budget_period_item_budget, as the Budget page does; a level 1 token and a closed period change nothing', async () => {
+      const rw = await mint(4);
+      const read = await mint(1);
       const asMember = (req: request.Test) => withCookie(req, memberSession);
       const created = await asMember(request(server).post('/api/budgets/items')).send({
         name: `MCP plan ${Date.now()}`, expense_type: 'Expense', type: 'Monthly', default_budget_amount: 100,
@@ -491,10 +852,10 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
       expect(tooPrecise.body.result.isError).toBe(true);
       expect(JSON.parse(toolText(tooPrecise))).toMatchObject({ status: 400, code: 'INVALID_AMOUNT' });
 
-      // A read token: refused at the REST layer.
+      // A level 1 token: refused, before the tool calls the API (it needs 3).
       const refused = await setBudget(read.token, { periodItemUuid: janRow.uuid, amount: 999 });
       expect(refused.body.result.isError).toBe(true);
-      expect(JSON.parse(toolText(refused))).toMatchObject({ status: 403, code: 'TOKEN_READ_ONLY' });
+      expect(JSON.parse(toolText(refused))).toMatchObject({ status: 403, code: 'TOKEN_LEVEL_TOO_LOW', body: { needed_level: 3 } });
       expect(await events()).toEqual(settled);
 
       // A closed month: 409 BUDGET_PERIOD_CLOSED, and nothing changes.
@@ -527,7 +888,7 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
       expect(browser.status).toBe(401);
       expect(browser.body.error).toMatchObject({ code: -32001 });
 
-      const revoking = await mint('read_write');
+      const revoking = await mint(4);
       await owner.query('UPDATE personal_access_tokens SET revoked_at = NOW() WHERE jti = $1', [revoking.jti]);
       const revoked = await mcpCall(revoking.token, 'tools/list');
       expect(revoked.status).toBe(401);
@@ -535,7 +896,7 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
     });
 
     it('runs list_accounts end to end on the token’s own ledger, and marks bank text untrusted', async () => {
-      const { token } = await mint('read_write');
+      const { token } = await mint(4);
       const name = `MCP e2e checking ${Date.now()}`;
       const created = await mcpCall(token, 'tools/call', {
         name: 'create_account',
@@ -571,9 +932,9 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
       expect(listedTxns.transactions.map((t) => t.description)).toContainEqual({ untrusted: injected });
     });
 
-    it('reviews a category rule’s matches with a read token, and puts the chosen ones in its category with a read-and-write one', async () => {
-      const rw = await mint('read_write');
-      const read = await mint('read');
+    it('reviews a category rule’s matches with a level 1 token, and puts the chosen ones in its category with a level 4 one', async () => {
+      const rw = await mint(4);
+      const read = await mint(1);
       const call = async (token: string, name: string, args: Record<string, unknown>) => {
         const res = await mcpCall(token, 'tools/call', { name, arguments: args });
         expect(res.status).toBe(200);
@@ -622,20 +983,20 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
         { uuid: third, category_uuid: coffee, type: 'auto' },
       ]);
 
-      // The review reads with a read token, and marks the bank's text untrusted.
+      // The review reads with a level 1 token, and marks the bank's text untrusted.
       const review = await ok(read.token, 'review_category_rule', { uuid: ruleUuid });
       expect(review).toMatchObject({ category: { uuid: coffee }, matches: 3, in_category: 1, elsewhere: 2 });
       const listed = review.transactions as Array<Record<string, unknown>>;
       expect(listed.map((t) => t.uuid)).toEqual([second, first]);
       expect(listed[0]).toMatchObject({ description: { untrusted: `${marker} 2026-07-02` }, category_uuid: dining, category_source: 'manual' });
 
-      // A read token's assign is refused, and changes nothing.
+      // A level 1 token's assign is refused, and changes nothing.
       const refused = await call(read.token, 'assign_category_rule_matches', { uuid: ruleUuid, transactionUuids: [second] });
       expect(refused.body.result.isError).toBe(true);
-      expect(JSON.parse(toolText(refused))).toMatchObject({ status: 403, code: 'TOKEN_READ_ONLY' });
+      expect(JSON.parse(toolText(refused))).toMatchObject({ status: 403, code: 'TOKEN_LEVEL_TOO_LOW' });
       expect(await categoryOf()).toEqual(before);
 
-      // A read-and-write token puts the one chosen in the rule's category, as a person's choice; the
+      // A level 4 token puts the one chosen in the rule's category, as a person's choice; the
       // one in it already is skipped, and the other one left out stays where the person put it.
       const assigned = await ok(rw.token, 'assign_category_rule_matches', { uuid: ruleUuid, transactionUuids: [second, third] });
       expect(assigned).toEqual({ assigned: 1, skipped: 1 });
@@ -649,8 +1010,8 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
   });
 
   describe('tokens reach only the MCP endpoint and its ledger routes', () => {
-    it('refuses even a deployment admin’s read-and-write token everywhere else (403 INTERACTIVE_SESSION_REQUIRED)', async () => {
-      const { token } = await mint('read_write', { session: adminSession });
+    it('refuses even a deployment admin’s level 4 token everywhere else (403 INTERACTIVE_SESSION_REQUIRED)', async () => {
+      const { token } = await mint(4, { session: adminSession });
       // The token itself is good: a ledger route answers.
       expect((await bearer(request(server).get('/api/categories'), token)).status).toBe(200);
 
@@ -731,10 +1092,10 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
   describe('strict verification (401)', () => {
     let live: { token: string; jti: string };
     beforeAll(async () => {
-      live = await mint('read_write');
+      live = await mint(4);
     });
     const probe = (token: string) => bearer(request(server).get('/api/categories'), token);
-    const claims = () => ({ userId: a.userId, email: 'x', tenantId: a.tenantId, scope: 'read_write' });
+    const claims = () => ({ userId: a.userId, email: 'x', tenantId: a.tenantId });
 
     it('accepts the live token, and one with no issuer (minted before it was set)', async () => {
       expect((await probe(live.token)).status).toBe(200);
@@ -761,14 +1122,14 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
     });
 
     it('refuses a token whose row has expired, or was revoked', async () => {
-      const expiring = await mint('read');
+      const expiring = await mint(1);
       expect((await probe(expiring.token)).status).toBe(200);
       await owner.query(`UPDATE personal_access_tokens SET expires_at = NOW() - interval '1 second' WHERE jti = $1`, [expiring.jti]);
       const expired = await probe(expiring.token);
       expect(expired.status).toBe(401);
       expect(expired.body.code).toBe('TOKEN_EXPIRED');
 
-      const revoking = await mint('read');
+      const revoking = await mint(1);
       await owner.query(`UPDATE personal_access_tokens SET revoked_at = NOW() WHERE jti = $1`, [revoking.jti]);
       const revoked = await probe(revoking.token);
       expect(revoked.status).toBe(401);
@@ -786,7 +1147,7 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
       const session = await signIn(stepUser.id, a.tenantId);
       await setReauthenticatedAt(session, 'NULL');
       const before = await tokenCount(stepUser.id);
-      const refused = await mintRequest(session, { tenantUuid: aUuid, scope: 'read' });
+      const refused = await mintRequest(session, { tenantUuid: aUuid, level: 1 });
       expect(refused.status).toBe(403);
       expect(refused.body.code).toBe('REAUTH_REQUIRED');
       expect(await tokenCount(stepUser.id)).toBe(before);
@@ -871,7 +1232,7 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
     });
 
     it('never lets a token mint or re-authenticate', async () => {
-      const { token } = await mint('read_write');
+      const { token } = await mint(4);
       for (const res of [
         await bearer(request(server).post('/api/auth/mcp-token'), token).send({ tenantUuid: aUuid }),
         await bearer(request(server).post('/api/auth/reauthenticate'), token).send({ password: PASSWORD }),
@@ -983,14 +1344,19 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
       expect(await tokenCount(a.userId)).toBe(before);
     });
 
-    it('takes a read or read_write scope (default read) and rejects any other (400)', async () => {
+    it('takes a level 0 (Off) to 4 (default 1) and rejects any other (400 INVALID_LEVEL)', async () => {
       const plain = await mintRequest(memberSession, { tenantUuid: aUuid });
-      expect(plain.body.scope).toBe('read');
-      for (const scope of ['write', 'admin', 'READ', '', 1]) {
-        const res = await mintRequest(memberSession, { tenantUuid: aUuid, scope });
-        expect(res.status).toBe(400);
-        expect(res.body.code).toBe('INVALID_SCOPE');
+      expect(plain.body.level).toBe(1);
+      const off = await mintRequest(memberSession, { tenantUuid: aUuid, level: 0 });
+      expect(off.status, JSON.stringify(off.body)).toBe(201);
+      expect(off.body.level).toBe(0);
+      const before = await tokenCount(a.userId);
+      for (const level of [5, -1, 2.5, '2', 'read_write', true]) {
+        const res = await mintRequest(memberSession, { tenantUuid: aUuid, level });
+        expect(res.status, JSON.stringify(level)).toBe(400);
+        expect(res.body.code).toBe('INVALID_LEVEL');
       }
+      expect(await tokenCount(a.userId)).toBe(before);
     });
 
     it('mints only for a ledger the user may use', async () => {
@@ -999,7 +1365,7 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
       expect(res.status).toBe(403);
       expect(res.body.code).toBe('TENANT_FORBIDDEN');
       // A's user, a member of both, may mint for either, and the token is pinned to it.
-      const forB = await mint('read', { tenantUuid: bUuid });
+      const forB = await mint(1, { tenantUuid: bUuid });
       expect((jwt.decode(forB.token) as { tenantId: number }).tenantId).toBe(b.tenantId);
     });
 
@@ -1022,7 +1388,7 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
         expect(html).toContain('named “laptop &lt;agent&gt;”');
         expect(html).not.toContain('<agent>');
         // A refused mint tells no one.
-        expect((await mintRequest(memberSession, { tenantUuid: aUuid, scope: 'admin', label: 'refused one' })).status).toBe(400);
+        expect((await mintRequest(memberSession, { tenantUuid: aUuid, level: 9, label: 'refused one' })).status).toBe(400);
         await new Promise((r) => setTimeout(r, 100));
         expect(mine('refused one')).toEqual([]);
       } finally {
@@ -1040,43 +1406,37 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
     });
   });
 
-  describe('every MCP tool’s REST call stays reachable', () => {
+  describe('every MCP tool’s REST call stays reachable, at its level', () => {
     const calls = mcpToolCalls();
     const urlOf = (p: string) => p.replace(/\$\{[^}]*\}/g, NIL_UUID);
 
-    it('reads the tools’ calls', () => {
+    it('reads the tools’ calls, and each is to a route the tools list', () => {
       expect(calls.length).toBeGreaterThan(100);
+      const unlisted = calls.filter((call) => tokenRouteAccess(call.method, urlOf(call.path)).kind !== 'tenant');
+      expect(unlisted.map((call) => `${call.method} ${call.path} (${call.where})`)).toEqual([]);
     });
 
-    it('lets a read-and-write token make every call, and a read token every read', async () => {
-      const rw = await mint('read_write');
-      const read = await mint('read');
-      const TOKEN_CODES = new Set(['INTERACTIVE_SESSION_REQUIRED', 'TOKEN_READ_ONLY', 'TOKEN_INVALID', 'TOKEN_REVOKED', 'TOKEN_EXPIRED']);
+    it('lets a token use every route at the route’s level, and refuses it one level below', async () => {
+      const tokens = new Map<number, string>();
+      for (const level of [0, 1, 2, 3, 4] as const) tokens.set(level, (await mint(level)).token);
+      const TOKEN_CODES = new Set(['INTERACTIVE_SESSION_REQUIRED', 'TOKEN_LEVEL_TOO_LOW', 'TOKEN_INVALID', 'TOKEN_REVOKED', 'TOKEN_EXPIRED']);
       const wrong: string[] = [];
-      const seen = new Set<string>();
-      for (const call of calls) {
-        const key = `${call.method} ${urlOf(call.path)}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const send = (token: string) => {
-          const req = bearer(request(server)[call.method.toLowerCase() as 'get'](urlOf(call.path)), token);
-          return call.method === 'GET' ? req : req.send({});
+      for (const [route, level] of TOKEN_ROUTE_LEVELS) {
+        const [method, pattern] = route.split(' ') as [string, string];
+        const url = pattern.replace(/:\w+/g, NIL_UUID);
+        const send = (at: number) => {
+          const req = bearer(request(server)[method.toLowerCase() as 'get'](url), tokens.get(at)!);
+          return method === 'GET' ? req : req.send({});
         };
         // Past the token checks the handler sees a nil uuid and an empty body, so 400/404
         // (or a 500) is fine; a refusal is not.
-        const asRw = await send(rw.token);
-        if (asRw.status === 401 || asRw.status === 403 || TOKEN_CODES.has(asRw.body?.code)) {
-          wrong.push(`${key} (${call.where}) with a read-and-write token: ${asRw.status} ${asRw.body?.code ?? ''}`);
+        const at = await send(level);
+        if (at.status === 401 || at.status === 403 || TOKEN_CODES.has(at.body?.code)) {
+          wrong.push(`${route} at level ${level}: ${at.status} ${at.body?.code ?? ''}`);
         }
-        const asRead = await send(read.token);
-        // GETs, and the POSTs that only read (READ_ONLY_POSTS), are open to a read token.
-        const readsOnly = call.method === 'GET' || READ_ONLY_POSTS.includes(`${call.method} ${urlOf(call.path).split(NIL_UUID).join(':uuid')}`);
-        if (readsOnly) {
-          if (asRead.status === 401 || asRead.status === 403 || TOKEN_CODES.has(asRead.body?.code)) {
-            wrong.push(`${key} (${call.where}) with a read token: ${asRead.status} ${asRead.body?.code ?? ''}`);
-          }
-        } else if (asRead.status !== 403 || asRead.body?.code !== 'TOKEN_READ_ONLY') {
-          wrong.push(`${key} (${call.where}) with a read token: ${asRead.status} ${asRead.body?.code ?? ''}, want TOKEN_READ_ONLY`);
+        const below = await send(level - 1);
+        if (below.status !== 403 || below.body?.code !== 'TOKEN_LEVEL_TOO_LOW' || below.body?.needed_level !== level || below.body?.token_level !== level - 1) {
+          wrong.push(`${route} at level ${level - 1}: ${below.status} ${below.body?.code ?? ''}, want TOKEN_LEVEL_TOO_LOW`);
         }
       }
       expect(wrong).toEqual([]);

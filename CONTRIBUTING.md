@@ -101,8 +101,8 @@ to AI assistants, but the rules are the same for everyone. The ones most often m
 - **Routes:** every route has an access level, checked by
   `backend/src/__tests__/route-authorization.test.ts`. A new route fails it until its
   snapshot is regenerated (`npx vitest run src/__tests__/route-authorization.test.ts -u`);
-  check the level it got. MCP tokens reach only the routes listed in `TOKEN_ROUTES`
-  (`backend/src/middleware/tokenAccess.ts`).
+  check the level it got. MCP tokens reach only the routes the MCP tools list (each tool's
+  `routes`), each at the access level its tools need (`backend/src/middleware/tokenAccess.ts`).
 - **The UI** uses Radix Themes components and theme colours only (`npm run lint:guard`).
 - **TypeScript** is strict in every package; `npm run type-check` checks the source and the
   tests.

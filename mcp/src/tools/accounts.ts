@@ -10,6 +10,7 @@ export const ACCOUNT_TOOLS = defineTools((tool) => {
     description: 'Return all accounts with their current Nuggets balances.',
     inputSchema: {},
     readOnly: true,
+    routes: ['GET /api/accounts'],
     handler: async (_args, { client }) => client.get('/api/accounts'),
   });
 
@@ -19,6 +20,7 @@ export const ACCOUNT_TOOLS = defineTools((tool) => {
     description: 'Fetch a single account by UUID.',
     inputSchema: { uuid },
     readOnly: true,
+    routes: ['GET /api/accounts/:uuid'],
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/accounts/${uuid}`),
   });
 
@@ -28,6 +30,7 @@ export const ACCOUNT_TOOLS = defineTools((tool) => {
     description: 'Return the current Nuggets balance for an account: the sum of its transactions (the opening balance is a starting-balance transaction). `balance` is null with `balance_unavailable: true` when it could not be computed.',
     inputSchema: { uuid },
     readOnly: true,
+    routes: ['GET /api/accounts/:uuid/balance'],
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/accounts/${uuid}/balance`),
   });
 
@@ -38,6 +41,7 @@ export const ACCOUNT_TOOLS = defineTools((tool) => {
       "An account's mix of stock, bonds and cash, by the one definition the account page, Investments and the retirement plans read. `source`: look_through (use_look_through on and priced holdings: the holdings at their latest price, each fund by its latest asset-class composition; one with no composition counts as unknown; the balance not in a holding is cash), typed (the mix read off a statement, asset_mix, of the balance) or none. `allocation` (amounts) and `percent` include unknown; `plan_percent` is what the retirement plans read (unknown by security type, holdings only). Also `as_of`, the account's cost-basis method, its holdings (value, share, cost basis, gain, class, its own method), their gaps (no_price, no_composition, stale_price) and `reconciliation`: the holdings against the balance (cash beside them, or holdings_exceed_balance with the excess). Read-only.",
     inputSchema: { uuid },
     readOnly: true,
+    routes: ['GET /api/accounts/:uuid/allocation'],
     handler: async ({ uuid }, { client }) => client.get(apiPath`/api/accounts/${uuid}/allocation`),
   });
 
@@ -50,6 +54,7 @@ export const ACCOUNT_TOOLS = defineTools((tool) => {
       limit: z.coerce.number().int().min(1).max(500).optional(),
     },
     readOnly: true,
+    routes: ['GET /api/accounts/:uuid/balance-history'],
     handler: async (args, { client }) =>
       client.get(apiPath`/api/accounts/${args.uuid}/balance-history`, queryString(accountBalanceHistoryQuery, { limit: args.limit })),
   });
@@ -65,6 +70,8 @@ export const ACCOUNT_TOOLS = defineTools((tool) => {
       instructions: z.string().nullable().describe('Free-form instructions text, or null to clear.'),
     },
     destructive: true,
+    level: 3,
+    routes: ['PUT /api/accounts/:uuid/instructions'],
     handler: async (args, { client }) =>
       client.put(apiPath`/api/accounts/${args.uuid}/instructions`, { instructions: args.instructions }),
   });
@@ -90,6 +97,8 @@ export const ACCOUNT_TOOLS = defineTools((tool) => {
       icon: z.string().optional().describe('Lucide icon name. Defaults to CreditCard.'),
     },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/accounts'],
     handler: async (args, { client }) =>
       client.post('/api/accounts', {
         name: args.name,
@@ -116,6 +125,8 @@ export const ACCOUNT_TOOLS = defineTools((tool) => {
       targetBalance: z.coerce.number().describe('The balance the account should show right now (signed; liabilities are typically negative).'),
     },
     destructive: false,
+    level: 3,
+    routes: ['POST /api/accounts/:uuid/adjust-balance'],
     handler: async (args, { client }) =>
       client.post(apiPath`/api/accounts/${args.uuid}/adjust-balance`, { targetBalance: args.targetBalance }),
   });

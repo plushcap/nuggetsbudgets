@@ -56,14 +56,18 @@ const { signPersonalAccessToken } = await import('../../utils/jwt-helper.js');
 describe("a failed update of a token's last_used_at", () => {
   it('lets the request through, and logs the failure as { err } without the token', async () => {
     const token = signPersonalAccessToken(
-      { userId: 42, email: 'a@b.c', tenantId: 7, scope: 'read_write' },
+      { userId: 42, email: 'a@b.c', tenantId: 7 },
       { expiresIn: '1d', jwtid: 'last-used-jti' }
     );
     state.rows.push({
       id: 1,
       user_id: 42,
       tenant_id: 7,
-      scope: 'read_write',
+      access_level: 4,
+      raised_level: null,
+      raised_until: null,
+      raise_active: false,
+      tool_overrides: [],
       revoked_at: null,
       expires_at: new Date(Date.now() + 86_400_000),
       last_used_at: null,

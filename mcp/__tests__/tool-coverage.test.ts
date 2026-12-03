@@ -11,6 +11,7 @@ import {
   type RegisteredTool,
   type StubResponse,
 } from './harness.js';
+import { ALL_TOOLS as DEFINED_TOOLS } from '../src/tools/index.js';
 
 /**
  * Every registered MCP tool, table-driven: the request(s) each one sends (verb,
@@ -24,7 +25,9 @@ import {
  *  - every decimal it takes as a number or text (an amount, a price, a share count) arrives
  *    at the backend as the text sent, unchanged, so the backend reads it exactly;
  *  - every uuid the schema takes refuses a path in its place (`../admin/...`);
- *  - an id that ends up in a URL goes there as one encoded segment, even past the schema.
+ *  - an id that ends up in a URL goes there as one encoded segment, even past the schema;
+ *  - every request is to one of the routes the tool lists (its `routes`, which decide what a
+ *    token reaches and at what level), and every route it lists is one some case sends.
  */
 
 const U = (n: number) => `019a3b2c-1d2e-7f00-8a00-${n.toString(16).padStart(12, '0')}`;
@@ -2131,6 +2134,8 @@ const CASES: Record<string, ToolCase[]> = {
     { label: 'one claim age', args: { birth_date: '1960-06-15', benefit_at_fra: '2400.50', claim_age_months: 744 }, calls: [], rejects: [{ claim_age_months: 743 }] },
     { label: 'an amount with too many decimals', args: { birth_date: '1960-06-15', benefit_at_fra: '2400.505' }, calls: [], error: /at most 2 decimals/ },
   ],
+  // The API's answer for this request (ToolContext.access), with no request of its own.
+  get_token_access: [{ args: {}, calls: [] }],
 };
 
 // ---------------------------------------------------------------------------------
@@ -2252,12 +2257,45 @@ const expectedCalls = (toolCase: ToolCase) =>
   toolCase.calls.map((c) => ({ method: c.method, path: c.path, query: c.query ?? {}, body: c.body }));
 
 const ALL_TOOLS = registeredTools(makeFetchStub().fetchImpl);
+const ROUTES = new Map(DEFINED_TOOLS.map((tool) => [tool.name, tool.routes]));
+
+/** A `:param` segment as the API's token check matches it (backend middleware/tokenAccess.ts): a uuid or a whole number. */
+const ID_SEGMENT = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+)$/i;
+
+/** The route of `routes` a request is to, matched as the API's token check matches it, or undefined. */
+function routeOf(routes: readonly string[], method: string, path: string): string | undefined {
+  const segments = path.toLowerCase().split('/').slice(1);
+  return routes.find((route) => {
+    const [routeMethod, routePath = ''] = route.split(' ');
+    const parts = routePath.toLowerCase().split('/').slice(1);
+    return (
+      routeMethod === method &&
+      parts.length === segments.length &&
+      parts.every((part, i) => (part.startsWith(':') ? ID_SEGMENT.test(segments[i] ?? '') : part === segments[i]))
+    );
+  });
+}
 const TRAVERSAL = '../admin/users/019a3b2c-1d2e-7f00-8a00-0000000000ff/deployment-admin';
 const SLASHED = `${U(0xfe)}/rules`;
 
 describe('MCP tool coverage', () => {
   it('covers every registered tool', () => {
     expect(Object.keys(CASES).sort()).toEqual([...ALL_TOOLS.keys()].sort());
+  });
+
+  it('sends a request to every route a tool lists, and lists each once', async () => {
+    const unsent: string[] = [];
+    for (const [name, cases] of Object.entries(CASES)) {
+      const routes = ROUTES.get(name) ?? [];
+      expect(new Set(routes).size, `${name} lists a route twice`).toBe(routes.length);
+      const sent = new Set<string>();
+      for (const toolCase of cases) {
+        const { calls } = await run(toolCase, name, toolCase.args, false);
+        for (const call of calls.map(describeCall)) sent.add(routeOf(routes, call.method, call.path) ?? '');
+      }
+      unsent.push(...routes.filter((route) => !sent.has(route)).map((route) => `${name}: ${route}`));
+    }
+    expect(unsent).toEqual([]);
   });
 
   it('exercises every id and amount argument a tool takes', () => {
@@ -2290,6 +2328,10 @@ for (const [name, cases] of Object.entries(CASES)) {
         const { result, calls } = await run(toolCase, name, toolCase.args, false);
         expect(calls.map(describeCall)).toEqual(expectedCalls(toolCase));
         for (const call of calls) expect(call.headers.authorization).toBe('Bearer test-token');
+        // A request to a route the tool doesn't list would reach tokens it shouldn't, or none.
+        for (const { method, path } of calls.map(describeCall)) {
+          expect(routeOf(ROUTES.get(name) ?? [], method, path), `${method} ${path} isn't in ${name}'s routes`).toBeDefined();
+        }
         if (toolCase.error) {
           expect(result.isError).toBe(true);
           expect(result.content[0].text).toMatch(toolCase.error);

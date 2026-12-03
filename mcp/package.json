@@ -9,7 +9,8 @@
   "exports": {
     ".": "./dist/httpHandler.js",
     "./server": "./dist/server.js",
-    "./client": "./dist/client.js"
+    "./client": "./dist/client.js",
+    "./tools": "./dist/tools/index.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

@@ -16,6 +16,7 @@ export const SETTINGS_TOOLS = defineTools((tool) => {
       'amount to a person, so it is named in the right currency.',
     inputSchema: {},
     readOnly: true,
+    routes: ['GET /api/settings/general'],
     handler: async (_args, { client }) => client.get('/api/settings/general'),
   });
 });

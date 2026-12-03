@@ -461,9 +461,9 @@ describe('Retirement projection and account facts routes', () => {
 
   describe('personal access tokens', () => {
     const PLAN = '019a3b2c-1d2e-7f00-8a00-000000000001';
-    it('lets a read token read a plan and its projection, and refuses it every retirement write', () => {
+    it('lets a level 1 token read a plan and its projection, and refuses it every retirement write', () => {
       for (const path of ['/api/retirement/plans', `/api/retirement/plans/${PLAN}/projection?detail=years`, `/api/retirement/plans/${PLAN}/model`, '/api/household-people']) {
-        expect(tokenRefusal('GET', path, 'read'), path).toBeNull();
+        expect(tokenRefusal('GET', path, 1), path).toBeNull();
       }
       const writes: Array<[string, string]> = [
         ['PUT', `/api/accounts/${PLAN}/retirement`],
@@ -473,8 +473,8 @@ describe('Retirement projection and account facts routes', () => {
         ['POST', '/api/household-people'],
       ];
       for (const [method, path] of writes) {
-        expect(tokenRefusal(method, path, 'read')?.code, `${method} ${path}`).toBe('TOKEN_READ_ONLY');
-        expect(tokenRefusal(method, path, 'read_write'), `${method} ${path}`).toBeNull();
+        expect(tokenRefusal(method, path, 1)?.body.code, `${method} ${path}`).toBe('TOKEN_LEVEL_TOO_LOW');
+        expect(tokenRefusal(method, path, 4), `${method} ${path}`).toBeNull();
       }
     });
   });
