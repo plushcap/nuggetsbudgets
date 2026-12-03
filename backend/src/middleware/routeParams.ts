@@ -10,8 +10,9 @@ import { isUuid } from '@nuggets/shared';
  *
  * Register it on routers mounted behind `authenticateToken` (and the ledger guards). Express
  * runs param callbacks before a route's own middleware, so they only mark the request; the
- * handler wrapper (`asyncHandler`, under `authHandler`/`tenantHandler`) answers the 404 after
- * every guard on the route has passed. Routers that authenticate per route (auth, passkeys,
+ * first middleware built with {@link afterGuards} (the handler wrapper, `asyncHandler` under
+ * `authHandler`/`tenantHandler`, or a body check before it) answers the 404 after every guard
+ * on the route has passed. Routers that authenticate per route (auth, passkeys,
  * admin) put {@link requireWellFormedIds} after their guards, or check with {@link isUuid}.
  */
 
@@ -55,10 +56,41 @@ const notFound = (res: Response) => res.status(404).json({ error: 'Not found', c
 const MALFORMED_ID = Symbol('malformedId');
 
 /** True when a param callback found a malformed id in this request's path. */
-export const hasMalformedId = (res: Response): boolean => res.locals[MALFORMED_ID as unknown as string] === true;
+const hasMalformedId =(res: Response): boolean => res.locals[MALFORMED_ID as unknown as string] === true;
 
-/** Answer a request whose path holds a malformed id. Call it after the route's guards. */
-export const answerMalformedId = notFound;
+type Middleware<Req extends Request, Rest extends unknown[], R> = (req: Req, res: Response, ...rest: Rest) => R;
+type ErrorMiddleware<R> = (err: Error, req: Request, res: Response, next: NextFunction) => R;
+
+/**
+ * `mw`, for a place in a route that runs once its guards have let the request in: a request
+ * whose path holds a malformed id (a param callback marked it) is answered the 404 there, and
+ * `mw` doesn't run. The handler wrapper (asyncHandler), validateBody and validateQuery, an
+ * upload's NUL check and the routes' own body checks are built with it, so whichever runs
+ * first answers it, after every guard. An error handler, which Express tells by its four
+ * parameters, is wrapped as one: a path that names nothing is a 404 whatever failed after
+ * the guards. The wrapper keeps `mw`'s name, which the route table shows.
+ */
+export function afterGuards<Req extends Request, Rest extends unknown[], R>(mw: Middleware<Req, Rest, R>): Middleware<Req, Rest, R | undefined>;
+export function afterGuards<R>(mw: ErrorMiddleware<R>): ErrorMiddleware<R | undefined>;
+export function afterGuards(mw: Middleware<Request, unknown[], unknown> | ErrorMiddleware<unknown>) {
+  const wrapper =
+    mw.length === 4
+      ? (err: Error, req: Request, res: Response, next: NextFunction): unknown => {
+          if (hasMalformedId(res)) {
+            notFound(res);
+            return undefined;
+          }
+          return (mw as ErrorMiddleware<unknown>)(err, req, res, next);
+        }
+      : (req: Request, res: Response, ...rest: unknown[]): unknown => {
+          if (hasMalformedId(res)) {
+            notFound(res);
+            return undefined;
+          }
+          return (mw as Middleware<Request, unknown[], unknown>)(req, res, ...rest);
+        };
+  return Object.defineProperty(wrapper, 'name', { value: mw.name });
+}
 
 const markMalformed = (res: Response) => {
   res.locals[MALFORMED_ID as unknown as string] = true;

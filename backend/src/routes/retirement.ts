@@ -26,7 +26,7 @@ import {
 } from '@nuggets/shared';
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
 import { requireTenantAdmin } from '../middleware/tenant.js';
-import { answerMalformedId, hasMalformedId } from '../middleware/routeParams.js';
+import { afterGuards } from '../middleware/routeParams.js';
 import { tenantHandler, tenantNetworkHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
 import {
   createHouseholdPerson,
@@ -87,11 +87,7 @@ const statementUpload = multer({ storage: multer.memoryStorage(), limits: SS_STA
  * (authenticateToken, resolveTenant, requireTenantMember), so nothing is read before them; a
  * malformed person id is the 404 it would be anyway.
  */
-function statementBody(req: Request, res: Response, next: NextFunction): void {
-  if (hasMalformedId(res)) {
-    answerMalformedId(res);
-    return;
-  }
+const statementBody = afterGuards(function statementBody(req: Request, res: Response, next: NextFunction): void {
   if (req.is('multipart/form-data')) {
     statementUpload(req, res, (err?: unknown) => {
       if (err) {
@@ -107,7 +103,7 @@ function statementBody(req: Request, res: Response, next: NextFunction): void {
     return;
   }
   validateBody(socialSecurityStatementUploadSchema)(req, res, next);
-}
+});
 
 /**
  * The household's people: GET/POST /api/household-people, PUT/DELETE /api/household-people/:uuid,

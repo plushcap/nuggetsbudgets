@@ -3,7 +3,7 @@ import type { ZodError, ZodType } from 'zod';
 import { answerError } from '../utils/apiError.js';
 import { createLogger, pathOnly } from '../utils/logger.js';
 import { fieldProblems, validationRefusal } from '../services/domainErrors.js';
-import { answerMalformedId, hasMalformedId } from './routeParams.js';
+import { afterGuards } from './routeParams.js';
 
 const logger = createLogger({ service: 'Validation' });
 
@@ -26,13 +26,9 @@ export interface ValidateBodyOptions {
 }
 
 export function validateBody<T>(schema: ZodType<T>, options: ValidateBodyOptions = {}) {
-  return (req: Request, res: Response, next: NextFunction): void => {
-    // A path that names nothing gets the 404 it would get from the handler (it runs
-    // after the route's guards, like this check).
-    if (hasMalformedId(res)) {
-      answerMalformedId(res);
-      return;
-    }
+  // A path that names nothing gets the 404 it would get from the handler (it runs
+  // after the route's guards, like this check).
+  return afterGuards((req: Request, res: Response, next: NextFunction): void => {
     const result = schema.safeParse(req.body);
     if (!result.success) {
       answerInvalid(req, res, result.error, 'body', options.codes);
@@ -40,7 +36,7 @@ export function validateBody<T>(schema: ZodType<T>, options: ValidateBodyOptions
     }
     req.body = result.data;
     next();
-  };
+  });
 }
 
 /** The query each request's validateQuery parsed, with the schema it parsed it with. */
@@ -60,11 +56,7 @@ const parsedQueries = new WeakMap<Request, { schema: ZodType; value: unknown }>(
  * VALIDATION_ERROR with each field's error, as validateBody does.
  */
 export function validateQuery<T>(schema: ZodType<T>) {
-  return (req: Request, res: Response, next: NextFunction): void => {
-    if (hasMalformedId(res)) {
-      answerMalformedId(res);
-      return;
-    }
+  return afterGuards((req: Request, res: Response, next: NextFunction): void => {
     const result = schema.safeParse(req.query);
     if (!result.success) {
       answerInvalid(req, res, result.error, 'query');
@@ -73,7 +65,7 @@ export function validateQuery<T>(schema: ZodType<T>) {
     parsedQueries.set(req, { schema, value: result.data });
     Object.defineProperty(req, 'query', { value: result.data, writable: true, configurable: true, enumerable: true });
     next();
-  };
+  });
 }
 
 /**

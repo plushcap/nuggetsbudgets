@@ -3,7 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { answerError } from '../utils/apiError.js';
 import { createLogger, pathOnly } from '../utils/logger.js';
 import { validationRefusal } from '../services/domainErrors.js';
-import { hasMalformedId } from './routeParams.js';
+import { afterGuards } from './routeParams.js';
 import { nulTextMessage } from '@nuggets/shared';
 
 const logger = createLogger({ service: 'Validation' });
@@ -96,14 +96,10 @@ function uploadedFiles(req: Request): Express.Multer.File[] {
  * {@link refuseNulText} for a multipart body, whose text fields (and file names) a route's
  * multer parses: it goes right after the multer middleware of a route that saves them (the
  * profile form sends the names this way). A refused upload's files on disk are removed first,
- * as the route would have removed them.
+ * as the route would have removed them. A path that names nothing is the 404 here, as the
+ * handler would answer it.
  */
-export async function refuseNulFields(req: Request, res: Response, next: NextFunction): Promise<void> {
-  // A path that names nothing is the handler's 404, as validateBody leaves it.
-  if (hasMalformedId(res)) {
-    next();
-    return;
-  }
+export const refuseNulFields = afterGuards(async function refuseNulFields(req: Request, res: Response, next: NextFunction): Promise<void> {
   const files = uploadedFiles(req);
   const named = files.find((file) => file.originalname.includes(NUL));
   const field = nulTextPath(req.body) ?? (named ? named.fieldname : null);
@@ -116,4 +112,4 @@ export async function refuseNulFields(req: Request, res: Response, next: NextFun
       logger.warn({ err }, 'Could not remove a refused upload');
     })));
   answerNulText(req, res, field, 'body');
-}
+});

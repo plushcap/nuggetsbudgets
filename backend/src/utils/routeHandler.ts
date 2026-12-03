@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import { getCurrentTenantId } from '../context/requestContext.js';
 import { withTenant } from '../db/withTenant.js';
-import { answerMalformedId, hasMalformedId } from '../middleware/routeParams.js';
+import { afterGuards } from '../middleware/routeParams.js';
 import { answerError, isBusyRefusal, isLockConflictError } from './apiError.js';
 import { DomainError } from '../services/domainErrors.js';
 import type { AuthenticatedRequest as MiddlewareAuthenticatedRequest } from '../middleware/auth.js';
@@ -11,13 +11,9 @@ const logger = createLogger({ service: 'RouteHandler' });
 
 // The handler's result is ignored: it answers through `res` (a `return res.json(…)` is fine).
 export const asyncHandler = <R extends Request = Request>(fn: (req: R, res: Response) => Promise<unknown>) => {
-  return (req: R, res: Response): void => {
-    // A malformed id in the path (see rejectMalformedIds) names nothing. Answered here,
-    // after every guard on the route, so the caller's access is checked first.
-    if (hasMalformedId(res)) {
-      answerMalformedId(res);
-      return;
-    }
+  // A malformed id in the path (see rejectMalformedIds) names nothing. Answered here,
+  // after every guard on the route, so the caller's access is checked first.
+  return afterGuards((req: R, res: Response): void => {
     Promise.resolve(fn(req, res)).catch((error: unknown) => {
       // An expected, client-facing failure (a refusal, a DomainError: a 404 for a uuid that
       // names nothing, say) is answered with its own status and code; anything else is
@@ -33,7 +29,7 @@ export const asyncHandler = <R extends Request = Request>(fn: (req: R, res: Resp
         body: bodyKeys(req.body),
       });
     });
-  };
+  });
 };
 
 // For authenticated routes: the request middleware/auth.ts declares, with `user` set.

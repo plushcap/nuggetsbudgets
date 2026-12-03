@@ -11,7 +11,7 @@ import {
 } from './middleware/health-checks.js';
 import { authenticateToken, requireInteractiveSession } from './middleware/auth.js';
 import { resolveTenant, requireTenantMember, requireTenantAdmin, requireDeploymentAdmin } from './middleware/tenant.js';
-import { answerMalformedId, hasMalformedId, rejectMalformedIds as ids } from './middleware/routeParams.js';
+import { afterGuards, rejectMalformedIds as ids } from './middleware/routeParams.js';
 import { answerError, sendError } from './utils/apiError.js';
 import { authHandler } from './utils/routeHandler.js';
 import { createTransactionsRoutes } from './routes/transactions.js';
@@ -259,14 +259,10 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   });
 
   // Error handling middleware (must be registered last). Every answer here is in the one
-  // error shape, `{ error, code, requestId }` (utils/apiError.ts).
-  app.use((err: Error, req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    // A path that names nothing is a 404 whatever failed after the guards (e.g. an
-    // upload parser that runs before the handler that would answer it).
-    if (hasMalformedId(res)) {
-      answerMalformedId(res);
-      return;
-    }
+  // error shape, `{ error, code, requestId }` (utils/apiError.ts). A path that names nothing
+  // is a 404 whatever failed after the guards (e.g. an upload parser that runs before the
+  // handler that would answer it): afterGuards answers it first.
+  app.use(afterGuards((err: Error, req: express.Request, res: express.Response, _next: express.NextFunction) => {
     // A path parameter that isn't valid percent-encoding ('/api/tags/%E0%A4%A'): Express
     // marks its URIError 400, without `expose`. It's thrown while matching the route, so
     // before a router's own authenticateToken: the session is checked here first, and a
@@ -292,5 +288,5 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
     // server error", never the error's text (not in development either: the log has it,
     // under the answer's requestId).
     answerError(err, res, { method: req.method, path: pathOnly(req.path) });
-  });
+  }));
 }
