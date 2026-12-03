@@ -1,4 +1,4 @@
-import { CHILD_HEALTHCARE_RELATIONSHIPS, type RetirementModel, type RetirementModelPerson, type RetirementProjection } from '@nuggets/shared';
+import { CHILD_HEALTHCARE_RELATIONSHIPS, isAdultRelationship, type RetirementModel, type RetirementModelPerson, type RetirementProjection } from '@nuggets/shared';
 import { firstRetiredYear } from './RetirementSpending';
 
 /**
@@ -6,10 +6,8 @@ import { firstRetiredYear } from './RetirementSpending';
  * never worked out again: what the plan pays for each person's cover, and when.
  */
 
-const ADULTS: ReadonlySet<string> = new Set(['self', 'spouse', 'partner']);
-
 /** The plan's adults, whose cover runs from the end of work to 65, then Medicare. */
-export const healthcareAdults = (model: RetirementModel): RetirementModelPerson[] => model.people.filter((p) => p.in_plan && ADULTS.has(p.relationship));
+export const healthcareAdults = (model: RetirementModel): RetirementModelPerson[] => model.people.filter((p) => p.in_plan && isAdultRelationship(p.relationship));
 
 /** The household's children and dependents, in the plan or not: the plan may buy their cover until an age. */
 export const healthcareChildren = (model: RetirementModel): RetirementModelPerson[] => model.people.filter((p) => CHILD_HEALTHCARE_RELATIONSHIPS.has(p.relationship));

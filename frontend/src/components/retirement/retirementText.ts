@@ -20,6 +20,7 @@ import {
   type CashFlowStart,
   type CashFlowEnd,
   RETIREMENT_RETURN_SETS,
+  isAdultRelationship,
 } from '@nuggets/shared';
 import { calendarDaysBetween, formatCalendarDate, mediumDate } from '../../utils/dateUtils';
 import { centsToAmount } from '../../utils/currency';
@@ -54,11 +55,8 @@ export const RELATIONSHIP_LABELS: Record<HouseholdRelationship, string> = {
   other: 'Other',
 };
 
-/** The relationships a new plan models: the adults who work and retire. */
 /** Where the household's people are edited: names, birth dates and relationships, read by every plan and by Edit account's owner. */
 export const HOUSEHOLD_PEOPLE_PATH = '/settings/household-people';
-
-export const PLAN_RELATIONSHIPS: readonly HouseholdRelationship[] = ['self', 'spouse', 'partner'];
 
 export const FATE_LABELS: Record<SpendingFate, string> = {
   continues: 'Continues',
@@ -213,16 +211,13 @@ export function csvWholeAmount(cents: number | null | undefined): string {
   return units === 0 ? '0' : `${cents < 0 ? '-' : ''}${units}`;
 }
 
-/** The adults who work and retire: the plan's own people, not its children. */
-const ADULT_RELATIONSHIPS: ReadonlySet<HouseholdRelationship> = new Set(PLAN_RELATIONSHIPS);
-
 /**
  * The in-plan adult who lives longest (their death age, else their planning age): the plan runs
  * to their last year, and "lasts to" is said by their age then. Null with no one in the plan.
  */
 export function lastSurvivor(model: RetirementModel): { name: string; age: number } | null {
   const inPlan = model.people.filter((p) => p.in_plan);
-  const adults = inPlan.filter((p) => ADULT_RELATIONSHIPS.has(p.relationship));
+  const adults = inPlan.filter((p) => isAdultRelationship(p.relationship));
   let best: { name: string; age: number; year: number } | null = null;
   for (const person of adults.length > 0 ? adults : inPlan) {
     const age = person.death_age_years ?? person.planning_age_years;
