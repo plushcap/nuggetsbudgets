@@ -3,7 +3,7 @@ import { Box, Flex, Table, Text } from '@radix-ui/themes';
 import { dataQuality, type DataQuality, type TaxLot } from '@nuggets/shared';
 import { Money } from '../LedgerMoneyFormat';
 import StatusDot from '../StatusDot';
-import { centsToAmount } from '../../utils/currency';
+import { centsToAmount, toCents } from '../../utils/currency';
 import { localMediumDate } from '../../utils/dateUtils';
 import { isLongTermOn } from '../../utils/investmentText';
 import { cx } from '../templateStyles';
@@ -33,12 +33,12 @@ interface LotRow {
 /** A lot's figures: its value and gain at the latest price (none without one), and its term. */
 function rowOf(lot: TaxLot, price: number | null): LotRow {
   const longTerm = isLongTermOn(lot.holding_period_start);
-  const valueCents = price === null ? null : Math.round(lot.shares_remaining * price * 100);
+  const valueCents = price === null ? null : toCents(lot.shares_remaining * price);
   return {
     lot,
     term: longTerm === null ? '—' : longTerm ? 'Long' : 'Short',
     valueCents,
-    gainCents: valueCents === null ? null : valueCents - Math.round(lot.total_cost_basis * 100),
+    gainCents: valueCents === null ? null : valueCents - toCents(lot.total_cost_basis),
   };
 }
 

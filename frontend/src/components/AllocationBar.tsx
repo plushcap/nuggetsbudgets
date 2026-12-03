@@ -1,6 +1,7 @@
 import React from 'react';
 import { Box, Flex, Grid, Text } from '@radix-ui/themes';
 import { ledgerMoney } from './LedgerMoneyFormat';
+import { toCents } from '../utils/currency';
 import { BAR_FILL, BAR_SERIES, PALE_EDGE, SWATCH_EDGE, classes, type BarTone } from './displayTones';
 
 export interface AllocationSegment {
@@ -57,7 +58,7 @@ const percentText = (share: number): string => `${(share * 100).toFixed(1)}%`;
  * Worked out in whole cents, so the shares of a total that came to nothing are all 0.
  */
 export function allocationShares(segments: readonly Pick<AllocationSegment, 'amount'>[]): number[] {
-  const cents = segments.map((segment) => Math.max(0, Math.round(amountOf(segment.amount) * 100)));
+  const cents = segments.map((segment) => Math.max(0, toCents(amountOf(segment.amount))));
   const total = cents.reduce((sum, value) => sum + value, 0);
   return cents.map((value) => (total > 0 ? value / total : 0));
 }

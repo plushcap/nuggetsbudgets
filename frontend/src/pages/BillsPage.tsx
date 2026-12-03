@@ -31,6 +31,7 @@ import { formatCalendarMonth } from '../utils/dateUtils';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { writeStored } from '../utils/storage';
+import { toCents } from '../utils/currency';
 
 /** 'YYYY-MM' moved by `count` months. */
 const shiftMonth = (month: string, count: number) => {
@@ -40,7 +41,7 @@ const shiftMonth = (month: string, count: number) => {
 
 /** Paid, and by something other than what was expected: by how much, in whole cents. */
 const paidDifferenceCents = (occurrence: BillOccurrence) =>
-  occurrence.status === 'paid' ? Math.round(occurrence.paid * 100) - Math.round(occurrence.expected * 100) : 0;
+  occurrence.status === 'paid' ? toCents(occurrence.paid) - toCents(occurrence.expected) : 0;
 
 /** Still open: nothing paid it in full, and nobody skipped it or marked it paid by hand. */
 const awaitsPayment = (occurrence: BillOccurrence) =>

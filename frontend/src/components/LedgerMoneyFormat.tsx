@@ -5,6 +5,7 @@ import type { SystemSetting } from '../services/api';
 import PageLoader from './PageLoader';
 import LoadError from './LoadError';
 import { TONE_TEXT, classes } from './displayTones';
+import { toCents } from '../utils/currency';
 
 /** The ledger's currency and locale among its general settings; unset (or not sent) is the default's. */
 export function ledgerMoneyFormat(settings: readonly SystemSetting[]): { currency: string | null; locale: string | null } {
@@ -33,7 +34,7 @@ export const ledgerMoney = (amount: number | string | null | undefined, options:
 const belowZero = (amount: number | string | null | undefined): boolean | null => {
   const value = typeof amount === 'number' ? amount : amount == null || amount.trim() === '' ? NaN : Number(amount);
   if (!Number.isFinite(value)) return null;
-  const cents = Math.round(value * 100);
+  const cents = toCents(value);
   return cents === 0 ? null : cents < 0;
 };
 
