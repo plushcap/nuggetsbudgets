@@ -287,29 +287,35 @@ export class AccountSyncer {
         .execute();
     }
 
-    // Accounts present in this response: set (or clear) their latest error.
+    // Accounts present in this response: set (or clear) their latest error, stamped when there
+    // is one. One statement for all of them; an account listed twice takes its last entry's.
+    const feedCodes = new Map<string, string | null>();
     for (const acc of accountSet.accounts) {
-      const code =
-        (acc.conn_id ? conByConn.get(acc.conn_id) : undefined) ?? actByAccount.get(acc.id) ?? null;
-      await db
-        .updateTable('accounts')
-        .set({
-          import_last_error_code: code,
-          import_last_error_at: code ? sql<Date>`CURRENT_TIMESTAMP` : null,
-        })
-        .where('import_account_id', '=', acc.id)
-        .where('import_provider', '=', 'simplefin')
-        .execute();
+      feedCodes.set(acc.id, (acc.conn_id ? conByConn.get(acc.conn_id) : undefined) ?? actByAccount.get(acc.id) ?? null);
+    }
+    if (feedCodes.size > 0) {
+      const codes = [...feedCodes.values()];
+      await sql`
+        UPDATE accounts
+           SET import_last_error_code = feed.code,
+               import_last_error_at = CASE WHEN feed.stamped THEN CURRENT_TIMESTAMP END
+          FROM unnest(${[...feedCodes.keys()]}::text[], ${codes}::text[], ${codes.map((code) => Boolean(code))}::boolean[])
+               AS feed(import_account_id, code, stamped)
+         WHERE accounts.import_account_id = feed.import_account_id
+           AND accounts.import_provider = 'simplefin'
+      `.execute(db);
     }
 
-    // Connection-level errors also affect accounts absent from this response.
-    for (const [connId, code] of conByConn) {
-      await db
-        .updateTable('accounts')
-        .set({ import_last_error_code: code, import_last_error_at: sql<Date>`CURRENT_TIMESTAMP` })
-        .where('import_provider', '=', 'simplefin')
-        .where(sql<boolean>`import_extra->>'conn_id' = ${connId}`)
-        .execute();
+    // Connection-level errors also affect accounts absent from this response, and win over an
+    // account's own error: written after it, in one statement for every connection.
+    if (conByConn.size > 0) {
+      await sql`
+        UPDATE accounts
+           SET import_last_error_code = conn.code, import_last_error_at = CURRENT_TIMESTAMP
+          FROM unnest(${connIds}::text[], ${[...conByConn.values()]}::text[]) AS conn(conn_id, code)
+         WHERE accounts.import_provider = 'simplefin'
+           AND accounts.import_extra->>'conn_id' = conn.conn_id
+      `.execute(db);
     }
   }
 
