@@ -3,6 +3,7 @@ import { toast } from 'react-hot-toast';
 import { logger } from '../utils/logger';
 import { isSessionExpiredError } from '../services/api/base';
 import { createMutationCache } from './mutationErrors';
+import { errorMessage } from '../utils/errors';
 
 type ApiErrorLike = Error & { status?: number };
 
@@ -36,8 +37,7 @@ export const queryClient = new QueryClient({
       if (isSessionExpiredError(error)) {
         return;
       }
-      const message = error instanceof Error ? error.message : 'Failed to load data';
-      toast.error(message);
+      toast.error(errorMessage(error, 'Failed to load data'));
     },
   }),
   defaultOptions: {

@@ -19,6 +19,7 @@ import { DateUtils } from '../../utils/dateUtils';
 import { useSeededState } from '../../hooks/useSeededState';
 import { sameBudgetItemKind } from '@nuggets/shared';
 import { deletePageHref } from './deletion/deletionParts';
+import { errorMessage } from '../../utils/errors';
 
 export interface RetiringItem {
   uuid: string;
@@ -36,8 +37,6 @@ interface RetireBudgetItemDialogProps {
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-
-const errorMessage = (error: unknown, fallback: string) => (error instanceof Error && error.message) || fallback;
 
 /**
  * Retiring a budget item: archive it (hidden from new work, history kept),

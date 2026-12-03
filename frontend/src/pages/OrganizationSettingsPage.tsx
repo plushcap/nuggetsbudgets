@@ -33,6 +33,7 @@ import { useSeededState } from '../hooks/useSeededState';
 import { useReauth } from '../hooks/useReauth';
 import { EMPTY_LIST } from '../utils/emptyList';
 import PageContainer from '../components/PageContainer';
+import { errorMessage } from '../utils/errors';
 
 const EYEBROW = 'Settings · Organization';
 
@@ -132,7 +133,7 @@ const OrganizationSettingsPage: React.FC = () => {
       await updateOrg.mutateAsync({ uuid: orgUuid, body: { name: trimmed } });
       toast.success('Organization renamed');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not rename organization');
+      toast.error(errorMessage(err, 'Could not rename organization'));
     }
   };
 
@@ -148,7 +149,7 @@ const OrganizationSettingsPage: React.FC = () => {
       setBudgetName('');
       setCreateOpen(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not create ledger');
+      toast.error(errorMessage(err, 'Could not create ledger'));
     }
   };
 

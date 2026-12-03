@@ -16,6 +16,7 @@ import { useFormReset } from '../hooks/useFormReset';
 import { centsToAmount, toCents } from '../utils/currency';
 import { formatInstantDate } from '../utils/dateUtils';
 import { SMALL_TEXT } from './templateStyles';
+import { errorMessage } from '../utils/errors';
 
 interface AdjustBalanceModalProps {
   open: boolean;
@@ -135,7 +136,7 @@ const AdjustBalanceModal: React.FC<AdjustBalanceModalProps> = ({
       }
       onOpenChange(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not adjust balance');
+      toast.error(errorMessage(err, 'Could not adjust balance'));
     }
   };
 

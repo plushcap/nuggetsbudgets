@@ -34,6 +34,7 @@ import { useConfirmation } from '../hooks/useConfirmation';
 import { useSeededState } from '../hooks/useSeededState';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import { EMPTY_LIST } from '../utils/emptyList';
+import { errorMessage } from '../utils/errors';
 
 /** The two sample emails a test can send. */
 type TestTemplate = 'transaction-review' | 'budget-overspending';
@@ -163,9 +164,8 @@ const NotificationSettingsPage: React.FC = () => {
       toast.success(`Test email sent to ${testRecipient}`);
       setTestRecipient('');
     } catch (error) {
-      const message = error instanceof Error ? error.message : '';
       logger.error({ err: error }, 'Failed to send test email');
-      toast.error(message || 'Failed to send test email');
+      toast.error(errorMessage(error, 'Failed to send test email'));
     }
   };
 

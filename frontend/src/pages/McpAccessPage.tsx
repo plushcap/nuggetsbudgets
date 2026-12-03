@@ -32,6 +32,7 @@ import { MEDIUM_DATE, formatInstantDate } from '../utils/dateUtils';
 import { PERSONAL_ACCESS_TOKEN_SCOPES, PERSONAL_ACCESS_TOKEN_SCOPE_LABELS as SCOPE_LABELS, vocabularyLabel, personalAccessTokenScope } from '@nuggets/shared';
 import { oneOf } from '../utils/vocabularyOptions';
 import PageContainer from '../components/PageContainer';
+import { errorMessage } from '../utils/errors';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A token this close to its end is counted, and marked, as expiring. */
@@ -150,7 +151,7 @@ const McpAccessPage: React.FC = () => {
     } catch (err) {
       if (isReauthCancelledError(err)) return; // the user closed the confirmation prompt
       logger.error({ err }, 'Failed to mint MCP token');
-      toast.error(err instanceof Error ? err.message : 'Failed to create token');
+      toast.error(errorMessage(err, 'Failed to create token'));
     }
   };
 
@@ -171,7 +172,7 @@ const McpAccessPage: React.FC = () => {
       toast.success(`Revoked "${token.label}"`);
     } catch (err) {
       logger.error({ err, uuid: token.uuid }, 'Failed to revoke MCP token');
-      toast.error(err instanceof Error ? err.message : 'Failed to revoke token');
+      toast.error(errorMessage(err, 'Failed to revoke token'));
     }
   };
 

@@ -13,6 +13,7 @@ import PageLoader from './PageLoader';
 import StatusDot from './StatusDot';
 import TableCard, { ActionsCell, ActionsHeaderCell, TableRow } from './TableCard';
 import { SMALL_TEXT, cx } from './templateStyles';
+import { errorMessage } from '../utils/errors';
 
 /** The local day of an instant: "Nov 14", with the year when it isn't this one. */
 const formatDate = (iso: string, thisYear: number) =>
@@ -50,7 +51,7 @@ const PendingInvitations: React.FC<{ orgUuid: string }> = ({ orgUuid }) => {
       await revoke.mutateAsync({ uuid: orgUuid, invitationUuid: invitation.uuid });
       toast.success('Invitation withdrawn');
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : 'Couldn’t withdraw the invitation');
+      toast.error(errorMessage(err, 'Couldn’t withdraw the invitation'));
     }
   };
 

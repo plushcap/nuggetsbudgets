@@ -23,6 +23,7 @@ import { MoneyCell, MoneyHeaderCell } from '../TableCard';
 import { DateUtils } from '../../utils/dateUtils';
 import { useSeededState } from '../../hooks/useSeededState';
 import { fieldErrorDescribedBy, fieldErrorProps } from '../forms/FieldError';
+import { errorMessage } from '../../utils/errors';
 
 export const statusWords: Record<BillStatus, string> = {
   paid: 'Paid',
@@ -46,8 +47,6 @@ export const statusTone: Record<BillStatus, StatusTone> = {
 export const BillStatusDot: React.FC<{ status: BillStatus }> = ({ status }) => (
   <StatusDot tone={statusTone[status]}>{statusWords[status]}</StatusDot>
 );
-
-const errorMessage = (error: unknown, fallback: string) => (error instanceof Error && error.message) || fallback;
 
 interface OccurrenceDialogProps {
   occurrence: BillOccurrence | null;

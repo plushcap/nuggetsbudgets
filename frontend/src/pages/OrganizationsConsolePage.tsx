@@ -24,6 +24,7 @@ import {
 import type { OrganizationListItem, OrganizationStatus } from '@nuggets/shared';
 import { EMPTY_LIST } from '../utils/emptyList';
 import PageContainer, { PageStack } from '../components/PageContainer';
+import { errorMessage } from '../utils/errors';
 
 const EYEBROW = 'Settings · Deployment';
 const TITLE = 'Organizations';
@@ -99,7 +100,7 @@ const OrganizationsConsolePage: React.FC = () => {
       setAdminEmail('');
       setCreateOpen(false);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not create organization');
+      toast.error(errorMessage(err, 'Could not create organization'));
     }
   };
 
@@ -110,7 +111,7 @@ const OrganizationsConsolePage: React.FC = () => {
         status === 'active' ? 'Organization restored' : status === 'suspended' ? 'Organization suspended' : 'Organization deleted',
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not update organization');
+      toast.error(errorMessage(err, 'Could not update organization'));
     }
   };
 
