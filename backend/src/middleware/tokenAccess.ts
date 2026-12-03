@@ -253,6 +253,7 @@ export const TOKEN_ROUTES: readonly string[] = [
   'POST /api/transactions',
   'GET /api/transactions/:uuid',
   'PUT /api/transactions/:uuid',
+  'DELETE /api/transactions/:uuid',
   'POST /api/transactions/:uuid/split',
   'DELETE /api/transactions/:uuid/tags/:tagUuid',
   'POST /api/transactions/:uuid/tags/:tagUuid',

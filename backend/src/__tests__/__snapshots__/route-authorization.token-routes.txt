@@ -178,6 +178,7 @@ write  DELETE /api/tags/budget-items/:budgetItemUuid/tags/:tagId
 read   GET    /api/tags/report-roots
 read   GET    /api/tags/transaction/:transactionUuid
 write  POST   /api/transactions
+write  DELETE /api/transactions/:uuid
 read   GET    /api/transactions/:uuid
 write  PUT    /api/transactions/:uuid
 write  PUT    /api/transactions/:uuid/category

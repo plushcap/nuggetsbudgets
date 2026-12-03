@@ -422,6 +422,53 @@ describeDb('Personal access tokens: reach, scopes, verification and step-up', ()
       expect((await a.pool.query('SELECT 1 FROM categories WHERE name = $1', ['MCP rw write'])).rowCount).toBe(1);
     });
 
+    it('deletes a transfer, both sides, with delete_transaction; a read token and another ledger’s transaction change nothing', async () => {
+      const rw = await mint('read_write');
+      const read = await mint('read');
+      const accountIn = async (tenant: TestTenant, name: string) =>
+        (await tenant.pool.query<{ uuid: string }>(
+          `INSERT INTO accounts (name, account_type, account_group, type) VALUES ($1, 'checking', 'cash', 'Asset') RETURNING uuid`,
+          [name],
+        )).rows[0].uuid;
+      const checking = await accountIn(a, 'MCP delete checking');
+      const savings = await accountIn(a, 'MCP delete savings');
+      const made = await mcpCall(rw.token, 'tools/call', {
+        name: 'create_transfer',
+        arguments: { sourceAccountUuid: checking, destinationAccountUuid: savings, amount: 25, transactionDate: '2001-03-04', type: 'transfer' },
+      });
+      expect(made.body.result.isError, toolText(made)).toBeFalsy();
+      const sides = async () => (await a.pool.query<{ uuid: string }>(
+        'SELECT t.uuid FROM transactions t JOIN accounts ac ON ac.id = t.account_id WHERE ac.uuid = ANY($1) ORDER BY t.id',
+        [[checking, savings]],
+      )).rows.map((row) => row.uuid);
+      const both = await sides();
+      expect(both).toHaveLength(2);
+      const deleteTransaction = (token: string, uuid: string) =>
+        mcpCall(token, 'tools/call', { name: 'delete_transaction', arguments: { uuid } });
+
+      // A read token reaches the route but may not write: refused, and nothing goes.
+      const refused = await deleteTransaction(read.token, both[0]);
+      expect(refused.body.result.isError).toBe(true);
+      expect(JSON.parse(toolText(refused))).toMatchObject({ status: 403, code: 'TOKEN_READ_ONLY' });
+      expect(await sides()).toEqual(both);
+
+      // Ledger B's transaction isn't there for a token of ledger A, though its user belongs to B.
+      const other = (await b.pool.query<{ uuid: string }>(
+        `INSERT INTO transactions (account_id, amount, transaction_date, type, description)
+         SELECT id, -5.00, '2001-03-04', 'expense', 'MCP delete other ledger' FROM accounts WHERE uuid = $1 RETURNING uuid`,
+        [await accountIn(b, 'MCP delete other ledger')],
+      )).rows[0].uuid;
+      const elsewhere = await deleteTransaction(rw.token, other);
+      expect(elsewhere.body.result.isError).toBe(true);
+      expect(JSON.parse(toolText(elsewhere))).toMatchObject({ status: 404, code: 'NOT_FOUND' });
+      expect((await b.pool.query('SELECT 1 FROM transactions WHERE uuid = $1', [other])).rowCount).toBe(1);
+
+      // A read-and-write token deletes one side, and the other side goes with it.
+      const deleted = await deleteTransaction(rw.token, both[0]);
+      expect(deleted.body.result.isError, toolText(deleted)).toBeFalsy();
+      expect(await sides()).toEqual([]);
+    });
+
     it('sets one period item’s planned amount with set_budget_period_item_budget, as the Budget page does; a read token and a closed period change nothing', async () => {
       const rw = await mint('read_write');
       const read = await mint('read');

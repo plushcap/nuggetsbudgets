@@ -32,6 +32,7 @@ describe('A closed budget period', () => {
     ['update_transaction', { uuid: TX, amount: 12.5 }],
     ['create_transaction', { accountUuid: ACCOUNT, amount: 12.5, transactionDate: '2031-10-05', type: 'expense', budgetPeriodUuid: PERIOD }],
     ['split_transaction', { uuid: TX, splits: [{ amount: -5, budgetPeriodUuid: PERIOD }, { amount: -7.5 }] }],
+    ['delete_transaction', { uuid: TX }],
     ['create_transfer', { sourceAccountUuid: ACCOUNT, destinationAccountUuid: TX, amount: 5, transactionDate: '2031-10-05', type: 'transfer', budgetPeriodUuid: PERIOD }],
     ['set_budget_period_item_budget', { periodItemUuid: PERIOD_ITEM, amount: '400.00' }],
   ] as const)('%s answers the refusal with its code and reason, after one request', async (tool, args) => {
