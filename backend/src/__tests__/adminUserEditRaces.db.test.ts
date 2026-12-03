@@ -57,20 +57,34 @@ interface TestUser {
 }
 
 /**
+ * The transaction a change revokes in: its backend's pid, and its time (now(), as text to the
+ * microsecond), which every revoked_at and password_changed_at it writes carries
+ * (CURRENT_TIMESTAMP / NOW()). Telling two changes' stamps apart by these, not by a time the
+ * test reads between them, holds on a clock that steps back (a VM's does, by about a second).
+ */
+interface ChangeTransaction {
+  pid: number;
+  at: string;
+}
+
+const changeTransaction = async (executor: Kysely<DB>): Promise<ChangeTransaction> =>
+  (await sql<ChangeTransaction>`SELECT pg_backend_pid() AS pid, now()::text AS at`.execute(executor)).rows[0];
+
+/**
  * Holds an edit inside its transaction at its first revocation of `userId`'s sessions:
  * after withUserCredentialLock took the user's row lock and the account was written, before
- * anything is revoked. `entered` resolves with that transaction's backend pid. Every
- * revocation (held or not) is recorded with what it revoked.
+ * anything is revoked. `entered` resolves with that transaction. Every revocation (held or
+ * not) is recorded with what it revoked and its transaction's time.
  */
 const revocationGate = (() => {
-  let armed: { userId: number; entered: (pid: number) => void; release: Promise<void> } | null = null;
-  const calls: Array<{ userId: number; reason: string; revoked: number }> = [];
+  let armed: { userId: number; entered: (tx: ChangeTransaction) => void; release: Promise<void> } | null = null;
+  const calls: Array<{ userId: number; reason: string; revoked: number; at: string | null }> = [];
   return {
     calls,
     arm(userId: number) {
-      let entered!: (pid: number) => void;
+      let entered!: (tx: ChangeTransaction) => void;
       let release!: () => void;
-      const enteredP = new Promise<number>((resolve) => (entered = resolve));
+      const enteredP = new Promise<ChangeTransaction>((resolve) => (entered = resolve));
       const releaseP = new Promise<void>((resolve) => (release = resolve));
       armed = { userId, entered, release: releaseP };
       return {
@@ -84,12 +98,11 @@ const revocationGate = (() => {
     disarm() {
       armed = null;
     },
-    async pass(userId: number, executor: Kysely<DB> | undefined) {
+    async pass(userId: number, tx: ChangeTransaction | null) {
       const gate = armed;
-      if (!gate || gate.userId !== userId || !executor) return;
+      if (!gate || gate.userId !== userId || !tx) return;
       armed = null;
-      const { rows } = await sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`.execute(executor);
-      gate.entered(rows[0].pid);
+      gate.entered(tx);
       await gate.release;
     },
   };
@@ -109,9 +122,10 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
   beforeAll(async () => {
     const realRevoke = sessionService.revokeAllUserSessions.bind(sessionService);
     vi.spyOn(sessionService, 'revokeAllUserSessions').mockImplementation(async (userId, reason, executor) => {
-      await revocationGate.pass(userId, executor);
+      const tx = executor ? await changeTransaction(executor) : null;
+      await revocationGate.pass(userId, tx);
       const revoked = await realRevoke(userId, reason, executor);
-      revocationGate.calls.push({ userId, reason, revoked });
+      revocationGate.calls.push({ userId, reason, revoked, at: tx?.at ?? null });
       return revoked;
     });
 
@@ -246,21 +260,19 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
       )
     ).rows[0].n;
 
-  /** The database's clock, to the microsecond, as text (a Date would round it to the millisecond). */
-  const dbNow = async () => (await owner.query<{ t: string }>('SELECT clock_timestamp()::text AS t')).rows[0].t;
-
   /**
-   * How each of the user's sessions and tokens was revoked: its reason, and whether that
-   * was before `instant` (a transaction that started before it) or after.
+   * How each of the user's sessions and tokens was revoked: its reason, and whether by the
+   * transaction whose time is `firstAt` (its revoked_at is that transaction's now()) or by
+   * another.
    */
-  async function revocations(userId: number, instant: string) {
-    const sessions = await owner.query<{ reason: string | null; before: boolean | null }>(
-      `SELECT revocation_reason AS reason, revoked_at < $2::timestamptz AS before FROM sessions WHERE user_id = $1 ORDER BY id`,
-      [userId, instant]
+  async function revocations(userId: number, firstAt: string) {
+    const sessions = await owner.query<{ reason: string | null; first: boolean | null }>(
+      `SELECT revocation_reason AS reason, revoked_at = $2::timestamptz AS first FROM sessions WHERE user_id = $1 ORDER BY id`,
+      [userId, firstAt]
     );
-    const tokens = await owner.query<{ reason: string | null; before: boolean | null }>(
-      `SELECT revoked_reason AS reason, revoked_at < $2::timestamptz AS before FROM personal_access_tokens WHERE user_id = $1 ORDER BY id`,
-      [userId, instant]
+    const tokens = await owner.query<{ reason: string | null; first: boolean | null }>(
+      `SELECT revoked_reason AS reason, revoked_at = $2::timestamptz AS first FROM personal_access_tokens WHERE user_id = $1 ORDER BY id`,
+      [userId, firstAt]
     );
     return { sessions: sessions.rows, tokens: tokens.rows };
   }
@@ -340,8 +352,8 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
     throw new Error('The requests neither answered nor waited');
   }
 
-  /** The pid of the change `gate` holds, or a clear failure if it answered without revoking. */
-  const heldAtRevocation = (gate: { entered: Promise<number> }, answer: Promise<request.Response>) =>
+  /** The transaction of the change `gate` holds, or a clear failure if it answered without revoking. */
+  const heldAtRevocation = (gate: { entered: Promise<ChangeTransaction> }, answer: Promise<request.Response>) =>
     Promise.race([
       gate.entered,
       answer.then((r): never => {
@@ -351,21 +363,22 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
 
   /**
    * Start `first` and hold it inside its transaction, before it revokes anything (it holds
-   * the user's row lock and has written the account); note the database's time; start
-   * `second` and wait until it waits on `first`; let `first` go. `before` is that time:
-   * a revocation before it is `first`'s, one after it `second`'s.
+   * the user's row lock and has written the account); start `second` and wait until it waits
+   * on `first`; let `first` go. `firstAt` is `first`'s transaction time, which every
+   * revocation it makes is stamped with: a revocation stamped with it is `first`'s, any other
+   * `second`'s. (Not a time the test reads between the two: a clock that steps back puts
+   * one of them on the wrong side of it.)
    */
   async function race(user: TestUser, first: () => request.Test, second: () => request.Test) {
     const gate = revocationGate.arm(user.id);
     try {
       const firstAnswer = first().then((r) => r);
-      const firstPid = await heldAtRevocation(gate, firstAnswer);
-      const before = await dbNow();
+      const held = await heldAtRevocation(gate, firstAnswer);
       const secondAnswer = second().then((r) => r);
-      const secondWaited = (await untilAnsweredOrWaiting([secondAnswer], [firstPid])) === 'waiting';
+      const secondWaited = (await untilAnsweredOrWaiting([secondAnswer], [held.pid])) === 'waiting';
       gate.release();
       const [a, b] = await Promise.all([firstAnswer, secondAnswer]);
-      return { a, b, before, secondWaited };
+      return { a, b, firstAt: held.at, secondWaited };
     } finally {
       gate.release();
     }
@@ -373,6 +386,16 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
 
   const sessionRevocations = (userId: number) =>
     revocationGate.calls.filter((c) => c.userId === userId).map(({ reason, revoked }) => ({ reason, revoked }));
+
+  /** The time of the transaction that revoked `userId`'s sessions for `reason` (the one such revocation). */
+  const revocationTime = (userId: number, reason: string): string => {
+    const times = revocationGate.calls.filter((c) => c.userId === userId && c.reason === reason).map((c) => c.at);
+    const [at] = times;
+    if (times.length !== 1 || typeof at !== 'string') {
+      throw new Error(`Expected one revocation for ${reason} in a transaction, got ${JSON.stringify(times)}`);
+    }
+    return at;
+  };
 
   // ---------------------------------------------------------------------------------------
 
@@ -463,7 +486,7 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
         try {
           const editing = edit(adminA, user, body).then((r) => r);
           // The edit holds the user's row FOR UPDATE and has written the flag, not committed it.
-          const editPid = await heldAtRevocation(gate, editing);
+          const { pid: editPid } = await heldAtRevocation(gate, editing);
           const minting = mint(session).then((r) => r);
           const signingIn = login(user.email).then((r) => r);
           // Both read the account before the edit commits, so they pass their first checks,
@@ -493,7 +516,7 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
   describe('two deployment admins changing one account at once', () => {
     it('two locks: the later profile wins, and the credentials are revoked once, by the first', async () => {
       const { user, sessions, pat } = await userWithCredentials('lock-lock');
-      const { a, b, before, secondWaited } = await race(
+      const { a, b, firstAt, secondWaited } = await race(
         user,
         () => edit(adminA, user, { first_name: 'Alpha', is_locked: true }),
         () => edit(adminB, user, { first_name: 'Bravo', is_locked: true })
@@ -506,12 +529,12 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
         { reason: 'account_locked', revoked: 2 },
         { reason: 'account_locked', revoked: 0 },
       ]);
-      expect(await revocations(user.id, before)).toEqual({
+      expect(await revocations(user.id, firstAt)).toEqual({
         sessions: [
-          { reason: 'account_locked', before: true },
-          { reason: 'account_locked', before: true },
+          { reason: 'account_locked', first: true },
+          { reason: 'account_locked', first: true },
         ],
-        tokens: [{ reason: 'account_locked', before: true }],
+        tokens: [{ reason: 'account_locked', first: true }],
       });
       await undoFlags(user.id);
       for (const s of sessions) expect(await status(probeSession(s))).toBe(401);
@@ -520,7 +543,7 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
 
     it('a lock and an unlock: the unlock wins, and what the lock ended stays ended', async () => {
       const { user, sessions, pat } = await userWithCredentials('lock-unlock');
-      const { a, b, before, secondWaited } = await race(
+      const { a, b, firstAt, secondWaited } = await race(
         user,
         () => edit(adminA, user, { first_name: 'Alpha', is_locked: true }),
         () => edit(adminB, user, { first_name: 'Bravo', is_locked: false })
@@ -531,7 +554,7 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
 
       // Unlocking revokes nothing, and brings nothing back.
       expect(sessionRevocations(user.id)).toEqual([{ reason: 'account_locked', revoked: 2 }]);
-      expect((await revocations(user.id, before)).tokens).toEqual([{ reason: 'account_locked', before: true }]);
+      expect((await revocations(user.id, firstAt)).tokens).toEqual([{ reason: 'account_locked', first: true }]);
       for (const s of sessions) expect(await status(probeSession(s))).toBe(401);
       expect(await status(probeToken(pat))).toBe(401);
       // The account works again with a new sign-in.
@@ -541,7 +564,7 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
     it('a lock and a password reset: both apply, and the reset finds nothing left to revoke', async () => {
       const { user, pat } = await userWithCredentials('lock-reset');
       await addPasskey(user.id);
-      const { a, b, before, secondWaited } = await race(
+      const { a, b, firstAt, secondWaited } = await race(
         user,
         () => edit(adminA, user, { is_locked: true }),
         () => resetPassword(adminB, user, PASSWORD_B)
@@ -554,22 +577,24 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
       expect(after).toMatchObject({ is_locked: true, must_change_password: true });
       expect(await bcrypt.compare(PASSWORD_B, after.password_hash)).toBe(true);
       expect(await passkeyCount(user.id)).toBe(0);
-      const changed = await owner.query<{ later: boolean }>(
-        'SELECT password_changed_at > $2::timestamptz AS later FROM users WHERE id = $1',
-        [user.id, before]
+      // Stamped by the reset's own transaction (password_changed_at is its now()), the one that
+      // waited for the lock.
+      const changed = await owner.query<{ by_reset: boolean | null }>(
+        'SELECT password_changed_at = $2::timestamptz AS by_reset FROM users WHERE id = $1',
+        [user.id, revocationTime(user.id, 'admin_password_reset')]
       );
-      expect(changed.rows[0].later).toBe(true);
+      expect(changed.rows[0].by_reset).toBe(true);
 
       expect(sessionRevocations(user.id)).toEqual([
         { reason: 'account_locked', revoked: 2 },
         { reason: 'admin_password_reset', revoked: 0 },
       ]);
-      expect(await revocations(user.id, before)).toEqual({
+      expect(await revocations(user.id, firstAt)).toEqual({
         sessions: [
-          { reason: 'account_locked', before: true },
-          { reason: 'account_locked', before: true },
+          { reason: 'account_locked', first: true },
+          { reason: 'account_locked', first: true },
         ],
-        tokens: [{ reason: 'account_locked', before: true }],
+        tokens: [{ reason: 'account_locked', first: true }],
       });
       await undoFlags(user.id);
       expect(await status(probeToken(pat))).toBe(401);
@@ -578,7 +603,7 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
     it('two password resets: the later password wins, and the credentials are revoked once', async () => {
       const { user, sessions, pat } = await userWithCredentials('reset-reset');
       await addPasskey(user.id);
-      const { a, b, before, secondWaited } = await race(
+      const { a, b, firstAt, secondWaited } = await race(
         user,
         () => resetPassword(adminA, user, PASSWORD_A),
         () => resetPassword(adminB, user, PASSWORD_B)
@@ -592,12 +617,12 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
       expect(after.must_change_password).toBe(true);
       expect(await bcrypt.compare(PASSWORD_B, after.password_hash)).toBe(true);
       expect(await bcrypt.compare(PASSWORD_A, after.password_hash)).toBe(false);
-      expect(await revocations(user.id, before)).toEqual({
+      expect(await revocations(user.id, firstAt)).toEqual({
         sessions: [
-          { reason: 'admin_password_reset', before: true },
-          { reason: 'admin_password_reset', before: true },
+          { reason: 'admin_password_reset', first: true },
+          { reason: 'admin_password_reset', first: true },
         ],
-        tokens: [{ reason: 'admin_password_reset', before: true }],
+        tokens: [{ reason: 'admin_password_reset', first: true }],
       });
       for (const s of sessions) expect(await status(probeSession(s))).toBe(401);
       expect(await status(probeToken(pat))).toBe(401);
@@ -611,7 +636,7 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
 
     it('a sign-in disable and a lock: the disable ends the sessions, the lock the tokens, each once', async () => {
       const { user, sessions, pat } = await userWithCredentials('disable-lock');
-      const { a, b, before, secondWaited } = await race(
+      const { a, b, firstAt, secondWaited } = await race(
         user,
         () => edit(adminA, user, { login_disabled: true }),
         () => edit(adminB, user, { is_locked: true })
@@ -624,14 +649,20 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
         { reason: 'login_disabled', revoked: 2 },
         { reason: 'account_locked', revoked: 0 },
       ]);
-      expect(await revocations(user.id, before)).toEqual({
+      expect(await revocations(user.id, firstAt)).toEqual({
         sessions: [
-          { reason: 'login_disabled', before: true },
-          { reason: 'login_disabled', before: true },
+          { reason: 'login_disabled', first: true },
+          { reason: 'login_disabled', first: true },
         ],
         // Disabling sign-in kept the token; the lock, after it, ended it.
-        tokens: [{ reason: 'account_locked', before: false }],
+        tokens: [{ reason: 'account_locked', first: false }],
       });
+      // In the lock's own transaction.
+      const byLock = await owner.query<{ by_lock: boolean | null }>(
+        'SELECT revoked_at = $2::timestamptz AS by_lock FROM personal_access_tokens WHERE user_id = $1',
+        [user.id, revocationTime(user.id, 'account_locked')]
+      );
+      expect(byLock.rows).toEqual([{ by_lock: true }]);
       await undoFlags(user.id);
       for (const s of sessions) expect(await status(probeSession(s))).toBe(401);
       expect(await status(probeToken(pat))).toBe(401);
@@ -639,7 +670,7 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
 
     it("a lock and a revocation of the user's tokens: the revocation waits, and finds them revoked", async () => {
       const { user, pat } = await userWithCredentials('lock-revoke-tokens');
-      const { a, b, before, secondWaited } = await race(
+      const { a, b, firstAt, secondWaited } = await race(
         user,
         () => edit(adminA, user, { is_locked: true }),
         () => revokeTokens(adminB, user)
@@ -648,7 +679,7 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
       // The token revocation changes no account, but it takes the user's lock all the same.
       expect(secondWaited).toBe(true);
       expect(b.body.revokedCount).toBe(0);
-      expect((await revocations(user.id, before)).tokens).toEqual([{ reason: 'account_locked', before: true }]);
+      expect((await revocations(user.id, firstAt)).tokens).toEqual([{ reason: 'account_locked', first: true }]);
       await undoFlags(user.id);
       expect(await status(probeToken(pat))).toBe(401);
     });
