@@ -39,6 +39,16 @@ describe('transaction categories, at the same time as a delete', () => {
     return { promise, open };
   };
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  /**
+   * How a write ended, its handler attached as it starts: a refusal that comes while the test
+   * waits on another request (before that one's COMMIT has answered) is no unhandled rejection,
+   * which fails the whole run though every test passed.
+   */
+  const settled = <T>(promise: Promise<T>): Promise<PromiseSettledResult<T>> =>
+    promise.then(
+      (value) => ({ status: 'fulfilled', value }) as const,
+      (reason: unknown) => ({ status: 'rejected', reason }) as const
+    );
   /** Runs `hold` in a request that stays open until `then` has started and had time to wait on it. */
   async function whileHeld<T>(hold: () => Promise<unknown>, then: () => Promise<T>): Promise<PromiseSettledResult<T>> {
     const held = gate();
@@ -49,12 +59,11 @@ describe('transaction categories, at the same time as a delete', () => {
       await release.promise;
     });
     await held.promise;
-    const second = then();
+    const second = settled(then());
     await pause(400);
     release.open();
     await first;
-    const [result] = await Promise.allSettled([second]);
-    return result as PromiseSettledResult<T>;
+    return second;
   }
 
   beforeAll(async () => {
@@ -123,14 +132,14 @@ describe('transaction categories, at the same time as a delete', () => {
       await release.promise;
     });
     await held.promise;
-    const one = first();
+    const one = settled(first());
     await pause(300);
-    const two = second();
+    const two = settled(second());
     await pause(300);
     release.open();
     await holder;
     const outcome = (result: PromiseSettledResult<unknown>) => (result.status === 'fulfilled' ? 'fulfilled' : ((result.reason as { code?: string }).code ?? 'rejected'));
-    const [a, b] = await Promise.allSettled([one, two]);
+    const [a, b] = await Promise.all([one, two]);
     return { first: a, second: b, outcomes: [outcome(a), outcome(b)] };
   }
 
@@ -158,14 +167,14 @@ describe('transaction categories, at the same time as a delete', () => {
       await release.promise;
     });
     await held.promise;
-    const assigning = inTenant(() => assignCategoryRuleMatches(rule.uuid, [low.uuid, middle.uuid, high.uuid], tenant.userId));
+    const assigning = settled(inTenant(() => assignCategoryRuleMatches(rule.uuid, [low.uuid, middle.uuid, high.uuid], tenant.userId)));
     await pause(300);
     // Neither rule matches these two now: their settle takes the earlier rule's categories off.
-    const editing = inTenant(() => sql`UPDATE transactions SET description = 'PLAIN' WHERE id = ANY (${[low.id, high.id]}::int[])`.execute(getDb()));
+    const editing = settled(inTenant(() => sql`UPDATE transactions SET description = 'PLAIN' WHERE id = ANY (${[low.id, high.id]}::int[])`.execute(getDb())));
     await pause(300);
     release.open();
     await holder;
-    const [assigned, edited] = await Promise.allSettled([assigning, editing]);
+    const [assigned, edited] = await Promise.all([assigning, editing]);
     expect(edited.status === 'rejected' ? (edited.reason as { code?: string }).code : 'fulfilled').toBe('fulfilled');
     expect(assigned).toMatchObject({ status: 'fulfilled', value: { assigned: 3, skipped: 0 } });
     const after = await inTenant(() => categoriesOfTransactions([low.id, middle.id, high.id]));
@@ -257,17 +266,19 @@ describe('transaction categories, at the same time as a delete', () => {
     // delete starts meanwhile, then the category's commits.
     const held = gate();
     const release = gate();
-    const removing = inTenant(async () => {
-      await categories.remove(doomed.uuid);
-      held.open();
-      await release.promise;
-    });
+    const removing = settled(
+      inTenant(async () => {
+        await categories.remove(doomed.uuid);
+        held.open();
+        await release.promise;
+      })
+    );
     await held.promise;
-    const deleting = inTenant(() => sql`DELETE FROM transactions WHERE id = ${t.id}`.execute(getDb()));
+    const deleting = settled(inTenant(() => sql`DELETE FROM transactions WHERE id = ${t.id}`.execute(getDb())));
     await pause(300);
     release.open();
     const outcome = (result: PromiseSettledResult<unknown>) => (result.status === 'fulfilled' ? 'fulfilled' : ((result.reason as { code?: string }).code ?? 'rejected'));
-    expect((await Promise.allSettled([removing, deleting])).map(outcome)).toEqual(['fulfilled', 'fulfilled']);
+    expect((await Promise.all([removing, deleting])).map(outcome)).toEqual(['fulfilled', 'fulfilled']);
     expect((await tenant.pool.query('SELECT 1 FROM transactions WHERE id = $1', [t.id])).rowCount).toBe(0);
   });
 
