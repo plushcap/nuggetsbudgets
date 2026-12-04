@@ -36,7 +36,7 @@ root:
 | `frontend` | React, Vite and Radix Themes |
 | `mcp` | the MCP server, mounted at `/api/mcp` |
 | `shared` | the Zod schemas the other three use |
-| `e2e` | the end-to-end tests (Playwright) |
+| `e2e` | the end-to-end tests (Playwright), and the README's screenshots |
 
 To run the checks and tests on your machine, install and build once, from the root:
 

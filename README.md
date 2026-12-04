@@ -12,6 +12,30 @@ sure, and learn from your answers.
 > on the code, see [CONTRIBUTING.md](./CONTRIBUTING.md); to report a vulnerability, see
 > [SECURITY.md](./SECURITY.md).
 
+## A look around
+
+The screenshots show a made-up household; every name and figure in them is invented.
+
+**Home.** Where the month stands: net worth, whether every planned dollar is assigned, what is
+left, the bills still due and the transactions waiting for review.
+
+![Home: net worth, the plan check, what is left this month, bills due and transactions to review, above the month's budget, recent activity and goals](docs/screenshots/home.png)
+
+**Budget.** Each budget item's planned, actual and remaining for the month, grouped by kind,
+beside what is left and the account that holds the envelopes.
+
+![The Budget page for a month: income and expense items with their planned, actual and remaining amounts and a status each](docs/screenshots/budget.png)
+
+**Where the money went.** A month's income on the left, and the categories it was spent in on
+the right.
+
+![The money flow report: two salaries flowing into income, then out to categories such as housing, food, family and savings](docs/screenshots/money-flow.png)
+
+**Retirement.** When the household can retire and how long the savings last, tested across
+many simulated markets.
+
+![The retirement plan's overview: planned and earliest retirement ages, how long the money lasts, how often the plan holds, and a chart of total savings](docs/screenshots/retirement.png)
+
 ## The method
 
 ### Every dollar has a purpose
