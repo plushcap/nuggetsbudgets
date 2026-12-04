@@ -5,7 +5,6 @@ import PageContainer from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import { eyebrowText } from '../components/Eyebrow';
 import EmptyState from '../components/EmptyState';
-import Notice from '../components/Notice';
 import { ViewTabs, type ParamTab } from '../components/TabNav';
 import TransactionListCard from '../components/transactions/TransactionListCard';
 import TransactionPageActions from '../components/transactions/TransactionPageActions';
@@ -119,28 +118,6 @@ const TransactionsPage: React.FC = () => {
         }
         actions={<TransactionPageActions accounts={list.accounts} accountId={list.filters.accountId} from="/transactions" />}
       />
-      {list.filters.basisToTag && (
-        <Notice
-          tone="info"
-          title="Retirement deposits to tag"
-          actions={
-            <Button
-              variant="soft"
-              color="gray"
-              onClick={() => {
-                const next = { ...list.filters };
-                delete next.basisToTag;
-                list.setFilters(next);
-              }}
-            >
-              Show all transactions
-            </Button>
-          }
-        >
-          Deposits into a Roth or mixed retirement account with no tax source said yet, or whose tax year a rule asks you to confirm. Open one and
-          say what it was in its Tax source card: the retirement plan reads it to tax the account’s withdrawals.
-        </Notice>
-      )}
       <ViewTabs label="Views" tabs={views} value={view} onValueChange={chooseView}>
         <TransactionListCard
           list={list}

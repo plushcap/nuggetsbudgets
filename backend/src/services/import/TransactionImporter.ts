@@ -12,7 +12,6 @@ import { createLogger } from '../../utils/logger.js';
 import { numericToCents } from '../../utils/money.js';
 import { rowErrorFields } from '../../utils/logSafeErrors.js';
 import type { BudgetItemMatch, BudgetItemMatcher } from '../BudgetItemMatcher.js';
-import { tagTransactions } from '../retirementBasis/tagger.js';
 import type { BudgetPeriodResolver } from './BudgetPeriodResolver.js';
 import type { MerchantMatcher } from './MerchantMatcher.js';
 import { findManualTransactionMatch, manualEntriesNear, manualMatchCandidates } from './manualMatch.js';
@@ -162,8 +161,6 @@ export class TransactionImporter {
     let failed = 0;
     const failedRows: SimplefinTransaction[] = [];
     const replacedPendingIds = new Set<number>();
-    /** The rows this sync added, for the retirement basis tagger. */
-    const insertedIds: number[] = [];
 
     // Get account import settings for this account
     const accountSettings = await this.getAccountImportSettings(accountId);
@@ -690,7 +687,6 @@ export class TransactionImporter {
 
           if (inserted) {
             imported++;
-            insertedIds.push(inserted.id);
           } else {
             this.logger.warn({ accountId, importTransactionId: tx.id }, 'Transaction was saved meanwhile; not adding it again');
           }
@@ -706,18 +702,6 @@ export class TransactionImporter {
           importTransactionId: tx.id,
           posted: tx.posted
         }, 'Could not import transaction; skipped it and carried on with the others');
-      }
-    }
-
-    // What a retirement account's new rows count as for tax (retirementBasis/tagger.ts): its rules,
-    // else a workplace plan's contribution split. In this transaction, no network I/O; a failure is
-    // logged and leaves them untagged, for a member.
-    if (insertedIds.length > 0) {
-      try {
-        const basis = await this.periods.savepoint(() => tagTransactions(accountId, insertedIds));
-        if (basis.tagged > 0) this.logger.info({ accountId, tagged: basis.tagged, entries: basis.entries }, 'Tagged new retirement transactions with their tax source');
-      } catch (error) {
-        this.logger.error({ ...rowErrorFields(error), accountId }, 'Could not tag new retirement transactions with their tax source; they are left for a member');
       }
     }
 

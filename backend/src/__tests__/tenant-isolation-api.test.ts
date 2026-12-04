@@ -145,8 +145,6 @@ describeDb('Tenant isolation through the API', () => {
     | 'person'
     | 'plan'
     | 'cashFlow'
-    | 'basisEntry'
-    | 'basisRule'
     | 'employer'
     | 'paycheckGroup'
     | 'paycheckCategory'
@@ -391,16 +389,6 @@ describeDb('Tenant isolation through the API', () => {
       [seed.plan.id, m('cash-flow')]
     );
 
-    // A's tax basis: an entry of its transaction, and a rule of its account.
-    seed.basisEntry = await one(
-      `INSERT INTO retirement_basis_entries (account_id, transaction_id, entry_date, kind, source, tax_year, amount, origin) VALUES ($1, $2, app_today(), 'contribution', 'roth', 2024, 1, 'member')`,
-      [seed.account.id, seed.transaction.id]
-    );
-    seed.basisRule = await one(
-      `INSERT INTO retirement_basis_rules (account_id, name, direction, result_kind, result_source) VALUES ($1, $2, 'in', 'contribution', 'roth')`,
-      [seed.account.id, m('basis-rule')]
-    );
-
     // A's paycheck: its employer, a group and a category of its own, the paycheck with its line
     // items (one statement, so its totals hold at COMMIT), a deposit to its transaction, a rule and
     // a document.
@@ -543,7 +531,6 @@ describeDb('Tenant isolation through the API', () => {
       sessions: sessions.a.uuid,
       tags: seed.tag.uuid,
       transactions: seed.transaction.uuid,
-      entries: seed.basisEntry.uuid,
       employers: seed.employer.uuid,
       'paycheck-categories': seed.paycheckCategory.uuid,
       'paycheck-category-rules': seed.paycheckRule.uuid,
@@ -835,14 +822,6 @@ describeDb('Tenant isolation through the API', () => {
     for (const [fix, body] of fixBodies) {
       await refused(`POST /api/budgets/items/:uuid/deletion-fixes/${fix}`, 'POST', `/api/budgets/items/${seed.budgetItem.uuid}/deletion-fixes/${fix}`, body);
     }
-    // A's tax basis, with bodies the routes accept.
-    await refused('PATCH /api/retirement-basis/rules/:uuid', 'PATCH', `/api/retirement-basis/rules/${seed.basisRule.uuid}`, { name: HIJACK });
-    await refused('DELETE /api/retirement-basis/rules/:uuid', 'DELETE', `/api/retirement-basis/rules/${seed.basisRule.uuid}`);
-    await refused('PATCH /api/retirement-basis/entries/:uuid', 'PATCH', `/api/retirement-basis/entries/${seed.basisEntry.uuid}`, { notes: HIJACK });
-    await refused('PUT /api/retirement-basis/transactions/:transactionUuid', 'PUT', `/api/retirement-basis/transactions/${seed.transaction.uuid}`, { entries: [] });
-    await refused('POST /api/retirement-basis/accounts/:accountUuid/entries', 'POST', `/api/retirement-basis/accounts/${seed.account.uuid}/entries`, {
-      kind: 'correction', source: 'roth', tax_year: 2024, amount: '1.00', entry_date: '2024-01-01',
-    });
     // A's paychecks, with bodies the routes accept: the paycheck isn't B's (404), nor is the
     // person, employer or category a body names (400 INVALID_REFERENCE).
     const paycheck = `/api/paychecks/${seed.paycheck.uuid}`;

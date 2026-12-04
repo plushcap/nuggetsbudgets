@@ -8,7 +8,6 @@ export * from './tagRules';
 export * from './merchantRuleSuggestions';
 export * from './goals';
 export * from './retirement';
-export * from './retirementBasis';
 export * from './paychecks';
 export * from './w2s';
 export * from './payYears';

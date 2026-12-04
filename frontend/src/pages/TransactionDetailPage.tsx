@@ -26,7 +26,6 @@ import PageHeader from '../components/PageHeader';
 import LoadError from '../components/LoadError';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import DetailLayout from '../components/DetailLayout';
-import TaxSourceCard from '../components/transactions/TaxSourceCard';
 import { ledgerMoney } from '../components/LedgerMoneyFormat';
 import RecordActivity from '../components/RecordActivity';
 import RecordNotifyBanner from '../components/RecordNotifyBanner';
@@ -144,18 +143,14 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
 
         <DetailLayout
           side={
-            <>
-              {/* A retirement account's transaction: which money it is (nothing for another account's). */}
-              <TaxSourceCard transactionUuid={transaction.uuid} />
-              <TransactionSidebar
-                transaction={transaction}
-                attachments={attachments}
-                splitEditor={splitEditor}
-                saving={editor.saving}
-                confirmAsync={confirmAsync}
-                locked={locked}
-              />
-            </>
+            <TransactionSidebar
+              transaction={transaction}
+              attachments={attachments}
+              splitEditor={splitEditor}
+              saving={editor.saving}
+              confirmAsync={confirmAsync}
+              locked={locked}
+            />
           }
         >
           <TransactionInfoCard

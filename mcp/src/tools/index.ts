@@ -16,7 +16,6 @@ import { ANNOTATION_TOOLS } from './annotations.js';
 import { NOTIFICATION_TOOLS } from './notifications.js';
 import { SETTINGS_TOOLS } from './settings.js';
 import { RETIREMENT_TOOLS } from './retirement.js';
-import { RETIREMENT_BASIS_TOOLS } from './retirementBasis.js';
 import { PAYCHECK_TOOLS } from './paychecks.js';
 import { W2_TOOLS } from './w2s.js';
 import { PAY_YEAR_TOOLS } from './payYears.js';
@@ -40,7 +39,6 @@ export const TOOL_AREAS: readonly { readonly area: string; readonly tools: reado
   { area: 'Notifications', tools: NOTIFICATION_TOOLS },
   { area: 'Settings', tools: SETTINGS_TOOLS },
   { area: 'Retirement', tools: RETIREMENT_TOOLS },
-  { area: 'Retirement tax sources', tools: RETIREMENT_BASIS_TOOLS },
   { area: 'Paychecks', tools: PAYCHECK_TOOLS },
   { area: 'W-2s', tools: W2_TOOLS },
   { area: 'Pay years', tools: PAY_YEAR_TOOLS },

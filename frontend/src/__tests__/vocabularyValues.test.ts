@@ -84,14 +84,6 @@ const NOT_VOCABULARY: Record<string, { values: string[]; why: string }> = {
     values: ['income', 'expense'],
     why: 'which add form the page shows (?kind=), not a value it sends',
   },
-  [join('components', 'accounts', 'RothBasisDialogs.tsx')]: {
-    values: ['pre_tax', 'after_tax'],
-    why: "a conversion's source money (a retirement basis source, BASIS_SOURCES), not a paycheck category's treatment",
-  },
-  [join('components', 'transactions', 'taxSourceForm.ts')]: {
-    values: ['pre_tax', 'after_tax'],
-    why: "a deposit's or withdrawal's part (mapped to a retirement basis source), not a paycheck category's treatment",
-  },
   [join('components', 'retirement', 'RetirementOverview.tsx')]: {
     values: ['taxes'],
     why: "the year table's view (the whole year, or its taxes), not a paycheck line group",

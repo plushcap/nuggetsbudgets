@@ -322,13 +322,12 @@ describe('Edit account tabs', () => {
     expect(server.calls('POST /investments/cost-basis-method')[0]!.body).toEqual({ account_uuid: brokerage.uuid, security_uuid: OTHER_FUND, method: 'lifo', drip_enabled: false });
   });
 
-  it('saves how withdrawals are taxed, with the kind’s suggestion as the hint, and links to the Roth basis and Retirement', async () => {
+  it('saves how withdrawals are taxed, with the kind’s suggestion as the hint, and links to Retirement', async () => {
     const server = serve(rothIra);
     renderPage(edit(rothIra, 'taxes'));
     const taxedAs = await screen.findByRole('combobox', { name: 'Taxed as' });
     expect(screen.getByText('Suggested from the kind (Roth IRA): Roth.')).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Owner' })).toHaveTextContent('Morgan');
-    expect(screen.getByRole('link', { name: /Roth basis/ })).toHaveAttribute('href', `/accounts/${rothIra.uuid}?tab=roth`);
     expect(screen.getByRole('link', { name: /Retirement → Accounts/ })).toHaveAttribute('href', '/retirement?tab=accounts');
 
     await userEvent.click(taxedAs);

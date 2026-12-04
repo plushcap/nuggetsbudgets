@@ -1017,14 +1017,13 @@ describe('Retirement planning routes', () => {
       try {
         let answer = await model(scenario.uuid);
         expect(answer.model.cash_flows.find((f) => f.uuid === changed.uuid)).toBeUndefined();
-        // The workplace plan's Roth part, taken before 59½ with no basis recorded, is said too (ROTH_BASIS_MISSING).
-        expect(answer.warnings.filter((w) => w.code !== 'ROTH_BASIS_MISSING')).toEqual([expect.objectContaining({ code: 'CASH_FLOW_INVALID', account_uuid: null, cash_flow_uuid: changed.uuid })]);
+        expect(answer.warnings).toEqual([expect.objectContaining({ code: 'CASH_FLOW_INVALID', account_uuid: null, cash_flow_uuid: changed.uuid })]);
         expect(answer.cash_flows.find((f) => f.uuid === changed.uuid)?.left_out).toMatchObject({
           flow: { uuid: changed.uuid, name: 'Pension', start: { kind: 'person_age', age_years: 75 }, end: { kind: 'person_age', age_years: 70 } },
           problem: expect.stringContaining('end before it starts'),
         });
         // The base plan reads its own flow, whole.
-        expect((await model(basePlan.uuid)).warnings.filter((w) => w.code !== 'ROTH_BASIS_MISSING')).toEqual([]);
+        expect((await model(basePlan.uuid)).warnings).toEqual([]);
 
         // A change of another field is taken: the problem is the start's and the end's.
         const renamed = await put(`/api/retirement/plans/${scenario.uuid}/cash-flows/${changed.uuid}`, { amount: 1200 });
@@ -1038,7 +1037,7 @@ describe('Retirement planning routes', () => {
         const mended = await put(`/api/retirement/plans/${scenario.uuid}/cash-flows/${changed.uuid}`, { start_age_years: 66 });
         expect(mended.status, JSON.stringify(mended.body)).toBe(200);
         answer = await model(scenario.uuid);
-        expect(answer.warnings.filter((w) => w.code !== 'ROTH_BASIS_MISSING')).toEqual([]);
+        expect(answer.warnings).toEqual([]);
         expect(answer.model.cash_flows.find((f) => f.uuid === changed.uuid)).toMatchObject({ amount_cents: 120_000, start: { kind: 'person_age', age_years: 66 }, end: { kind: 'person_age', age_years: 70 } });
         expect(answer.cash_flows.find((f) => f.uuid === changed.uuid)?.left_out).toBeUndefined();
       } finally {
@@ -1109,9 +1108,8 @@ describe('Retirement planning routes', () => {
       try {
         const answer = await model(scenario.uuid);
         expect(answer.model.settings.phases).toMatchObject({ slow_go_age: 75, no_go_age: 78 });
-        // The workplace plan's Roth part, taken before 59½ with no basis recorded, is said too (ROTH_BASIS_MISSING).
-        expect(answer.warnings.filter((w) => w.code !== 'ROTH_BASIS_MISSING')).toEqual([expect.objectContaining({ code: 'SETTINGS_INVALID', account_uuid: null })]);
-        expect((await model(basePlan.uuid)).warnings.filter((w) => w.code !== 'ROTH_BASIS_MISSING')).toEqual([]);
+        expect(answer.warnings).toEqual([expect.objectContaining({ code: 'SETTINGS_INVALID', account_uuid: null })]);
+        expect((await model(basePlan.uuid)).warnings).toEqual([]);
       } finally {
         await put(`/api/retirement/plans/${basePlan.uuid}`, { settings: before }).expect(200);
         await put(`/api/retirement/plans/${scenario.uuid}`, { settings: {} }).expect(200);

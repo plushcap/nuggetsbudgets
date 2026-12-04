@@ -3,16 +3,6 @@ import { CATEGORY_DESIGNATIONS } from './categories.js';
 import { z } from 'zod';
 import { accountGroup, accountType, assetType } from './primitives.js';
 import { transactionReviewStatus, transactionStatus, transactionType } from './transactions.js';
-import {
-  BASIS_ENTRY_KINDS,
-  BASIS_MATCH_METHODS,
-  BASIS_ORIGINS,
-  BASIS_RULE_DIRECTIONS,
-  BASIS_RULE_KINDS,
-  BASIS_RULE_SOURCES,
-  BASIS_SOURCES,
-  BASIS_TAX_YEAR_RULES,
-} from './retirementBasis.js';
 import { PAYCHECK_COUNTS_AS, PAYCHECK_EFFECTS, PAYCHECK_TAX_TREATMENTS } from './paychecks.js';
 import { W2_BOX12_CODES, W2_LINE_BOXES } from './w2s.js';
 import {
@@ -300,14 +290,6 @@ export const RETIREMENT_VOCABULARIES = {
   'retirement_cash_flows.start_kind': CASH_FLOW_START_KINDS,
   'retirement_cash_flows.end_kind': CASH_FLOW_END_KINDS,
   'retirement_cash_flows.inflation_class': INFLATION_CLASSES,
-  'retirement_basis_entries.kind': BASIS_ENTRY_KINDS,
-  'retirement_basis_entries.source': BASIS_SOURCES,
-  'retirement_basis_entries.origin': BASIS_ORIGINS,
-  'retirement_basis_rules.direction': BASIS_RULE_DIRECTIONS,
-  'retirement_basis_rules.match_method': BASIS_MATCH_METHODS,
-  'retirement_basis_rules.result_kind': BASIS_RULE_KINDS,
-  'retirement_basis_rules.result_source': BASIS_RULE_SOURCES,
-  'retirement_basis_rules.tax_year_rule': BASIS_TAX_YEAR_RULES,
 } as const satisfies Record<string, readonly string[]>;
 
 /**

@@ -5,7 +5,6 @@ import type {
   PersonSocialSecurityYear,
   PersonHealthcareYear,
   ProjectionYear,
-  ProjectionYearRothLayers,
   ProjectionYearTax,
   RetirementFilingStatus,
   RetirementMilestone,
@@ -14,7 +13,6 @@ import type {
   RetirementModelCashFlow,
   RetirementModelPerson,
   RetirementProjection,
-  RothOrdering,
   SustainableSpending,
   TreatmentCents,
 } from './retirementModel.js';
@@ -98,24 +96,15 @@ import { flowRealRate, flowSpan, flowYearCents, milestoneMonthIndex, modelTiming
  *   least gross that covers it; the tax only grows with the gross, at a marginal rate below 100%).
  *   A taxable account's withdrawal is its `gains_fraction` (else the plan's gains share) long-term
  *   gains; a mixed account's after-tax part's is that share of ordinary income (a workplace plan's
- *   after-tax earnings); traditional and pension money is ordinary income; HSA, 529 and cash
- *   are untaxed. Roth money with no layers recorded is untaxed too, at any age; an account with
- *   layers (`roth_layers`) has its withdrawals taken in the IRS's order (an IRA's contributions,
- *   then conversions oldest first, then earnings; a workplace plan's designated Roth money pro rata
- *   between its basis and earnings, and within the basis by layer): contributions free; a
- *   conversion owes the 10% if taken within five tax years of its own (the conversion year the
- *   first) before 59½; earnings are income unless taken from 59½ once five tax years have passed
- *   since the first Roth contribution's, and owe the 10% before 59½. A workplace plan's exceptions
- *   (a 457(b)'s, the rule of 55) cover its Roth money as its traditional. Growth goes to the
- *   earnings (the balance less the basis), new Roth contributions (the member's and an employer's)
- *   add to the contributions. In the flat mode taxable earnings are taxed at the traditional rate. An employer's Roth contribution is the employee's ordinary income (not wages for
- *   payroll tax). Payroll tax is on each person's wages (salary and part-time pay) less their HSA
- *   contributions. A part first year is taxed as its months' share of a whole year at its pace:
- *   the recurring income made annual, the tax times months / 12; a lump (a once or every-N-years
- *   flow, and the part of the withdrawal that pays for one) is not made annual but taxed whole, at
- *   what it adds on top of that annual income (see taxWith). The filing status is the year's: a
- *   joint return while a married couple both live, else single (an unmarried couple two single
- *   returns, the income split evenly).
+ *   after-tax earnings); traditional and pension money is ordinary income; Roth, HSA, 529 and cash
+ *   are untaxed (Roth money at any age, owing no 10%). An employer's Roth contribution is the
+ *   employee's ordinary income (not wages for payroll tax). Payroll tax is on each person's wages
+ *   (salary and part-time pay) less their HSA contributions. A part first year is taxed as its
+ *   months' share of a whole year at its pace: the recurring income made annual, the tax times
+ *   months / 12; a lump (a once or every-N-years flow, and the part of the withdrawal that pays for
+ *   one) is not made annual but taxed whole, at what it adds on top of that annual income (see
+ *   taxWith). The filing status is the year's: a joint return while a married couple both live,
+ *   else single (an unmarried couple two single returns, the income split evenly).
  * - **Taxes, `flat` mode:** the flat effective rates, salary (and a Roth match) taxed less the
  *   pre-tax (traditional, HSA) contributions, each withdrawal grossed up by its treatment's rate.
  *   No required distributions.
@@ -173,11 +162,6 @@ export interface ProjectionReport {
   /** The additional tax on early withdrawals over the plan (EARLY_WITHDRAWAL_PENALTY), and its first and last years. */
   early_withdrawal_penalty_cents?: number;
   early_withdrawal_years?: number[];
-  /**
-   * Accounts whose Roth money the plan takes while its holder is under 59½ with no layers recorded
-   * (ROTH_BASIS_MISSING): the plan takes it free of tax and the 10%, as if all contributions.
-   */
-  roth_basis_missing_account_uuids?: string[];
 }
 
 export interface CappedContribution {
@@ -284,44 +268,6 @@ interface Bucket {
   tax: number;
   index: number;
   account: RetirementModelAccount;
-  /** A Roth bucket's layers, when its account has them recorded (roth_layers). */
-  roth?: RothState;
-}
-
-/**
- * A Roth bucket's layers as the projection runs: what is left of its contributions and of each
- * conversion; the rest of the balance is earnings, so growth (and a loss) is the earnings' without
- * a step of its own. The rates are the year's, set before its withdrawal.
- */
-interface RothState {
-  ordering: RothOrdering;
-  contributions: number;
-  /**
-   * The conversions left, oldest first: the tax year of each, its cents, and of them the part that
-   * was taxable when converted (only that owes the 10% within the five years: 26 USC
-   * 408A(d)(3)(F)), which comes out of the conversion first (Treas. Reg. 1.408A-6, Q&A 8).
-   */
-  convYears: number[];
-  convCents: number[];
-  convTaxable: number[];
-  /** The tax year the five-year clock of the earnings starts in. */
-  firstYear: number;
-  /** This year: the share of the earnings taken that is taxed as income (not a qualified distribution). */
-  earningsOrdinary: number;
-  /** This year: the additional tax's rate on earnings, and on a conversion inside its five years, taken early with no exception. */
-  earlyPenalty: number;
-}
-
-/** A conversion owes the 10% on what is taken within five tax years of its own, the conversion year the first (26 USC 408A(d)(3)(F)). */
-const CONVERSION_YEARS = 5;
-/** Earnings are a qualified distribution from 59½ once five tax years have passed since the first Roth contribution's (26 USC 408A(d)(2)). */
-const QUALIFIED_YEARS = 5;
-
-/** A place in a year's withdrawal order: a bucket, or a layered Roth bucket's free part (`freeOnly`) or its rest. */
-interface YearSlot {
-  bucket: Bucket;
-  freeOnly: boolean;
-  rank: number;
 }
 
 interface PersonState {
@@ -646,22 +592,6 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       limitHolder: inPlanOwner ?? firstPlan,
       limit: contributionLimitKind(account),
     });
-    // The Roth bucket's layers, when the account has them (made above, by the balance or a contribution).
-    const layers = account.roth_layers;
-    const rothBucket = own.get('roth');
-    if (layers && rothBucket) {
-      const conversions = [...layers.conversions].filter((c) => c.cents > 0).sort((a, b) => a.tax_year - b.tax_year);
-      rothBucket.roth = {
-        ordering: layers.ordering,
-        contributions: Math.max(0, layers.contributions_cents),
-        convYears: conversions.map((c) => c.tax_year),
-        convCents: conversions.map((c) => c.cents),
-        convTaxable: conversions.map((c) => Math.min(c.cents, Math.max(0, c.taxable_cents ?? c.cents))),
-        firstYear: layers.first_tax_year ?? startYear,
-        earningsOrdinary: 1,
-        earlyPenalty: 0,
-      };
-    }
   }
   // Where a surplus is saved: the first taxable account of its own, else the first cash account (never a
   // mixed account's part). With neither, an implicit cash bucket keeps it ("Unallocated savings"),
@@ -705,12 +635,6 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     const owner = bucket.account.owner_person_uuid === null ? undefined : states.get(bucket.account.owner_person_uuid);
     return owner?.person.in_plan ? owner : firstPlan;
   };
-  /** The Roth buckets with layers, and whether any account has them (the years then carry their breakdown). */
-  const rothBuckets = buckets.filter((bucket) => bucket.roth !== undefined);
-  const anyLayers = rothBuckets.length > 0;
-  /** The Roth buckets without layers: the plan can't tell what their early withdrawals owe (ROTH_BASIS_MISSING). */
-  const unlayeredRoth = buckets.filter((bucket) => bucket.treatment === 'roth' && bucket.roth === undefined && bucket.account.uuid !== UNALLOCATED_SAVINGS_UUID);
-  const traditionalRate = taxRate('traditional');
   // Required distributions: each traditional bucket with the in-plan person whose age governs it (its owner, else the first in-plan person).
   const rmdBuckets = federal
     ? buckets
@@ -815,7 +739,6 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         tax: federal ? { ...FLAT_YEAR_TAX, mode: 'federal', marginal_rate_percent: 0 } : FLAT_YEAR_TAX,
         surplus_cents: 0,
         shortfall_cents: 0,
-        ...(anyLayers ? { roth_layers: { contributions_cents: 0, conversions_cents: 0, earnings_cents: 0, taxable_earnings_cents: 0, penalty_cents: 0 } } : {}),
       });
       continue;
     }
@@ -1072,12 +995,10 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       entry.memberParts.forEach(([bucket], i) => {
         const cents = memberShares[i] ?? 0;
         bucket.balance += cents;
-        if (bucket.roth) bucket.roth.contributions += cents;
         if (bucket.treatment === 'traditional' || bucket.treatment === 'hsa') pretaxContributions += cents;
         if (bucket.treatment === 'hsa') hsaByOwner.set(entry.ownerUuid ?? '', (hsaByOwner.get(entry.ownerUuid ?? '') ?? 0) + cents);
       });
       entry.employerBucket.balance += employer;
-      if (entry.employerBucket.roth) entry.employerBucket.roth.contributions += employer;
       if (entry.employerBucket.treatment === 'roth') employerRoth += employer;
       memberContributions += member;
       contributions += member + employer;
@@ -1110,156 +1031,30 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     // the year they turned 55; an heir's, after the holder's death); under 65 for an HSA's taken
     // for other than medical costs. Penalized traditional money comes after every other source
     // but an HSA's (whose penalty is higher), so the plan takes the free money first.
-    /** The share of the year the bucket's holder (alive) is under 59½, 65 for an HSA: 0 for a holder who died (an heir's money owes no 10%). */
-    const underAgeShare = (bucket: Bucket): number => {
-      const holder = holderOf(bucket);
-      if (!holder || !aliveOf(holder)) return 0;
-      return overlap(yearStart, yearEnd, Number.NEGATIVE_INFINITY, holder.birthIndex + (bucket.treatment === 'hsa' ? MEDICARE_AGE_MONTHS : EARLY_ACCESS_AGE_MONTHS)) / months;
-    };
     /**
-     * The share of the year a withdrawal from the bucket owes the additional tax: under its age (59½,
-     * 65 for an HSA) with no exception. A workplace plan's money, pre-tax and Roth alike: a 457(b)'s
-     * never owes it, and the rule of 55 frees it from the month its holder left work in or after the year they turned 55.
+     * The share of the year a withdrawal from the bucket owes the additional tax: its holder (alive;
+     * an heir's money owes none) under its age (59½, 65 for an HSA) with no exception. A workplace
+     * plan's money: a 457(b)'s never owes it, and the rule of 55 frees it from the month its holder
+     * left work in or after the year they turned 55.
      */
     const earlyShareOf = (bucket: Bucket): number => {
       const holder = holderOf(bucket);
       if (!holder || !aliveOf(holder)) return 0;
-      if (bucket.treatment === 'hsa') return underAgeShare(bucket);
+      if (bucket.treatment === 'hsa') return overlap(yearStart, yearEnd, Number.NEGATIVE_INFINITY, holder.birthIndex + MEDICARE_AGE_MONTHS) / months;
       if (bucket.account.early_withdrawal_exempt) return 0;
       let until = holder.birthIndex + EARLY_ACCESS_AGE_MONTHS;
       if (holder.ruleOf55Index !== null && (bucket.account.rule_of_55 ?? contributionLimitKind(bucket.account) === 'workplace')) until = Math.min(until, holder.ruleOf55Index);
       return overlap(yearStart, yearEnd, Number.NEGATIVE_INFINITY, until) / months;
     };
     const penaltyShare = new Map<Bucket, number>();
-    // A Roth bucket's year: the earnings are income until they are a qualified distribution (from
-    // 59½ once five tax years have passed since the first Roth contribution's; after the holder's
-    // death, once the five years have), and what owes the 10% owes it for the early share of the year.
-    for (const bucket of rothBuckets) {
-      const roth = bucket.roth as RothState;
-      roth.earningsOrdinary = year >= roth.firstYear + QUALIFIED_YEARS ? underAgeShare(bucket) : 1;
-      roth.earlyPenalty = earlyShareOf(bucket) * EARLY_WITHDRAWAL_PENALTY;
-    }
-    // A Roth bucket with no layers taken while its holder is under 59½: said, once each (ROTH_BASIS_MISSING).
-    const unlayeredEarly = new Set<Bucket>(report ? unlayeredRoth.filter((bucket) => underAgeShare(bucket) > 0) : []);
-    const noteUnlayered = (bucket: Bucket, take: number): void => {
-      if (take <= 0 || !report || !unlayeredEarly.has(bucket)) return;
-      const list = (report.roth_basis_missing_account_uuids ??= []);
-      if (!list.includes(bucket.account.uuid)) list.push(bucket.account.uuid);
-    };
-    const rothYear: ProjectionYearRothLayers | undefined = anyLayers
-      ? { contributions_cents: 0, conversions_cents: 0, earnings_cents: 0, taxable_earnings_cents: 0, penalty_cents: 0 }
-      : undefined;
-    /** What {@link rothTake} last worked out: the income tax's base and the additional tax, in cents. */
-    let rothOrdinary = 0;
-    let rothPenalty = 0;
-    /**
-     * Taking `take` from a Roth bucket with layers: an IRA's contributions first, then its
-     * conversions oldest first, then earnings; a workplace plan's pro rata, its basis (and within it
-     * each layer) by its share of the balance. Sets rothOrdinary (the earnings taxed as income) and
-     * rothPenalty (the 10% on conversions inside their five years and on earnings, taken early);
-     * `apply` takes the layers and counts the year's breakdown. Allocates nothing.
-     */
-    const rothTake = (bucket: Bucket, roth: RothState, take: number, apply: boolean): void => {
-      rothOrdinary = 0;
-      rothPenalty = 0;
-      if (take <= 0) return;
-      let fromContributions: number;
-      let fromConversions = 0;
-      let penaltyFloat = 0;
-      let earnings: number;
-      if (roth.ordering === 'ira') {
-        let left = take;
-        fromContributions = Math.min(left, Math.max(0, roth.contributions));
-        left -= fromContributions;
-        for (let i = 0; i < roth.convCents.length && left > 0; i += 1) {
-          const piece = Math.min(left, roth.convCents[i] ?? 0);
-          if (piece <= 0) continue;
-          const taxable = Math.min(piece, roth.convTaxable[i] ?? 0);
-          if (year < (roth.convYears[i] ?? 0) + CONVERSION_YEARS) penaltyFloat += taxable * roth.earlyPenalty;
-          fromConversions += piece;
-          left -= piece;
-          if (apply) {
-            roth.convCents[i] = (roth.convCents[i] ?? 0) - piece;
-            roth.convTaxable[i] = (roth.convTaxable[i] ?? 0) - taxable;
-          }
-        }
-        earnings = left;
-      } else {
-        let basis = Math.max(0, roth.contributions);
-        for (let i = 0; i < roth.convCents.length; i += 1) basis += roth.convCents[i] ?? 0;
-        const balance = Math.max(0, bucket.balance);
-        const basisPart = basis <= 0 ? 0 : balance <= basis ? Math.min(take, basis) : Math.min(basis, Math.round((take * basis) / balance));
-        for (let i = 0; i < roth.convCents.length; i += 1) {
-          const cents = roth.convCents[i] ?? 0;
-          if (cents <= 0) continue;
-          const piece = Math.min(cents, basisPart - fromConversions, Math.round((basisPart * cents) / basis));
-          if (piece <= 0) continue;
-          const taxable = Math.min(piece, roth.convTaxable[i] ?? 0);
-          if (year < (roth.convYears[i] ?? 0) + CONVERSION_YEARS) penaltyFloat += taxable * roth.earlyPenalty;
-          fromConversions += piece;
-          if (apply) {
-            roth.convCents[i] = cents - piece;
-            roth.convTaxable[i] = (roth.convTaxable[i] ?? 0) - taxable;
-          }
-        }
-        fromContributions = Math.min(Math.max(0, roth.contributions), basisPart - fromConversions);
-        earnings = take - fromContributions - fromConversions;
-      }
-      penaltyFloat += earnings * roth.earlyPenalty;
-      rothOrdinary = Math.round(earnings * roth.earningsOrdinary);
-      rothPenalty = Math.round(penaltyFloat);
-      if (apply) {
-        roth.contributions -= fromContributions;
-        if (rothYear) {
-          rothYear.contributions_cents += fromContributions;
-          rothYear.conversions_cents += fromConversions;
-          rothYear.earnings_cents += earnings;
-          rothYear.taxable_earnings_cents += rothOrdinary;
-          rothYear.penalty_cents += rothPenalty;
-        }
-      }
-    };
     for (const bucket of buckets) {
       if (bucket.treatment !== 'traditional' && bucket.treatment !== 'hsa') continue;
       const early = earlyShareOf(bucket);
       if (early > 0) penaltyShare.set(bucket, early);
     }
     const penaltyRateOf = (bucket: Bucket): number => (penaltyShare.get(bucket) ?? 0) * (bucket.treatment === 'hsa' ? HSA_NON_MEDICAL_PENALTY : EARLY_WITHDRAWAL_PENALTY);
-    // Layered Roth money that owes tax or the 10% this year is drawn with penalized traditional
-    // money (5.5), after the free money; its free part, the basis that comes out first without
-    // either (an IRA's contributions, then its conversions up to the first owing the 10%), keeps
-    // the Roth's own place. Such a bucket has two slots in the year's order: its free part, capped
-    // (rothFreePrefix), and the rest. A workplace plan's take is always part earnings: one slot, costly.
-    const costlyRoth = new Set<Bucket>();
-    for (const bucket of rothBuckets) {
-      const roth = bucket.roth as RothState;
-      if (roth.earlyPenalty > 0 || roth.earningsOrdinary > 0) costlyRoth.add(bucket);
-    }
     const rankOf = (bucket: Bucket): number => (bucket.treatment === 'traditional' && penaltyShare.has(bucket) ? 5.5 : WITHDRAWAL_RANK[bucket.treatment]);
-    const yearSlots: YearSlot[] =
-      penaltyShare.size === 0 && costlyRoth.size === 0
-        ? withdrawalOrder.map((bucket) => ({ bucket, freeOnly: false, rank: 0 }))
-        : withdrawalOrder
-            .flatMap((bucket): YearSlot[] => {
-              if (!costlyRoth.has(bucket)) return [{ bucket, freeOnly: false, rank: rankOf(bucket) }];
-              const rest: YearSlot = { bucket, freeOnly: false, rank: 5.5 };
-              return (bucket.roth as RothState).ordering === 'ira' ? [{ bucket, freeOnly: true, rank: rankOf(bucket) }, rest] : [rest];
-            })
-            .sort((a, b) => a.rank - b.rank || a.bucket.index - b.bucket.index);
-    /**
-     * What of a layered Roth IRA comes out first free of tax and the 10% this year, as its layers
-     * stand: its contributions, then each conversion in order up to the first whose taxable part
-     * owes the 10% (a conversion's taxable part comes out first).
-     */
-    const rothFreePrefix = (roth: RothState): number => {
-      let free = Math.max(0, roth.contributions);
-      for (let i = 0; i < roth.convCents.length; i += 1) {
-        const young = year < (roth.convYears[i] ?? 0) + CONVERSION_YEARS && roth.earlyPenalty > 0;
-        if (young && (roth.convTaxable[i] ?? 0) > 0) break;
-        free += roth.convCents[i] ?? 0;
-      }
-      return free;
-    };
+    const yearOrder = penaltyShare.size === 0 ? withdrawalOrder : [...withdrawalOrder].sort((a, b) => rankOf(a) - rankOf(b) || a.index - b.index);
     const hsaBuckets = buckets.filter((bucket) => bucket.treatment === 'hsa');
     let penalty = 0;
 
@@ -1351,21 +1146,14 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
           } else if (bucket.treatment === 'traditional' || bucket.treatment === 'pension') {
             ordinary += take;
             penaltyHere += Math.round(take * penaltyRateOf(bucket));
-          } else if (bucket.roth) {
-            // Taken in one go after the slots (rothDeferred): its two slots are one take of its layers.
-            return;
           } else if (afterTaxEarnings(bucket)) ordinary += Math.round(take * gainsFractionOf(bucket));
           else if (bucket.treatment === 'taxable') gains += Math.round(take * gainsFractionOf(bucket));
           if (apply) {
             bucket.balance -= take;
             withdrawals[bucket.treatment] += take;
-            noteUnlayered(bucket, take);
           }
         };
-        // What a bucket has left in this call: its balance less what this call took of it. Applied,
-        // a take comes off the balance at once, but a layered Roth bucket's only after its slots
-        // (rothDeferred), so what its first slot took is still to subtract for its second.
-        const left_ = (bucket: Bucket): number => Math.max(0, bucket.balance - (apply && !bucket.roth ? 0 : (took.get(bucket) ?? 0)));
+        const left_ = (bucket: Bucket): number => Math.max(0, bucket.balance - (apply ? 0 : (took.get(bucket) ?? 0)));
         if (proportional) {
           const share = usableTotal > 0 ? Math.min(1, gross / usableTotal) : 0;
           for (const bucket of usable) takeFrom(bucket, share >= 1 ? bucket.balance : Math.floor(bucket.balance * share));
@@ -1378,25 +1166,11 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
             takeFrom(bucket, take);
             left -= take;
           }
-          for (const slot of yearSlots) {
+          for (const bucket of yearOrder) {
             if (left <= 0) break;
-            const { bucket } = slot;
-            const cap = slot.freeOnly && bucket.roth ? Math.max(0, rothFreePrefix(bucket.roth) - (took.get(bucket) ?? 0)) : Number.POSITIVE_INFINITY;
-            const take = Math.min(left_(bucket), left, cap);
+            const take = Math.min(left_(bucket), left);
             takeFrom(bucket, take);
             left -= take;
-          }
-        }
-        // A layered Roth bucket's take, its slots together: its layers in order, taxed as they come out.
-        for (const bucket of rothBuckets) {
-          const take = took.get(bucket) ?? 0;
-          if (take <= 0 || !bucket.roth) continue;
-          rothTake(bucket, bucket.roth, take, apply);
-          ordinary += rothOrdinary;
-          penaltyHere += rothPenalty;
-          if (apply) {
-            bucket.balance -= take;
-            withdrawals.roth += take;
           }
         }
         return { taken, ordinary, gains, penalty: penaltyHere };
@@ -1507,62 +1281,16 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       // A bucket's rate: its flat rate with the early-withdrawal tax on top; an HSA's money for the
       // year's medical costs at none.
       let medicalLeft = medical;
-      /**
-       * A Roth bucket with layers: the rate on taking `take` from it, its flat rate with the
-       * earnings taxed as income at the traditional rate and the 10% on what owes it.
-       */
-      const rothRate = (bucket: Bucket, roth: RothState, take: number): number => {
-        if (take <= 0) return bucket.tax;
-        rothTake(bucket, roth, take, false);
-        return bucket.tax + (rothOrdinary * traditionalRate + rothPenalty) / take;
-      };
-      const rateOf = (bucket: Bucket): number => (bucket.roth ? rothRate(bucket, bucket.roth, Math.max(0, bucket.balance)) : bucket.tax + penaltyRateOf(bucket));
+      const rateOf = (bucket: Bucket): number => bucket.tax + penaltyRateOf(bucket);
       const takeAt = (bucket: Bucket, take: number, rate: number, penaltyRate: number): number => {
         const got = netOf(take, rate);
         bucket.balance -= take;
         withdrawals[bucket.treatment] += take;
         taxes += take - got;
         penalty += Math.round(take * penaltyRate);
-        noteUnlayered(bucket, take);
         return got;
       };
-      /** Taking `take` from a Roth bucket with layers: what reaches the household, its taxes counted. */
-      const rothTakeAt = (bucket: Bucket, roth: RothState, take: number): number => {
-        rothTake(bucket, roth, take, true);
-        const tax = Math.round(take * bucket.tax) + Math.round(rothOrdinary * traditionalRate) + rothPenalty;
-        bucket.balance -= take;
-        withdrawals.roth += take;
-        taxes += tax;
-        penalty += rothPenalty;
-        return take - tax;
-      };
-      /** The next run of a Roth bucket with layers that is taxed at one rate: an IRA's next layer, or a workplace plan's whole balance (pro rata). */
-      const rothPiece = (bucket: Bucket, roth: RothState): number => {
-        const balance = Math.max(0, bucket.balance);
-        if (roth.ordering === 'pro_rata') return balance;
-        if (roth.contributions > 0) return Math.min(balance, roth.contributions);
-        for (let i = 0; i < roth.convCents.length; i += 1) {
-          const cents = roth.convCents[i] ?? 0;
-          if (cents <= 0) continue;
-          // A conversion's taxable part (first) and the rest are taxed at different rates.
-          const taxable = roth.convTaxable[i] ?? 0;
-          return Math.min(balance, taxable > 0 && taxable < cents ? taxable : cents);
-        }
-        return balance;
-      };
-      /** Withdraw a net `need` from a Roth bucket with layers, piece by piece (its free part only, with `freeOnly`); what is still needed. */
-      const withdrawRoth = (bucket: Bucket, roth: RothState, need: number, freeOnly: boolean): number => {
-        let left = need;
-        for (let step = 0; left > 0 && bucket.balance > 0 && step <= roth.convCents.length + 4; step += 1) {
-          const piece = freeOnly ? Math.min(rothPiece(bucket, roth), rothFreePrefix(roth)) : rothPiece(bucket, roth);
-          if (piece <= 0) break;
-          const rate = rothRate(bucket, roth, piece);
-          if (rate >= 1) break;
-          left -= rothTakeAt(bucket, roth, Math.min(piece, grossFor(left, rate)));
-        }
-        return left;
-      };
-      const withdrawFrom = (order: readonly YearSlot[], need: number, medicalFirst = true): number => {
+      const withdrawFrom = (order: readonly Bucket[], need: number, medicalFirst = true): number => {
         let left = need;
         if (medicalFirst) {
           for (const bucket of hsaBuckets) {
@@ -1573,12 +1301,8 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
             left -= takeAt(bucket, take, 0, 0);
           }
         }
-        for (const { bucket, freeOnly } of order) {
+        for (const bucket of order) {
           if (left <= 0) break;
-          if (bucket.roth) {
-            left = withdrawRoth(bucket, bucket.roth, left, freeOnly);
-            continue;
-          }
           const available = Math.max(0, bucket.balance);
           const rate = rateOf(bucket);
           if (available === 0 || rate >= 1) continue;
@@ -1595,30 +1319,13 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         const usable = buckets.filter((bucket) => bucket.balance > 0 && rateOf(bucket) < 1);
         const netAvailable = usable.reduce((sum, bucket) => sum + netOf(bucket.balance, rateOf(bucket)), 0);
         if (netAvailable <= need) {
-          shortfall = withdrawFrom(yearSlots, need, false);
+          shortfall = withdrawFrom(yearOrder, need, false);
         } else {
-          let share = need / netAvailable;
-          // A Roth bucket with layers gives more of its first takes than its average rate says
-          // (contributions come out first, untaxed): the share is found by the net each share
-          // really gives, a few steps of need / net, so the year takes no more than it needs.
-          if (usable.some((bucket) => bucket.roth)) {
-            const netAt = (at: number): number =>
-              usable.reduce((sum, bucket) => {
-                const take = Math.floor(bucket.balance * at);
-                return sum + (bucket.roth ? take - Math.round(take * rothRate(bucket, bucket.roth, take)) : netOf(take, rateOf(bucket)));
-              }, 0);
-            for (let step = 0; step < 8; step += 1) {
-              const got = netAt(share);
-              if (got <= 0 || Math.abs(got - need) < 1) break;
-              share = Math.min(1, (share * need) / got);
-            }
-          }
+          const share = need / netAvailable;
           let got = 0;
           for (const bucket of usable) {
             const take = Math.floor(bucket.balance * share);
-            if (bucket.roth) {
-              got += rothTakeAt(bucket, bucket.roth, take);
-            } else if (bucket.treatment === 'hsa' && take > 0) {
+            if (bucket.treatment === 'hsa' && take > 0) {
               // Its money for the year's medical costs owes no penalty; the rest does.
               const forMedical = Math.min(take, medicalLeft);
               medicalLeft -= forMedical;
@@ -1629,11 +1336,11 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
             }
           }
           // Rounding leaves a few cents either way: the rest in order, or the extra saved.
-          if (got < need) shortfall = withdrawFrom(yearSlots, need - got, false);
+          if (got < need) shortfall = withdrawFrom(yearOrder, need - got, false);
           else save(got - need);
         }
       } else {
-        shortfall = withdrawFrom(yearSlots, -net);
+        shortfall = withdrawFrom(yearOrder, -net);
       }
       yearTax = { ...FLAT_YEAR_TAX, total_cents: taxes, early_withdrawal_penalty_cents: penalty };
     }
@@ -1678,7 +1385,6 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       tax: yearTax,
       surplus_cents: surplus,
       shortfall_cents: shortfall,
-      ...(rothYear ? { roth_layers: rothYear } : {}),
     });
     if (report && penalty > 0) {
       report.early_withdrawal_penalty_cents = (report.early_withdrawal_penalty_cents ?? 0) + penalty;

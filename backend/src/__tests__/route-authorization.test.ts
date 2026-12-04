@@ -226,7 +226,6 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['* /api/goals/*', 'member'],
   ['* /api/household-people/*', 'member'], // retirement planning: shared household data
   ['* /api/retirement/*', 'member'],
-  ['* /api/retirement-basis/*', 'member'], // a retirement account's tax basis: shared household data
   ['* /api/paychecks/*', 'member'], // paystubs' gross-to-net detail: shared household data
   ['* /api/employers/*', 'member'], // an import makes them
   ['* /api/paycheck-categories/*', 'member'], // reading the tree; its changes are above

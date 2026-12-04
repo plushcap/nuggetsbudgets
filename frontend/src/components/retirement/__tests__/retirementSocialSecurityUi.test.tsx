@@ -330,12 +330,6 @@ describe('FiguresCard', () => {
 });
 
 describe('warningFix', () => {
-  it('sends a Roth basis warning to the account page’s Roth basis tab', () => {
-    const account = uuidFor(1, 1);
-    expect(warningFix({ code: 'ROTH_BASIS_MISSING', account_uuid: account, message: '' })).toEqual({ accountPage: account, accountTab: 'roth' });
-    expect(warningFix({ code: 'ROTH_UNTAGGED', account_uuid: account, message: '' })).toEqual({ accountPage: account, accountTab: 'roth' });
-  });
-
   it('sends an out-of-date figure to its own tab, and the earnings test to Social Security', () => {
     expect(warningFix({ code: 'INPUT_STALE', account_uuid: uuidFor(1, 1), message: '' })).toEqual({ tab: 'accounts' });
     expect(warningFix({ code: 'INPUT_STALE', account_uuid: null, person_uuid: A, message: '' })).toEqual({ tab: 'people' });

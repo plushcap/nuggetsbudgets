@@ -43,8 +43,6 @@ export interface TransactionFilters {
   assignee?: TransactionAssigneeFilter;
   /** Only the transactions that came into a closed month after it was closed (Home's warning links to Tasks with it); the bar has no control for it. */
   closedPeriod?: boolean;
-  /** Only the retirement deposits to tag: no tax source said, or a tax year to confirm (Tasks links to it); the bar has no control for it. */
-  basisToTag?: boolean;
 }
 
 type AmountBound = 'amountMin' | 'amountMax';
