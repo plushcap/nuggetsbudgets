@@ -15,6 +15,7 @@ import {
   splitFractions,
   taxSplitProblem,
   type RetirementModelAnswer,
+  type TaxSplit,
   type RetirementModelPerson,
   type RetirementPaycheckHint,
   type RetirementPaycheckJob,
@@ -877,8 +878,9 @@ describe('Accounts: contributions by percent and the employer match', () => {
   });
 
   it('reads a mixed account’s deferrals as pre-tax and Roth amounts, and sends them as an amount and its split', () => {
-    // A split with after-tax money in it: the two amounts take all of it.
+    // A split with after-tax money in it: the two amounts take all of it; with neither part, all of it is pre-tax.
     expect(deferralAmounts(1_000_000, { traditional: 0.8, roth: 0.1, taxable: 0.1 })).toEqual({ pretax: 888_889, roth: 111_111 });
+    expect(deferralAmounts(2_000_000, { taxable: 1 })).toEqual({ pretax: 2_000_000, roth: 0 });
     // Amounts as a split (6 decimals, a contribution split's rule) and back, to the cent.
     for (const [pretax, roth] of [
       [2_350_000, 900_000],
@@ -903,7 +905,8 @@ describe('Accounts: contributions by percent and the employer match', () => {
     expect(settingsBody(form, false, false)).not.toHaveProperty('annual_after_tax_contribution');
   });
 
-  it('keeps a mixed account’s split like the balance when its deferrals are left as they were', async () => {
+  /** The account's dialog for a mixed 401(k) of $20,000 a year, split as `split` (its row's own; null: like the balance). */
+  const mixedDialog = async (split: TaxSplit | null, isScenario = false) => {
     const server = serve({ 'PUT /retirement/plans/:uuid/accounts/:accountUuid': fail });
     const base = answerOf();
     const answer: RetirementModelAnswer = {
@@ -912,22 +915,49 @@ describe('Accounts: contributions by percent and the employer match', () => {
       accounts: base.accounts.map((meta) => ({
         ...meta,
         tax_treatment: 'mixed' as const,
-        settings: meta.settings && { ...meta.settings, annual_contribution: '20000.00', contribution_percent: null, contribution_split: null },
+        settings: meta.settings && { ...meta.settings, annual_contribution: '20000.00', contribution_percent: null, contribution_split: split },
       })),
     };
     renderWithProviders(
       <Theme>
-        <RetirementAccounts {...propsOf(answer)} />
+        <RetirementAccounts {...propsOf(answer)} isScenario={isScenario} />
       </Theme>,
     );
     await userEvent.click(await screen.findByRole('button', { name: 'Edit Work 401(k)' }));
     const dialog = await screen.findByRole('dialog');
+    const sent = async () => {
+      await userEvent.click(within(dialog).getByRole('button', { name: isScenario ? 'Save for this scenario' : 'Save for this plan' }));
+      await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
+      return server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body;
+    };
+    return { dialog, sent };
+  };
+
+  it.each([
+    ['like the balance', null],
+    ['of neither pre-tax nor Roth', { taxable: 100 }],
+  ])('keeps a mixed account’s deferrals and split %s when they are left as they were', async (_what, split) => {
+    const { dialog, sent } = await mixedDialog(split);
+    // With neither part, all of it shows as pre-tax: the two amounts are the deferrals.
+    if (split) expect((within(dialog).getByLabelText('Pre-tax deferrals') as HTMLInputElement).value).toMatch(/^\$?20,000(\.00)?$/);
     const expected = within(dialog).getByLabelText(/Expected return/);
     await userEvent.clear(expected);
     await userEvent.type(expected, '6');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
-    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
-    expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body).toMatchObject({ annual_contribution: '20000.00', contribution_split: null, expected_return_percent: '6' });
+    expect(await sent()).toMatchObject({ annual_contribution: '20000.00', contribution_split: split, expected_return_percent: '6' });
+  });
+
+  it('sends a scenario’s changed deferrals with their split, even in the same proportion', async () => {
+    const { dialog, sent } = await mixedDialog(null, true);
+    // Like the balance: 8/9 pre-tax and 1/9 Roth of $20,000, doubled.
+    for (const [label, amount] of [
+      ['Pre-tax deferrals', '35555.56'],
+      ['Roth deferrals', '4444.44'],
+    ] as const) {
+      const field = within(dialog).getByLabelText(label);
+      await userEvent.clear(field);
+      await userEvent.type(field, amount);
+    }
+    expect(await sent()).toEqual({ annual_contribution: '40000.00', contribution_split: { traditional: 88.8889, roth: 11.1111 } });
   });
 
   it('shows a mixed 401(k)’s deferrals as pre-tax and Roth amounts, and fills them from a year of paychecks', async () => {

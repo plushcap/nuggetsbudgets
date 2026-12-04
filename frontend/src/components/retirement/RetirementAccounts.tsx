@@ -113,9 +113,11 @@ const accountSchema = z
 
 /**
  * A mixed account's deferrals (cents) as pre-tax and Roth amounts, by the split they are paid by (its
- * own, else the balance's, in fractions; its other parts left out), as the engine splits them.
+ * own, else the balance's, in fractions; its other parts left out), as the engine splits them; all
+ * pre-tax when the split has neither, so the amounts still add up to the deferrals.
  */
 export function deferralAmounts(cents: number, split: Partial<Record<ModelTaxTreatment, number>> | null): { pretax: number; roth: number } {
+  if ((split?.traditional ?? 0) + (split?.roth ?? 0) <= 0) return { pretax: cents, roth: 0 };
   const [pretax = 0, roth = 0] = splitCents(cents, [
     ['traditional', split?.traditional ?? 0],
     ['roth', split?.roth ?? 0],
@@ -128,7 +130,8 @@ const WHOLE = 100_000_000;
 
 /**
  * Pre-tax and Roth amounts (cents) as a contribution split in percent (6 decimals, adding up to 100,
- * so deferralAmounts gives the amounts back to the cent): a part of 0 left out; null for none.
+ * so deferralAmounts gives the amounts back to the cent for any total to $1,000,000): a part of 0
+ * left out; null for none.
  */
 export function splitOfDeferrals(pretax: number, roth: number): TaxSplit | null {
   const total = pretax + roth;
@@ -364,10 +367,14 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
       if (changed(values, initial, ['included', ...SETTINGS_FIELDS])) {
         const opened = settingsBody(initial, mixed, takesAfterTax);
         const body = settingsBody(values, mixed, takesAfterTax);
-        // Deferrals left as they were: the split stays the row's own (null: like the balance), not one
-        // worked out from the amounts, which would drop its other parts and stop following the balance.
-        if (mixed && values.contribution_kind === 'amount' && !changed(values, initial, ['contribution_kind', 'pretax_contribution', 'roth_contribution'])) {
-          body.contribution_split = opened.contribution_split = (meta.settings?.contribution_split as TaxSplit | null | undefined) ?? null;
+        // A mixed account's deferrals by amount: the split the dialog opened with is the row's own
+        // (null: like the balance). Left as they were, they keep it, rather than one worked out from
+        // the amounts, which would drop its other parts and stop following the balance; changed,
+        // their split is sent (a scenario's too) whenever it differs from it.
+        if (mixed && initial.contribution_kind === 'amount') {
+          const own = (meta.settings?.contribution_split as TaxSplit | null | undefined) ?? null;
+          opened.contribution_split = own;
+          if (values.contribution_kind === 'amount' && !changed(values, initial, ['pretax_contribution', 'roth_contribution'])) body.contribution_split = own;
         }
         // Only the switch changed: only the switch is sent, the rest of the row left as it is.
         // A scenario stores only what changed here; the rest keeps following the base plan.
