@@ -3,7 +3,7 @@ import { Box } from '@radix-ui/themes';
 import { ResponsiveBar } from '@nivo/bar';
 import { centsAmount, paycheckEffect, type PaycheckCategoryTree, type PaycheckReport } from '@nuggets/shared';
 import { colorsByPlace, useChartTheme, type ChartColors } from '../../hooks/useChartTheme';
-import { axisTicks } from '../../utils/chartAxis';
+import { axisTicks, everyPeriod } from '../../utils/chartAxis';
 import { sumCents } from '../../utils/currency';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { formatCalendarMonth } from '../../utils/dateUtils';
@@ -15,13 +15,23 @@ import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 
 /**
  * Gross pay split into take-home and each group that comes off it: one stacked bar for each period
- * of a paycheck summary (a month or a year: Reports → Paychecks, the Paychecks tab), in its order,
- * each the paychecks of that period added up. The groups are the ledger's own: each is a part of
- * its own, keyed by its uuid and named by its name, so a group called "Take-home" is one too.
+ * of a paycheck summary (a month or a year: Reports → Paychecks, the Paychecks tab), oldest first,
+ * each the paychecks of that period added up, and an empty one for each period between them that
+ * has none, so a gap in pay shows. The groups are the ledger's own: each is a part of its own,
+ * keyed by its uuid and named by its name, so a group called "Take-home" is one too.
  */
 
 /** One period of a summary: a bar. */
-type Period = PaycheckReport['periods'][number];
+type Period = Pick<PaycheckReport['periods'][number], 'period' | 'gross_pay' | 'net_pay' | 'totals'>;
+
+/** The summary's periods, oldest first, with an empty one for each period between them that has no paychecks. */
+function withGaps(periods: readonly Period[]): Period[] {
+  const first = periods[0];
+  const last = periods[periods.length - 1];
+  if (!first || !last) return [];
+  const byKey = new Map(periods.map((period) => [period.period, period]));
+  return everyPeriod(first.period, last.period).map((key) => byKey.get(key) ?? { period: key, gross_pay: 0, net_pay: 0, totals: [] });
+}
 
 /** A period's name: "Jan" in a year's months ("January 2026" in full), "2026" for a year. */
 export const periodName = (period: string, short = true): string =>
@@ -73,13 +83,14 @@ const LABELS = { wide: 24, narrow: 8 } as const;
 interface GrossPayChartProps {
   /** The figure's title ("Where gross pay went"). */
   title: string;
-  /** The summary: its periods are the bars, and what they are ("month", "year") heads the data table and counts them under the chart. */
+  /** The summary: its periods are the bars, and what they are ("month", "year") heads the data table and counts the ones with pay under the chart. */
   report: PaycheckReport;
   tree: PaycheckCategoryTree | undefined;
 }
 
 const GrossPayChart: React.FC<GrossPayChartProps> = ({ title, report, tree }) => {
-  const { periods, period: unit } = report;
+  const unit = report.period;
+  const periods = useMemo(() => withGaps(report.periods), [report.periods]);
   const chart = useChartTheme();
   const narrow = useMediaQuery(NARROW);
   const parts = useMemo(() => chartParts(periods, tree, chart), [periods, tree, chart]);
@@ -88,7 +99,7 @@ const GrossPayChart: React.FC<GrossPayChartProps> = ({ title, report, tree }) =>
   const colorOf = new Map(parts.map((part) => [part.key, part.color]));
   const labelOf = (key: string | number) => parts.find((part) => part.key === key)?.label ?? String(key);
   const sum = (pick: (period: Period) => number) => ledgerMoney(centsAmount(sumCents(periods.map(pick))));
-  const summary = `${sum((period) => period.gross_pay)} gross pay in ${periods.length} ${unit}${periods.length === 1 ? '' : 's'}, ${sum((period) => period.net_pay)} of it taken home.`;
+  const summary = `${sum((period) => period.gross_pay)} gross pay in ${report.periods.length} ${unit}${report.periods.length === 1 ? '' : 's'}, ${sum((period) => period.net_pay)} of it taken home.`;
   return (
     <ChartFigure
       card

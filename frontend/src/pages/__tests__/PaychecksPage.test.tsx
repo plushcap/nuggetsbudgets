@@ -181,6 +181,23 @@ describe('Paychecks', () => {
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Where gross pay went, by month' })).not.toBeInTheDocument());
   });
 
+  it('shows a month without pay as an empty bar, not by leaving it out', async () => {
+    const [october, november] = monthSummary.periods;
+    show('/paychecks', {
+      'GET /paychecks/summary': (req: ApiRequest) =>
+        req.query.get('period') === 'month' ? { ...monthSummary, periods: [{ ...october, period: '2026-08' }, november] } : yearSummary,
+    });
+    const chart = await screen.findByRole('region', { name: 'Where gross pay went, by month' });
+    // August and November had pay; September and October none. The count is of the months with pay.
+    expect(bar.props?.data.map((row) => [row.bar, row.take_home])).toEqual([
+      ['2026-08', 390],
+      ['2026-09', 0],
+      ['2026-10', 0],
+      ['2026-11', 1839.5],
+    ]);
+    expect(chart).toHaveTextContent('$3,000.00 gross pay in 2 months, $2,229.50 of it taken home.');
+  });
+
   it('filters by person, and by every year, through the address', async () => {
     const user = userEvent.setup();
     show();
