@@ -15,18 +15,18 @@ import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 
 /**
  * Gross pay split into take-home and each group that comes off it, one stacked bar per period
- * (Reports → Paychecks: a month or a year) or per paycheck (the Paychecks tab), the bars in the
- * order given. The groups are the ledger's own: each is a part of its own, keyed by its uuid and
+ * (a month or a year: Reports → Paychecks, the Paychecks tab), everyone's paychecks from every
+ * employer added up in it, the bars in the order given. The groups are the ledger's own: each is a part of its own, keyed by its uuid and
  * named by its name, so a group called "Take-home" is one too.
  */
 
 /** One bar: a period's or a paycheck's take-home and group totals (pre-signed, as the API answers them). */
 export interface GrossPayBar {
-  /** Unique along the chart: a period ("2026-01"), a paycheck's uuid. */
+  /** Unique along the chart: a period ("2026-01", "2026"). */
   key: string;
-  /** Its label along the bottom ("Jan", "Nov 30"). */
+  /** Its label along the bottom ("Jan", "2026"). */
   label: string;
-  /** Its name in the tooltip and the data table ("January 2026", "Nov 30, 2026 · Robin"). */
+  /** Its name in the tooltip and the data table ("January 2026", "2026"). */
   name: string;
   gross_pay: number;
   net_pay: number;
@@ -93,8 +93,8 @@ const LABELS = { wide: 24, narrow: 8 } as const;
 interface GrossPayChartProps {
   /** The figure's title ("Where gross pay went"). */
   title: string;
-  /** What a bar is ("period", "paycheck"): the data table's first column, and the sentence under the chart's count. */
-  unit: 'period' | 'year' | 'month' | 'paycheck';
+  /** What a bar is ("period", "month"): the data table's first column, and the sentence under the chart's count. */
+  unit: 'period' | 'year' | 'month';
   bars: readonly GrossPayBar[];
   tree: PaycheckCategoryTree | undefined;
 }
