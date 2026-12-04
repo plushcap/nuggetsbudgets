@@ -5,10 +5,11 @@ import {
   assetType,
   budgetExpenseType,
   contributionLimitOfSubtype,
+  contributionSplitSchema,
   earlyAccessOfSubtype,
+  takesAfterTaxMoney,
   spendingFate,
   type RetirementSpendingBasis,
-  type RothLayersAnswer,
   planHorizonYears,
   budgetItemStatus,
   budgetPriority,
@@ -82,7 +83,6 @@ import {
 } from './RetirementPlanService.js';
 import { accountReading, planAccountInclusion, readSplit } from './accountReading.js';
 import { accountHoldings, chooseAllocation, storedMix, type AccountHoldings } from '../investments/AccountAllocationService.js';
-import { modelLayersOf, rothLayers } from '../retirementBasis/layers.js';
 
 const logger = createLogger({ service: 'RetirementModelService' });
 
@@ -513,9 +513,6 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
   // Accounts.
   const balances = await accountBalanceService.tryGetBalances(accounts.map((a) => a.id));
   const { priced: holdings } = await accountHoldings(accounts.map((a) => a.id));
-  // The Roth layers, facts of the accounts (the same in every plan and scenario): what their tax
-  // entries say their Roth money is made of, as of today (retirementBasis/layers.ts).
-  const basisLayers = await rothLayers(accounts.map((a) => a.id), today);
   const accountRowOf = new Map(merged.accounts.map((r) => [r.account_uuid, r]));
   const modelAccounts: RetirementModelAccount[] = [];
   const accountsMeta: RetirementModelAnswer['accounts'] = [];
@@ -579,12 +576,15 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
         included,
         annual_contribution_cents: row ? numericToCents(row.annual_contribution) : 0,
         annual_employer_contribution_cents: row ? numericToCents(row.annual_employer_contribution) : 0,
+        // After-tax money is a workplace plan's: one stored before the account's treatment or kind changed isn't paid.
+        annual_after_tax_contribution_cents: row && takesAfterTaxMoney({ tax_treatment: treatment, subtype: account.subtype }) ? numericToCents(row.annual_after_tax_contribution) : 0,
+        after_tax_to_roth: row?.after_tax_to_roth ?? true,
         allocation,
         fee_percent: held?.feePercent ?? 0,
         expected_return_percent: row && row.expected_return_percent !== null ? Number(row.expected_return_percent) : null,
         tax_split: taxSplit,
         tax_split_as_of: mixed ? account.tax_split_as_of : null,
-        contribution_split: mixed && row ? readSplit(row.contribution_split) : null,
+        contribution_split: mixed && row ? readSplit(row.contribution_split, contributionSplitSchema) : null,
         employer_contribution_treatment: (row?.employer_contribution_treatment ?? employerContributionTreatment.enum.traditional) as EmployerContributionTreatment,
         gains_fraction: gainsFraction(treatment, taxSplit, held, balanceCents),
         // Which IRS limit a traditional or Roth account's contributions are capped at: an IRA's, or a workplace plan's.
@@ -599,7 +599,6 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
         early_withdrawal_exempt: early.exempt,
         rule_of_55: treatment === taxTreatment.enum.mixed || early.rule_of_55,
         contributions_as_of: row ? row.contributions_as_of : null,
-        ...modelBasisOf(basisLayers.get(account.id), treatment as TaxTreatment, taxSplit, row?.employer_contribution_treatment === employerContributionTreatment.enum.roth),
       });
     }
     accountsMeta.push({
@@ -831,28 +830,6 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
 /** {@link buildRetirementModel} in a short transaction of `tenantId`'s, for a route with none open (tenantNetworkHandler). */
 export function readRetirementModel(tenantId: number, planUuid: string): Promise<RetirementModelAnswer> {
   return withTenant(tenantId, () => buildRetirementModel(planUuid));
-}
-
-/**
- * An account's Roth layers and untagged deposits for the model: only for money that holds Roth (a
- * Roth account, a mixed account's Roth part, a traditional plan's employer Roth money), and only what is recorded (none: the fields left out,
- * so a model without them reads as before).
- */
-function modelBasisOf(
-  layers: RothLayersAnswer | undefined,
-  treatment: TaxTreatment,
-  taxSplit: Partial<Record<string, number>> | null,
-  employerRoth: boolean,
-): Pick<RetirementModelAccount, 'roth_layers' | 'untagged_transactions'> {
-  if (!layers) return {};
-  // A traditional workplace plan whose employer pays in as Roth has Roth money in the plan too.
-  const holdsRoth = treatment === 'roth' || (treatment === 'mixed' && (taxSplit?.roth ?? 0) > 0) || (treatment === 'traditional' && employerRoth);
-  if (!holdsRoth) return {};
-  const model = modelLayersOf(layers);
-  return {
-    ...(model ? { roth_layers: model } : {}),
-    ...(layers.untagged.count > 0 ? { untagged_transactions: layers.untagged } : {}),
-  };
 }
 
 /** Whole dollars, as a warning says an amount. */

@@ -12,7 +12,10 @@ import {
   RETIREMENT_RETURN_SETS,
   defaultPre65MonthlyCents,
   projectRetirement,
+  splitFractions,
+  taxSplitProblem,
   type RetirementModelAnswer,
+  type TaxSplit,
   type RetirementModelPerson,
   type RetirementPaycheckHint,
   type RetirementPaycheckJob,
@@ -28,7 +31,7 @@ import RetirementPeople from '../RetirementPeople';
 import RetirementSocialSecurity from '../RetirementSocialSecurity';
 import RetirementHealthcare from '../RetirementHealthcare';
 import RetirementSpending, { fateText, loanEndUnset } from '../RetirementSpending';
-import RetirementAccounts, { settingsBody } from '../RetirementAccounts';
+import RetirementAccounts, { deferralAmounts, settingsBody, splitOfDeferrals } from '../RetirementAccounts';
 import RetirementAssumptions from '../RetirementAssumptions';
 import RetirementCashFlows from '../RetirementCashFlows';
 import { createDefaultRetirementAccountForm } from '../../../types/forms';
@@ -165,6 +168,8 @@ function answerOf(over: Partial<RetirementModelAnswer> = {}, people: RetirementM
           included: true,
           annual_contribution: '0.00',
           annual_employer_contribution: '0.00',
+          annual_after_tax_contribution: '0.00',
+          after_tax_to_roth: true,
           contribution_split: null,
           employer_contribution_treatment: 'traditional',
           expected_return_percent: null,
@@ -826,13 +831,13 @@ describe('Accounts: contributions by percent and the employer match', () => {
     expect(row).toHaveTextContent('Match 50% up to 6%');
     await userEvent.click(within(row).getByRole('button', { name: 'Edit Work 401(k)' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByLabelText('Your contributions')).toHaveValue('10');
+    expect(within(dialog).getByLabelText('Your deferrals')).toHaveValue('10');
     expect(within(dialog).getByText(/salary, within the IRS limits/)).toBeInTheDocument();
     expect(within(dialog).getByLabelText('Employer match')).toHaveValue('50');
     expect(within(dialog).getByLabelText('Match up to')).toHaveValue('6');
     await userEvent.click(within(dialog).getByRole('combobox', { name: 'You add' }));
     await userEvent.click(await screen.findByRole('option', { name: 'An amount a year' }));
-    await userEvent.type(within(dialog).getByLabelText('Your contributions'), '23000');
+    await userEvent.type(within(dialog).getByLabelText('Pre-tax deferrals'), '23000');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
     expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body).toMatchObject({
@@ -860,15 +865,143 @@ describe('Accounts: contributions by percent and the employer match', () => {
 
   it('sends a percent with no amount, and an amount with no percent', () => {
     const form = createDefaultRetirementAccountForm();
-    expect(settingsBody({ ...form, contribution_kind: 'percent', contribution_percent: '8', annual_contribution: 5000 }, false)).toMatchObject({
+    expect(settingsBody({ ...form, contribution_kind: 'percent', contribution_percent: '8', annual_contribution: 5000 }, false, false)).toMatchObject({
       annual_contribution: '0.00',
       contribution_percent: '8',
       employer_match_percent: null,
       employer_match_limit_percent: null,
     });
-    expect(settingsBody({ ...form, contribution_kind: 'amount', contribution_percent: '8', annual_contribution: 5000 }, false)).toMatchObject({
+    expect(settingsBody({ ...form, contribution_kind: 'amount', contribution_percent: '8', annual_contribution: 5000 }, false, false)).toMatchObject({
       annual_contribution: '5000.00',
       contribution_percent: null,
+    });
+  });
+
+  it('reads a mixed account’s deferrals as pre-tax and Roth amounts, and sends them as an amount and its split', () => {
+    // A split with after-tax money in it: the two amounts take all of it; with neither part, all of it is pre-tax.
+    expect(deferralAmounts(1_000_000, { traditional: 0.8, roth: 0.1, taxable: 0.1 })).toEqual({ pretax: 888_889, roth: 111_111 });
+    expect(deferralAmounts(2_000_000, { taxable: 1 })).toEqual({ pretax: 2_000_000, roth: 0 });
+    // Amounts as a split (6 decimals, a contribution split's rule) and back, to the cent.
+    for (const [pretax, roth] of [
+      [2_350_000, 900_000],
+      [2_212_001, 1_037_999],
+      [1, 2_999_999],
+    ] as const) {
+      const split = splitOfDeferrals(pretax, roth)!;
+      expect(taxSplitProblem(split, 'contribution')).toBeNull();
+      expect(deferralAmounts(pretax + roth, splitFractions(split))).toEqual({ pretax, roth });
+    }
+    expect(splitOfDeferrals(2_350_000, 900_000)).toEqual({ traditional: 72.307692, roth: 27.692308 });
+    expect(splitOfDeferrals(3_250_000, 0)).toEqual({ traditional: 100 });
+    expect(splitOfDeferrals(0, 0)).toBeNull();
+    const form = { ...createDefaultRetirementAccountForm(), pretax_contribution: 22_120.01, roth_contribution: 10_379.99, annual_after_tax_contribution: 40_300 };
+    expect(settingsBody(form, true, true)).toMatchObject({
+      annual_contribution: '32500.00',
+      contribution_split: { traditional: 68.061569, roth: 31.938431 },
+      annual_after_tax_contribution: '40300.00',
+      after_tax_to_roth: true,
+    });
+    // An IRA takes no after-tax money: none is sent.
+    expect(settingsBody(form, false, false)).not.toHaveProperty('annual_after_tax_contribution');
+  });
+
+  /** The account's dialog for a mixed 401(k) of $20,000 a year, split as `split` (its row's own; null: like the balance). */
+  const mixedDialog = async (split: TaxSplit | null, isScenario = false) => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/accounts/:accountUuid': fail });
+    const base = answerOf();
+    const answer: RetirementModelAnswer = {
+      ...base,
+      model: { ...base.model, accounts: base.model.accounts.map((a) => ({ ...a, tax_treatment: 'mixed' as const, tax_split: { traditional: 0.8, roth: 0.1, taxable: 0.1 }, contribution_percent: null })) },
+      accounts: base.accounts.map((meta) => ({
+        ...meta,
+        tax_treatment: 'mixed' as const,
+        settings: meta.settings && { ...meta.settings, annual_contribution: '20000.00', contribution_percent: null, contribution_split: split },
+      })),
+    };
+    renderWithProviders(
+      <Theme>
+        <RetirementAccounts {...propsOf(answer)} isScenario={isScenario} />
+      </Theme>,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Work 401(k)' }));
+    const dialog = await screen.findByRole('dialog');
+    const sent = async () => {
+      await userEvent.click(within(dialog).getByRole('button', { name: isScenario ? 'Save for this scenario' : 'Save for this plan' }));
+      await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
+      return server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body;
+    };
+    return { dialog, sent };
+  };
+
+  it.each([
+    ['like the balance', null],
+    ['of neither pre-tax nor Roth', { taxable: 100 }],
+  ])('keeps a mixed account’s deferrals and split %s when they are left as they were', async (_what, split) => {
+    const { dialog, sent } = await mixedDialog(split);
+    // With neither part, all of it shows as pre-tax: the two amounts are the deferrals.
+    if (split) expect((within(dialog).getByLabelText('Pre-tax deferrals') as HTMLInputElement).value).toMatch(/^\$?20,000(\.00)?$/);
+    const expected = within(dialog).getByLabelText(/Expected return/);
+    await userEvent.clear(expected);
+    await userEvent.type(expected, '6');
+    expect(await sent()).toMatchObject({ annual_contribution: '20000.00', contribution_split: split, expected_return_percent: '6' });
+  });
+
+  it('sends a scenario’s changed deferrals with their split, even in the same proportion', async () => {
+    const { dialog, sent } = await mixedDialog(null, true);
+    // Like the balance: 8/9 pre-tax and 1/9 Roth of $20,000, doubled.
+    for (const [label, amount] of [
+      ['Pre-tax deferrals', '35555.56'],
+      ['Roth deferrals', '4444.44'],
+    ] as const) {
+      const field = within(dialog).getByLabelText(label);
+      await userEvent.clear(field);
+      await userEvent.type(field, amount);
+    }
+    expect(await sent()).toEqual({ annual_contribution: '40000.00', contribution_split: { traditional: 88.8889, roth: 11.1111 } });
+  });
+
+  it('shows a mixed 401(k)’s deferrals as pre-tax and Roth amounts, and fills them from a year of paychecks', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/accounts/:accountUuid': fail });
+    const base = answerOf({
+      paycheck_hints: [
+        {
+          person_uuid: SAM,
+          last_pay_date: '2026-11-13',
+          jobs: [],
+          earnings: { window_start: '2025-11-18', window_end: '2026-11-17', annual_cents: null, regular_annual_cents: 0, irregular_cents: 0, unavailable: 'not_paid_recently' },
+          deferrals: null,
+          premiums: null,
+          contributions_by_year: [{ year: 2026, through: '2026-11-13', pretax_cents: 2_212_001, roth_cents: 1_037_999, after_tax_cents: 4_030_000 }],
+        },
+      ],
+    });
+    const answer: RetirementModelAnswer = {
+      ...base,
+      model: { ...base.model, accounts: base.model.accounts.map((a) => ({ ...a, tax_treatment: 'mixed' as const, tax_split: { traditional: 0.9221, roth: 0.0779 }, contribution_percent: null })) },
+      accounts: base.accounts.map((meta) => ({
+        ...meta,
+        tax_treatment: 'mixed' as const,
+        settings: meta.settings && { ...meta.settings, annual_contribution: '70000.00', contribution_percent: null },
+      })),
+    };
+    renderWithProviders(
+      <Theme>
+        <RetirementAccounts {...propsOf(answer)} />
+      </Theme>,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Work 401(k)' }));
+    const dialog = await screen.findByRole('dialog');
+    // $70,000 split like the balance: 92.21% pre-tax, 7.79% Roth.
+    expect((within(dialog).getByLabelText('Pre-tax deferrals') as HTMLInputElement).value).toMatch(/^\$?64,547(\.00)?$/);
+    expect((within(dialog).getByLabelText('Roth deferrals') as HTMLInputElement).value).toMatch(/^\$?5,453(\.00)?$/);
+    expect(within(dialog).queryByText('Your contributions are split like the balance')).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Use 2026’s paychecks' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body).toMatchObject({
+      annual_contribution: '32500.00',
+      contribution_split: { traditional: 68.061569, roth: 31.938431 },
+      annual_after_tax_contribution: '40300.00',
     });
   });
 });
@@ -1028,7 +1161,8 @@ describe('Paycheck hints: what the paychecks say, beside the plan’s figures', 
     last_pay_date: '2026-11-13',
     jobs: [job()],
     earnings: { window_start: '2025-11-18', window_end: TODAY, annual_cents: 9_800_000, regular_annual_cents: 9_490_000, irregular_cents: 310_000, unavailable: null },
-    deferrals: { year: 2026, total_cents: 1_200_000, roth_cents: 200_000, limit_cents: 3_250_000, catch_up_cents: 800_000, limit_year: 2026, employer_match_cents: 300_000 },
+    deferrals: { year: 2026, total_cents: 1_200_000, roth_cents: 200_000, after_tax_cents: 0, limit_cents: 3_250_000, catch_up_cents: 800_000, limit_year: 2026, employer_match_cents: 300_000 },
+    contributions_by_year: [],
     premiums: {
       monthly_cents: 25_000,
       by_category: [
@@ -1106,10 +1240,47 @@ describe('Paycheck hints: what the paychecks say, beside the plan’s figures', 
     expect(row).toHaveTextContent(`From paychecks, 2026: ${whole(300_000)} match`);
     await userEvent.click(within(row).getByRole('button', { name: 'Edit Work 401(k)' }));
     const dialog = await screen.findByRole('dialog');
-    const note = within(dialog).getByText('From Sam’s paychecks, 2026 so far').closest('[role="note"]') as HTMLElement;
+    const note = within(dialog).getByText('From Sam’s paychecks').closest('[role="note"]') as HTMLElement;
     expect(note).toHaveTextContent(
-      `Deferrals ${whole(1_200_000)} of ${whole(3_250_000)} (2026’s limit, with the ${whole(800_000)} catch-up), ${whole(200_000)} of it Roth; the employer’s match ${whole(300_000)}.`,
+      `Deferrals in 2026 so far ${whole(1_200_000)} of ${whole(3_250_000)} (2026’s limit, with the ${whole(800_000)} catch-up), ${whole(200_000)} of it Roth; the employer’s match ${whole(300_000)}.`,
     );
+  });
+
+  it('Accounts: puts a year of paychecks in a 401(k)’s deferrals and after-tax money, converted to Roth', async () => {
+    // The answer only records the request (a failed save keeps the dialog open).
+    const server = serve({ 'PUT /retirement/plans/:uuid/accounts/:accountUuid': fail });
+    const years = [
+      { year: 2025, through: '2025-12-19', pretax_cents: 2_000_000, roth_cents: 350_000, after_tax_cents: 3_800_000 },
+      { year: 2026, through: '2026-11-13', pretax_cents: 2_212_001, roth_cents: 1_037_999, after_tax_cents: 4_030_000 },
+    ];
+    const hint = hintOf({ deferrals: { ...hintOf().deferrals!, after_tax_cents: 4_030_000 }, contributions_by_year: years });
+    renderWithProviders(
+      <Theme>
+        <RetirementAccounts {...propsOf(answerOf({ paycheck_hints: [hint] }))} />
+      </Theme>,
+    );
+    const table = await screen.findByRole('region', { name: 'Accounts in Our plan' });
+    const row = within(table).getByRole('row', { name: /Work 401\(k\)/ });
+    expect(row).toHaveTextContent(`From paychecks, 2026: ${whole(1_200_000)} of ${whole(3_250_000)}, ${whole(4_030_000)} after tax`);
+    await userEvent.click(within(row).getByRole('button', { name: 'Edit Work 401(k)' }));
+    const dialog = await screen.findByRole('dialog');
+    const note = within(dialog).getByText('From Sam’s paychecks').closest('[role="note"]') as HTMLElement;
+    // This year's after-tax money once, in the year's line by source.
+    expect(note).not.toHaveTextContent('which the deferral limit');
+    expect(note).toHaveTextContent(`2025: pre-tax ${whole(2_000_000)}, Roth ${whole(350_000)}, after-tax ${whole(3_800_000)}`);
+    expect(note).toHaveTextContent(`2026 to Nov 13, 2026: pre-tax ${whole(2_212_001)}, Roth ${whole(1_037_999)}, after-tax ${whole(4_030_000)}`);
+    await userEvent.click(within(note).getByRole('button', { name: 'Use 2026’s paychecks' }));
+    // A traditional 401(k): one deferrals figure, pre-tax and Roth together.
+    expect((within(dialog).getByLabelText('Pre-tax deferrals') as HTMLInputElement).value).toMatch(/^\$?32,500(\.00)?$/);
+    expect((within(dialog).getByLabelText('After-tax contributions') as HTMLInputElement).value).toMatch(/^\$?40,300(\.00)?$/);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body).toMatchObject({
+      annual_contribution: '32500.00',
+      contribution_percent: null,
+      annual_after_tax_contribution: '40300.00',
+      after_tax_to_roth: true,
+    });
   });
 
   it.each([

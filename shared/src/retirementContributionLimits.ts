@@ -8,8 +8,10 @@
  * - **Workplace plans** (401(k), 403(b), governmental 457, the TSP): a person's own deferrals, over
  *   every such account of theirs, at most `elective_deferral` (26 USC 402(g)), plus the catch-up from
  *   the year they turn 50 (414(v)), the larger one for the years they turn 60 to 63 (SECURE 2.0). An
- *   account's member and employer money together, less the catch-up, at most `annual_additions`
- *   (415(c)), and at most the person's wages.
+ *   account's deferrals less their catch-up (the part of the person's deferrals that year past
+ *   `elective_deferral`), its employer money and its after-tax money together at most
+ *   `annual_additions` (415(c)), and at most the person's wages. After-tax money isn't a deferral:
+ *   only 415(c) holds it, and it is cut before the employer's money (the plan stops taking it).
  * - **IRAs**: traditional and Roth together, at most `ira` plus `ira_catch_up` from 50 (219(b)(5)).
  * - **SEP IRAs**: employer money (a self-employed person's own counts as it): the member's and the
  *   employer's together at most the 415(c) limit and 25% of the person's wages (408(j), 404(h));
@@ -151,4 +153,38 @@ export function earlyAccessOfSubtype(subtype: string | null | undefined): { exem
   const exempt = /\b457 ?b?\b/.test(words);
   const rule = !/\bira\b/.test(words) && (exempt || /\b(401 ?k|403 ?b\d*|401 ?a|tsp)\b/.test(words) || /\bthrift savings plan\b/.test(words));
   return { exempt, rule_of_55: rule };
+}
+
+/**
+ * Which IRS limit an account's contributions are under: a mixed account is a workplace plan; a
+ * traditional or Roth account the kind its `contribution_limit` says (an IRA's, a SEP's, a
+ * workplace plan's, as contributionLimitOfSubtype reads its subtype; absent, a workplace plan's;
+ * null, none but the wages: `wages`); an HSA its own; any other kind none. An inherited account
+ * takes no contributions, whatever its treatment.
+ */
+export function contributionLimitKind(account: {
+  tax_treatment: string | null;
+  contribution_limit?: ContributionLimitKind | null | undefined;
+}): ContributionLimitKind | 'hsa' | 'wages' | null {
+  if (account.contribution_limit === 'inherited') return 'inherited';
+  switch (account.tax_treatment) {
+    case 'mixed':
+      return 'workplace';
+    case 'traditional':
+    case 'roth':
+      return account.contribution_limit === undefined ? 'workplace' : (account.contribution_limit ?? 'wages');
+    case 'hsa':
+      return 'hsa';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Whether an account takes after-tax (not Roth) money from its member: a workplace plan's, as the
+ * projection reads it ({@link contributionLimitKind} of its subtype). The plans refuse after-tax
+ * money for any other account.
+ */
+export function takesAfterTaxMoney(account: { tax_treatment: string | null; subtype: string | null | undefined }): boolean {
+  return contributionLimitKind({ tax_treatment: account.tax_treatment, contribution_limit: contributionLimitOfSubtype(account.subtype) }) === 'workplace';
 }

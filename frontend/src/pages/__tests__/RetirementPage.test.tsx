@@ -739,7 +739,11 @@ describe('RetirementPage', () => {
     expect(within(dialog).getByRole('link', { name: 'Edit on the account →' })).toHaveAttribute('href', `/accounts/edit/${K401}?tab=taxes`);
     expect(within(dialog).queryByRole('combobox', { name: 'How withdrawals are taxed' })).toBeNull();
     expect(within(dialog).queryByRole('combobox', { name: 'Owner' })).toBeNull();
-    // The plan's own split of the contributions: refused until it adds up.
+    // The plan's own split of the contributions, for a percent of salary (an amount is pre-tax and
+    // Roth amounts): refused until it adds up.
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'You add' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'A percent of salary' }));
+    await userEvent.type(within(dialog).getByLabelText('Your deferrals'), '10');
     await userEvent.click(within(dialog).getByRole('switch', { name: /Your contributions are split like the balance/ }));
     const roth = within(dialog).getByLabelText('Roth');
     await userEvent.clear(roth);

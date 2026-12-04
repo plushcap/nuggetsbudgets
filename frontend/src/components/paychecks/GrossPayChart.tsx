@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
 import { Box } from '@radix-ui/themes';
 import { ResponsiveBar } from '@nivo/bar';
-import { centsAmount, paycheckEffect, type PaycheckCategoryTree, type PaycheckGroupTotal, type PaycheckReport } from '@nuggets/shared';
+import { centsAmount, paycheckEffect, type PaycheckCategoryTree, type PaycheckReport } from '@nuggets/shared';
 import { colorsByPlace, useChartTheme, type ChartColors } from '../../hooks/useChartTheme';
-import { axisTicks } from '../../utils/chartAxis';
+import { axisTicks, everyPeriod } from '../../utils/chartAxis';
 import { sumCents } from '../../utils/currency';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { formatCalendarMonth } from '../../utils/dateUtils';
@@ -14,72 +14,62 @@ import { ChartTooltipBox } from '../reports/TrendChart';
 import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 
 /**
- * Gross pay split into take-home and each group that comes off it, one stacked bar per period
- * (Reports → Paychecks: a month or a year) or per paycheck (the Paychecks tab), the bars in the
- * order given. The groups are the ledger's own: each is a part of its own, keyed by its uuid and
- * named by its name, so a group called "Take-home" is one too.
+ * Gross pay split into take-home and each group that comes off it: one stacked bar for each period
+ * of a paycheck summary (a month or a year: Reports → Paychecks, the Paychecks tab), oldest first,
+ * each the paychecks of that period added up, and an empty one for each period between them that
+ * has none, so a gap in pay shows. The groups are the ledger's own: each is a part of its own,
+ * keyed by its uuid and named by its name, so a group called "Take-home" is one too.
  */
 
-/** One bar: a period's or a paycheck's take-home and group totals (pre-signed, as the API answers them). */
-export interface GrossPayBar {
-  /** Unique along the chart: a period ("2026-01"), a paycheck's uuid. */
-  key: string;
-  /** Its label along the bottom ("Jan", "Nov 30"). */
-  label: string;
-  /** Its name in the tooltip and the data table ("January 2026", "Nov 30, 2026 · Robin"). */
-  name: string;
-  gross_pay: number;
-  net_pay: number;
-  totals: readonly PaycheckGroupTotal[];
+/** One period of a summary: a bar. */
+type Period = Pick<PaycheckReport['periods'][number], 'period' | 'gross_pay' | 'net_pay' | 'totals'>;
+
+/** The summary's periods, oldest first, with an empty one for each period between them that has no paychecks. */
+function withGaps(periods: readonly Period[]): Period[] {
+  const first = periods[0];
+  const last = periods[periods.length - 1];
+  if (!first || !last) return [];
+  const byKey = new Map(periods.map((period) => [period.period, period]));
+  return everyPeriod(first.period, last.period).map((key) => byKey.get(key) ?? { period: key, gross_pay: 0, net_pay: 0, totals: [] });
 }
 
 /** A period's name: "Jan" in a year's months ("January 2026" in full), "2026" for a year. */
 export const periodName = (period: string, short = true): string =>
   /^\d{4}-\d{2}$/.test(period) ? formatCalendarMonth(period, 'en-US', short ? { month: 'short' } : { month: 'long', year: 'numeric' }) : period;
 
-/** A summary period's bar (Reports → Paychecks; the Paychecks tab by year). */
-export const periodBar = (period: PaycheckReport['periods'][number]): GrossPayBar => ({
-  key: period.period,
-  label: periodName(period.period),
-  name: periodName(period.period, false),
-  gross_pay: period.gross_pay,
-  net_pay: period.net_pay,
-  totals: period.totals,
-});
-
 /** The chart's key of a bar's place, and of take-home pay: neither can be a group's (a uuid), whatever the groups are called. */
 const BAR_KEY = 'bar';
 const TAKE_HOME_KEY = 'take_home';
 
-/** One part of the chart: its series key (a group's uuid, or take-home's), its name, and its figure in a bar. */
+/** One part of the chart: its series key (a group's uuid, or take-home's), its name, and its figure in a period. */
 interface ChartPart {
   key: string;
   label: string;
-  of: (bar: GrossPayBar) => number;
+  of: (period: Period) => number;
 }
 
 /**
  * The chart's parts of gross pay, bottom up, each with its colour from the theme: take-home in the
- * accent, then each group that comes off pay and has some in the bars, in the tree's order, as
+ * accent, then each group that comes off pay and has some in the periods, in the tree's order, as
  * printed, in the series colour of its place among the tree's groups that come off pay, from the
  * second on (the first is the brand's accent).
  */
-function chartParts(bars: readonly GrossPayBar[], tree: PaycheckCategoryTree | undefined, chart: ChartColors): (ChartPart & { color: string })[] {
+function chartParts(periods: readonly Period[], tree: PaycheckCategoryTree | undefined, chart: ChartColors): (ChartPart & { color: string })[] {
   const groups = inOrder(
-    bars.flatMap((bar) => bar.totals.filter((total) => total.amount !== 0).map((total) => total.group)),
+    periods.flatMap((period) => period.totals.filter((total) => total.amount !== 0).map((total) => total.group)),
     groupOrder(tree),
   ).filter((group) => group.effect === paycheckEffect.enum.comes_off_net);
   const offPay = (tree?.groups ?? []).filter((group) => group.effect === paycheckEffect.enum.comes_off_net).map((group) => group.uuid);
   const colors = colorsByPlace(groups.map((group) => group.uuid), offPay, chart, 1);
   return [
-    { key: TAKE_HOME_KEY, label: 'Take-home', color: chart.accent, of: (bar) => bar.net_pay },
+    { key: TAKE_HOME_KEY, label: 'Take-home', color: chart.accent, of: (period) => period.net_pay },
     ...groups.map((group, at) => ({
       key: group.uuid,
       label: group.name,
       color: colors[at] ?? chart.accent,
-      // A bar without the group has none of it: 0, not -0, which money formats as "-$0.00".
-      of: (bar: GrossPayBar) => {
-        const total = bar.totals.find((each) => each.group.uuid === group.uuid);
+      // A period without the group has none of it: 0, not -0, which money formats as "-$0.00".
+      of: (period: Period) => {
+        const total = period.totals.find((each) => each.group.uuid === group.uuid);
         return total ? asPrinted(group.effect, total.amount) : 0;
       },
     })),
@@ -87,40 +77,40 @@ function chartParts(bars: readonly GrossPayBar[], tree: PaycheckCategoryTree | u
 }
 
 const NARROW = '(max-width: 519px)';
-/** How many labels fit along the bottom: one in every so many bars past that. */
+/** How many labels fit along the bottom: one in every so many periods past that. */
 const LABELS = { wide: 24, narrow: 8 } as const;
 
 interface GrossPayChartProps {
   /** The figure's title ("Where gross pay went"). */
   title: string;
-  /** What a bar is ("period", "paycheck"): the data table's first column, and the sentence under the chart's count. */
-  unit: 'period' | 'year' | 'month' | 'paycheck';
-  bars: readonly GrossPayBar[];
+  /** The summary: its periods are the bars, and what they are ("month", "year") heads the data table and counts the ones with pay under the chart. */
+  report: PaycheckReport;
   tree: PaycheckCategoryTree | undefined;
 }
 
-const GrossPayChart: React.FC<GrossPayChartProps> = ({ title, unit, bars, tree }) => {
+const GrossPayChart: React.FC<GrossPayChartProps> = ({ title, report, tree }) => {
+  const unit = report.period;
+  const periods = useMemo(() => withGaps(report.periods), [report.periods]);
   const chart = useChartTheme();
   const narrow = useMediaQuery(NARROW);
-  const parts = useMemo(() => chartParts(bars, tree, chart), [bars, tree, chart]);
-  // Each bar's figure of each part, worked out once for the chart and the data table.
-  const figures = useMemo(() => bars.map((bar) => parts.map((part) => part.of(bar))), [bars, parts]);
-  const barOf = new Map(bars.map((bar) => [bar.key, bar]));
+  const parts = useMemo(() => chartParts(periods, tree, chart), [periods, tree, chart]);
+  // Each period's figure of each part, worked out once for the chart and the data table.
+  const figures = useMemo(() => periods.map((period) => parts.map((part) => part.of(period))), [periods, parts]);
   const colorOf = new Map(parts.map((part) => [part.key, part.color]));
   const labelOf = (key: string | number) => parts.find((part) => part.key === key)?.label ?? String(key);
-  const sum = (pick: (bar: GrossPayBar) => number) => ledgerMoney(centsAmount(sumCents(bars.map(pick))));
-  const summary = `${sum((bar) => bar.gross_pay)} gross pay in ${bars.length} ${unit}${bars.length === 1 ? '' : 's'}, ${sum((bar) => bar.net_pay)} of it taken home.`;
+  const sum = (pick: (period: Period) => number) => ledgerMoney(centsAmount(sumCents(periods.map(pick))));
+  const summary = `${sum((period) => period.gross_pay)} gross pay in ${report.periods.length} ${unit}${report.periods.length === 1 ? '' : 's'}, ${sum((period) => period.net_pay)} of it taken home.`;
   return (
     <ChartFigure
       card
       title={title}
       summary={summary}
-      columns={[unit.charAt(0).toUpperCase() + unit.slice(1), ...parts.map((part) => part.label)]}
-      rows={bars.map((bar, at) => [bar.name, ...parts.map((part, p) => <Money key={part.key} amount={figures[at]?.[p] ?? 0} />)])}
+      columns={[unit === 'month' ? 'Month' : 'Year', ...parts.map((part) => part.label)]}
+      rows={periods.map((period, at) => [periodName(period.period, false), ...parts.map((part, p) => <Money key={part.key} amount={figures[at]?.[p] ?? 0} />)])}
     >
       <Box height={narrow ? '292px' : '260px'}>
         <ResponsiveBar
-          data={bars.map((bar, at) => ({ [BAR_KEY]: bar.key, ...Object.fromEntries(parts.map((part, p) => [part.key, figures[at]?.[p] ?? 0])) }))}
+          data={periods.map((period, at) => ({ [BAR_KEY]: period.period, ...Object.fromEntries(parts.map((part, p) => [part.key, figures[at]?.[p] ?? 0])) }))}
           keys={parts.map((part) => part.key)}
           indexBy={BAR_KEY}
           groupMode="stacked"
@@ -135,15 +125,15 @@ const GrossPayChart: React.FC<GrossPayChartProps> = ({ title, unit, bars, tree }
             tickSize: 0,
             tickPadding: 8,
             tickRotation: narrow ? -40 : 0,
-            tickValues: axisTicks(bars.map((bar) => bar.key), narrow ? LABELS.narrow : LABELS.wide),
-            format: (key) => barOf.get(String(key))?.label ?? '',
+            tickValues: axisTicks(periods.map((period) => period.period), narrow ? LABELS.narrow : LABELS.wide),
+            format: (key) => periodName(String(key)),
           }}
           axisLeft={{ tickSize: 0, tickPadding: 10, tickValues: 4, format: (value) => ledgerMoney(Number(value), { compact: true }) }}
           enableLabel={false}
           theme={chart.nivo}
           tooltip={({ id, value, indexValue }) => (
             <ChartTooltipBox>
-              {barOf.get(String(indexValue))?.name ?? indexValue} · {labelOf(id)}: {ledgerMoney(Number(value))}
+              {periodName(String(indexValue), false)} · {labelOf(id)}: {ledgerMoney(Number(value))}
             </ChartTooltipBox>
           )}
         />

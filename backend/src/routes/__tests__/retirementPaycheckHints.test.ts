@@ -291,6 +291,7 @@ describe('the retirement model’s paycheck hints', () => {
       year,
       total_cents: alexThisYear * 50_000,
       roth_cents: alexThisYear * 10_000,
+      after_tax_cents: 0,
       limit_cents: limitsOf(1970).deferral_cents,
       catch_up_cents: limitsOf(1970).catch_up_cents,
       limit_year: tableYear(),
@@ -321,6 +322,7 @@ describe('the retirement model’s paycheck hints', () => {
       earnings: { window_start: yearWindowStart, window_end: today, annual_cents: null, regular_annual_cents: 0, irregular_cents: 0, unavailable: 'not_paid_recently' },
       deferrals: null,
       premiums: null,
+      contributions_by_year: [],
     });
   });
 

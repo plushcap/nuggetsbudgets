@@ -47,7 +47,6 @@ import { createAdminDatabaseRoutes } from './routes/adminDatabase.js';
 import { createDeploymentSettingsRoutes } from './routes/deploymentSettings.js';
 import { createGoalRoutes } from './routes/goals.js';
 import { createHouseholdPeopleRoutes, createRetirementRoutes } from './routes/retirement.js';
-import { createRetirementBasisRoutes } from './routes/retirementBasis.js';
 import {
   createEmployersRoutes,
   createPaycheckCategoriesRoutes,
@@ -212,8 +211,6 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   // Retirement planning: shared household data, any member's. The MCP tools reach it (TOKEN_ROUTES).
   app.use('/api/household-people', authenticateToken, resolveTenant, requireTenantMember, ids(createHouseholdPeopleRoutes()));
   app.use('/api/retirement', authenticateToken, resolveTenant, requireTenantMember, ids(createRetirementRoutes()));
-  // A retirement account's tax basis (what its money counts as for tax): shared household data, any member's.
-  app.use('/api/retirement-basis', authenticateToken, resolveTenant, requireTenantMember, ids(createRetirementBasisRoutes()));
   // Paychecks: each paystub's gross-to-net detail, apart from the accounts and the budget. Shared
   // household data, any member's; the category tree's changes are a ledger admin's (its routes
   // add requireTenantAdmin). The MCP tools reach most (TOKEN_ROUTES).

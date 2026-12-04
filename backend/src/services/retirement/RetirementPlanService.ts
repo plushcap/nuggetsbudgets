@@ -6,6 +6,7 @@ import {
   budgetItemStatus,
   cashFlowEndKind,
   employerContributionTreatment,
+  takesAfterTaxMoney,
   taxTreatment,
   type TaxSplit,
   cashFlowProblem,
@@ -24,6 +25,7 @@ import {
   planPersonAgeProblem,
   cashFlowAmountProblem,
   RETIREMENT_LIMITS,
+  SCENARIO_AS_OF_FOLLOWS,
   phasesProblem,
   problemTouches,
   type ScenarioRowKind,
@@ -461,6 +463,8 @@ interface AccountSettingsValues {
   included: boolean;
   annual_contribution: Amount;
   annual_employer_contribution: Amount;
+  annual_after_tax_contribution: Amount;
+  after_tax_to_roth: boolean;
   contribution_split: TaxSplit | null;
   employer_contribution_treatment: string;
   expected_return_percent: Amount | null;
@@ -627,8 +631,8 @@ export async function putPlanPerson(planUuid: string, personUuid: string, body: 
   Object.assign(
     fields,
     await asOfStamps<PlanPersonValues>(pick(defaults, basis), fields as Partial<PlanPersonValues>, [
-      { field: 'salary_as_of', tracks: ['annual_salary'], isSet: (v) => Number(v.annual_salary) > 0 },
-      { field: 'ss_benefit_as_of', tracks: ['ss_benefit_at_fra', 'ss_benefit_in_payment'], isSet: (v) => v.ss_benefit_at_fra !== null || v.ss_benefit_in_payment !== null },
+      { field: 'salary_as_of', tracks: SCENARIO_AS_OF_FOLLOWS.people.salary_as_of, isSet: (v) => Number(v.annual_salary) > 0 },
+      { field: 'ss_benefit_as_of', tracks: SCENARIO_AS_OF_FOLLOWS.people.ss_benefit_as_of, isSet: (v) => v.ss_benefit_at_fra !== null || v.ss_benefit_in_payment !== null },
     ]),
   );
   const values = overlay<PlanPersonValues>(pick(defaults, basis), fields);
@@ -701,6 +705,8 @@ const ACCOUNT_SETTING_FIELDS = [
   'included',
   'annual_contribution',
   'annual_employer_contribution',
+  'annual_after_tax_contribution',
+  'after_tax_to_roth',
   'contribution_split',
   'employer_contribution_treatment',
   'expected_return_percent',
@@ -716,6 +722,8 @@ export function defaultAccountSettings(account: Parameters<typeof defaultAccount
     included: defaultAccountIncluded(account),
     annual_contribution: '0.00',
     annual_employer_contribution: '0.00',
+    annual_after_tax_contribution: '0.00',
+    after_tax_to_roth: true,
     contribution_split: null,
     employer_contribution_treatment: employerContributionTreatment.enum.traditional,
     expected_return_percent: null,
@@ -814,8 +822,13 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
     await asOfStamps<AccountSettingsValues>(pick(defaults, basis), body as Partial<AccountSettingsValues>, [
       {
         field: 'contributions_as_of',
-        tracks: ['annual_contribution', 'annual_employer_contribution', 'contribution_percent', 'employer_match_percent', 'employer_match_limit_percent'],
-        isSet: (v) => Number(v.annual_contribution) > 0 || Number(v.annual_employer_contribution) > 0 || v.contribution_percent !== null || v.employer_match_percent !== null,
+        tracks: SCENARIO_AS_OF_FOLLOWS.accounts.contributions_as_of,
+        isSet: (v) =>
+          Number(v.annual_contribution) > 0 ||
+          Number(v.annual_employer_contribution) > 0 ||
+          Number(v.annual_after_tax_contribution) > 0 ||
+          v.contribution_percent !== null ||
+          v.employer_match_percent !== null,
       },
     ]),
   );
@@ -841,6 +854,12 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
   const treatmentNow = (account.tax_treatment ?? suggestedTaxTreatment(account as Parameters<typeof suggestedTaxTreatment>[0])) as string;
   if (body.employer_match_percent !== undefined && values.employer_match_percent !== null && ![taxTreatment.enum.traditional, taxTreatment.enum.roth, taxTreatment.enum.mixed].includes(treatmentNow as 'traditional')) {
     throw invalidRow({ field: 'employer_match_percent', message: 'An employer match is for a workplace plan: a traditional, Roth or mixed account.' });
+  }
+  if (body.annual_after_tax_contribution !== undefined && Number(values.annual_after_tax_contribution) > 0 && !takesAfterTaxMoney({ tax_treatment: treatmentNow, subtype: account.subtype })) {
+    throw invalidRow({
+      field: 'annual_after_tax_contribution',
+      message: 'After-tax contributions are for a workplace plan: a mixed account, or a traditional or Roth 401(k), 403(b) or the like.',
+    });
   }
   // A match is a rate and the salary percent it is on, both or neither.
   if ((values.employer_match_percent === null) !== (values.employer_match_limit_percent === null)) {

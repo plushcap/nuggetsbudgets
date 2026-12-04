@@ -122,7 +122,7 @@ export interface CheckItem {
    * owner and split on Taxes & retirement, its mix and look-through on Investments); or the
    * account's page (its transactions).
    */
-  fix: { tab: RetirementTab } | { account: string; on: 'taxes' | 'investments' } | { accountPage: string; accountTab?: 'roth' };
+  fix: { tab: RetirementTab } | { account: string; on: 'taxes' | 'investments' } | { accountPage: string };
   /** The link's words: "Social Security", "Account". */
   where: string;
 }
@@ -153,8 +153,6 @@ export const WARNING_TITLES: Record<RetirementModelWarning['code'], string> = {
   NOT_US_CURRENCY: 'The plan’s rules are US federal',
   INPUT_STALE: 'A figure is out of date',
   SS_EARNINGS_TEST: 'Benefits withheld while working',
-  ROTH_BASIS_MISSING: 'Roth money taken with no basis recorded',
-  ROTH_UNTAGGED: 'Transactions with no tax source',
 };
 
 /** The tab that fixes each warning, where one does. */
@@ -187,8 +185,6 @@ export function warningFix(warning: RetirementModelWarning): CheckItem['fix'] | 
   const on = ACCOUNT_FACT_WARNINGS[warning.code];
   if (warning.account_uuid && on) return { account: warning.account_uuid, on };
   if (warning.account_uuid && warning.code === 'BALANCE_UNAVAILABLE') return { accountPage: warning.account_uuid };
-  // A Roth basis is recorded on the account page's Roth basis tab.
-  if (warning.account_uuid && (warning.code === 'ROTH_BASIS_MISSING' || warning.code === 'ROTH_UNTAGGED')) return { accountPage: warning.account_uuid, accountTab: 'roth' };
   if (warning.code === 'INPUT_STALE') return { tab: warning.account_uuid ? 'accounts' : 'people' };
   const tab = WARNING_TABS[warning.code];
   return tab ? { tab } : null;

@@ -149,7 +149,7 @@ export const MethodNotes: React.FC = () => (
       Market ups and downs are simulated separately, on the Overview: the same plan over many random market paths (Market ups and downs).
     </Text>
     <Text as="p" color="gray" className={SMALL_TEXT}>
-      Healthcare is a spending line of its own for each person the plan covers (an adult’s Marketplace premium before 65, then Medicare; a child’s Marketplace premium to an age once no one works; Healthcare tab). Traditional money taken before 59½ owes the 10% early-withdrawal tax (not a workplace plan left at 55 or later, nor a 457(b)); Roth withdrawals follow the account’s recorded Roth basis (its page records it): an IRA’s contributions first, then conversions, then earnings; a 401(k)’s pro rata; with no basis recorded, all of it counts as contributions. Not modeled yet: 72(t) payments and Roth ladders, Social Security for an unmarried partner, divorced spouses or children, and claiming strategies such as taking a survivor benefit early and one’s own at 70. {RETIREMENT_TAX_NOT_MODELLED}
+      Healthcare is a spending line of its own for each person the plan covers (an adult’s Marketplace premium before 65, then Medicare; a child’s Marketplace premium to an age once no one works; Healthcare tab). Traditional money taken before 59½ owes the 10% early-withdrawal tax (not a workplace plan left at 55 or later, nor a 457(b)); Roth withdrawals come out of contributions first. Not modeled yet: 72(t) payments and Roth ladders, Social Security for an unmarried partner, divorced spouses or children, and claiming strategies such as taking a survivor benefit early and one’s own at 70. {RETIREMENT_TAX_NOT_MODELLED}
     </Text>
   </Flex>
 );

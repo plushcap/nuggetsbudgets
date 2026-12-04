@@ -136,10 +136,6 @@ mcp  POST   /api/mcp
 2    PUT    /api/paychecks/:uuid/line-items
 2    POST   /api/paychecks/bulk
 1    GET    /api/paychecks/summary
-1    GET    /api/retirement-basis/accounts/:accountUuid
-2    POST   /api/retirement-basis/accounts/:accountUuid/conversions
-2    POST   /api/retirement-basis/accounts/:accountUuid/entries
-2    PUT    /api/retirement-basis/transactions/:transactionUuid
 1    GET    /api/retirement/plans
 3    POST   /api/retirement/plans
 3    PUT    /api/retirement/plans/:uuid

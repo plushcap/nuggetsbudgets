@@ -57,20 +57,35 @@ export type TaxSplit = { [K in ModelTaxTreatment]?: number | undefined };
  */
 const atMostTwoDecimals = (value: number): boolean => /^\d+(?:\.\d{1,2})?$/.test(String(value));
 
-/** Why a split can't be used, or null. */
-export function taxSplitProblem(split: TaxSplit): string | null {
-  let hundredths = 0;
+/**
+ * A split's kind and its rules. An account's balance split (`balance`) has at least two parts (one
+ * part is just that treatment), each with at most 2 decimals. A mixed account's split of the
+ * member's own contribution (`contribution`) may have one (all of it Roth, say), each with at most
+ * 6 decimals, so a split worked out from pre-tax and Roth amounts gives them back to the cent.
+ */
+export type TaxSplitKind = 'balance' | 'contribution';
+const SPLIT_RULES: Readonly<Record<TaxSplitKind, { minParts: 1 | 2; decimals: number; shape: RegExp }>> = {
+  balance: { minParts: 2, decimals: 2, shape: /^\d+(?:\.\d{1,2})?$/ },
+  contribution: { minParts: 1, decimals: 6, shape: /^\d+(?:\.\d{1,6})?$/ },
+};
+
+/** Why a split of its kind can't be used, or null. */
+export function taxSplitProblem(split: TaxSplit, kind: TaxSplitKind = 'balance'): string | null {
+  const { minParts, decimals, shape } = SPLIT_RULES[kind];
+  const scale = 10 ** decimals;
+  let units = 0;
   let parts = 0;
   for (const value of Object.values(split)) {
     if (value === undefined) continue;
     if (!Number.isFinite(value) || value < 0 || value > 100) return 'Each part of a split is a percent from 0 to 100.';
-    if (!atMostTwoDecimals(value)) return 'Each part of a split has at most 2 decimals.';
-    const h = Math.round(value * 100);
-    hundredths += h;
-    if (h > 0) parts += 1;
+    if (!shape.test(String(value))) return `Each part of a split has at most ${decimals} decimals.`;
+    const u = Math.round(value * scale);
+    units += u;
+    if (u > 0) parts += 1;
   }
-  if (parts < 2) return 'A split has at least two parts above zero (one part is just that treatment).';
-  if (hundredths !== 10_000) return 'The parts of a split add up to 100.';
+  if (minParts === 2 && parts < 2) return 'A split has at least two parts above zero (one part is just that treatment).';
+  if (parts < 1) return 'A split has a part above zero.';
+  if (units !== 100 * scale) return 'The parts of a split add up to 100.';
   return null;
 }
 
@@ -87,11 +102,18 @@ export const taxSplitShapeSchema = z.strictObject({
   pension: splitPart.optional(),
 });
 
-/** A split as a body sends it: the shape, and {@link taxSplitProblem} as a refinement. */
-export const taxSplitSchema: z.ZodType<TaxSplit, unknown> = taxSplitShapeSchema.superRefine((split, context) => {
-  const problem = taxSplitProblem(split);
-  if (problem) context.addIssue({ code: 'custom', message: problem });
-});
+/** A split of its kind as a body sends it: the shape, and {@link taxSplitProblem} as a refinement. */
+const splitSchemaOf = (kind: TaxSplitKind): z.ZodType<TaxSplit, unknown> =>
+  taxSplitShapeSchema.superRefine((split, context) => {
+    const problem = taxSplitProblem(split, kind);
+    if (problem) context.addIssue({ code: 'custom', message: problem });
+  });
+
+/** An account's balance split. */
+export const taxSplitSchema = splitSchemaOf('balance');
+
+/** A mixed account's split of the member's own contribution. */
+export const contributionSplitSchema = splitSchemaOf('contribution');
 
 /** A split in percent as fractions summing to 1 (each part ÷ 100), zero parts left out. */
 export function splitFractions(split: TaxSplit): Partial<Record<ModelTaxTreatment, number>> {
@@ -298,6 +320,14 @@ export interface RetirementModelAccount {
   annual_contribution_cents: number;
   /** A year, on top of the salary. */
   annual_employer_contribution_cents: number;
+  /**
+   * A workplace plan's after-tax (not Roth) money from the member, a year, out of the household's
+   * cash flow: held to the annual-additions limit (415(c)) after the deferrals and the employer's
+   * money, never to the deferral limit. Read only under a workplace plan's limit. Absent: none.
+   */
+  annual_after_tax_contribution_cents?: number | undefined;
+  /** Whether that after-tax money is converted to Roth (counted as the account's Roth money); false: its after-tax money. Absent: true. */
+  after_tax_to_roth?: boolean | undefined;
   allocation: RetirementAllocation;
   /** The holdings' value-weighted expense ratio, in percent a year. */
   fee_percent: number;
@@ -355,37 +385,17 @@ export interface RetirementModelAccount {
    * IRA. Absent: a mixed account or one the limits read as a workplace plan's.
    */
   rule_of_55?: boolean | undefined;
-  /**
-   * What the account's Roth money is made of, as its tax entries say (retirement_basis_entries):
-   * contributions, conversions by tax year, and the rest earnings. The engine withdraws them in the
-   * IRS's order (an IRA's: contributions, then conversions oldest first, then earnings; a workplace
-   * plan's designated Roth money pro rata) and taxes each piece by its rules. Null or absent: none
-   * recorded, and the Roth money is taken as it always was, free of tax and the 10% at any age
-   * (ROTH_BASIS_MISSING says so when the plan takes it before 59½). A fact of the account's, the
-   * same in every plan and scenario.
-   */
-  roth_layers?: RetirementModelRothLayers | null | undefined;
-  /** The account's deposits and withdrawals no tax entry says all of yet (ROTH_UNTAGGED), and what of them is unsaid; null or absent: none. */
-  untagged_transactions?: { count: number; cents: number } | null | undefined;
 }
 
-/** How a Roth withdrawal takes the layers: an IRA's ordering rules, or a workplace plan's pro rata share of basis and earnings. */
-export const ROTH_ORDERINGS = ['ira', 'pro_rata'] as const;
-export type RothOrdering = (typeof ROTH_ORDERINGS)[number];
-
-/** An account's Roth basis as the engine reads it: what is left of each layer, in cents, as of the plan's start. */
-export interface RetirementModelRothLayers {
-  ordering: RothOrdering;
-  /** The tax year of the first Roth contribution, which starts the five-year clock of the earnings; null: unknown (the plan's start year counts). */
-  first_tax_year: number | null;
-  /** Contributions (and rolled-in basis) not yet withdrawn. */
-  contributions_cents: number;
-  /**
-   * Conversions not yet withdrawn, oldest first, by the tax year each counts for; `taxable_cents`:
-   * of each, the part that was taxable when converted (absent: all of it), which alone owes the
-   * 10% within its five years and comes out first.
-   */
-  conversions: { tax_year: number; cents: number; taxable_cents?: number | undefined }[];
+/** Whether an account takes money while its owner works: the member's (an amount, a percent or after-tax money) or an employer's. */
+export function accountContributes(account: RetirementModelAccount): boolean {
+  return (
+    account.annual_contribution_cents > 0 ||
+    account.annual_employer_contribution_cents > 0 ||
+    (account.annual_after_tax_contribution_cents ?? 0) > 0 ||
+    (account.contribution_percent ?? 0) > 0 ||
+    (account.employer_match?.percent ?? 0) > 0
+  );
 }
 
 export interface RetirementModelSpendingItem {
@@ -561,22 +571,6 @@ export interface ProjectionYear {
   surplus_cents: number;
   /** Spending no account could pay for. */
   shortfall_cents: number;
-  /**
-   * The Roth withdrawals of accounts with recorded layers, by layer (part of `withdrawals.roth`);
-   * absent when no account of the model has layers.
-   */
-  roth_layers?: ProjectionYearRothLayers;
-}
-
-/** A year's withdrawals from Roth money with recorded layers, by layer, in cents. */
-export interface ProjectionYearRothLayers {
-  contributions_cents: number;
-  conversions_cents: number;
-  earnings_cents: number;
-  /** Of the earnings, the part taxed as income (not yet a qualified distribution). */
-  taxable_earnings_cents: number;
-  /** The 10% additional tax on the conversions and earnings taken early (part of the year's early-withdrawal tax). */
-  penalty_cents: number;
 }
 
 export interface ProjectionSummary {

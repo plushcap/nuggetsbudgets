@@ -17,7 +17,6 @@ import { createBudgetRoutes } from '../budgets.js';
 import { createBudgetPeriodRoutes } from '../budget-periods.js';
 import { createTransactionsRoutes } from '../transactions.js';
 import { createTransferRoutes } from '../transfer.js';
-import { createRetirementBasisRoutes } from '../retirementBasis.js';
 import { withTenant } from '../../db/withTenant.js';
 import { buildRetirementModel } from '../../services/retirement/RetirementModelService.js';
 import { spendingByMerchant } from '../../services/reports/merchantRanking.js';
@@ -32,8 +31,8 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
  * refuse a second (409 SAVINGS_MOVE_ONE_SIDE), and the database does at COMMIT. A side is filed
  * under an income or an expense line, never a Transfer line (400 SAVINGS_MOVE_ITEM_KIND), and a
  * savings move is only ever a pair, which the database checks at COMMIT too. Everywhere else
- * (the envelope account's transfers, spending by merchant, the retirement plan's spending and its
- * basis tagging) it is a transfer.
+ * (the envelope account's transfers, spending by merchant, the retirement plan's spending) it is a
+ * transfer.
  */
 describe('A savings move', () => {
   let tenant: TestTenant;
@@ -43,7 +42,6 @@ describe('A savings move', () => {
   let checking: Ref;
   let savings: Ref;
   let envelope: Ref;
-  let roth: Ref;
   let savingsLine: Ref;
   let fromSavings: Ref;
   let groceries: Ref;
@@ -120,7 +118,6 @@ describe('A savings move', () => {
     app.use('/api/budgets', createBudgetRoutes());
     app.use('/api/transactions', createTransactionsRoutes());
     app.use('/api/transfer', createTransferRoutes());
-    app.use('/api/retirement-basis', createRetirementBasisRoutes());
 
     const account = (name: string, kind: string, group: string, extra: { column: string; value: string } | null = null) =>
       one(
@@ -131,7 +128,6 @@ describe('A savings move', () => {
     checking = await account('Move checking', 'checking', 'cash');
     savings = await account('Move savings', 'savings', 'cash');
     envelope = await account('Move envelopes', 'savings', 'cash', { column: 'is_envelope_account', value: 'true' });
-    roth = await account('Move Roth IRA', 'investment', 'investments', { column: 'tax_treatment', value: "'roth'" });
     savingsLine = await one(
       `INSERT INTO budget_items (name, expense_type, type, subtype, default_budget_amount) VALUES ('Savings', 'Expense', 'Monthly', 'Fixed', 500) RETURNING id, uuid`,
     );
@@ -691,22 +687,5 @@ describe('A savings move', () => {
     expect(groceriesLine).toMatchObject({ actual_source: 'history' });
     expect(groceriesLine?.actual_monthly_cents).toBe(Math.round(12_000 / (groceriesLine?.history_months ?? 1)));
     expect(answer.income_items.find((i) => i.budget_item_uuid === fromSavings.uuid)).toMatchObject({ actual_monthly_cents: 0 });
-  });
-
-  it('into a retirement account is tagged by source as a transfer’s side is', async () => {
-    const res = await move({
-      source_account_uuid: checking.uuid, destination_account_uuid: roth.uuid, amount: 250, transaction_date: lastMonthDay, budget_period_uuid: lastMonth.uuid,
-    });
-    expect(res.status, JSON.stringify(res.body)).toBe(200);
-    const deposit = res.body.destination_transaction_uuid as string;
-    const read = await request(app).get(`/api/retirement-basis/transactions/${deposit}`);
-    expect(read.status, JSON.stringify(read.body)).toBe(200);
-    expect(read.body).toMatchObject({ eligible: true, ineligible_reason: null, amount: '250.00' });
-    const year = Number(lastMonthDay.slice(0, 4));
-    const tagged = await request(app).put(`/api/retirement-basis/transactions/${deposit}`).send({
-      entries: [{ kind: 'contribution', source: 'roth', tax_year: year, amount: '250.00' }],
-    });
-    expect(tagged.status, JSON.stringify(tagged.body)).toBe(200);
-    expect(tagged.body.entries).toHaveLength(1);
   });
 });

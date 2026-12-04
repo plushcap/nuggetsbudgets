@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   SIMULATION_METHOD_TEXT,
   UNALLOCATED_SAVINGS_UUID,
+  contributionLimitKind,
   contributionLimitOfSubtype,
   contributionLimitsFor,
   earliestRetirement,
@@ -10,6 +11,7 @@ import {
   personWorks,
   projectRetirement,
   retirementModelWarnings,
+  takesAfterTaxMoney,
   type ProjectionReport,
   type ProjectionYear,
   type RetirementModel,
@@ -366,6 +368,55 @@ describe('contribution limits', () => {
     expect(big.report.capped.filter((c) => c.year === 2027)).toEqual([expect.objectContaining({ year: 2027, account_uuid: 'acct', asked_cents: 8_550_000, paid_cents: 7_500_000, reason: 'irs_limit' })]);
   });
 
+  it('holds a 401(k)’s after-tax money to 415(c) only, after the deferrals and the employer’s, never to 402(g)', () => {
+    const plan401k = { tax_treatment: 'traditional' as const, annual_contribution_cents: 2_550_000, annual_employer_contribution_cents: 1_000_000 };
+    // 45: the $25,500 of deferrals and $30,000 after tax, past 402(g), fit in the $75,000.
+    const fits = at('1982-03-15', { ...plan401k, annual_after_tax_contribution_cents: 3_000_000 });
+    expect(fits.year.contributions_cents).toBe(2_550_000 + 1_000_000 + 3_000_000);
+    expect(fits.report.capped.filter((c) => c.year === 2027)).toEqual([]);
+    // $40,000 after tax: cut to the $39,500 left beside the deferrals and the employer’s $10,000, which stays whole.
+    const over = at('1982-03-15', { ...plan401k, annual_after_tax_contribution_cents: 4_000_000 });
+    expect(over.year.contributions_cents).toBe(7_500_000);
+    expect(over.report.capped.filter((c) => c.year === 2027)).toEqual([expect.objectContaining({ asked_cents: 7_550_000, paid_cents: 7_500_000, reason: 'irs_limit' })]);
+  });
+
+  it('leaves the catch-up out of 415(c) only when it is used', () => {
+    const afterTax = { tax_treatment: 'mixed' as const, tax_split: { traditional: 0.5, roth: 0.5 }, annual_employer_contribution_cents: 1_000_000, annual_after_tax_contribution_cents: 6_000_000 };
+    // 55, deferring $34,000 (the $25,500 and the $8,500 catch-up): $49,500 of the $75,000 left, $39,500 after the employer’s.
+    expect(at('1972-03-15', { ...afterTax, annual_contribution_cents: 3_400_000 }).year.contributions_cents).toBe(3_400_000 + 1_000_000 + 3_950_000);
+    // 55, deferring $20,000 (no catch-up used): $55,000 left, $45,000 after the employer’s.
+    expect(at('1972-03-15', { ...afterTax, annual_contribution_cents: 2_000_000 }).year.contributions_cents).toBe(7_500_000);
+  });
+
+  it('puts after-tax money in the account’s Roth when converted, else in its after-tax part, out of take-home pay', () => {
+    const with401k = (afterTaxCents: number, toRoth: boolean) =>
+      projectRetirement(
+        federalModel({
+          people: [person({ birth_date: '1982-03-15', retirement_age_months: 67 * 12, annual_salary_cents: 30_000_000 })],
+          accounts: [
+            account({ uuid: 'acct', owner_person_uuid: 'person-a', tax_treatment: 'traditional', annual_contribution_cents: 2_000_000, annual_after_tax_contribution_cents: afterTaxCents, after_tax_to_roth: toRoth }),
+            account({ uuid: 'cash' }),
+          ],
+        }),
+      ).years[0];
+    const converted = with401k(2_000_000, true);
+    expect(converted?.balances.traditional).toBe(2_000_000);
+    expect(converted?.balances.roth).toBe(2_000_000);
+    expect(converted?.balances.taxable).toBe(0);
+    const left = with401k(2_000_000, false);
+    expect(left?.balances.roth).toBe(0);
+    expect(left?.balances.taxable).toBe(2_000_000);
+    // Not pre-tax: the year's income tax is the same as without it.
+    expect(converted?.tax.agi_cents).toBe(with401k(0, true)?.tax.agi_cents);
+  });
+
+  it('holds after-tax money to the wages the deferrals leave, and ignores it outside a workplace plan', () => {
+    const low = at('1982-03-15', { tax_treatment: 'traditional', annual_contribution_cents: 2_550_000, annual_after_tax_contribution_cents: 4_000_000 }, 6_000_000);
+    expect(low.year.contributions_cents).toBe(6_000_000);
+    expect(low.report.capped[0]).toMatchObject({ paid_cents: 6_000_000, reason: 'wages' });
+    expect(at('1982-03-15', { tax_treatment: 'traditional', contribution_limit: 'ira', annual_contribution_cents: 750_000, annual_after_tax_contribution_cents: 4_000_000 }).year.contributions_cents).toBe(750_000);
+  });
+
   it('caps an IRA at $7,500, $8,600 from 50, and an HSA by the household', () => {
     expect(at('1982-03-15', { tax_treatment: 'traditional', contribution_limit: 'ira', annual_contribution_cents: 1_000_000 }).year.contributions_cents).toBe(750_000);
     expect(at('1972-03-15', { tax_treatment: 'roth', contribution_limit: 'ira', annual_contribution_cents: 1_000_000 }).year.contributions_cents).toBe(860_000);
@@ -395,6 +446,17 @@ describe('contribution limits', () => {
     expect(contributionLimitOfSubtype('Roth IRA')).toBe('ira');
     expect(contributionLimitOfSubtype('401k')).toBe('workplace');
     expect(contributionLimitOfSubtype(null)).toBeNull();
+  });
+
+  it('takes after-tax money in a workplace plan only, as the engine pays it: never in an inherited one, mixed or not', () => {
+    expect(takesAfterTaxMoney({ tax_treatment: 'mixed', subtype: null })).toBe(true);
+    expect(takesAfterTaxMoney({ tax_treatment: 'traditional', subtype: '401k' })).toBe(true);
+    expect(takesAfterTaxMoney({ tax_treatment: 'roth', subtype: 'Roth 403(b)' })).toBe(true);
+    expect(takesAfterTaxMoney({ tax_treatment: 'mixed', subtype: 'Inherited 401(k)' })).toBe(false);
+    expect(takesAfterTaxMoney({ tax_treatment: 'traditional', subtype: 'Traditional IRA' })).toBe(false);
+    expect(takesAfterTaxMoney({ tax_treatment: 'taxable', subtype: '401k' })).toBe(false);
+    // The engine's own reading of an inherited mixed account: no limit's money at all.
+    expect(contributionLimitKind({ tax_treatment: 'mixed', contribution_limit: contributionLimitOfSubtype('Inherited 401(k)') })).toBe('inherited');
   });
 
   it('holds a SEP IRA to 415(c) and a quarter of the wages, with no deferral limit', () => {

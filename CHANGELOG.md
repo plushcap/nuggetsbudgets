@@ -233,6 +233,16 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   "Uncategorized" last, each with its total a month today and at retirement (by each item's
   fate), essential and optional apart, and a total of all items. A whole category or
   subcategory can be selected for **Set fate…**.
+- **Retirement → Accounts: a 401(k)'s money by source.** A workplace plan (a mixed account, or a
+  traditional or Roth 401(k), 403(b) or the like) takes **after-tax contributions** beside its
+  deferrals, and whether that money is **converted to Roth** (in the plan, or rolled to a Roth
+  IRA: a mega backdoor Roth) or left after-tax. A mixed account's deferrals are two amounts,
+  **pre-tax** and **Roth**, in place of an amount and its split (a percent of salary keeps the
+  split). The owner's paychecks show last year's and this year's money by source, each with
+  **Use these** to put it in the plan's amounts. `set_retirement_account_settings` takes
+  `annual_after_tax_contribution` and `after_tax_to_roth`, and a contribution split of one part,
+  each part with up to 6 decimals (so pre-tax and Roth amounts saved as a split read back to the
+  cent).
 
 - **Closing a month.** Monthly close-out ends with **Close** for the period: enabled once
   every step is done (nothing overspent and no transaction of the month waiting for review,
@@ -416,6 +426,12 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Fixed
 
+- The retirement plan held all of a 401(k)'s money from the member to the deferral limit
+  (402(g)), so after-tax money past it was cut, and a plan of a mega backdoor Roth paid in far
+  less than it should. After-tax money is now held only to the plan's yearly limit (415(c)),
+  with the employer's money and the deferrals but their catch-up, and is cut first. The
+  catch-up is left out of that limit only as far as it is used: deferrals under the regular
+  limit used to leave room for it all.
 - A deployment admin's edit of an account (and creating one, and first-run setup) refuses a
   name, icon, colour, email or password sent as anything but text (a list, a number) with a
   400. An edit used to store an empty name and answer 200.

@@ -154,6 +154,8 @@ export const accountRetirementPlanResponseSchema = z.object({
   annual_contribution: responseAmount,
   contribution_percent: nullableResponseDecimal,
   annual_employer_contribution: responseAmount,
+  /** A workplace plan's after-tax money from the member, a year (0: none). */
+  annual_after_tax_contribution: responseAmount,
   employer_match_percent: nullableResponseDecimal,
   employer_match_limit_percent: nullableResponseDecimal,
 });

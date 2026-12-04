@@ -485,7 +485,7 @@ export const ThingsToCheck: React.FC<{ items: readonly CheckItem[]; tabHref: (ta
         label="Things to check"
         items={items.map((item) => ({
           key: item.key,
-          to: 'tab' in item.fix ? tabHref(item.fix.tab) : 'account' in item.fix ? accountEditPath(item.fix.account, item.fix.on) : `/accounts/${item.fix.accountPage}${item.fix.accountTab ? `?tab=${item.fix.accountTab}` : ''}`,
+          to: 'tab' in item.fix ? tabHref(item.fix.tab) : 'account' in item.fix ? accountEditPath(item.fix.account, item.fix.on) : `/accounts/${item.fix.accountPage}`,
           label: item.label,
           detail: item.detail,
           tone: item.tone,

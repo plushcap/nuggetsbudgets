@@ -17,7 +17,7 @@ import ReportFailed from '../components/reports/ReportFailed';
 import ExportCsvButton from '../components/reports/ExportCsvButton';
 import StatBand, { Stat } from '../components/StatBand';
 import FilterBar, { FilterChoice, FilterField } from '../components/FilterBar';
-import GrossPayChart, { periodBar, periodName } from '../components/paychecks/GrossPayChart';
+import GrossPayChart, { periodName } from '../components/paychecks/GrossPayChart';
 import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/TableCard';
 import EmptyState from '../components/EmptyState';
 import { eyebrowText } from '../components/Eyebrow';
@@ -152,7 +152,6 @@ const PaycheckReportPage: React.FC = () => {
   }, [yearsQuery.data, thisYear, year]);
   const rows = useMemo(() => (report ? categoryRows(report, tree) : []), [report, tree]);
   const periods = report?.periods ?? EMPTY_LIST;
-  const bars = useMemo(() => periods.map(periodBar), [periods]);
 
   const scope = [people.find((p) => p.uuid === person)?.name, employers.find((e) => e.uuid === employer)?.name].filter(Boolean).join(' · ');
   const rangeLabel = by === 'month' ? year : 'Every year';
@@ -244,7 +243,7 @@ const PaycheckReportPage: React.FC = () => {
           <Stat label="Take-home" value={<Money amount={sum((p) => p.net_pay)} />} note="Net pay" />
           {onTop !== 0 && <Stat label="Paid on top" value={<Money amount={onTop} />} note="Not in gross or net pay" />}
         </StatBand>
-        <GrossPayChart title="Where gross pay went" unit="period" bars={bars} tree={tree} />
+        <GrossPayChart title="Where gross pay went" report={report} tree={tree} />
         <TableCard title="By category" note="As the stubs print them" minWidth={`${Math.max(560, 220 + (periods.length + 1) * 110)}px`}>
           <Table.Header>
             <Table.Row>

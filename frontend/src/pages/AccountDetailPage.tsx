@@ -701,7 +701,7 @@ const AccountDetailPage: React.FC = () => {
         }
       />
       <PageStack>
-        {/* An investment account's page: its band, then Holdings · Transactions (this view) · Roth basis. */}
+        {/* An investment account's page: its band, then Holdings · Transactions (this view). */}
         <InvestmentAccountView account={account} enabled={investments}>
         {!investments && (
         <StatBand label={`${account.name} against the bank`}>

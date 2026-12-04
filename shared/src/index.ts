@@ -72,7 +72,6 @@ export * from './retirementClaiming.js';
 export * from './retirementProjectionAnswer.js';
 export * from './retirementApi.js';
 export * from './retirementValidation.js';
-export * from './retirementBasis.js';
 export * from './paychecks.js';
 export * from './paycheckCategoryDefaults.js';
 export * from './w2s.js';

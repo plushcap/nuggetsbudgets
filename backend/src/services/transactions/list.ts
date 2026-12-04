@@ -3,7 +3,6 @@ import { isUuid, type TransactionCategoryResponse, type TransactionFilterQuery }
 import type { Transactions } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
 import { arrivedInClosedPeriod, withClosedPeriodNames, closedPeriodNamesOfTransactions } from '../budgetPeriods/closedPeriods.js';
-import { basisToTagSql } from '../retirementBasis/basisAccounts.js';
 // `%term%` for ILIKE, with the term's own %, _ and \ matched as themselves.
 import { containsPattern } from '../../utils/likePattern.js';
 import { transactionIdByUuid } from './lookup.js';
@@ -186,8 +185,6 @@ export function listFilters(query: ListQuery): RawBuilder<unknown>[] {
     query.assigned_to ? sql` AND t.assigned_to = ${parseInt(query.assigned_to, 10)}` : sql``,
     // The Home page's warning links here: what needs review in a closed month.
     query.closed_period === 'true' ? sql` AND ${arrivedInClosedPeriod('t')}` : sql``,
-    // Tasks' retirement deposits to tag (retirementBasis/basisAccounts.ts).
-    query.basis_to_tag === 'true' ? sql` AND ${basisToTagSql('t')}` : sql``,
     // What a row shows as "Uncategorized": no budget item, and not a split's parent, whose
     // budget items are on its splits.
     query.uncategorized === 'true' ? sql` AND t.budget_item_id IS NULL AND t.is_split_parent IS NOT TRUE` : sql``,

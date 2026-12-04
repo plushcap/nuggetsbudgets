@@ -62,7 +62,6 @@ export * from './goals';
 
 // Re-export all retirement planning operations
 export * from './retirement';
-export * from './retirementBasis';
 
 // Re-export all paycheck operations (paychecks, employers, paycheck categories and rules)
 export * from './paychecks';

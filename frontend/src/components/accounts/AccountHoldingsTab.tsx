@@ -447,9 +447,10 @@ const InRetirementPlan: React.FC<{ account: Account; treatmentLabel: string }> =
     else if (!data.included) text = 'Not in the plan.';
     else {
       const yours = data.contribution_percent !== null ? `${Number(data.contribution_percent)}% of salary` : data.annual_contribution > 0 ? `${ledgerMoney(data.annual_contribution)} a year` : null;
+      const afterTax = data.annual_after_tax_contribution > 0 ? `${ledgerMoney(data.annual_after_tax_contribution)} after tax` : null;
       const employer = data.annual_employer_contribution > 0 ? `${ledgerMoney(data.annual_employer_contribution)}` : null;
       const match = data.employer_match_percent !== null && data.employer_match_limit_percent !== null ? `a match of ${Number(data.employer_match_percent)}% up to ${Number(data.employer_match_limit_percent)}%` : null;
-      text = ['Included', yours && `you add ${yours}`, employer && `the employer ${employer}`, match].filter(Boolean).join(' · ');
+      text = ['Included', yours && `you add ${yours}`, afterTax, employer && `the employer ${employer}`, match].filter(Boolean).join(' · ');
     }
   }
   return <LinkCard to="/retirement?tab=accounts" title="In the retirement plan" description={text} />;

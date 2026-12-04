@@ -3,7 +3,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Button, Flex, Grid } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
-import { ACCOUNT_SUBTYPES, ACCOUNT_TYPE_LABELS, suggestedTaxTreatment, type TaxTreatment } from '@nuggets/shared';
+import { ACCOUNT_SUBTYPES, ACCOUNT_TYPE_LABELS, suggestedTaxTreatment } from '@nuggets/shared';
 import FormActions from '../FormActions';
 import FormSection from '../FormSection';
 import LinkCard from '../LinkCard';
@@ -31,9 +31,6 @@ export function kindLabel(account: Pick<Account, 'subtype' | 'account_type'>): s
   const subtype = ACCOUNT_SUBTYPES.find((s) => s.value.toLowerCase() === (account.subtype ?? '').trim().toLowerCase());
   return subtype?.label ?? (ACCOUNT_TYPE_LABELS as Readonly<Record<string, string>>)[account.account_type ?? ''] ?? account.account_type ?? 'account';
 }
-
-/** Whether the account holds Roth money: Roth, or mixed (a Roth part of a workplace plan). */
-export const holdsRoth = (treatment: TaxTreatment): boolean => treatment === 'roth' || treatment === 'mixed';
 
 /**
  * The Taxes & retirement tab's draft, kept by the page across its tabs: how withdrawals are taxed,
@@ -103,7 +100,7 @@ export type TaxesDraft = ReturnType<typeof useTaxesDraft>;
 
 /**
  * Edit account → Taxes & retirement: how withdrawals are taxed (the kind's suggestion as the hint),
- * the owner, a mixed account's tax split, then links to the Roth basis and to Retirement → Accounts.
+ * the owner, a mixed account's tax split, then a link to Retirement → Accounts.
  */
 const AccountTaxesTab: React.FC<{ account: Account; draft: TaxesDraft }> = ({ account, draft }) => {
   const { form } = draft;
@@ -162,13 +159,6 @@ const AccountTaxesTab: React.FC<{ account: Account; draft: TaxesDraft }> = ({ ac
         </Button>
       </FormActions>
       <Grid columns={{ initial: '1', sm: '2' }} gap="4">
-        {holdsRoth(effective) && (
-          <LinkCard
-            to={`/accounts/${account.uuid}?tab=roth`}
-            title="Roth basis"
-            description="What’s been put in (contributions and conversions) is data, not a setting. It’s on the account page."
-          />
-        )}
         <LinkCard
           to={RETIREMENT_ACCOUNTS_PATH}
           title="Retirement → Accounts"

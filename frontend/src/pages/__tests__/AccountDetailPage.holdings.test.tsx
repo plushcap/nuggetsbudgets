@@ -9,7 +9,7 @@ import { account, taxLot, transactionsPage, uuidFor, type AccountWire } from '..
 import AccountDetailPage from '../AccountDetailPage';
 
 /**
- * An investment account's page: its band, then Holdings · Transactions (· Roth basis). The Holdings
+ * An investment account's page: its band, then Holdings · Transactions. The Holdings
  * tab is GET /accounts/:uuid/allocation drawn: the allocation bar with its source and date, how the
  * holdings and cash make the balance, the gaps, the holdings (each opening to its latest lots), and
  * the account's facts beside them with "In the retirement plan".
@@ -74,6 +74,7 @@ function serve(subject: AccountWire, answer: unknown, extra: Record<string, ApiR
       annual_contribution: '12000.00',
       contribution_percent: null,
       annual_employer_contribution: '0.00',
+      annual_after_tax_contribution: '0.00',
       employer_match_percent: null,
       employer_match_limit_percent: null,
     },
@@ -189,8 +190,7 @@ describe('An investment account’s Holdings', () => {
     expect(figure('Stock')).toHaveTextContent('$2,800.00');
     expect(figure('Bonds')).toHaveTextContent('$800.00');
     expect(screen.getByText(/None recorded\. The allocation above comes from the mix typed off a statement\./)).toBeInTheDocument();
-    // A Roth account has its Roth basis tab.
-    expect(screen.getAllByRole('tab').map(labelOf)).toEqual(['Holdings', 'Transactions', 'Roth basis']);
+    expect(screen.getAllByRole('tab').map(labelOf)).toEqual(['Holdings', 'Transactions']);
   });
 
   it('gives the account’s facts beside the holdings, with Edit account and “In the retirement plan”', async () => {

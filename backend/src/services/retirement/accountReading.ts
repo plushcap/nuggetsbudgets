@@ -1,9 +1,12 @@
 import { RETIREMENT_LIMITS, defaultAccountIncluded, splitFractions, suggestedTaxTreatment, taxSplitSchema, taxTreatment, type ModelTaxTreatment, type TaxTreatment } from '@nuggets/shared';
 
-/** A stored split (percent) as fractions, or null when there is none or it doesn't read (taxSplitSchema). */
-export function readSplit(stored: unknown): Partial<Record<ModelTaxTreatment, number>> | null {
+/**
+ * A stored split (percent) as fractions, or null when there is none or it doesn't read: an
+ * account's balance split (taxSplitSchema), or with `schema` a contribution split (contributionSplitSchema, one part will do).
+ */
+export function readSplit(stored: unknown, schema: typeof taxSplitSchema = taxSplitSchema): Partial<Record<ModelTaxTreatment, number>> | null {
   if (stored === null || stored === undefined) return null;
-  const parsed = taxSplitSchema.safeParse(stored);
+  const parsed = schema.safeParse(stored);
   return parsed.success ? splitFractions(parsed.data) : null;
 }
 
