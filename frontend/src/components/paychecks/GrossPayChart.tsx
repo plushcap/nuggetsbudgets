@@ -106,6 +106,7 @@ const GrossPayChart: React.FC<GrossPayChartProps> = ({ title, unit, bars, tree }
   // Each bar's figure of each part, worked out once for the chart and the data table.
   const figures = useMemo(() => bars.map((bar) => parts.map((part) => part.of(bar))), [bars, parts]);
   const barOf = new Map(bars.map((bar) => [bar.key, bar]));
+  const colorOf = new Map(parts.map((part) => [part.key, part.color]));
   const labelOf = (key: string | number) => parts.find((part) => part.key === key)?.label ?? String(key);
   const sum = (pick: (bar: GrossPayBar) => number) => ledgerMoney(centsAmount(sumCents(bars.map(pick))));
   const summary = `${sum((bar) => bar.gross_pay)} gross pay in ${bars.length} ${unit}${bars.length === 1 ? '' : 's'}, ${sum((bar) => bar.net_pay)} of it taken home.`;
@@ -125,7 +126,7 @@ const GrossPayChart: React.FC<GrossPayChartProps> = ({ title, unit, bars, tree }
           groupMode="stacked"
           margin={{ top: 12, right: 12, bottom: narrow ? 60 : 32, left: 64 }}
           padding={0.3}
-          colors={parts.map((part) => part.color)}
+          colors={(bar) => colorOf.get(String(bar.id)) ?? chart.accent}
           enableGridY
           gridYValues={4}
           axisTop={null}

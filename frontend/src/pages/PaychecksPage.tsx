@@ -102,7 +102,7 @@ const PaychecksPage: React.FC = () => {
   const byMonth = year !== null && figures.count > PAYCHECK_PAGE_MAX;
   const chartQuery = usePaychecksQuery(
     { page: 1, limit: PAYCHECK_PAGE_MAX, person, employer, ...range },
-    { enabled: year !== null && bandQuery.data !== undefined && !byMonth, meta: { suppressErrorToast: true } },
+    { enabled: year !== null && figures.count > 0 && !byMonth, meta: { suppressErrorToast: true } },
   );
   const monthsQuery = usePaycheckSummaryQuery({ period: 'month', person, employer, ...range }, { enabled: byMonth, meta: { suppressErrorToast: true } });
 

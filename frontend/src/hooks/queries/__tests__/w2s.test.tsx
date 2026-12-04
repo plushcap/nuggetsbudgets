@@ -22,6 +22,7 @@ const setup = () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
   client.setQueryData(w2Keys.list({ page: 1 }), { w2s: [] });
+  client.setQueryData(w2Keys.summary({}), { years: [] });
   client.setQueryData(w2Keys.detail('w1'), { uuid: 'w1' });
   client.setQueryData(paycheckKeys.employers(true), []);
   client.setQueryData(paycheckKeys.categories(), { groups: [] });
@@ -45,6 +46,8 @@ describe('W-2 writes', () => {
     await (result.current.mutateAsync as (a: unknown) => Promise<unknown>)(args);
     await waitFor(() => expect(stale(client, paycheckKeys.employers(true))).toBe(true));
     expect(stale(client, w2Keys.list({ page: 1 }))).toBe(true);
+    // The W-2s tab's chart adds up every W-2: a deleted one leaves it.
+    expect(stale(client, w2Keys.summary({}))).toBe(true);
     expect(stale(client, w2Keys.detail('w1'))).toBe(true);
     expect(stale(client, paycheckKeys.categories())).toBe(false);
   });
