@@ -34,7 +34,7 @@ export async function createLedger(page: Page, name: string): Promise<void> {
   await dialog.getByLabel('Name').fill(name);
   await dialog.getByRole('button', { name: 'Create ledger' }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole('row', { name: new RegExp(`^${name}\\b`) })).toBeVisible();
+  await expect(page.getByRole('row', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`) })).toBeVisible();
 
   await page.getByRole('button', { name: /^Switch ledger/ }).click();
   await page.getByRole('menuitemradio', { name }).click();
