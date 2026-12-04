@@ -57,8 +57,12 @@ export type TaxSplit = { [K in ModelTaxTreatment]?: number | undefined };
  */
 const atMostTwoDecimals = (value: number): boolean => /^\d+(?:\.\d{1,2})?$/.test(String(value));
 
-/** Why a split can't be used, or null. */
-export function taxSplitProblem(split: TaxSplit): string | null {
+/**
+ * Why a split can't be used, or null. An account's balance split has at least two parts (one part
+ * is just that treatment); a mixed account's contribution split may have one (all of it pre-tax,
+ * say): `minParts` 1.
+ */
+export function taxSplitProblem(split: TaxSplit, minParts: 1 | 2 = 2): string | null {
   let hundredths = 0;
   let parts = 0;
   for (const value of Object.values(split)) {
@@ -69,7 +73,8 @@ export function taxSplitProblem(split: TaxSplit): string | null {
     hundredths += h;
     if (h > 0) parts += 1;
   }
-  if (parts < 2) return 'A split has at least two parts above zero (one part is just that treatment).';
+  if (minParts === 2 && parts < 2) return 'A split has at least two parts above zero (one part is just that treatment).';
+  if (parts < 1) return 'A split has a part above zero.';
   if (hundredths !== 10_000) return 'The parts of a split add up to 100.';
   return null;
 }
@@ -90,6 +95,12 @@ export const taxSplitShapeSchema = z.strictObject({
 /** A split as a body sends it: the shape, and {@link taxSplitProblem} as a refinement. */
 export const taxSplitSchema: z.ZodType<TaxSplit, unknown> = taxSplitShapeSchema.superRefine((split, context) => {
   const problem = taxSplitProblem(split);
+  if (problem) context.addIssue({ code: 'custom', message: problem });
+});
+
+/** A mixed account's split of the member's own contribution: as {@link taxSplitSchema}, but one part will do (all of it Roth, say). */
+export const contributionSplitSchema: z.ZodType<TaxSplit, unknown> = taxSplitShapeSchema.superRefine((split, context) => {
+  const problem = taxSplitProblem(split, 1);
   if (problem) context.addIssue({ code: 'custom', message: problem });
 });
 
@@ -298,6 +309,14 @@ export interface RetirementModelAccount {
   annual_contribution_cents: number;
   /** A year, on top of the salary. */
   annual_employer_contribution_cents: number;
+  /**
+   * A workplace plan's after-tax (not Roth) money from the member, a year, out of the household's
+   * cash flow: held to the annual-additions limit (415(c)) after the deferrals and the employer's
+   * money, never to the deferral limit. Read only under a workplace plan's limit. Absent: none.
+   */
+  annual_after_tax_contribution_cents?: number | undefined;
+  /** Whether that after-tax money is converted to Roth (counted as the account's Roth money); false: its after-tax money. Absent: true. */
+  after_tax_to_roth?: boolean | undefined;
   allocation: RetirementAllocation;
   /** The holdings' value-weighted expense ratio, in percent a year. */
   fee_percent: number;
@@ -355,6 +374,17 @@ export interface RetirementModelAccount {
    * IRA. Absent: a mixed account or one the limits read as a workplace plan's.
    */
   rule_of_55?: boolean | undefined;
+}
+
+/** Whether an account takes money while its owner works: the member's (an amount, a percent or after-tax money) or an employer's. */
+export function accountContributes(account: RetirementModelAccount): boolean {
+  return (
+    account.annual_contribution_cents > 0 ||
+    account.annual_employer_contribution_cents > 0 ||
+    (account.annual_after_tax_contribution_cents ?? 0) > 0 ||
+    (account.contribution_percent ?? 0) > 0 ||
+    (account.employer_match?.percent ?? 0) > 0
+  );
 }
 
 export interface RetirementModelSpendingItem {

@@ -942,7 +942,13 @@ export interface RetirementAccountFormData {
   /** The member's own contribution: a fixed amount a year, or a percent of the owner's salary. */
   contribution_kind: 'amount' | 'percent';
   annual_contribution: number | null;
+  /** A mixed account's deferrals as amounts (in place of annual_contribution and its split): pre-tax and Roth. */
+  pretax_contribution: number | null;
+  roth_contribution: number | null;
   contribution_percent: string;
+  /** A workplace plan's after-tax money a year, and whether it is converted to Roth or left after-tax. */
+  annual_after_tax_contribution: number | null;
+  after_tax_money: 'converted' | 'kept';
   annual_employer_contribution: number | null;
   /** An employer match, "50% of contributions up to 6% of salary": both or neither ('' for none). */
   employer_match_percent: string;
@@ -960,7 +966,11 @@ export const createDefaultRetirementAccountForm = (): RetirementAccountFormData 
   included: true,
   contribution_kind: 'amount',
   annual_contribution: null,
+  pretax_contribution: null,
+  roth_contribution: null,
   contribution_percent: '',
+  annual_after_tax_contribution: null,
+  after_tax_money: 'converted',
   annual_employer_contribution: null,
   employer_match_percent: '',
   employer_match_limit_percent: '',

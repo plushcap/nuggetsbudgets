@@ -20,7 +20,7 @@ import {
   cashFlowKind,
   cashFlowStartKind,
   employerContributionTreatment,
-  taxSplitSchema,
+  contributionSplitSchema,
   taxSplitShapeSchema,
   householdRelationship,
   householdSex,
@@ -310,10 +310,19 @@ export const retirementAccountSettingsBodySchema = z
     annual_contribution: planAmount('annual_contribution'),
     annual_employer_contribution: planAmount('annual_employer_contribution'),
     /**
-     * A mixed account's split of the member's own contribution, in percent (taxSplitSchema); null uses
-     * the account's tax_split. Only for a mixed account (else 400 VALIDATION_ERROR).
+     * A workplace plan's after-tax (not Roth) money from the member, a year: held to the plan's
+     * annual-additions limit (415(c)) with the employer's money, never to the deferral limit, and
+     * cut first when they don't fit. 0: none. Another kind of account ignores it.
      */
-    contribution_split: taxSplitSchema.nullable(),
+    annual_after_tax_contribution: planAmount('annual_after_tax_contribution'),
+    /** Whether the after-tax money is converted to Roth (in the plan, or rolled to a Roth IRA); false: it stays after-tax money. */
+    after_tax_to_roth: z.boolean({ error: 'after_tax_to_roth must be true or false' }),
+    /**
+     * A mixed account's split of the member's own contribution, in percent (contributionSplitSchema:
+     * one part will do); null uses the account's tax_split. Only for a mixed account (else 400
+     * VALIDATION_ERROR).
+     */
+    contribution_split: contributionSplitSchema.nullable(),
     /** Where the employer's contribution goes: pre-tax, or as Roth. */
     employer_contribution_treatment: employerContributionTreatment,
     /**
@@ -347,6 +356,8 @@ export const retirementAccountSettingsSchema = z.object({
   included_chosen: z.boolean().optional(),
   annual_contribution: responseAmount,
   annual_employer_contribution: responseAmount,
+  annual_after_tax_contribution: responseAmount,
+  after_tax_to_roth: z.boolean(),
   contribution_split: taxSplitShapeSchema.nullable(),
   employer_contribution_treatment: employerContributionTreatment,
   expected_return_percent: nullableResponseDecimal,
@@ -1079,12 +1090,15 @@ export interface RetirementPaycheckHint {
    * part), against the year's elective-deferral (402(g)) limit with the catch-up for their age at
    * the year's end (contributionLimitsFor; `catch_up_cents` its catch-up part, `limit_year` the
    * year of the IRS table it is from), and the employer's match (`employer_retirement_match`).
-   * Null when no paycheck is dated this year.
+   * `after_tax_cents` is their after-tax money (`after_tax_retirement_deferral`): not a deferral,
+   * so not in the total, held only to the annual-additions limit (415(c)). Null when no paycheck
+   * is dated this year.
    */
   deferrals: {
     year: number;
     total_cents: number;
     roth_cents: number;
+    after_tax_cents: number;
     limit_cents: number;
     catch_up_cents: number;
     limit_year: number;
@@ -1099,6 +1113,22 @@ export interface RetirementPaycheckHint {
     monthly_cents: number;
     by_category: RetirementPaycheckPremium[];
   } | null;
+  /**
+   * Their own money into workplace plans by source, each calendar year: last year's and this
+   * year's to today, every job's, the earlier year first; a year with none of it is left out. For
+   * a workplace plan's amounts (the Accounts tab fills them from a year).
+   */
+  contributions_by_year: RetirementPaycheckContributionYear[];
+}
+
+/** A calendar year of a person's own money into workplace plans, from their paychecks, by source (positive cents). */
+export interface RetirementPaycheckContributionYear {
+  year: number;
+  /** The year's last pay date: the year's figures run to it (this year's are so far). */
+  through: string;
+  pretax_cents: number;
+  roth_cents: number;
+  after_tax_cents: number;
 }
 
 export interface RetirementModelCashFlowMeta {

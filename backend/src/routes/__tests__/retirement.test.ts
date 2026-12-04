@@ -491,6 +491,16 @@ describe('Retirement planning routes', () => {
       const notMixed = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${checking.uuid}`, { contribution_split: { traditional: 50, roth: 50 } });
       expect(notMixed.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'contribution_split' });
       expect((await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { employer_contribution_treatment: 'taxable' })).status).toBe(400);
+      // After-tax money is a workplace plan's, converted to Roth unless said otherwise; a contribution split of one part will do.
+      const afterTax = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { annual_after_tax_contribution: 40300, after_tax_to_roth: false, contribution_split: { roth: 100 } });
+      expect(afterTax.status, JSON.stringify(afterTax.body)).toBe(200);
+      expect(afterTax.body).toMatchObject({ annual_contribution: '12000.00', annual_after_tax_contribution: '40300.00', after_tax_to_roth: false, contribution_split: { roth: 100 } });
+      expect((await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { contribution_split: { roth: 0 } })).status).toBe(400);
+      const notWorkplace = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${brokerage.uuid}`, { annual_after_tax_contribution: 1000 });
+      expect(notWorkplace.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'annual_after_tax_contribution' });
+      await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${brokerage.uuid}`, { annual_after_tax_contribution: 0 }).expect(200);
+      // Back as the model's test reads it.
+      await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { annual_after_tax_contribution: 0, after_tax_to_roth: true, contribution_split: { traditional: 25, roth: 75 } }).expect(200);
 
       const theirs = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Theirs', 'checking', 'cash', 'Asset') RETURNING id, uuid`, [], other);
       await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${theirs.uuid}`, { included: true }).expect(404);

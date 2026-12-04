@@ -1,4 +1,11 @@
-import { contributionLimitOfSubtype, type RetirementModelAccountMeta, type RetirementModelAnswer, type RetirementPaycheckHint, type RetirementPaycheckJob } from '@nuggets/shared';
+import {
+  contributionLimitOfSubtype,
+  type RetirementModelAccountMeta,
+  type RetirementModelAnswer,
+  type RetirementPaycheckContributionYear,
+  type RetirementPaycheckHint,
+  type RetirementPaycheckJob,
+} from '@nuggets/shared';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import { centsToAmount } from '../../utils/currency';
 import { projectedMoney } from './retirementText';
@@ -18,15 +25,28 @@ export const paycheckHintOf = (answer: Pick<RetirementModelAnswer, 'paycheck_hin
 /** This year's deferrals from a person's paychecks, as a workplace plan shows them. */
 export type PaycheckDeferrals = NonNullable<RetirementPaycheckHint['deferrals']>;
 
+/** What a person's paychecks say for a workplace plan: this year's deferrals and match, and last year's and this year's money by source. */
+export type WorkplacePaychecks = Pick<RetirementPaycheckHint, 'deferrals' | 'contributions_by_year'>;
+
 /**
- * A workplace plan's owner's deferrals this year, from their paychecks, across every such plan of
- * theirs (one limit), and the match: for a 401(k), 403(b), TSP or the like (contributionLimitOfSubtype),
- * not a 457(b), whose limit is a separate one; null for another kind of account, a joint one, or an
- * owner not paid this year.
+ * A workplace plan's owner's paychecks, across every such plan of theirs (one limit): for a
+ * 401(k), 403(b), TSP or the like (contributionLimitOfSubtype), not a 457(b), whose limit is a
+ * separate one; null for another kind of account, a joint one, or an owner whose paychecks say
+ * nothing of it (none this year, and no money into a plan last year or this).
  */
-export function workplacePaycheckDeferrals(answer: Pick<RetirementModelAnswer, 'paycheck_hints'>, meta: Pick<RetirementModelAccountMeta, 'subtype' | 'owner_person_uuid'>): PaycheckDeferrals | null {
+export function workplacePaychecks(answer: Pick<RetirementModelAnswer, 'paycheck_hints'>, meta: Pick<RetirementModelAccountMeta, 'subtype' | 'owner_person_uuid'>): WorkplacePaychecks | null {
   if (contributionLimitOfSubtype(meta.subtype) !== 'workplace' || /457/.test(meta.subtype ?? '')) return null;
-  return paycheckHintOf(answer, meta.owner_person_uuid)?.deferrals ?? null;
+  const hint = paycheckHintOf(answer, meta.owner_person_uuid);
+  return hint && (hint.deferrals !== null || hint.contributions_by_year.length > 0) ? hint : null;
+}
+
+/**
+ * A year of a person's money into workplace plans, by source, in words: "2025: pre-tax $24,000,
+ * Roth $7,500, after-tax $38,000"; this year's says how far it runs: "2026 to Dec 4: …".
+ */
+export function contributionYearText(year: RetirementPaycheckContributionYear, today: string): string {
+  const when = year.year === Number(today.slice(0, 4)) ? `${year.year} to ${mediumDate(year.through)}` : String(year.year);
+  return `${when}: pre-tax ${projectedMoney(year.pretax_cents)}, Roth ${projectedMoney(year.roth_cents)}, after-tax ${projectedMoney(year.after_tax_cents)}`;
 }
 
 /** A year's pay from paychecks as a salary, in whole dollars (the form's figure); null when there is none. */

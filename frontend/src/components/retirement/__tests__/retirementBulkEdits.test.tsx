@@ -119,6 +119,8 @@ const settingsRow = (accountUuid: string, over: Partial<NonNullable<RetirementMo
   included: true,
   annual_contribution: '0.00',
   annual_employer_contribution: '0.00',
+  annual_after_tax_contribution: '0.00',
+  after_tax_to_roth: true,
   contribution_split: null,
   employer_contribution_treatment: 'traditional',
   expected_return_percent: null,

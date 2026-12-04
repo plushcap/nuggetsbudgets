@@ -1391,6 +1391,14 @@ export interface Recurring {
 export interface RetirementAccountSettings {
   account_id: number;
   /**
+   * Whether the after-tax money is converted to Roth (in the plan, or rolled to a Roth IRA) and counted as Roth money; false: it stays after-tax money.
+   */
+  after_tax_to_roth: Generated<boolean>;
+  /**
+   * A workplace plan's after-tax (not Roth) money from the member a year, held to the 415(c) limit with the employer's, not to the deferral limit; stopping at the owner's retirement.
+   */
+  annual_after_tax_contribution: Generated<Numeric>;
+  /**
    * The member's own contribution a year, stopping at the owner's retirement.
    */
   annual_contribution: Generated<Numeric>;

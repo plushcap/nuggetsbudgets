@@ -494,11 +494,19 @@ export async function getAccountRetirementPlan(uuid: string): Promise<AccountRet
   if (!account) throw notFoundError('account');
   const inclusion = await basePlanInclusion();
   const plan = inclusion?.plan ?? null;
-  const none = { included: false, annual_contribution: '0.00', contribution_percent: null, annual_employer_contribution: '0.00', employer_match_percent: null, employer_match_limit_percent: null };
+  const none = {
+    included: false,
+    annual_contribution: '0.00',
+    contribution_percent: null,
+    annual_employer_contribution: '0.00',
+    annual_after_tax_contribution: '0.00',
+    employer_match_percent: null,
+    employer_match_limit_percent: null,
+  };
   if (!plan || !inclusion) return { plan: null, ...none };
   const row = await getDb()
     .selectFrom('retirement_account_settings')
-    .select(['annual_contribution', 'contribution_percent', 'annual_employer_contribution', 'employer_match_percent', 'employer_match_limit_percent'])
+    .select(['annual_contribution', 'contribution_percent', 'annual_employer_contribution', 'annual_after_tax_contribution', 'employer_match_percent', 'employer_match_limit_percent'])
     .where('plan_id', '=', plan.id)
     .where('account_id', '=', account.id)
     .executeTakeFirst();
@@ -510,6 +518,7 @@ export async function getAccountRetirementPlan(uuid: string): Promise<AccountRet
     annual_contribution: row ? String(row.annual_contribution) : '0.00',
     contribution_percent: row?.contribution_percent ?? null,
     annual_employer_contribution: row ? String(row.annual_employer_contribution) : '0.00',
+    annual_after_tax_contribution: row ? String(row.annual_after_tax_contribution) : '0.00',
     employer_match_percent: row?.employer_match_percent ?? null,
     employer_match_limit_percent: row?.employer_match_limit_percent ?? null,
   };

@@ -25,6 +25,8 @@ const bonus = (amount: number): L => ['earnings', 'bonus', amount];
 const commission = (amount: number): L => ['earnings', 'commission', amount];
 const overtime = (amount: number): L => ['earnings', 'overtime', amount];
 const traditional = (amount: number): L => ['retirement', 'pretax_retirement_deferral', -amount];
+const roth = (amount: number): L => ['retirement', 'roth_retirement_deferral', -amount];
+const afterTax = (amount: number): L => ['retirement', 'after_tax_retirement_deferral', -amount];
 /** A day's weekday, 0 for Sunday (2023-01-01 was one). */
 const weekday = (date: string) => daysBetween('2023-01-01', date) % 7;
 const medical = (amount: number): L => ['health_benefits', 'medical', -amount];
@@ -440,12 +442,32 @@ describe('paycheck hints: each job’s run rate', () => {
       year: 2026,
       total_cents: paid2026.length * 100_000,
       roth_cents: 0,
+      after_tax_cents: 0,
       limit_cents: limits.deferral_cents,
       catch_up_cents: limits.catch_up_cents,
       limit_year: 2026,
       employer_match_cents: 0,
     });
     expect(limits.catch_up_cents).toBeGreaterThan(contributionLimitsFor(2026, 2026, 0, 55, false).catch_up_cents);
+  });
+
+  it('adds up last year’s and this year’s money into a plan by source, after-tax money apart from the deferrals', async () => {
+    // Every two weeks from 2024: 2024 is before last year, so left out.
+    const p = await person('Mega backdoor');
+    const paydays = every('2024-12-20', '2026-11-20', 14);
+    for (const d of paydays) await pay(p, acme, d, [reg(5000), traditional(600), roth(300), afterTax(1500)]);
+    // A person with paychecks but no money into a plan: no years.
+    const none = await person('No plan money');
+    await pay(none, acme, '2026-11-06', [reg(2000)]);
+    const h = await hint('2026-11-22', p);
+    const of = (year: string) => paydays.filter((d) => d.startsWith(year));
+    expect(h.contributions_by_year).toEqual([
+      { year: 2025, through: of('2025').at(-1), pretax_cents: of('2025').length * 60_000, roth_cents: of('2025').length * 30_000, after_tax_cents: of('2025').length * 150_000 },
+      { year: 2026, through: '2026-11-20', pretax_cents: of('2026').length * 60_000, roth_cents: of('2026').length * 30_000, after_tax_cents: of('2026').length * 150_000 },
+    ]);
+    // The deferrals are pre-tax and Roth; the after-tax money is beside them, not in the total.
+    expect(h.deferrals).toMatchObject({ total_cents: of('2026').length * 90_000, roth_cents: of('2026').length * 30_000, after_tax_cents: of('2026').length * 150_000 });
+    expect((await hint('2026-11-22', none)).contributions_by_year).toEqual([]);
   });
 
   it('reads every four weeks with a holiday-moved payday (27 days, then 29) as 13 a year', async () => {

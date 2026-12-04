@@ -51,6 +51,8 @@ export const SCENARIO_FIELD_GROUPS = {
     // An amount or a percent of salary: one choice, overridden together.
     ['annual_contribution', 'contribution_percent'],
     ['annual_employer_contribution'],
+    ['annual_after_tax_contribution'],
+    ['after_tax_to_roth'],
     ['contribution_split'],
     ['employer_contribution_treatment'],
     ['expected_return_percent'],
@@ -146,7 +148,14 @@ export const SCENARIO_AS_OF_FOLLOWS = {
     ss_benefit_as_of: ['ss_benefit_at_fra', 'ss_benefit_in_payment'],
   },
   accounts: {
-    contributions_as_of: ['annual_contribution', 'contribution_percent', 'annual_employer_contribution', 'employer_match_percent', 'employer_match_limit_percent'],
+    contributions_as_of: [
+      'annual_contribution',
+      'contribution_percent',
+      'annual_employer_contribution',
+      'annual_after_tax_contribution',
+      'employer_match_percent',
+      'employer_match_limit_percent',
+    ],
   },
 } as const satisfies Partial<Record<ScenarioRowKind, Record<string, readonly string[]>>>;
 

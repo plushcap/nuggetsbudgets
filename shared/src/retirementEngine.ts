@@ -545,6 +545,9 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     untilIndex: number;
     member: number;
     employer: number;
+    /** A workplace plan's after-tax money a year (0 for any other limit), and the bucket it goes to: Roth when converted, else the account's after-tax part. */
+    afterTax: number;
+    afterTaxBucket: Bucket | null;
     /** Where the member's money goes, by fraction. */
     memberParts: [Bucket, number][];
     employerBucket: Bucket;
@@ -581,16 +584,21 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     // until the household retires (someone is still working until then).
     const owner = account.owner_person_uuid === null ? undefined : states.get(account.owner_person_uuid);
     const inPlanOwner = owner?.person.in_plan ? owner : undefined;
+    const limit = contributionLimitKind(account);
+    const afterTax = limit === 'workplace' ? Math.max(0, account.annual_after_tax_contribution_cents ?? 0) : 0;
     contributionsByAccount.push({
       account,
       untilIndex: inPlanOwner ? inPlanOwner.retireIndex : householdRetireIndex,
       member: account.annual_contribution_cents,
       employer: account.annual_employer_contribution_cents,
+      afterTax,
+      // Made only when the account takes some, so a plan without any keeps its buckets.
+      afterTaxBucket: afterTax > 0 ? bucketOf(account.after_tax_to_roth === false ? 'taxable' : 'roth') : null,
       memberParts: memberSplit.map(([treatment, fraction]) => [bucketOf(treatment), fraction]),
       employerBucket: bucketOf(employerTreatment),
       ownerUuid: inPlanOwner ? inPlanOwner.person.uuid : null,
       limitHolder: inPlanOwner ?? firstPlan,
-      limit: contributionLimitKind(account),
+      limit,
     });
   }
   // Where a surplus is saved: the first taxable account of its own, else the first cash account (never a
@@ -650,7 +658,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
    * after-tax earnings are taxed as ordinary income when they come out, never as gains).
    */
   const gainsFractionOf = (bucket: Bucket): number => (bucket.treatment === 'taxable' ? Math.min(1, Math.max(0, bucket.account.gains_fraction ?? gainsShare)) : 0);
-  const afterTaxEarnings = (bucket: Bucket): boolean => bucket.treatment === 'taxable' && bucket.account.tax_treatment === 'mixed';
+  const afterTaxEarnings = (bucket: Bucket): boolean => bucket.treatment === 'taxable' && bucket.account.tax_treatment !== 'taxable';
 
   const spendingRates = model.spending.map((item) => realRate(settings, item.inflation_class));
   const healthcareRate = realRate(settings, 'healthcare');
@@ -925,7 +933,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     for (const entry of contributionsByAccount) {
       const percentOfSalary = entry.account.contribution_percent ?? null;
       const match = entry.account.employer_match ?? null;
-      if ((entry.member === 0 && entry.employer === 0 && !percentOfSalary && !match) || entry.limit === 'inherited') continue;
+      if ((entry.member === 0 && entry.employer === 0 && entry.afterTax === 0 && !percentOfSalary && !match) || entry.limit === 'inherited') continue;
       const worked = overlap(yearStart, yearEnd, Number.NEGATIVE_INFINITY, entry.untilIndex);
       if (worked === 0) continue;
       const holder = entry.limitHolder;
@@ -934,10 +942,11 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       const salaryWages = at >= 0 ? (wagesByPerson[at] ?? 0) : 0;
       let member = percentOfSalary !== null ? Math.round((salaryWages * percentOfSalary) / 100) : Math.round((entry.member * worked) / 12);
       let employer = Math.round((entry.employer * worked) / 12);
+      let afterTax = Math.round((entry.afterTax * worked) / 12);
       // The match: a percent of the member's money, on the part of it up to a percent of the salary.
       if (match && match.percent > 0) employer += Math.round((Math.min(member, Math.round((salaryWages * match.up_to_percent) / 100)) * match.percent) / 100);
       if (entry.limit !== null && holder) {
-        const asked = member + employer;
+        const asked = member + employer + afterTax;
         const who = holder.person.uuid;
         const limits = contributionLimitsFor(year, startYear, settings.inflation_percent, year - holder.birthYear, familyHsa);
         const part = (cents: number): number => Math.round(cents * yearShare);
@@ -969,10 +978,21 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         const sep = entry.limit === 'sep';
         const paidMember = sep ? byLimit : Math.min(byLimit, wageRoom);
         member = paidMember;
+        /** After-tax money within 415(c), and what the wages leave of it. */
+        let afterTaxByLimit = 0;
+        let paidAfterTax = 0;
         if (entry.limit === 'workplace') {
-          // 415(c): the member's and the employer's money together, the catch-up aside, and at most the wages.
-          const additions = part(limits.annual_additions_cents) + Math.min(paidMember, part(limits.catch_up_cents));
-          employer = Math.min(employer, Math.max(0, additions - paidMember), Math.max(0, (entry.ownerUuid === null ? householdWagesLeft : (wagesLeft.get(entry.ownerUuid) ?? 0)) - paidMember));
+          // 415(c): the deferrals but their catch-up (the part of the person's deferrals this year
+          // past the regular limit), the employer's money and the after-tax money together, and at
+          // most the wages. The plan stops after-tax money first: the employer's comes before it.
+          const regular = part(limits.deferral_cents - limits.catch_up_cents);
+          const deferredBefore = usedOf(`deferral:${who}`);
+          const catchUp = Math.max(0, deferredBefore + paidMember - regular) - Math.max(0, deferredBefore - regular);
+          const room = Math.max(0, part(limits.annual_additions_cents) - (paidMember - catchUp));
+          const wages = Math.max(0, (entry.ownerUuid === null ? householdWagesLeft : (wagesLeft.get(entry.ownerUuid) ?? 0)) - paidMember);
+          employer = Math.min(employer, room, wages);
+          afterTaxByLimit = Math.min(afterTax, room - employer);
+          paidAfterTax = Math.min(afterTaxByLimit, Math.max(0, Math.min(wageRoom - paidMember, wages - employer)));
           use(`deferral:${who}`, paidMember);
         } else if (entry.limit === 'ira') {
           use(`ira:${who}`, paidMember);
@@ -983,12 +1003,15 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         } else {
           use(familyHsa ? 'hsa:household' : `hsa:${who}`, paidMember + employer);
         }
+        afterTax = paidAfterTax;
         if (!sep) {
-          householdWagesLeft -= paidMember;
-          if (entry.ownerUuid !== null) wagesLeft.set(entry.ownerUuid, (wagesLeft.get(entry.ownerUuid) ?? 0) - paidMember);
+          // The member's money, after-tax too, is out of their wages.
+          householdWagesLeft -= paidMember + paidAfterTax;
+          if (entry.ownerUuid !== null) wagesLeft.set(entry.ownerUuid, (wagesLeft.get(entry.ownerUuid) ?? 0) - paidMember - paidAfterTax);
         }
-        if (report && member + employer < asked) {
-          report.capped.push({ year, account_uuid: entry.account.uuid, person_uuid: who, asked_cents: asked, paid_cents: member + employer, reason: paidMember < byLimit ? 'wages' : 'irs_limit' });
+        if (report && member + employer + afterTax < asked) {
+          const byWages = paidMember < byLimit || paidAfterTax < afterTaxByLimit;
+          report.capped.push({ year, account_uuid: entry.account.uuid, person_uuid: who, asked_cents: asked, paid_cents: member + employer + afterTax, reason: byWages ? 'wages' : 'irs_limit' });
         }
       }
       const memberShares = splitCents(member, entry.memberParts.map(([bucket, fraction]) => [bucket.treatment, fraction]));
@@ -1000,8 +1023,10 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       });
       entry.employerBucket.balance += employer;
       if (entry.employerBucket.treatment === 'roth') employerRoth += employer;
-      memberContributions += member;
-      contributions += member + employer;
+      // After-tax money is out of take-home pay, never pre-tax.
+      if (entry.afterTaxBucket) entry.afterTaxBucket.balance += afterTax;
+      memberContributions += member + afterTax;
+      contributions += member + employer + afterTax;
     }
 
     const income = salary + socialSecurity + pensionAnnuity + otherIncome;

@@ -1562,6 +1562,12 @@ const CASES: Record<string, ToolCase[]> = {
       ],
     },
     {
+      label: 'after-tax money, converted to Roth, and a contribution split of one part',
+      args: { plan_uuid: PLAN, account_uuid: ACCOUNT, annual_after_tax_contribution: 40300, after_tax_to_roth: true, contribution_split: { roth: 100 } },
+      calls: [send('PUT', `/api/retirement/plans/${PLAN}/accounts/${ACCOUNT}`, { annual_after_tax_contribution: 40300, after_tax_to_roth: true, contribution_split: { roth: 100 } })],
+      rejects: [{ after_tax_to_roth: 'perhaps' }],
+    },
+    {
       label: 'the day the contributions were set',
       args: { plan_uuid: PLAN, account_uuid: ACCOUNT, contributions_as_of: '2026-01-15' },
       calls: [send('PUT', `/api/retirement/plans/${PLAN}/accounts/${ACCOUNT}`, { contributions_as_of: '2026-01-15' })],

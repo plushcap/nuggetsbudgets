@@ -1,7 +1,7 @@
 import type { RetirementModelAnswer } from './retirementApi.js';
 import { marriedCouple } from './retirementSocialSecurity.js';
 import { monthIndexOf } from './retirementDates.js';
-import { isAdultRelationship } from './retirementModel.js';
+import { accountContributes, isAdultRelationship } from './retirementModel.js';
 import { CHILD_HEALTHCARE_RELATIONSHIPS, DEFAULT_CHILD_COVER_UNTIL_AGE } from './retirementHealthcare.js';
 import { DEFAULT_RETIREMENT_SETTINGS } from './retirementSettings.js';
 import { hasWages, personWorks } from './retirementWork.js';
@@ -56,7 +56,7 @@ export function assumedForYou(answer: Pick<RetirementModelAnswer, 'model' | 'acc
     }
     if (personWorks(model, person)) {
       const own = included.filter((a) => a.owner_person_uuid === person.uuid || a.owner_person_uuid === null);
-      const pays = own.some((a) => a.annual_contribution_cents > 0 || a.annual_employer_contribution_cents > 0 || (a.contribution_percent ?? 0) > 0 || (a.employer_match?.percent ?? 0) > 0);
+      const pays = own.some(accountContributes);
       if (!pays) out.push({ key: `contributions:${person.uuid}`, text: `${person.name} saves nothing into an account while working: no contributions are entered.`, tab: 'accounts' });
     }
     if (person.healthcare && (person.healthcare.pre65_monthly_cents === null || person.healthcare.medicare_monthly_cents === null)) {

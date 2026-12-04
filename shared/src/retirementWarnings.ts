@@ -1,7 +1,7 @@
 import { addMonthsToDay, monthIndexOf } from './retirementDates.js';
 import { personWorks, projectRetirement, type ProjectionReport } from './retirementEngine.js';
 import type { RetirementModelWarning } from './retirementApi.js';
-import type { RetirementModel } from './retirementModel.js';
+import { accountContributes, type RetirementModel } from './retirementModel.js';
 import { deathMonthIndex, marriedCouple, socialSecurityPlans } from './retirementSocialSecurity.js';
 import { fullRetirementAgeMonths } from './socialSecurity.js';
 import { takesSocialSecurityStatement } from './socialSecurityStatementApi.js';
@@ -152,7 +152,7 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
       (a) =>
         a.included &&
         (a.owner_person_uuid === person.uuid || a.owner_person_uuid === null) &&
-        (a.annual_contribution_cents > 0 || a.annual_employer_contribution_cents > 0 || (a.contribution_percent ?? 0) > 0 || (a.employer_match?.percent ?? 0) > 0),
+        accountContributes(a),
     );
     if (pays) continue;
     warnings.push({
@@ -195,8 +195,7 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
   }
   for (const account of model.accounts) {
     if (!account.included) continue;
-    const contributes = account.annual_contribution_cents > 0 || account.annual_employer_contribution_cents > 0 || (account.contribution_percent ?? 0) > 0 || (account.employer_match?.percent ?? 0) > 0;
-    if (!contributes || !inputStale(account.contributions_as_of, today)) continue;
+    if (!accountContributes(account) || !inputStale(account.contributions_as_of, today)) continue;
     warnings.push({
       code: 'INPUT_STALE',
       account_uuid: account.uuid,
@@ -271,7 +270,7 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
   // age) gets no contributions at all: said, as the engine drops them.
   const personOf = new Map(model.people.map((p) => [p.uuid, p]));
   for (const account of model.accounts) {
-    if (!account.included || account.annual_contribution_cents + account.annual_employer_contribution_cents <= 0) continue;
+    if (!account.included || !accountContributes(account)) continue;
     const owner = account.owner_person_uuid === null ? undefined : personOf.get(account.owner_person_uuid);
     if (account.contribution_limit === 'inherited') {
       warnings.push({

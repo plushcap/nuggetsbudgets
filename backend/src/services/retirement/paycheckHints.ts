@@ -5,6 +5,7 @@ import {
   paycheckCountsAs,
   type PaycheckAnnualUnavailable,
   type PaycheckCountsAs,
+  type RetirementPaycheckContributionYear,
   type RetirementPaycheckHint,
   type RetirementPaycheckJob,
   type RetirementPaycheckPremium,
@@ -19,12 +20,13 @@ import { numericToCents } from '../../utils/money.js';
  * but commission is a job's regular pay instead when it comes with most of its paychecks
  * ({@link commissionIsPay}). A category that counts as nothing isn't read.
  */
-const COUNTS: Readonly<Record<'regular' | 'irregular' | 'commission' | 'pretax' | 'roth' | 'match' | 'premium', PaycheckCountsAs>> = {
+const COUNTS: Readonly<Record<'regular' | 'irregular' | 'commission' | 'pretax' | 'roth' | 'afterTax' | 'match' | 'premium', PaycheckCountsAs>> = {
   regular: paycheckCountsAs.enum.regular_pay,
   irregular: paycheckCountsAs.enum.irregular_pay,
   commission: paycheckCountsAs.enum.commission_pay,
   pretax: paycheckCountsAs.enum.pretax_retirement_deferral,
   roth: paycheckCountsAs.enum.roth_retirement_deferral,
+  afterTax: paycheckCountsAs.enum.after_tax_retirement_deferral,
   match: paycheckCountsAs.enum.employer_retirement_match,
   premium: paycheckCountsAs.enum.health_premium,
 };
@@ -157,6 +159,7 @@ interface PayDay {
   irregular: ReadonlyMap<number, number>;
   traditional: number;
   roth: number;
+  afterTax: number;
   match: number;
   /** Each category that counts as a premium, by its id. */
   premium: ReadonlyMap<number, number>;
@@ -294,8 +297,9 @@ function limitTableYear(year: number): number {
  * the current jobs' regular pay a year plus their bonuses, commissions and other earnings of the
  * 12 months, once ({@link irregularOnce}). A line item means what its category counts as
  * (counts_as), whatever the category or its group is called: regular, irregular and commission pay,
- * pre-tax and Roth deferrals, the employer's match and premiums; a category that counts as
- * nothing means nothing here.
+ * pre-tax and Roth deferrals, after-tax money, the employer's match and premiums; a category that
+ * counts as nothing means nothing here. Last year's and this year's own money into workplace plans
+ * is added up by source, a calendar year each (`contributions_by_year`).
  *
  * Known limits:
  *  - two categories that count as irregular pay are two kinds, so a yearly bonus filed under one
@@ -345,6 +349,7 @@ export async function paycheckHintsOf(today: string, people: readonly { id: numb
     commission: string | null;
     traditional: string | null;
     roth: string | null;
+    after_tax: string | null;
     match: string | null;
   }>`
     SELECT p.person_id, p.employer_id, e.uuid AS employer_uuid, e.name AS employer_name, p.pay_date,
@@ -354,6 +359,7 @@ export async function paycheckHintsOf(today: string, people: readonly { id: numb
            ${sumOf(COUNTS.commission)} AS commission,
            ${sumOf(COUNTS.pretax)} AS traditional,
            ${sumOf(COUNTS.roth)} AS roth,
+           ${sumOf(COUNTS.afterTax)} AS after_tax,
            ${sumOf(COUNTS.match)} AS match
       FROM paychecks p
       JOIN employers e ON e.tenant_id = p.tenant_id AND e.id = p.employer_id
@@ -410,6 +416,33 @@ export async function paycheckHintsOf(today: string, people: readonly { id: numb
     return ga - gb || gna.localeCompare(gnb) || gia - gib || pa - pb || na.localeCompare(nb) || ia - ib;
   });
 
+  // Last year's and this year's own money into workplace plans, by source (a calendar year each, so
+  // a year's figures are under one year's limits).
+  const byYear = await sql<{ person_id: number; year: number; through: string; pretax: string | null; roth: string | null; after_tax: string | null }>`
+    SELECT p.person_id, extract(year FROM p.pay_date)::int AS year, max(p.pay_date) AS through,
+           ${sumOf(COUNTS.pretax)} AS pretax,
+           ${sumOf(COUNTS.roth)} AS roth,
+           ${sumOf(COUNTS.afterTax)} AS after_tax
+      FROM paychecks p
+      JOIN paycheck_line_items l ON l.tenant_id = p.tenant_id AND l.paycheck_id = p.id
+      JOIN paycheck_categories c ON c.tenant_id = l.tenant_id AND c.id = l.category_id
+     WHERE p.pay_date >= ${`${year - 1}-01-01`}::date AND p.pay_date <= ${today}::date
+     GROUP BY p.person_id, year
+     ORDER BY p.person_id, year
+  `.execute(getDb());
+  const contributionsOf = new Map<number, RetirementPaycheckContributionYear[]>();
+  for (const row of byYear.rows) {
+    const one: RetirementPaycheckContributionYear = {
+      year: row.year,
+      through: row.through,
+      pretax_cents: taken(numericToCents(row.pretax)),
+      roth_cents: taken(numericToCents(row.roth)),
+      after_tax_cents: taken(numericToCents(row.after_tax)),
+    };
+    if (one.pretax_cents === 0 && one.roth_cents === 0 && one.after_tax_cents === 0) continue;
+    contributionsOf.set(row.person_id, [...(contributionsOf.get(row.person_id) ?? []), one]);
+  }
+
   // By person, then by job.
   const jobsOf = new Map<number, Map<number, { employer: RetirementPaycheckJob['employer']; days: PayDay[] }>>();
   for (const row of days.rows) {
@@ -423,6 +456,7 @@ export async function paycheckHintsOf(today: string, people: readonly { id: numb
       irregular: irregularOf.get(dayKey(row)) ?? new Map(),
       traditional: numericToCents(row.traditional),
       roth: numericToCents(row.roth),
+      afterTax: numericToCents(row.after_tax),
       match: numericToCents(row.match),
       premium: premiumOfDay.get(dayKey(row)) ?? new Map(),
     });
@@ -458,6 +492,7 @@ export async function paycheckHintsOf(today: string, people: readonly { id: numb
         year,
         total_cents: taken(total((d) => d.traditional + d.roth)),
         roth_cents: taken(total((d) => d.roth)),
+        after_tax_cents: taken(total((d) => d.afterTax)),
         limit_cents: limits.deferral_cents,
         catch_up_cents: limits.catch_up_cents,
         limit_year: limitTableYear(year),
@@ -494,6 +529,7 @@ export async function paycheckHintsOf(today: string, people: readonly { id: numb
       },
       deferrals,
       premiums,
+      contributions_by_year: contributionsOf.get(person.id) ?? [],
     });
   }
   return hints;

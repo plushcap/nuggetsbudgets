@@ -119,6 +119,8 @@ export const RETIREMENT_FIELD_LABELS: Readonly<Record<string, string>> = {
   annual_contribution: 'Contributions',
   contribution_percent: 'Contributions, a percent of salary',
   annual_employer_contribution: 'Employer contributions',
+  annual_after_tax_contribution: 'After-tax contributions',
+  after_tax_to_roth: 'After-tax money converted to Roth',
   contribution_split: 'Contribution split',
   employer_contribution_treatment: 'Employer money',
   expected_return_percent: 'Expected return',

@@ -74,6 +74,7 @@ function serve(subject: AccountWire, answer: unknown, extra: Record<string, ApiR
       annual_contribution: '12000.00',
       contribution_percent: null,
       annual_employer_contribution: '0.00',
+      annual_after_tax_contribution: '0.00',
       employer_match_percent: null,
       employer_match_limit_percent: null,
     },

@@ -11,10 +11,14 @@ import {
   RETIREMENT_LIMITS,
   vocabularyLabel,
   EMPLOYER_CONTRIBUTION_TREATMENTS,
+  splitFractions,
+  takesAfterTaxMoney,
   type Account,
+  type ModelTaxTreatment,
   type RetirementAccountSettingsBody,
   type RetirementModelAccount,
   type RetirementModelAccountMeta,
+  type RetirementPaycheckContributionYear,
   type TaxSplit,
   type TaxTreatment,
 } from '@nuggets/shared';
@@ -38,7 +42,7 @@ import { logger } from '../../utils/logger';
 import ScenarioChange from './ScenarioChange';
 import AccountsBulkDialog, { accountsText } from './AccountsBulkDialog';
 import { fieldLabel } from './retirementFieldLabel';
-import { deferralsText, workplacePaycheckDeferrals, type PaycheckDeferrals } from './paycheckHints';
+import { contributionYearText, deferralsText, workplacePaychecks, type WorkplacePaychecks } from './paycheckHints';
 import { retirementErrorText } from './retirementErrors';
 import { bodyToSend } from './scenarioBody';
 import { TaxSplitEditor, splitForm, splitFormFromFractions, splitFormProblem, splitOf } from './TaxSplitEditor';
@@ -85,7 +89,11 @@ const accountSchema = z
     included: z.boolean(),
     contribution_kind: z.enum(['amount', 'percent']),
     annual_contribution: amountValue('Your contribution', { optional: true }),
+    pretax_contribution: amountValue('Pre-tax', { optional: true }),
+    roth_contribution: amountValue('Roth', { optional: true }),
     contribution_percent: numberText('Your contribution', 0, 100, { decimals: 2, optional: true }),
+    annual_after_tax_contribution: amountValue('After-tax', { optional: true }),
+    after_tax_money: z.enum(['converted', 'kept']),
     annual_employer_contribution: amountValue('Employer contribution', { optional: true }),
     employer_match_percent: numberText('Match', 0, 200, { decimals: 2, optional: true }),
     employer_match_limit_percent: numberText('Up to', 0, 100, { decimals: 2, optional: true }),
@@ -102,17 +110,53 @@ const accountSchema = z
     path: ['employer_match_limit_percent'],
   });
 
+/**
+ * A mixed account's deferrals as pre-tax and Roth amounts: its contribution (cents) by the split it
+ * is paid by (its own, else the balance's, in fractions), the Roth part rounded to the cent and the
+ * rest pre-tax; and the split's other parts, which the two amounts leave out.
+ */
+export function deferralAmounts(cents: number, split: Partial<Record<ModelTaxTreatment, number>> | null): { pretax: number; roth: number; others: ModelTaxTreatment[] } {
+  const traditional = split?.traditional ?? 0;
+  const rothShare = split?.roth ?? 0;
+  const roth = traditional + rothShare > 0 ? Math.round((cents * rothShare) / (traditional + rothShare)) : 0;
+  const others = Object.entries(split ?? {}).flatMap(([treatment, fraction]) => (treatment !== 'traditional' && treatment !== 'roth' && (fraction ?? 0) > 0 ? [treatment as ModelTaxTreatment] : []));
+  return { pretax: cents - roth, roth, others };
+}
+
+/** Pre-tax and Roth amounts (cents) as a contribution split in percent (2 decimals, adding up to 100): a part of 0 left out; null for none. */
+export function splitOfDeferrals(pretax: number, roth: number): TaxSplit | null {
+  const total = pretax + roth;
+  if (total <= 0) return null;
+  const rothHundredths = Math.round((roth * 10_000) / total);
+  const split: TaxSplit = {};
+  if (rothHundredths < 10_000) split.traditional = (10_000 - rothHundredths) / 100;
+  if (rothHundredths > 0) split.roth = rothHundredths / 100;
+  return split;
+}
+
+/** The split a mixed account's contribution is paid by: its row's own (percent), else the balance's (the model's fractions). */
+const contributionFractions = (meta: RetirementModelAccountMeta, model: RetirementModelAccount | undefined) =>
+  meta.settings?.contribution_split ? splitFractions(meta.settings.contribution_split as TaxSplit) : (model?.tax_split ?? null);
+
+const amountOrNull = (cents: number): number | null => (cents > 0 ? centsToAmount(cents) : null);
+
 const formOf = (meta: RetirementModelAccountMeta, model: RetirementModelAccount | undefined): RetirementAccountFormData => {
   const form = createDefaultRetirementAccountForm();
   const row = meta.settings;
   const percentText = (value: number | string | null | undefined) => (value === null || value === undefined ? '' : String(Number(value)));
+  const contributed = row ? Math.round(Number(row.annual_contribution) * 100) : 0;
+  const deferrals = deferralAmounts(contributed, contributionFractions(meta, model));
   return {
     ...form,
     // The plan's choice (its row's, else the default); one left out by the limit of accounts says so beside it.
     included: row ? row.included : meta.left_out_for_limit || (model?.included ?? meta.suggested_tax_treatment !== 'none'),
     contribution_kind: row?.contribution_percent !== null && row?.contribution_percent !== undefined ? 'percent' : 'amount',
-    annual_contribution: row && Number(row.annual_contribution) > 0 ? Number(row.annual_contribution) : null,
+    annual_contribution: amountOrNull(contributed),
+    pretax_contribution: amountOrNull(deferrals.pretax),
+    roth_contribution: amountOrNull(deferrals.roth),
     contribution_percent: percentText(row?.contribution_percent),
+    annual_after_tax_contribution: row ? amountOrNull(Math.round(Number(row.annual_after_tax_contribution) * 100)) : null,
+    after_tax_money: row?.after_tax_to_roth === false ? 'kept' : 'converted',
     annual_employer_contribution: row && Number(row.annual_employer_contribution) > 0 ? Number(row.annual_employer_contribution) : null,
     employer_match_percent: percentText(row?.employer_match_percent),
     employer_match_limit_percent: percentText(row?.employer_match_limit_percent),
@@ -124,16 +168,24 @@ const formOf = (meta: RetirementModelAccountMeta, model: RetirementModelAccount 
   };
 };
 
-/** The plan's settings body the form says (a contribution split only for a mixed account). */
-export const settingsBody = (values: RetirementAccountFormData, isMixed: boolean): RetirementAccountSettingsBody => {
+const centsOf = (value: number | null): number => (value === null ? 0 : Math.round(value * 100));
+
+/**
+ * The plan's settings body the form says: a contribution split only for a mixed account (in an
+ * amount, from its pre-tax and Roth amounts), after-tax money only for an account that takes it.
+ */
+export const settingsBody = (values: RetirementAccountFormData, isMixed: boolean, takesAfterTax: boolean): RetirementAccountSettingsBody => {
   const percent = values.contribution_kind === 'percent';
   const match = values.employer_match_percent.trim();
   const limit = values.employer_match_limit_percent.trim();
   const matched = match !== '' && limit !== '';
+  const pretax = centsOf(values.pretax_contribution);
+  const roth = centsOf(values.roth_contribution);
+  const byAmounts = isMixed && !percent;
   return {
   included: values.included,
   // One or the other: a percent of salary sends no amount, an amount no percent.
-  annual_contribution: percent ? '0.00' : (amountText(values.annual_contribution) ?? '0.00'),
+  annual_contribution: percent ? '0.00' : byAmounts ? centsToAmount(pretax + roth).toFixed(2) : (amountText(values.annual_contribution) ?? '0.00'),
   contribution_percent: percent ? values.contribution_percent.trim() || null : null,
   annual_employer_contribution: amountText(values.annual_employer_contribution) ?? '0.00',
   employer_match_percent: matched ? match : null,
@@ -141,7 +193,10 @@ export const settingsBody = (values: RetirementAccountFormData, isMixed: boolean
   employer_contribution_treatment: values.employer_contribution_treatment,
   expected_return_percent: values.expected_return_percent.trim() || null,
   contributions_as_of: values.contributions_as_of === '' ? null : values.contributions_as_of,
-  ...(isMixed ? { contribution_split: values.contribution_same_as_balance ? null : splitOf(values.contribution_split) } : {}),
+  ...(isMixed ? { contribution_split: byAmounts ? splitOfDeferrals(pretax, roth) : values.contribution_same_as_balance ? null : splitOf(values.contribution_split) } : {}),
+  ...(takesAfterTax
+    ? { annual_after_tax_contribution: amountText(values.annual_after_tax_contribution) ?? '0.00', after_tax_to_roth: values.after_tax_money === 'converted' }
+    : {}),
   };
 };
 
@@ -152,7 +207,11 @@ const changed = (a: RetirementAccountFormData, b: RetirementAccountFormData, key
 const SETTINGS_FIELDS = [
   'contribution_kind',
   'annual_contribution',
+  'pretax_contribution',
+  'roth_contribution',
   'contribution_percent',
+  'annual_after_tax_contribution',
+  'after_tax_money',
   'annual_employer_contribution',
   'employer_match_percent',
   'employer_match_limit_percent',
@@ -221,17 +280,42 @@ interface AccountDialogProps {
   isScenario: boolean;
   people: RetirementTabProps['answer']['model']['people'];
   today: string;
-  /** For a workplace plan: what its owner's paychecks say of this year's deferrals and match. */
-  paycheckDeferrals?: PaycheckDeferrals | null;
+  /** For a workplace plan: what its owner's paychecks say of this year's deferrals and match, and of last year's and this year's money by source. */
+  paychecks?: WorkplacePaychecks | null;
 }
 
-/** This year's deferrals and match from the owner's paychecks, in the account's dialog. */
-const PaycheckDeferralsNotice: React.FC<{ deferrals: PaycheckDeferrals; ownerName: string | null }> = ({ deferrals, ownerName }) => {
+/**
+ * The owner's paychecks in the account's dialog: this year's deferrals against the limit and the
+ * match, then last year's and this year's money by source, each with "Use these" (`onUse`, while
+ * the figures are on the form) to put it in the plan's amounts.
+ */
+const PaycheckNotice: React.FC<{ paychecks: WorkplacePaychecks; ownerName: string | null; today: string; onUse: ((year: RetirementPaycheckContributionYear) => void) | null }> = ({
+  paychecks,
+  ownerName,
+  today,
+  onUse,
+}) => {
+  const { deferrals } = paychecks;
   return (
-    <Notice tone="neutral" title={`From ${ownerName ? `${ownerName}’s` : 'the owner’s'} paychecks, ${deferrals.year} so far`}>
-      Deferrals {deferralsText(deferrals)}
-      {deferrals.roth_cents > 0 && `, ${projectedMoney(deferrals.roth_cents)} of it Roth`}; the employer’s match {projectedMoney(deferrals.employer_match_cents)}. Every workplace plan of theirs counts toward the one
-      limit.
+    <Notice tone="neutral" title={`From ${ownerName ? `${ownerName}’s` : 'the owner’s'} paychecks`}>
+      {deferrals && (
+        <>
+          Deferrals in {deferrals.year} so far {deferralsText(deferrals)}
+          {deferrals.roth_cents > 0 && `, ${projectedMoney(deferrals.roth_cents)} of it Roth`}
+          {deferrals.after_tax_cents > 0 && `; ${projectedMoney(deferrals.after_tax_cents)} after tax, which the deferral limit doesn’t hold`}; the employer’s match{' '}
+          {projectedMoney(deferrals.employer_match_cents)}. Every workplace plan of theirs counts toward the one limit.
+        </>
+      )}
+      {paychecks.contributions_by_year.map((year) => (
+        <Flex key={year.year} align="center" justify="between" gap="2" wrap="wrap" mt="2">
+          <Text>{contributionYearText(year, today)}</Text>
+          {onUse && (
+            <Button type="button" size="1" variant="soft" onClick={() => onUse(year)} aria-label={`Use ${year.year}’s paychecks`}>
+              Use these
+            </Button>
+          )}
+        </Flex>
+      ))}
     </Notice>
   );
 };
@@ -240,7 +324,7 @@ const PaycheckDeferralsNotice: React.FC<{ deferrals: PaycheckDeferrals; ownerNam
  * An account in the plan: the plan's figures for it only (included, contributions, the match, the
  * expected return), with the account's own facts read-only in a strip and "Edit on the account →".
  */
-const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta, account, model, planUuid, planName, isScenario, people, today, paycheckDeferrals = null }) => {
+const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta, account, model, planUuid, planName, isScenario, people, today, paychecks = null }) => {
   const put = usePutRetirementAccountSettingsMutation();
   const focus = useReturnFocus();
   const initial = formOf(meta, model);
@@ -258,6 +342,11 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
   const effective: TaxTreatment = meta.tax_treatment ?? meta.suggested_tax_treatment;
   const mixed = effective === 'mixed';
   const takesEmployerTreatment = mixed || effective === 'traditional' || effective === 'roth';
+  // A workplace plan's after-tax money: the pre-tax and Roth amounts are its deferrals.
+  const takesAfterTax = takesAfterTaxMoney({ tax_treatment: effective, subtype: meta.subtype });
+  const byAmounts = mixed && contributionKind === 'amount';
+  // A split with parts besides pre-tax and Roth (after-tax, say), which the two amounts leave out when saved.
+  const otherParts = byAmounts ? deferralAmounts(1, contributionFractions(meta, model)).others : [];
   const ownerName = meta.owner_person_uuid ? (people.find((p) => p.uuid === meta.owner_person_uuid)?.name ?? null) : null;
   const id = (name: string) => `retirement-account-${name}`;
   const contributionError = (errors.contribution_split as { message?: string } | undefined)?.message;
@@ -265,14 +354,14 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
   /** Saves the plan's figures; `leaving` says a left-out account is being left out on purpose (its toast says so). */
   const save = async (values: RetirementAccountFormData, leaving: boolean) => {
     clearErrors();
-    if (mixed && !values.contribution_same_as_balance) {
-      const problem = splitFormProblem(values.contribution_split);
+    if (mixed && values.contribution_kind === 'percent' && !values.contribution_same_as_balance) {
+      const problem = splitFormProblem(values.contribution_split, 1);
       if (problem) return setError('contribution_split', { message: problem });
     }
     try {
       if (changed(values, initial, ['included', ...SETTINGS_FIELDS])) {
-        const opened = settingsBody(initial, mixed);
-        const body = settingsBody(values, mixed);
+        const opened = settingsBody(initial, mixed, takesAfterTax);
+        const body = settingsBody(values, mixed, takesAfterTax);
         // Only the switch changed: only the switch is sent, the rest of the row left as it is.
         // A scenario stores only what changed here; the rest keeps following the base plan.
         const data: RetirementAccountSettingsBody = !changed(values, initial, SETTINGS_FIELDS) ? { included: body.included } : bodyToSend(body, opened, isScenario);
@@ -299,6 +388,19 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
   const leaveOut = () => {
     setValue('included', false, { shouldDirty: true });
     void handleSubmit((values) => save(values, true))();
+  };
+
+  /** A year of the owner's paychecks put in the plan's amounts: its deferrals (pre-tax and Roth apart in a mixed account) and its after-tax money. */
+  const useYear = (year: RetirementPaycheckContributionYear) => {
+    const set = { shouldDirty: true, shouldValidate: true } as const;
+    setValue('contribution_kind', 'amount', set);
+    if (mixed) {
+      setValue('pretax_contribution', amountOrNull(year.pretax_cents), set);
+      setValue('roth_contribution', amountOrNull(year.roth_cents), set);
+    } else {
+      setValue('annual_contribution', amountOrNull(year.pretax_cents + year.roth_cents), set);
+    }
+    if (takesAfterTax) setValue('annual_after_tax_contribution', amountOrNull(year.after_tax_cents), set);
   };
 
   return (
@@ -333,7 +435,7 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
                 </Flex>
               )}
             </Box>
-            {paycheckDeferrals && <PaycheckDeferralsNotice deferrals={paycheckDeferrals} ownerName={ownerName} />}
+            {paychecks && <PaycheckNotice paychecks={paychecks} ownerName={ownerName} today={today} onUse={included ? useYear : null} />}
             <ToggleField
               label={isScenario ? 'In this scenario' : 'In this plan'}
               {...(leftOutByLimit && {
@@ -367,13 +469,58 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
                       control={control}
                       name="contribution_percent"
                       id={id('contribution-percent')}
-                      label="Your contributions"
+                      label={takesAfterTax ? 'Your deferrals' : 'Your contributions'}
                       unit="% of salary"
                       hint={`Of ${salaryPerson ? `${salaryPerson.name}’s` : 'the owner’s'} salary, within the IRS limits`}
                       error={errors.contribution_percent}
                     />
+                  ) : byAmounts ? (
+                    <>
+                      <AmountField
+                        control={control}
+                        name="pretax_contribution"
+                        id={id('pretax')}
+                        label="Pre-tax deferrals"
+                        unit="/ year"
+                        hint="With the Roth ones, within the deferral limit"
+                        error={errors.pretax_contribution}
+                      />
+                      <AmountField control={control} name="roth_contribution" id={id('roth')} label="Roth deferrals" unit="/ year" hint="Level while the owner works" error={errors.roth_contribution} />
+                    </>
                   ) : (
-                    <AmountField control={control} name="annual_contribution" id={id('contribution')} label="Your contributions" unit="/ year" hint="Level while the owner works, within the IRS limits" error={errors.annual_contribution} />
+                    <AmountField
+                      control={control}
+                      name="annual_contribution"
+                      id={id('contribution')}
+                      label={takesAfterTax ? (effective === 'roth' ? 'Roth deferrals' : 'Pre-tax deferrals') : 'Your contributions'}
+                      unit="/ year"
+                      hint={takesAfterTax ? 'Level while the owner works, within the deferral limit' : 'Level while the owner works, within the IRS limits'}
+                      error={errors.annual_contribution}
+                    />
+                  )}
+                  {takesAfterTax && (
+                    <>
+                      <AmountField
+                        control={control}
+                        name="annual_after_tax_contribution"
+                        id={id('after-tax')}
+                        label="After-tax contributions"
+                        unit="/ year"
+                        hint="Not deferrals: held, with the employer’s money, to the plan’s yearly limit"
+                        error={errors.annual_after_tax_contribution}
+                      />
+                      <SelectField
+                        control={control}
+                        name="after_tax_money"
+                        id={id('after-tax-money')}
+                        label="After-tax money is"
+                        hint="Converted in the plan or rolled to a Roth IRA: a mega backdoor Roth"
+                        choices={[
+                          { value: 'converted', label: 'Converted to Roth' },
+                          { value: 'kept', label: 'Left after-tax' },
+                        ]}
+                      />
+                    </>
                   )}
                   <DateField
                     control={control}
@@ -434,7 +581,12 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
                     error={errors.expected_return_percent}
                   />
                 </Grid>
-                {mixed && (
+                {otherParts.length > 0 && (
+                  <Text as="p" size="2" color="gray">
+                    Its contributions are split to {otherParts.map((t) => TREATMENT_SHORT[t]).join(' and ')} too: saving pre-tax and Roth amounts here puts all of them in those two.
+                  </Text>
+                )}
+                {mixed && contributionKind === 'percent' && (
                   <>
                     <ToggleField
                       label="Your contributions are split like the balance"
@@ -591,7 +743,8 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
             const match = model?.employer_match ?? null;
             const source = allocationSourceText(meta, today);
             const included = meta.in_model && model?.included === true;
-            const paid = workplacePaycheckDeferrals(answer, meta);
+            const paid = workplacePaychecks(answer, meta)?.deferrals ?? null;
+            const afterTaxCents = model?.annual_after_tax_contribution_cents ?? 0;
             return (
               <TableRow key={meta.account_uuid} {...(included ? {} : { className: 'opacity-70' })}>
                 <Table.Cell>
@@ -655,9 +808,15 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
                       {contributionPercent > 0 ? `${percentText(contributionPercent)} of salary` : 'Nothing of salary'}
                     </Text>
                   )}
+                  {afterTaxCents > 0 && (
+                    <Text as="div" color="gray" className={SMALL_TEXT}>
+                      and {projectedMoney(afterTaxCents)} after tax
+                    </Text>
+                  )}
                   {paid && (
                     <Text as="div" color="gray" className={SMALL_TEXT}>
                       From paychecks, {paid.year}: {projectedMoney(paid.total_cents)} of {projectedMoney(paid.limit_cents)}
+                      {paid.after_tax_cents > 0 && `, ${projectedMoney(paid.after_tax_cents)} after tax`}
                     </Text>
                   )}
                 </MoneyCell>
@@ -702,7 +861,7 @@ const RetirementAccounts: React.FC<RetirementTabProps> = ({ answer, plan, isScen
           isScenario={isScenario}
           people={people}
           today={today}
-          paycheckDeferrals={workplacePaycheckDeferrals(answer, editingMeta)}
+          paychecks={workplacePaychecks(answer, editingMeta)}
         />
       )}
       {bulkOpen && selectedAccounts.length > 0 && (
