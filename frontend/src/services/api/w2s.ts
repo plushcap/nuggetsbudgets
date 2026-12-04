@@ -13,9 +13,12 @@ import {
   w2ListQuery,
   w2ListResponseSchema,
   w2ResponseSchema,
+  w2SummaryQuery,
+  w2SummaryResponseSchema,
   type AttachmentListResponse,
   type W2ListResponse,
   type W2Response,
+  type W2SummaryResponse,
   type w2CreateSchema,
   type w2UpdateSchema,
 } from '@nuggets/shared';
@@ -40,6 +43,15 @@ export interface W2ListParams {
 /** A page of W-2s, newest tax year first. */
 export const getW2s = async (params: W2ListParams = {}): Promise<W2ListResponse> =>
   parseAnswer(w2ListResponseSchema, await apiGet<unknown>(`/w2s${queryString(w2ListQuery, { ...params })}`), 'W-2s');
+
+export interface W2SummaryParams {
+  person?: string | undefined;
+  employer?: string | undefined;
+}
+
+/** Each tax year's W-2s added up, oldest first: a person's, an employer's or everyone's. */
+export const getW2Summary = async (params: W2SummaryParams = {}): Promise<W2SummaryResponse> =>
+  parseAnswer(w2SummaryResponseSchema, await apiGet<unknown>(`/w2s/summary${queryString(w2SummaryQuery, { ...params })}`), 'W-2 summary');
 
 /** One W-2 with its lines, in order, and its documents. */
 export const getW2 = async (uuid: string): Promise<W2Response> => parseAnswer(w2ResponseSchema, await apiGet<unknown>(`/w2s/${uuid}`), 'W-2');

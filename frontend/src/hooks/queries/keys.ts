@@ -239,6 +239,7 @@ export const w2Keys = {
   all: ['w2s'] as const,
   lists: () => [...w2Keys.all, 'list'] as const,
   list: (params: Record<string, unknown>) => [...w2Keys.lists(), params] as const,
+  summary: (params: Record<string, unknown>) => [...w2Keys.all, 'summary', params] as const,
   detail: (uuid: string) => [...w2Keys.all, 'detail', uuid] as const,
   attachments: (uuid: string) => [...w2Keys.all, 'attachments', uuid] as const,
 };

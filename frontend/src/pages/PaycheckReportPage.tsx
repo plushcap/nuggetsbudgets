@@ -1,15 +1,11 @@
 import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { Box, Button, Flex, Select, Table, Text } from '@radix-ui/themes';
-import { ResponsiveBar } from '@nivo/bar';
+import { Button, Flex, Select, Table, Text } from '@radix-ui/themes';
 import { amountCents, centsAmount, paycheckEffect, type PaycheckCategoryRef, type PaycheckCategoryTree, type PaycheckGroupRef, type PaycheckReport } from '@nuggets/shared';
 import { useEmployersQuery, useHouseholdPeopleQuery, usePaycheckCategoriesQuery, usePaycheckSummaryQuery } from '../hooks/queries';
-import { useChartTheme } from '../hooks/useChartTheme';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
-import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useUrlParams } from '../hooks/useUrlParams';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { formatCalendarMonth } from '../utils/dateUtils';
 import { csvAmount, csvOf, fileNamePart, type CsvColumn } from '../utils/reportCsv';
 import { asPrinted, categoryOrder, groupOrder, groupsInOrder, hoursText } from '../utils/paychecks';
 import { uuidParam } from '../utils/uuidParam';
@@ -19,14 +15,13 @@ import ReportHeader from '../components/ReportHeader';
 import ReportTabs from '../components/ReportTabs';
 import ReportFailed from '../components/reports/ReportFailed';
 import ExportCsvButton from '../components/reports/ExportCsvButton';
-import { ChartTooltipBox } from '../components/reports/TrendChart';
 import StatBand, { Stat } from '../components/StatBand';
 import FilterBar, { FilterChoice, FilterField } from '../components/FilterBar';
-import ChartFigure from '../components/ChartFigure';
+import GrossPayChart, { periodBar, periodName } from '../components/paychecks/GrossPayChart';
 import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/TableCard';
 import EmptyState from '../components/EmptyState';
 import { eyebrowText } from '../components/Eyebrow';
-import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
+import { Money } from '../components/LedgerMoneyFormat';
 import { SMALL_TEXT } from '../components/templateStyles';
 
 /**
@@ -40,7 +35,6 @@ import { SMALL_TEXT } from '../components/templateStyles';
 
 const ALL = 'all';
 const YEAR = /^\d{4}$/;
-const NARROW = '(max-width: 519px)';
 type By = 'month' | 'year';
 const BY_CHOICES: readonly { value: By; label: string }[] = [
   { value: 'month', label: 'By month' },
@@ -48,45 +42,6 @@ const BY_CHOICES: readonly { value: By; label: string }[] = [
 ];
 
 type ReportPeriod = PaycheckReport['periods'][number];
-
-/** A group's total in a period (pre-signed), 0 where the period has none. */
-const groupTotal = (period: ReportPeriod, group: PaycheckGroupRef): number => period.totals.find((total) => total.group.uuid === group.uuid)?.amount ?? 0;
-
-/** The chart's key of a period's name, and of take-home pay: neither can be a group's (a uuid), whatever the groups are called. */
-const PERIOD_KEY = 'period';
-const TAKE_HOME_KEY = 'take_home';
-
-/** One part of the chart: its series key (a group's uuid, or take-home's), its name, and its figure in a period. */
-export interface ChartPart {
-  key: string;
-  label: string;
-  of: (period: ReportPeriod) => number;
-}
-
-/**
- * The chart's parts of gross pay, bottom up: take-home, then each group that comes off pay and
- * has some in the range, in the tree's order (`order`), as printed. Each group's series is keyed
- * by its uuid and named by its name, so a group called "Take-home" or "period" is a part of its
- * own.
- */
-export function chartParts(report: PaycheckReport, order: ReadonlyMap<string, number>): ChartPart[] {
-  const groups = groupsInOrder(
-    report.periods.flatMap((period) => period.totals.filter((total) => total.amount !== 0).map((total) => total.group)),
-    order,
-  ).filter((group) => group.effect === paycheckEffect.enum.comes_off_net);
-  return [
-    { key: TAKE_HOME_KEY, label: 'Take-home', of: (period: ReportPeriod) => period.net_pay },
-    ...groups.map((group) => ({ key: group.uuid, label: group.name, of: (period: ReportPeriod) => asPrinted(group.effect, groupTotal(period, group)) })),
-  ];
-}
-
-/** The chart's rows: each period's name (under PERIOD_KEY) and each part's figure (under its key). */
-export const chartBars = (report: PaycheckReport, parts: readonly ChartPart[]): Record<string, string | number>[] =>
-  report.periods.map((period) => ({ [PERIOD_KEY]: periodName(period.period), ...Object.fromEntries(parts.map((part) => [part.key, part.of(period)])) }));
-
-/** A period's name: "Jan" in a year's months, "2026" for a year. */
-export const periodName = (period: string, short = true): string =>
-  /^\d{4}-\d{2}$/.test(period) ? formatCalendarMonth(period, 'en-US', short ? { month: 'short' } : { month: 'long', year: 'numeric' }) : period;
 
 /** One category's row of the table: its amount (as printed) and hours in each period. */
 export interface CategoryRow {
@@ -188,8 +143,6 @@ const PaycheckReportPage: React.FC = () => {
     { meta: { suppressErrorToast: true } },
   );
   const report = reportQuery.data;
-  const chart = useChartTheme();
-  const narrow = useMediaQuery(NARROW);
 
   const years = useMemo(() => {
     const found = new Set((yearsQuery.data?.periods ?? []).map((period) => period.period.slice(0, 4)));
@@ -280,9 +233,6 @@ const PaycheckReportPage: React.FC = () => {
       />
     );
   } else {
-    const parts = chartParts(report, groupOrder(tree));
-    const bars = chartBars(report, parts);
-    const labelOf = (key: string | number) => parts.find((part) => part.key === key)?.label ?? String(key);
     const groupsShown = rowGroups(rows);
     const onTop = sum((p) => p.effect_totals.no_effect);
     body = (
@@ -293,38 +243,13 @@ const PaycheckReportPage: React.FC = () => {
           <Stat label="Take-home" value={<Money amount={sum((p) => p.net_pay)} />} note="Net pay" />
           {onTop !== 0 && <Stat label="Paid on top" value={<Money amount={onTop} />} note="Not in gross or net pay" />}
         </StatBand>
-        <ChartFigure
-          card
+        <GrossPayChart
           title="Where gross pay went"
-          summary={`${ledgerMoney(sum((p) => p.gross_pay))} gross pay in ${periods.length} ${periods.length === 1 ? 'period' : 'periods'}, ${ledgerMoney(sum((p) => p.net_pay))} of it taken home.`}
-          columns={['Period', ...parts.map((part) => part.label)]}
-          rows={periods.map((period) => [periodName(period.period, false), ...parts.map((part) => <Money key={part.key} amount={part.of(period)} />)])}
-        >
-          <Box height={narrow ? '292px' : '260px'}>
-            <ResponsiveBar
-              data={bars}
-              keys={parts.map((part) => part.key)}
-              indexBy={PERIOD_KEY}
-              groupMode="stacked"
-              margin={{ top: 12, right: 12, bottom: narrow ? 60 : 32, left: 64 }}
-              padding={0.3}
-              colors={parts.map((_, at) => (at === 0 ? chart.accent : (chart.series[at % chart.series.length] ?? chart.accent)))}
-              enableGridY
-              gridYValues={4}
-              axisTop={null}
-              axisRight={null}
-              axisBottom={{ tickSize: 0, tickPadding: 8, tickRotation: narrow ? -40 : 0 }}
-              axisLeft={{ tickSize: 0, tickPadding: 10, tickValues: 4, format: (value) => ledgerMoney(Number(value), { compact: true }) }}
-              enableLabel={false}
-              theme={chart.nivo}
-              tooltip={({ id, value, indexValue }) => (
-                <ChartTooltipBox>
-                  {indexValue} · {labelOf(id)}: {ledgerMoney(Number(value))}
-                </ChartTooltipBox>
-              )}
-            />
-          </Box>
-        </ChartFigure>
+          noun={['period', 'periods']}
+          bars={periods.map(periodBar)}
+          tree={tree}
+          rowHeading="Period"
+        />
         <TableCard title="By category" note="As the stubs print them" minWidth={`${Math.max(560, 220 + (periods.length + 1) * 110)}px`}>
           <Table.Header>
             <Table.Row>

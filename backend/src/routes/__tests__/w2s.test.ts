@@ -11,6 +11,8 @@ import {
   w2DeletedResponseSchema,
   w2ListResponseSchema,
   w2ResponseSchema,
+  w2SummaryResponseSchema,
+  type W2ListItem,
   type W2Response,
 } from '@nuggets/shared';
 import { z } from 'zod';
@@ -295,6 +297,39 @@ describe('W-2 routes', () => {
       expect((await request(app).get('/api/w2s?year=1969')).status).toBe(400);
       expect((await request(app).get('/api/w2s?person=nope')).status).toBe(400);
     });
+
+    it('adds up each tax year’s W-2s, oldest first, a person’s or an employer’s, with box 1 of those showing federal tax apart', async () => {
+      // A W-2 entered with its wages alone: counted in the year's wages, not in the wages the withholding rate reads.
+      const wagesOnly = await create(form(2010, { person_uuid: person2.uuid, employer_uuid: employer2, federal_income_tax: '0', lines: [] }));
+      try {
+        const all = parsed(w2ListResponseSchema, await request(app).get('/api/w2s?limit=200').expect(200)).w2s;
+        const cents = (amount: number) => Math.round(amount * 100);
+        const added = (w2s: readonly W2ListItem[]) =>
+          [...new Set(w2s.map((w) => w.tax_year))]
+            .sort((a, b) => a - b)
+            .map((tax_year) => {
+              const of = w2s.filter((w) => w.tax_year === tax_year);
+              const sum = (pick: (w: W2ListItem) => number) => of.reduce((total, w) => total + cents(pick(w)), 0) / 100;
+              return {
+                tax_year,
+                w2_count: of.length,
+                wages: sum((w) => w.wages),
+                federal_income_tax: sum((w) => w.federal_income_tax),
+                wages_with_federal_tax: sum((w) => (w.federal_income_tax === 0 ? 0 : w.wages)),
+              };
+            });
+        const summary = async (query = '') => parsed(w2SummaryResponseSchema, await request(app).get(`/api/w2s/summary${query}`).expect(200)).years;
+
+        expect(await summary()).toEqual(added(all));
+        expect((await summary()).find((year) => year.tax_year === 2010)).toEqual({ tax_year: 2010, w2_count: 1, wages: 78450.12, federal_income_tax: 0, wages_with_federal_tax: 0 });
+        expect(await summary(`?person=${person2.uuid}`)).toEqual(added(all.filter((w) => w.person.uuid === person2.uuid)));
+        expect(await summary(`?employer=${employer2}`)).toEqual(added(all.filter((w) => w.employer.uuid === employer2)));
+        expect(await summary(`?person=${person2.uuid}&employer=${employer2}`)).toEqual(added(all.filter((w) => w.person.uuid === person2.uuid && w.employer.uuid === employer2)));
+        expect((await request(app).get('/api/w2s/summary?person=nope')).status).toBe(400);
+      } finally {
+        await request(app).delete(`/api/w2s/${wagesOnly.uuid}`).expect(200);
+      }
+    });
   });
 
   describe('what a W-2 can hold', () => {
@@ -496,6 +531,8 @@ describe('W-2 routes', () => {
       expect(theirList.pagination.total).toBe(1);
       expect(theirList.w2s.map((w) => w.person.uuid)).toEqual([othersPerson.uuid]);
       expect(theirList.w2s.filter((w) => ours.some((o) => o.uuid === w.uuid))).toEqual([]);
+      const theirSummary = parsed(w2SummaryResponseSchema, await request(theirs).get('/api/w2s/summary').expect(200)).years;
+      expect(theirSummary.map((year) => [year.tax_year, year.w2_count])).toEqual(theirList.w2s.map((w) => [w.tax_year, 1]));
       expect((await request(theirs).get(`/api/w2s/${mine?.uuid}`)).status).toBe(404);
       expect((await request(theirs).put(`/api/w2s/${mine?.uuid}`).send(form(2024, { person_uuid: othersPerson.uuid, employer_uuid: othersEmployer.uuid }))).status).toBe(404);
       expect((await request(theirs).delete(`/api/w2s/${mine?.uuid}`)).status).toBe(404);

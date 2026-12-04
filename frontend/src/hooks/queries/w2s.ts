@@ -6,10 +6,12 @@ import {
   getW2,
   getW2Attachments,
   getW2s,
+  getW2Summary,
   updateW2,
   uploadW2Attachments,
   type W2CreateInput,
   type W2ListParams,
+  type W2SummaryParams,
   type W2UpdateInput,
 } from '../../services/api';
 import { paycheckKeys, w2Keys } from './keys';
@@ -27,6 +29,11 @@ export function useW2sQuery(params: W2ListParams, options?: QueryOverrides) {
     placeholderData: keepPreviousPage,
     ...options,
   });
+}
+
+/** Each tax year's W-2s added up, oldest first: the W-2s page's chart. */
+export function useW2SummaryQuery(params: W2SummaryParams, options?: QueryOverrides) {
+  return useQuery({ queryKey: w2Keys.summary({ ...params }), queryFn: () => getW2Summary(params), ...options });
 }
 
 /** One W-2 with its lines and documents. `undefined` disables it. */

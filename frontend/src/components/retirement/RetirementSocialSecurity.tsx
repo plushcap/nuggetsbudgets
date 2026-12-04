@@ -32,7 +32,7 @@ import { moneyAxis } from '../../utils/moneyAxis';
 import SocialSecurityStatementPanel from './SocialSecurityStatementPanel';
 import { ClaimingSuggestions, CoverageNotes } from './SocialSecurityClaiming';
 import { FamilyBenefitRows, PlanPersonDialog, SocialSecurityRows } from './RetirementPeople';
-import { Legend } from './RetirementCharts';
+import ChartLegend from '../ChartLegend';
 import { Labelled } from './OverviewParts';
 import { moneyLasts, planHolds, shareText, workingPeople } from './overviewFigures';
 import { usePlanChanges } from './planChanges';
@@ -514,7 +514,7 @@ const MonthByClaimAge: React.FC<{ model: RetirementModel }> = ({ model }) => {
           )}
         />
       </Box>
-      <Legend items={people.map((p, i) => ({ label: p.name, color: colors[i] ?? chart.accent, swatch: true }))} />
+      <ChartLegend items={people.map((p, i) => ({ label: p.name, color: colors[i] ?? chart.accent, swatch: true }))} />
     </ChartFigure>
   );
 };

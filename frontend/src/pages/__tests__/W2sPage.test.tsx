@@ -11,8 +11,17 @@ import W2sPage from '../W2sPage';
 
 /**
  * W-2s: a table of GET /w2s, newest tax year first, each with boxes 1, 2 and 5, whether it is a
- * W-2c and how many documents it has; the filters in the address; the Paychecks area's tabs.
+ * W-2c and how many documents it has; the filters in the address; the Paychecks area's tabs; and a
+ * chart of the federal tax withheld as a share of wages, every tax year (GET /w2s/summary).
  */
+
+const line = vi.hoisted(() => ({ props: null as null | { data: { id: string; data: { x: string; y: number | null }[] }[] } }));
+vi.mock('@nivo/line', () => ({
+  ResponsiveLine: (props: typeof line.props) => {
+    line.props = props;
+    return null;
+  },
+}));
 
 Object.assign(Element.prototype, { hasPointerCapture: () => false, setPointerCapture: () => {}, releasePointerCapture: () => {}, scrollIntoView: () => {} });
 
@@ -31,6 +40,7 @@ const show = (route = '/paychecks/w2s', routes: Record<string, ApiRoute> = {}) =
     'GET /household-people': { people: [robin, kit] },
     'GET /employers': { employers: [acme, globex] },
     'GET /w2s': w2Page([w2ListItem(latest), w2ListItem(earlier)]),
+    'GET /w2s/summary': { years: [] },
     ...routes,
   });
   return renderWithProviders(
@@ -81,6 +91,49 @@ describe('W-2s', () => {
     const tabs = within(screen.getByRole('navigation', { name: 'Paychecks' }));
     expect(tabs.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/paychecks', '/paychecks/w2s', '/paychecks/pay-years']);
     expect(tabs.getAllByRole('link')[1]).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('charts the federal tax withheld as a share of wages, every tax year: a gap for a year without federal tax or a W-2', async () => {
+    const user = userEvent.setup();
+    const year = (tax_year: number, wages: string, federal: string, counted: string) => ({
+      tax_year,
+      w2_count: 1,
+      wages,
+      federal_income_tax: federal,
+      wages_with_federal_tax: counted,
+    });
+    show('/paychecks/w2s?year=2025', {
+      'GET /w2s/summary': { years: [year(2022, '50000.00', '5000.00', '50000.00'), year(2023, '60000.00', '0.00', '0.00'), year(2025, '84000.00', '9800.00', '84000.00')] },
+    });
+    const chart = await screen.findByRole('region', { name: 'Federal tax withheld, % of wages' });
+    // Every year, whichever the table shows: the year filter isn't asked of the summary.
+    expect(Object.fromEntries(api.calls('GET /w2s/summary')[0]?.query ?? [])).toEqual({});
+    expect(line.props?.data[0]?.data).toEqual([
+      { x: '2022', y: 10 },
+      { x: '2023', y: null },
+      { x: '2024', y: null },
+      { x: '2025', y: 11.7 },
+    ]);
+    expect(chart).toHaveTextContent('10% in 2022, 11.7% in 2025. Left out, as their W-2s show wages and no federal tax: 2023.');
+    await user.click(within(chart).getByRole('button', { name: 'Show data' }));
+    expect(within(chart).getAllByRole('row').map((row) => row.textContent)).toEqual([
+      'Tax yearWages (box 1)Federal tax (box 2)Wages showing federal taxWithheld',
+      '2022$50,000.00$5,000.00$50,000.00' + '10%',
+      '2023$60,000.00$0.00$0.00—',
+      '2025$84,000.00$9,800.00$84,000.00' + '11.7%',
+    ]);
+
+    // A person's: the summary follows the person.
+    await user.click(screen.getByRole('combobox', { name: 'Person' }));
+    await user.click(await screen.findByRole('option', { name: 'Kit' }));
+    await waitFor(() => expect(api.calls('GET /w2s/summary').some((req) => req.query.get('person') === kit.uuid)).toBe(true));
+  });
+
+  it('draws no chart until two tax years have a rate', async () => {
+    show('/paychecks/w2s', { 'GET /w2s/summary': { years: [{ tax_year: 2025, w2_count: 1, wages: '84000.00', federal_income_tax: '9800.00', wages_with_federal_tax: '84000.00' }] } });
+    await screen.findByRole('link', { name: /2025 W-2/ });
+    await waitFor(() => expect(api.calls('GET /w2s/summary')).toHaveLength(1));
+    expect(screen.queryByRole('region', { name: 'Federal tax withheld, % of wages' })).toBeNull();
   });
 
   it('filters by person and by year through the address', async () => {
