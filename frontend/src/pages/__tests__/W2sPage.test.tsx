@@ -113,7 +113,7 @@ describe('W-2s', () => {
       { x: '2024', y: null },
       { x: '2025', y: 11.7 },
     ]);
-    expect(chart).toHaveTextContent('10% in 2022, 11.7% in 2025. Left out, as their W-2s show wages and no federal tax: 2023.');
+    expect(chart).toHaveTextContent('10% in 2022, 11.7% in 2025. No rate for 2023: no W-2 there shows both wages and federal tax.');
     await user.click(within(chart).getByRole('button', { name: 'Show data' }));
     expect(within(chart).getAllByRole('row').map((row) => row.textContent)).toEqual([
       'Tax yearWages (box 1)Federal tax (box 2)Wages showing federal taxWithheld',

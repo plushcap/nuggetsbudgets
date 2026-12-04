@@ -41,7 +41,7 @@ const WithholdingRateChart: React.FC<{ years: readonly W2SummaryYear[] }> = ({ y
     y: rateOf(year),
   }));
   const unrated = years.filter((year) => rateOf(year.tax_year) === null).map((year) => year.tax_year);
-  const summary = `${rateOf(first.tax_year)}% in ${first.tax_year}, ${rateOf(last.tax_year)}% in ${last.tax_year}.${unrated.length > 0 ? ` Left out, as their W-2s show wages and no federal tax: ${unrated.join(', ')}.` : ''}`;
+  const summary = `${rateOf(first.tax_year)}% in ${first.tax_year}, ${rateOf(last.tax_year)}% in ${last.tax_year}.${unrated.length > 0 ? ` No rate for ${unrated.join(', ')}: no W-2 there shows both wages and federal tax.` : ''}`;
   // Up to the next 5% past the highest rate, at least 25%, so a year's change reads at its size.
   const top = Math.max(25, Math.ceil(Math.max(...rated.map((year) => rateOf(year.tax_year) ?? 0)) / 5) * 5);
   return (

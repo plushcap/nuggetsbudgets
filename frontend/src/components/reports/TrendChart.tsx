@@ -76,9 +76,14 @@ export const LineKey: React.FC<{ color: string; dashed?: boolean }> = ({ color, 
   </svg>
 );
 
-/** A chart's tooltip box: the panel's fill with a hairline, as a menu has. Its lines don't wrap: a tooltip is a few words wide. */
+/**
+ * A chart's tooltip box: the panel's fill with a hairline, as a menu has. As wide as its words
+ * (nivo's box beside the pointer would otherwise squeeze them a word a line), up to half the
+ * screen's width, where they wrap: nivo puts it on the pointer's roomier side, which is at least
+ * that wide, so on a phone it stays on the screen.
+ */
 export const ChartTooltipBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <Box px="3" py="2" className="whitespace-nowrap rounded-[var(--radius-3)] border border-[var(--hairline)] bg-[var(--color-panel-solid)] shadow-[var(--shadow-3)]">
+  <Box px="3" py="2" width="max-content" maxWidth="calc(50vw - 1rem)" className="rounded-[var(--radius-3)] border border-[var(--hairline)] bg-[var(--color-panel-solid)] shadow-[var(--shadow-3)]">
     {children}
   </Box>
 );

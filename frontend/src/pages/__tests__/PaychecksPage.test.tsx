@@ -171,6 +171,17 @@ describe('Paychecks', () => {
     expect(api.calls('GET /paychecks').map((req) => req.query.get('limit'))).not.toContain('200');
   });
 
+  it('takes the chart away when the filters leave the year no paychecks, never showing the last filter’s', async () => {
+    const user = userEvent.setup();
+    const none = { ...yearSummary, periods: [] };
+    show('/paychecks', { 'GET /paychecks/summary': (req: ApiRequest) => (req.query.get('person') === kit.uuid ? none : yearSummary) });
+    expect(await screen.findByRole('region', { name: 'Where each paycheck went' })).toBeInTheDocument();
+    await user.click(screen.getByRole('combobox', { name: 'Person' }));
+    await user.click(await screen.findByRole('option', { name: 'Kit' }));
+    await waitFor(() => expect(api.calls('GET /paychecks/summary').some((req) => req.query.get('person') === kit.uuid)).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Where each paycheck went' })).not.toBeInTheDocument());
+  });
+
   it('filters by person, and by every year, through the address', async () => {
     const user = userEvent.setup();
     show();

@@ -119,8 +119,12 @@ const PaychecksPage: React.FC = () => {
   const chartView = useMemo((): ChartView | null => {
     if (year === null) return bandQuery.data ? { bars: bandQuery.data.periods.map(periodBar), title: 'Where gross pay went, by year', unit: 'year' } : null;
     if (byMonth) return monthsQuery.data ? { bars: monthsQuery.data.periods.map(periodBar), title: 'Where gross pay went, by month', unit: 'month' } : null;
-    return chartQuery.data ? { bars: [...chartQuery.data.paychecks].reverse().map(paycheckBar), title: 'Where each paycheck went', unit: 'paycheck' } : null;
-  }, [year, byMonth, bandQuery.data, monthsQuery.data, chartQuery.data]);
+    // Never the placeholder (the last filters' paychecks, which the list keeps while the next
+    // page loads, and keeps while the chart's query is off for a year with none).
+    return chartQuery.data && !chartQuery.isPlaceholderData
+      ? { bars: [...chartQuery.data.paychecks].reverse().map(paycheckBar), title: 'Where each paycheck went', unit: 'paycheck' }
+      : null;
+  }, [year, byMonth, bandQuery.data, monthsQuery.data, chartQuery.data, chartQuery.isPlaceholderData]);
   const pagination = listQuery.data?.pagination;
 
   const header = (
