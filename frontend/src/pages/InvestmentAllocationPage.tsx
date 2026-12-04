@@ -15,9 +15,9 @@ import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/T
 import Notice from '../components/Notice';
 import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import type { BarTone } from '../components/displayTones';
-import { percentText, sumCents } from '../components/investments/reportFigures';
+import { percentText } from '../components/investments/reportFigures';
 import { useLookthroughQuery } from '../hooks/queries/investments';
-import { centsToAmount } from '../utils/currency';
+import { centsToAmount, sumCents } from '../utils/currency';
 
 /** The ways to cut the portfolio: the dimension the API takes, its name, and what its table calls a row. */
 const DIMENSIONS = [

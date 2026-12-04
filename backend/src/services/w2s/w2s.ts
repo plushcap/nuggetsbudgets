@@ -399,7 +399,7 @@ export async function getW2(uuid: string): Promise<W2Response> {
 }
 
 /** The W-2s a list's filters leave, on w2s `w` alone: a person's or an employer's as `… IN (SELECT id …)`, a year or a range of years. */
-function filtered(query: W2SummaryQuery & Partial<Pick<W2ListQuery, 'year' | 'from_year' | 'to_year'>>) {
+function filtered(query: Partial<Omit<W2ListQuery, 'page' | 'limit'>>) {
   let q = getDb().selectFrom('w2s as w');
   if (query.person !== undefined) q = q.where('w.person_id', 'in', getDb().selectFrom('household_people').select('id').where('uuid', '=', query.person));
   if (query.employer !== undefined) q = q.where('w.employer_id', 'in', getDb().selectFrom('employers').select('id').where('uuid', '=', query.employer));
@@ -434,14 +434,13 @@ export async function listW2s(query: W2ListQuery): Promise<W2ListResponse> {
 
 /**
  * GET /api/w2s/summary: each tax year with a W-2, oldest first, its W-2s added up (one query,
- * grouped by year): their count, box 1, box 2, and box 1 of those whose box 2 isn't 0, which the
- * withholding rate reads.
+ * grouped by year): box 1, box 2, and box 1 of those whose box 2 isn't 0, which the withholding
+ * rate reads.
  */
 export async function w2Summary(query: W2SummaryQuery): Promise<W2SummaryResponse> {
   const rows = await filtered(query)
     .select([
       'w.tax_year',
-      sql<number>`count(*)::int`.as('w2_count'),
       sql<string>`sum(w.wages)`.as('wages'),
       sql<string>`sum(w.federal_income_tax)`.as('federal_income_tax'),
       sql<string>`coalesce(sum(w.wages) FILTER (WHERE w.federal_income_tax <> 0), 0)`.as('wages_with_federal_tax'),
@@ -452,7 +451,6 @@ export async function w2Summary(query: W2SummaryQuery): Promise<W2SummaryRespons
   return {
     years: rows.map((row) => ({
       tax_year: row.tax_year,
-      w2_count: row.w2_count,
       wages: amount(row.wages),
       federal_income_tax: amount(row.federal_income_tax),
       wages_with_federal_tax: amount(row.wages_with_federal_tax),

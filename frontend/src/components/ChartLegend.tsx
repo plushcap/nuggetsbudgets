@@ -3,7 +3,7 @@ import { Flex, Text } from '@radix-ui/themes';
 import { LineKey } from './reports/TrendChart';
 
 /** One series in a chart's legend: its name and colour, a square for a bar or an area, else a stroke (dashed when its line is). */
-export interface ChartLegendItem {
+interface ChartLegendItem {
   label: string;
   color: string;
   dashed?: boolean;

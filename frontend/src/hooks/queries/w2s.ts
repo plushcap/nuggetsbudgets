@@ -83,7 +83,7 @@ export const useUpdateW2Mutation = () => useW2Write(({ uuid, body }: { uuid: str
 /**
  * Deletes a W-2. Its own detail and documents are marked stale but not refetched: its page is
  * still on screen until it moves to the list, and a refetch would read a 404 (and toast it).
- * The lists, the employers' `w2_count` and the pay years are fetched again.
+ * The lists, the yearly summary, the employers' `w2_count` and the pay years are fetched again.
  */
 export function useDeleteW2Mutation() {
   const queryClient = useQueryClient();
@@ -93,6 +93,7 @@ export function useDeleteW2Mutation() {
       void queryClient.invalidateQueries({ queryKey: w2Keys.detail(uuid), refetchType: 'none' });
       void queryClient.invalidateQueries({ queryKey: w2Keys.attachments(uuid), refetchType: 'none' });
       void queryClient.invalidateQueries({ queryKey: w2Keys.lists() });
+      void queryClient.invalidateQueries({ queryKey: w2Keys.summaries() });
       void queryClient.invalidateQueries({ queryKey: [...paycheckKeys.all, 'employers'] });
       invalidatePayYears(queryClient);
     },

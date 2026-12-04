@@ -9,7 +9,6 @@ import {
   type PaycheckCountsAs,
   type PaycheckEffect,
   type PaycheckGroupNode,
-  type PaycheckGroupRef,
   type PaycheckTaxTreatment,
   paycheckEffect,
 } from '@nuggets/shared';
@@ -50,16 +49,16 @@ export const categoryOrder = (tree: PaycheckCategoryTree | undefined): ReadonlyM
   new Map(treeCategories(tree).map((category, at) => [category.uuid, at]));
 
 /**
- * The groups named, each once, in the tree's order (`order`); those the tree doesn't have (one
- * merged or deleted since) after them, in the order they came.
+ * The items named (groups, people), each once by uuid, in `order`'s order (the tree's, the
+ * household's); those it doesn't have (one merged or deleted since) after them, in the order they came.
  */
-export function groupsInOrder(groups: readonly PaycheckGroupRef[], order: ReadonlyMap<string, number>): PaycheckGroupRef[] {
-  const seen = new Map<string, { group: PaycheckGroupRef; at: number }>();
-  groups.forEach((group, at) => {
-    if (!seen.has(group.uuid)) seen.set(group.uuid, { group, at });
+export function inOrder<T extends { uuid: string }>(items: readonly T[], order: ReadonlyMap<string, number>): T[] {
+  const seen = new Map<string, { item: T; at: number }>();
+  items.forEach((item, at) => {
+    if (!seen.has(item.uuid)) seen.set(item.uuid, { item, at });
   });
-  const rank = (entry: { group: PaycheckGroupRef }) => order.get(entry.group.uuid) ?? Number.MAX_SAFE_INTEGER;
-  return [...seen.values()].sort((a, b) => rank(a) - rank(b) || a.at - b.at).map((entry) => entry.group);
+  const rank = (entry: { item: T }) => order.get(entry.item.uuid) ?? Number.MAX_SAFE_INTEGER;
+  return [...seen.values()].sort((a, b) => rank(a) - rank(b) || a.at - b.at).map((entry) => entry.item);
 }
 
 /** Which way a group's amounts point: -1 for what comes off pay, +1 for pay and what the employer pays. */

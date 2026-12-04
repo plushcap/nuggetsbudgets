@@ -13,9 +13,9 @@ import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/T
 import Notice from '../components/Notice';
 import { Money } from '../components/LedgerMoneyFormat';
 import { cx } from '../components/templateStyles';
-import { percentText, sumCents, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
+import { percentText, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
 import { useCostOfOwnershipQuery, useDataFreshnessQuery, useFeesSummaryQuery } from '../hooks/queries/investments';
-import { centsOf } from '../utils/currency';
+import { centsOf, sumCents } from '../utils/currency';
 import { EMPTY_LIST } from '../utils/emptyList';
 
 const InvestmentCostsPage: React.FC = () => {

@@ -162,14 +162,13 @@ describe('Paychecks', () => {
       ],
       rows: [],
     });
-    show('/paychecks', {
-      'GET /paychecks': (req: ApiRequest) =>
-        req.query.get('limit') === '200' ? paycheckPage([listItem(first), listItem(second)], { limit: 200, total: 201 }) : paycheckPage([listItem(first), listItem(second)]),
-      'GET /paychecks/summary': (req: ApiRequest) => (req.query.get('period') === 'month' ? months : yearSummary),
-    });
+    // The year's count, in its figures, decides: a year of 201 is charted by month, and its paychecks aren't read for the chart.
+    const busyYear = { ...yearSummary, periods: yearSummary.periods.map((period) => (period.period === '2026' ? { ...period, paycheck_count: 201 } : period)) };
+    show('/paychecks', { 'GET /paychecks/summary': (req: ApiRequest) => (req.query.get('period') === 'month' ? months : busyYear) });
     expect(await screen.findByRole('region', { name: 'Where gross pay went, by month' })).toHaveTextContent('$3,000.00 gross pay in 2 months');
     expect(api.calls('GET /paychecks/summary').map((req) => Object.fromEntries(req.query))).toContainEqual({ period: 'month', from: '2026-01-01', to: '2026-12-31' });
     expect(bar.props?.data.map((row) => row.bar)).toEqual(['2026-10', '2026-11']);
+    expect(api.calls('GET /paychecks').map((req) => req.query.get('limit'))).not.toContain('200');
   });
 
   it('filters by person, and by every year, through the address', async () => {

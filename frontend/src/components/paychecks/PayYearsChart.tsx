@@ -1,8 +1,11 @@
 import React from 'react';
-import { Box, Text } from '@radix-ui/themes';
+import { Box } from '@radix-ui/themes';
 import { ResponsiveBar } from '@nivo/bar';
-import { amountCents, centsAmount, type PayYearListItem } from '@nuggets/shared';
-import { useChartTheme } from '../../hooks/useChartTheme';
+import { centsAmount, type PayYearListItem } from '@nuggets/shared';
+import { colorsByPlace, useChartTheme } from '../../hooks/useChartTheme';
+import { axisTicks, everyYear } from '../../utils/chartAxis';
+import { sumCents } from '../../utils/currency';
+import { inOrder } from '../../utils/paychecks';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import ChartFigure from '../ChartFigure';
 import ChartLegend from '../ChartLegend';
@@ -16,14 +19,8 @@ import { Money, ledgerMoney } from '../LedgerMoneyFormat';
  * household, so a filter repaints no one.
  */
 
-/** A person in the chart: their uuid (the series key) and name. */
-export interface PayPerson {
-  uuid: string;
-  name: string;
-}
-
 /** One year of the chart: its pay by person (uuid), and whether it isn't over. */
-export interface PayYearBar {
+interface PayYearBar {
   year: number;
   pay: ReadonlyMap<string, number>;
   soFar: boolean;
@@ -33,32 +30,22 @@ export interface PayYearBar {
 const YEAR_KEY = 'year';
 const SO_FAR = 'so-far';
 
-/** The people with a pay year, in the household's order (`order`: uuids); anyone else after, as they come. */
-export function payPeople(payYears: readonly PayYearListItem[], order: readonly string[]): PayPerson[] {
-  const found = new Map<string, PayPerson>();
-  payYears.forEach((row) => found.set(row.person.uuid, { uuid: row.person.uuid, name: row.person.name }));
-  const rank = (uuid: string) => (order.includes(uuid) ? order.indexOf(uuid) : Number.MAX_SAFE_INTEGER);
-  return [...found.values()].sort((a, b) => rank(a.uuid) - rank(b.uuid));
-}
-
 /** Every year from the first pay year to the last, oldest first, each person's pay in it. */
-export function payYearBars(payYears: readonly PayYearListItem[]): PayYearBar[] {
-  if (payYears.length === 0) return [];
-  const years = payYears.map((row) => row.tax_year);
-  const first = Math.min(...years);
-  const last = Math.max(...years);
-  return Array.from({ length: last - first + 1 }, (_, at) => {
-    const year = first + at;
-    const rows = payYears.filter((row) => row.tax_year === year);
+function payYearBars(payYears: readonly PayYearListItem[]): PayYearBar[] {
+  const byYear = new Map<number, PayYearListItem[]>();
+  payYears.forEach((row) => byYear.set(row.tax_year, [...(byYear.get(row.tax_year) ?? []), row]));
+  const years = [...byYear.keys()];
+  return everyYear(Math.min(...years), Math.max(...years)).map((year) => {
+    const rows = byYear.get(year) ?? [];
     return { year, pay: new Map(rows.map((row) => [row.person.uuid, row.pay])), soFar: rows.some((row) => !row.year_ended) };
   });
 }
 
 /** A year's pay, everyone's together. */
-export const householdPay = (bar: PayYearBar): number => centsAmount([...bar.pay.values()].reduce((cents, pay) => cents + amountCents(pay), 0));
+const householdPay = (bar: PayYearBar): number => centsAmount(sumCents([...bar.pay.values()]));
 
 /** The sentence under the chart: the first and last years' pay, and the most. */
-export function paySummary(bars: readonly PayYearBar[]): string {
+function paySummary(bars: readonly PayYearBar[]): string {
   const withPay = bars.filter((bar) => bar.pay.size > 0);
   const first = withPay[0];
   const last = withPay[withPay.length - 1];
@@ -80,16 +67,18 @@ interface PayYearsChartProps {
 const PayYearsChart: React.FC<PayYearsChartProps> = ({ payYears, order }) => {
   const chart = useChartTheme();
   const narrow = useMediaQuery(NARROW);
-  const people = payPeople(payYears, order);
+  // The people with a pay year, in the household's order (anyone else after them).
+  const people = inOrder(
+    payYears.map((row) => row.person),
+    new Map(order.map((uuid, at) => [uuid, at])),
+  );
   const bars = payYearBars(payYears);
   const soFar = new Set(bars.filter((bar) => bar.soFar).map((bar) => String(bar.year)));
-  const colorOf = (uuid: string) => {
-    const at = order.indexOf(uuid);
-    return chart.series[(at === -1 ? order.length + people.findIndex((p) => p.uuid === uuid) : at) % chart.series.length] ?? chart.accent;
-  };
+  const keys = people.map((p) => p.uuid);
+  const colors = colorsByPlace(keys, order, chart);
+  const colorOf = (uuid: string) => colors[keys.indexOf(uuid)] ?? chart.accent;
   const nameOf = (uuid: string | number) => people.find((p) => p.uuid === uuid)?.name ?? String(uuid);
   const together = people.length > 1;
-  const every = Math.max(1, Math.ceil(bars.length / (narrow ? 6 : 14)));
   return (
     <ChartFigure
       card
@@ -119,16 +108,14 @@ const PayYearsChart: React.FC<PayYearsChartProps> = ({ payYears, order }) => {
           gridYValues={4}
           axisTop={null}
           axisRight={null}
-          axisBottom={{ tickSize: 0, tickPadding: 8, tickValues: bars.filter((_, at) => at % every === 0).map((bar) => String(bar.year)) }}
+          axisBottom={{ tickSize: 0, tickPadding: 8, tickValues: axisTicks(bars.map((bar) => String(bar.year)), narrow ? 6 : 14) }}
           axisLeft={{ tickSize: 0, tickPadding: 10, tickValues: 4, format: (value) => ledgerMoney(Number(value), { compact: true }) }}
           enableLabel={false}
           theme={chart.nivo}
           tooltip={({ id, value, indexValue }) => (
             <ChartTooltipBox>
-              <Text as="div" size="2" className="whitespace-nowrap">
-                {indexValue}
-                {soFar.has(String(indexValue)) ? ' (so far)' : ''} · {nameOf(id)}: {ledgerMoney(Number(value))}
-              </Text>
+              {indexValue}
+              {soFar.has(String(indexValue)) ? ' (so far)' : ''} · {nameOf(id)}: {ledgerMoney(Number(value))}
             </ChartTooltipBox>
           )}
         />

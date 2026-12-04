@@ -97,7 +97,6 @@ describe('W-2s', () => {
     const user = userEvent.setup();
     const year = (tax_year: number, wages: string, federal: string, counted: string) => ({
       tax_year,
-      w2_count: 1,
       wages,
       federal_income_tax: federal,
       wages_with_federal_tax: counted,
@@ -130,7 +129,7 @@ describe('W-2s', () => {
   });
 
   it('draws no chart until two tax years have a rate', async () => {
-    show('/paychecks/w2s', { 'GET /w2s/summary': { years: [{ tax_year: 2025, w2_count: 1, wages: '84000.00', federal_income_tax: '9800.00', wages_with_federal_tax: '84000.00' }] } });
+    show('/paychecks/w2s', { 'GET /w2s/summary': { years: [{ tax_year: 2025, wages: '84000.00', federal_income_tax: '9800.00', wages_with_federal_tax: '84000.00' }] } });
     await screen.findByRole('link', { name: /2025 W-2/ });
     await waitFor(() => expect(api.calls('GET /w2s/summary')).toHaveLength(1));
     expect(screen.queryByRole('region', { name: 'Federal tax withheld, % of wages' })).toBeNull();

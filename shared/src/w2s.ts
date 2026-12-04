@@ -241,10 +241,7 @@ export const w2ListQuery = z.object({
 export type W2ListQuery = z.infer<typeof w2ListQuery>;
 
 /** GET /api/w2s/summary: every tax year's W-2s added up, a person's, an employer's or both. */
-export const w2SummaryQuery = z.object({
-  person: queryUuid(),
-  employer: queryUuid(),
-});
+export const w2SummaryQuery = w2ListQuery.pick({ person: true, employer: true });
 export type W2SummaryQuery = z.infer<typeof w2SummaryQuery>;
 
 // ---------------------------------------------------------------------------
@@ -319,14 +316,13 @@ export const w2ListResponseSchema = z.object({
 export type W2ListResponse = z.infer<typeof w2ListResponseSchema>;
 
 /**
- * A tax year's W-2s added up (GET /api/w2s/summary): their count, box 1 and box 2, and box 1 of
- * those whose box 2 isn't 0. A W-2 with wages and no federal tax is most often one entered with
+ * A tax year's W-2s added up (GET /api/w2s/summary): box 1 and box 2, and box 1 of those whose
+ * box 2 isn't 0. A W-2 with wages and no federal tax is most often one entered with
  * its wages alone (from an earnings record), so the withholding rate (box 2 ÷ box 1) reads the
  * W-2s that show federal tax.
  */
 export const w2SummaryYearSchema = z.object({
   tax_year: z.number().int(),
-  w2_count: responseCount,
   wages: responseAmount,
   federal_income_tax: responseAmount,
   /** Box 1 of the year's W-2s whose box 2 isn't 0. */

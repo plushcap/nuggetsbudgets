@@ -7,7 +7,7 @@ import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { useUrlParams } from '../hooks/useUrlParams';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { csvAmount, csvOf, fileNamePart, type CsvColumn } from '../utils/reportCsv';
-import { asPrinted, categoryOrder, groupOrder, groupsInOrder, hoursText } from '../utils/paychecks';
+import { asPrinted, categoryOrder, groupOrder, inOrder, hoursText } from '../utils/paychecks';
 import { uuidParam } from '../utils/uuidParam';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageLoader from '../components/PageLoader';
@@ -86,7 +86,7 @@ export function categoryRows(report: PaycheckReport, tree: PaycheckCategoryTree 
 }
 
 /** The groups of the table's rows, each once, in the rows' order. */
-export const rowGroups = (rows: readonly CategoryRow[]): PaycheckGroupRef[] => groupsInOrder(rows.map((row) => row.category.group), new Map());
+export const rowGroups = (rows: readonly CategoryRow[]): PaycheckGroupRef[] => inOrder(rows.map((row) => row.category.group), new Map());
 
 /** A row of the CSV: the table's rows, in its order (gross pay, each group's categories, net pay). */
 interface CsvRow {
@@ -152,6 +152,7 @@ const PaycheckReportPage: React.FC = () => {
   }, [yearsQuery.data, thisYear, year]);
   const rows = useMemo(() => (report ? categoryRows(report, tree) : []), [report, tree]);
   const periods = report?.periods ?? EMPTY_LIST;
+  const bars = useMemo(() => periods.map(periodBar), [periods]);
 
   const scope = [people.find((p) => p.uuid === person)?.name, employers.find((e) => e.uuid === employer)?.name].filter(Boolean).join(' · ');
   const rangeLabel = by === 'month' ? year : 'Every year';
@@ -243,13 +244,7 @@ const PaycheckReportPage: React.FC = () => {
           <Stat label="Take-home" value={<Money amount={sum((p) => p.net_pay)} />} note="Net pay" />
           {onTop !== 0 && <Stat label="Paid on top" value={<Money amount={onTop} />} note="Not in gross or net pay" />}
         </StatBand>
-        <GrossPayChart
-          title="Where gross pay went"
-          noun={['period', 'periods']}
-          bars={periods.map(periodBar)}
-          tree={tree}
-          rowHeading="Period"
-        />
+        <GrossPayChart title="Where gross pay went" unit="period" bars={bars} tree={tree} />
         <TableCard title="By category" note="As the stubs print them" minWidth={`${Math.max(560, 220 + (periods.length + 1) * 110)}px`}>
           <Table.Header>
             <Table.Row>

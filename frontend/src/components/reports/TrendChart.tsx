@@ -4,6 +4,7 @@ import { ResponsiveLine, type LineCustomSvgLayer, type SliceTooltipProps } from 
 import { useChartTheme } from '../../hooks/useChartTheme';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { moneyAxis } from '../../utils/moneyAxis';
+import { axisTicks } from '../../utils/chartAxis';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 
 /** One point of a line: where it sits along the axis (its label, unique in the chart) and its amount. */
@@ -34,9 +35,6 @@ interface TrendChartProps {
 const LINE_WIDTH = 2.5;
 const DASHED_WIDTH = 2;
 const DASHES = '5 4';
-
-/** One label in every so many along the bottom, so about `room` are shown whatever the number of points. */
-const labelEvery = (points: number, room: number): number => Math.max(1, Math.ceil(points / room));
 
 /** How many labels fit along the bottom: seven across a card on a desktop, four on a phone. */
 const LABELS = { wide: 7, narrow: 4 } as const;
@@ -78,9 +76,9 @@ export const LineKey: React.FC<{ color: string; dashed?: boolean }> = ({ color, 
   </svg>
 );
 
-/** A chart's tooltip box: the panel's fill with a hairline, as a menu has. */
+/** A chart's tooltip box: the panel's fill with a hairline, as a menu has. Its lines don't wrap: a tooltip is a few words wide. */
 export const ChartTooltipBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <Box px="3" py="2" className="rounded-[var(--radius-3)] border border-[var(--hairline)] bg-[var(--color-panel-solid)] shadow-[var(--shadow-3)]">
+  <Box px="3" py="2" className="whitespace-nowrap rounded-[var(--radius-3)] border border-[var(--hairline)] bg-[var(--color-panel-solid)] shadow-[var(--shadow-3)]">
     {children}
   </Box>
 );
@@ -128,7 +126,6 @@ const TrendChart: React.FC<TrendChartProps> = ({ series, height = 240, area = tr
   const main = series.reduce<TrendPoint[]>((longest, line) => (line.data.length > longest.length ? line.data : longest), []);
   const axis = moneyAxis(series.flatMap((line) => line.data.map((point) => point.y)), 4);
   const narrow = useMediaQuery(NARROW);
-  const every = labelEvery(main.length, narrow ? LABELS.narrow : LABELS.wide);
   const dashed = new Set(series.filter((line) => line.dashed).map((line) => line.id));
   return (
     <Box height={`${height}px`}>
@@ -151,7 +148,7 @@ const TrendChart: React.FC<TrendChartProps> = ({ series, height = 240, area = tr
           tickSize: 0,
           tickPadding: 10,
           // Counted back from the latest point, so today's label is always shown.
-          tickValues: main.filter((_, at) => (main.length - 1 - at) % every === 0).map((point) => point.x),
+          tickValues: axisTicks(main.map((point) => point.x), narrow ? LABELS.narrow : LABELS.wide),
         }}
         axisLeft={{ tickSize: 0, tickPadding: 10, tickValues: axis.tickValues, format: (value: number | string) => axis.format(Number(value)) }}
         enableSlices="x"

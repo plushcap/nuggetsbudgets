@@ -44,10 +44,7 @@ export interface W2ListParams {
 export const getW2s = async (params: W2ListParams = {}): Promise<W2ListResponse> =>
   parseAnswer(w2ListResponseSchema, await apiGet<unknown>(`/w2s${queryString(w2ListQuery, { ...params })}`), 'W-2s');
 
-export interface W2SummaryParams {
-  person?: string | undefined;
-  employer?: string | undefined;
-}
+export type W2SummaryParams = Pick<W2ListParams, 'person' | 'employer'>;
 
 /** Each tax year's W-2s added up, oldest first: a person's, an employer's or everyone's. */
 export const getW2Summary = async (params: W2SummaryParams = {}): Promise<W2SummaryResponse> =>

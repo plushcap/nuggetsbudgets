@@ -18,7 +18,7 @@ import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../com
 import SharedPagination from '../components/SharedPagination';
 import EmptyState from '../components/EmptyState';
 import PaycheckTabs from '../components/paychecks/PaycheckTabs';
-import WithholdingRateChart, { withholdingRate } from '../components/paychecks/WithholdingRateChart';
+import WithholdingRateChart from '../components/paychecks/WithholdingRateChart';
 import { eyebrowText } from '../components/Eyebrow';
 import { Money } from '../components/LedgerMoneyFormat';
 import { rowClick } from '../components/StretchedLink';
@@ -73,8 +73,6 @@ const W2sPage: React.FC = () => {
   });
   const w2s = listQuery.data?.w2s ?? EMPTY_LIST;
   const summaryQuery = useW2SummaryQuery({ person, employer }, { meta: { suppressErrorToast: true } });
-  const summaryYears = summaryQuery.data?.years ?? EMPTY_LIST;
-  const ratedYears = summaryYears.filter((y) => withholdingRate(y) !== null).length;
   const pagination = listQuery.data?.pagination;
 
   const years = useMemo(() => {
@@ -166,7 +164,7 @@ const W2sPage: React.FC = () => {
           </FilterField>
         </FilterBar>
 
-        {ratedYears >= 2 && <WithholdingRateChart years={summaryYears} />}
+        {summaryQuery.data && <WithholdingRateChart years={summaryQuery.data.years} />}
 
         {listQuery.isLoading ? (
           <PageLoader label="Loading W-2s…" />
