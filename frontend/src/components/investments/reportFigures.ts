@@ -2,13 +2,9 @@ import { centsOf } from '../../utils/currency';
 import type { TextTone } from '../displayTones';
 
 /**
- * What the investment report pages (tax, costs, exposure, reconciliation) share: totals in whole
- * cents, a figure's tone by its sign, and the small wording helpers.
+ * What the investment report pages (tax, costs, exposure, reconciliation) share: a figure's tone
+ * by its sign, and the small wording helpers.
  */
-
-/** A total in whole cents: each amount as it shows, to the cent, then added. */
-export const sumCents = (amounts: ReadonlyArray<number | string | null | undefined>): number =>
-  amounts.reduce<number>((sum, amount) => sum + centsOf(amount), 0);
 
 /** A loss red, by its cents (-0.004 is $0.00); a gain keeps the surface's own ink. */
 export const lossTone = (amount: number | null | undefined): TextTone => (centsOf(amount) < 0 ? 'red' : 'ink');

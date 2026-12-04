@@ -4,8 +4,9 @@ import { ResponsiveLine, type LineCustomSvgLayerProps } from '@nivo/line';
 import { ResponsiveBar, type BarCustomLayerProps } from '@nivo/bar';
 import { MODEL_TAX_TREATMENTS, type ModelTaxTreatment, type ProjectionYear } from '@nuggets/shared';
 import ChartFigure from '../ChartFigure';
+import ChartLegend from '../ChartLegend';
 import { Money, ledgerMoney } from '../LedgerMoneyFormat';
-import { ChartTooltipBox, LineKey } from '../reports/TrendChart';
+import { ChartTooltipBox } from '../reports/TrendChart';
 import { useChartTheme } from '../../hooks/useChartTheme';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { moneyAxis } from '../../utils/moneyAxis';
@@ -35,25 +36,6 @@ const yearTicks = (years: readonly number[], room: number): string[] => {
 /** The treatments that hold money in some year, in the order the legend lists them. */
 const heldTreatments = (years: readonly ProjectionYear[]): ModelTaxTreatment[] =>
   MODEL_TAX_TREATMENTS.filter((t) => years.some((y) => y.balances[t] > 0));
-
-export const Legend: React.FC<{ items: { label: string; color: string; dashed?: boolean; swatch?: boolean }[] }> = ({ items }) => (
-  <Flex gap="4" wrap="wrap" mt="2" aria-hidden="true">
-    {items.map((item) => (
-      <Flex key={item.label} align="center" gap="2">
-        {item.swatch ? (
-          <svg width="12" height="12" viewBox="0 0 12 12" className="shrink-0">
-            <rect width="12" height="12" rx="2" fill={item.color} />
-          </svg>
-        ) : (
-          <LineKey color={item.color} {...(item.dashed ? { dashed: true } : {})} />
-        )}
-        <Text size="1" color="gray">
-          {item.label}
-        </Text>
-      </Flex>
-    ))}
-  </Flex>
-);
 
 type ChartTheme = ReturnType<typeof useChartTheme>;
 
@@ -251,7 +233,7 @@ export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers, dollars
           theme={chart.nivo}
         />
       </Box>
-      <Legend items={data.map((d) => ({ label: String(d.id), color: d.color, swatch: true }))} />
+      <ChartLegend items={data.map((d) => ({ label: String(d.id), color: d.color, swatch: true }))} />
       <MarkerKey markers={shown} chart={chart} />
     </ChartFigure>
   );
@@ -404,7 +386,7 @@ export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[]; d
           )}
         />
       </Box>
-      <Legend
+      <ChartLegend
         items={[
           ...keys.map((key, at) => ({ label: key, color: colors[at] ?? chart.accent, swatch: true })),
           ...lines.map((line) => ({ label: LINE_LABELS[line.key], color: line.color, ...(line.dashed ? { dashed: true } : {}) })),

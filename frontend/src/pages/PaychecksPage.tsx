@@ -2,12 +2,12 @@ import React, { useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button, Flex, Select, Table, Text, VisuallyHidden } from '@radix-ui/themes';
 import { Paperclip } from 'lucide-react';
-import { amountCents, centsAmount, type PaycheckListItem, type PaycheckReport } from '@nuggets/shared';
-import { useEmployersQuery, useHouseholdPeopleQuery, usePaycheckSummaryQuery, usePaychecksQuery } from '../hooks/queries';
+import { PAYCHECK_PAGE_MAX, amountCents, centsAmount, type PaycheckListItem, type PaycheckReport } from '@nuggets/shared';
+import { useEmployersQuery, useHouseholdPeopleQuery, usePaycheckCategoriesQuery, usePaycheckSummaryQuery, usePaychecksQuery } from '../hooks/queries';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { useUrlParams } from '../hooks/useUrlParams';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { mediumDate } from '../utils/dateUtils';
+import { mediumDate, monthDay } from '../utils/dateUtils';
 import { asPrinted } from '../utils/paychecks';
 import { uuidParam } from '../utils/uuidParam';
 import PageContainer, { PageStack } from '../components/PageContainer';
@@ -20,6 +20,7 @@ import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../com
 import SharedPagination from '../components/SharedPagination';
 import EmptyState from '../components/EmptyState';
 import PaycheckTabs from '../components/paychecks/PaycheckTabs';
+import GrossPayChart, { periodBar, type GrossPayBar } from '../components/paychecks/GrossPayChart';
 import { eyebrowText } from '../components/Eyebrow';
 import { Money } from '../components/LedgerMoneyFormat';
 import { rowClick } from '../components/StretchedLink';
@@ -49,10 +50,25 @@ export function yearFigures(report: PaycheckReport | undefined, year: string | n
 const rowName = (paycheck: PaycheckListItem) =>
   [mediumDate(paycheck.pay_date), paycheck.sequence > 1 ? `check ${paycheck.sequence}` : null, paycheck.person.name, paycheck.employer.name].filter(Boolean).join(', ');
 
+/** A paycheck's bar in the chart: by its pay date, named in full in the tooltip and the data table. */
+const paycheckBar = (paycheck: PaycheckListItem): GrossPayBar => ({
+  key: paycheck.uuid,
+  label: monthDay(paycheck.pay_date),
+  name: rowName(paycheck),
+  gross_pay: paycheck.gross_pay,
+  net_pay: paycheck.net_pay,
+  totals: paycheck.totals,
+});
+
+/** What the chart draws: a year's paychecks one by one (by month past PAYCHECK_PAGE_MAX), every year's by year. */
+type ChartView = Pick<React.ComponentProps<typeof GrossPayChart>, 'bars' | 'title' | 'unit'>;
+
 /**
  * Paychecks: each paystub's record, newest pay date first, with the year's figures above them
  * (GET /paychecks/summary by year: gross pay, what came off it, take-home, and what the employer
- * paid on top when there was some). The groups are the ledger's own, so the figures go by their
+ * paid on top when there was some), and a chart of where the gross pay went: each of the year's
+ * paychecks split into take-home and each group that came off it (a year of more than
+ * PAYCHECK_PAGE_MAX by month), or every year's by year. The groups are the ledger's own, so the figures go by their
  * effect on pay; a paycheck's page and the report break them down by group. The filters (person,
  * employer, year) live in the address, so a link opens the same view; the year is the household's
  * current one unless the address says another, or `all`.
@@ -79,6 +95,16 @@ const PaychecksPage: React.FC = () => {
   const yearsQuery = usePaycheckSummaryQuery({ period: 'year' }, { meta: { suppressErrorToast: true } });
   const bandQuery = usePaycheckSummaryQuery({ period: 'year', person, employer, ...range }, { meta: { suppressErrorToast: true } });
   const listQuery = usePaychecksQuery({ page, limit: PAGE_SIZE, person, employer, ...range });
+  const { data: tree } = usePaycheckCategoriesQuery({ meta: { suppressErrorToast: true } });
+  const figures = yearFigures(bandQuery.data, year);
+  // The chart reads a year's paychecks in one page, oldest first once reversed, or past a page's
+  // most its months; the year's count (the band's) decides which, before either is read.
+  const byMonth = year !== null && figures.count > PAYCHECK_PAGE_MAX;
+  const chartQuery = usePaychecksQuery(
+    { page: 1, limit: PAYCHECK_PAGE_MAX, person, employer, ...range },
+    { enabled: year !== null && figures.count > 0 && !byMonth, meta: { suppressErrorToast: true } },
+  );
+  const monthsQuery = usePaycheckSummaryQuery({ period: 'month', person, employer, ...range }, { enabled: byMonth, meta: { suppressErrorToast: true } });
 
   const years = useMemo(() => {
     const found = new Set((yearsQuery.data?.periods ?? []).map((period) => period.period.slice(0, 4)));
@@ -87,9 +113,18 @@ const PaychecksPage: React.FC = () => {
     return [...found].sort().reverse();
   }, [yearsQuery.data, thisYear, year]);
 
-  const figures = yearFigures(bandQuery.data, year);
   const yearLabel = year === null ? 'All years' : year === thisYear ? `${year} to date` : year;
   const paychecks = listQuery.data?.paychecks ?? EMPTY_LIST;
+
+  const chartView = useMemo((): ChartView | null => {
+    if (year === null) return bandQuery.data ? { bars: bandQuery.data.periods.map(periodBar), title: 'Where gross pay went, by year', unit: 'year' } : null;
+    if (byMonth) return monthsQuery.data ? { bars: monthsQuery.data.periods.map(periodBar), title: 'Where gross pay went, by month', unit: 'month' } : null;
+    // Never the placeholder (the last filters' paychecks, which the list keeps while the next
+    // page loads, and keeps while the chart's query is off for a year with none).
+    return chartQuery.data && !chartQuery.isPlaceholderData
+      ? { bars: [...chartQuery.data.paychecks].reverse().map(paycheckBar), title: 'Where each paycheck went', unit: 'paycheck' }
+      : null;
+  }, [year, byMonth, bandQuery.data, monthsQuery.data, chartQuery.data, chartQuery.isPlaceholderData]);
   const pagination = listQuery.data?.pagination;
 
   const header = (
@@ -192,6 +227,10 @@ const PaychecksPage: React.FC = () => {
         </StatBand>
 
         {filters}
+
+        {chartView && chartView.bars.length > 0 && (
+          <GrossPayChart {...chartView} tree={tree} />
+        )}
 
         {listQuery.isLoading ? (
           <PageLoader label="Loading paychecks…" />

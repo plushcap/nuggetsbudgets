@@ -81,6 +81,17 @@ export const SERIES_HUES = ['blue', 'orange', 'grass', 'purple', 'cyan', 'crimso
 /** The Nuggets brand's series colours (index.css sets them on the brand's theme, per appearance). */
 export const BRAND_SERIES = SERIES_HUES.map((_, at) => `--chart-${at + 1}`);
 
+/**
+ * Each key's series colour by its place in `order`, every key there is (a tree's groups, the
+ * household's people), not only those shown, from the `from`th colour on; a key `order` doesn't
+ * have (while it loads) after them. So a filter that leaves some out repaints none of the others.
+ */
+export const colorsByPlace = (keys: readonly string[], order: readonly string[], chart: Pick<ChartColors, 'accent' | 'series'>, from = 0): string[] =>
+  keys.map((key, at) => {
+    const place = order.indexOf(key);
+    return chart.series[((place === -1 ? order.length + at : place) + from) % chart.series.length] ?? chart.accent;
+  });
+
 const channel = (v: number) => {
   const c = v / 255;
   return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;

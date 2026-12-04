@@ -15,11 +15,11 @@ import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/T
 import AdvisoryDisclaimer from '../components/AdvisoryDisclaimer';
 import { Money } from '../components/LedgerMoneyFormat';
 import { cx } from '../components/templateStyles';
-import { lossTone, sumCents, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
+import { lossTone, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
 import { sharesText } from '../components/investments/LotsTable';
 import { useRealizedGainLossQuery, useWashSalesQuery, useDividendHistoryQuery } from '../hooks/queries/investments';
 import { downloadCsv, type InvestmentDateRange } from '../services/api/investments';
-import { centsToAmount } from '../utils/currency';
+import { centsToAmount, sumCents } from '../utils/currency';
 import { MEDIUM_DATE, formatCalendarDate, todayLocal } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { logger } from '../utils/logger';

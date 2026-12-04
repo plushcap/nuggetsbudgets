@@ -6,10 +6,12 @@ import {
   getW2,
   getW2Attachments,
   getW2s,
+  getW2Summary,
   updateW2,
   uploadW2Attachments,
   type W2CreateInput,
   type W2ListParams,
+  type W2SummaryParams,
   type W2UpdateInput,
 } from '../../services/api';
 import { paycheckKeys, w2Keys } from './keys';
@@ -27,6 +29,11 @@ export function useW2sQuery(params: W2ListParams, options?: QueryOverrides) {
     placeholderData: keepPreviousPage,
     ...options,
   });
+}
+
+/** Each tax year's W-2s added up, oldest first: the W-2s page's chart. */
+export function useW2SummaryQuery(params: W2SummaryParams, options?: QueryOverrides) {
+  return useQuery({ queryKey: w2Keys.summary({ ...params }), queryFn: () => getW2Summary(params), ...options });
 }
 
 /** One W-2 with its lines and documents. `undefined` disables it. */
@@ -76,7 +83,7 @@ export const useUpdateW2Mutation = () => useW2Write(({ uuid, body }: { uuid: str
 /**
  * Deletes a W-2. Its own detail and documents are marked stale but not refetched: its page is
  * still on screen until it moves to the list, and a refetch would read a 404 (and toast it).
- * The lists, the employers' `w2_count` and the pay years are fetched again.
+ * The lists, the yearly summary, the employers' `w2_count` and the pay years are fetched again.
  */
 export function useDeleteW2Mutation() {
   const queryClient = useQueryClient();
@@ -86,6 +93,7 @@ export function useDeleteW2Mutation() {
       void queryClient.invalidateQueries({ queryKey: w2Keys.detail(uuid), refetchType: 'none' });
       void queryClient.invalidateQueries({ queryKey: w2Keys.attachments(uuid), refetchType: 'none' });
       void queryClient.invalidateQueries({ queryKey: w2Keys.lists() });
+      void queryClient.invalidateQueries({ queryKey: w2Keys.summaries() });
       void queryClient.invalidateQueries({ queryKey: [...paycheckKeys.all, 'employers'] });
       invalidatePayYears(queryClient);
     },

@@ -12,8 +12,22 @@ import PayYearsPage from '../PayYearsPage';
 /**
  * Pay years: a table of GET /pay-years, newest year first, each with its pay and where it comes
  * from, the paystubs' gross beside it, its counts, its issues and whether it is closed; the person
- * filter in the address; the Paychecks area's tabs.
+ * filter in the address; the Paychecks area's tabs; and a chart of each year's pay by person.
  */
+
+type BarProps = {
+  data: Record<string, unknown>[];
+  keys: string[];
+  colors: (bar: { id: string }) => string;
+  fill: { id: string; match: (bar: { data: { indexValue: string } }) => boolean }[];
+};
+const bar = vi.hoisted(() => ({ props: null as null | BarProps }));
+vi.mock('@nivo/bar', () => ({
+  ResponsiveBar: (props: BarProps) => {
+    bar.props = props;
+    return null;
+  },
+}));
 
 Object.assign(Element.prototype, { hasPointerCapture: () => false, setPointerCapture: () => {}, releasePointerCapture: () => {}, scrollIntoView: () => {} });
 
@@ -71,6 +85,34 @@ afterEach(() => {
 
 describe('Pay years', () => {
   pinTimeZone('UTC', '2026-11-30T12:00:00Z');
+
+  it('charts each year’s pay by person, oldest first, the year not over hatched, each person in their own colour', async () => {
+    const user = userEvent.setup();
+    show('/paychecks/pay-years', { 'GET /pay-years': (req: ApiRequest) => ({ pay_years: req.query.get('person') === kit.uuid ? [kits] : [thisYear, closed, kits] }) });
+    const chart = await screen.findByRole('region', { name: 'Pay by year' });
+    expect(chart).toHaveTextContent('$133,000.00 in 2025, $61,000.50 in 2026 so far; the most, $133,000.00, in 2025.');
+    expect(bar.props?.keys).toEqual([robin.uuid, kit.uuid]);
+    expect(bar.props?.data).toEqual([
+      { year: '2025', [robin.uuid]: 90000, [kit.uuid]: 43000 },
+      { year: '2026', [robin.uuid]: 61000.5, [kit.uuid]: 0 },
+    ]);
+    // 2026 isn't over: its bars take the hatching.
+    expect(bar.props?.fill.map((fill) => [fill.match({ data: { indexValue: '2026' } }), fill.match({ data: { indexValue: '2025' } })])).toEqual([[true, false]]);
+    const kitsColour = bar.props?.colors({ id: kit.uuid });
+    expect(kitsColour).not.toBe(bar.props?.colors({ id: robin.uuid }));
+    await user.click(within(chart).getByRole('button', { name: 'Show data' }));
+    expect(within(chart).getAllByRole('row').map((row) => row.textContent)).toEqual([
+      'YearRobinKitHousehold',
+      '2025$90,000.00$43,000.00$133,000.00',
+      '2026 (so far)$61,000.50—$61,000.50',
+    ]);
+
+    // Kit's alone: Kit keeps their colour.
+    await user.click(screen.getByRole('combobox', { name: 'Person' }));
+    await user.click(await screen.findByRole('option', { name: 'Kit' }));
+    await waitFor(() => expect(bar.props?.keys).toEqual([kit.uuid]));
+    expect(bar.props?.colors({ id: kit.uuid })).toBe(kitsColour);
+  });
 
   it('lists each person’s years, newest first, with the pay and its source, the stubs’ gross, the counts, the issues and the status', async () => {
     show();

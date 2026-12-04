@@ -3,16 +3,25 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
-import { apiError, mockApi, type ApiRoute } from '../../test/apiServer';
+import { apiError, mockApi, type ApiRequest, type ApiRoute } from '../../test/apiServer';
 import { pinTimeZone } from '../../test/timeZone';
 import { categoryAt, defaultTree, employer, groupOf, lineItem, listItem, paycheck, paycheckPage, person, report, totalsFrom } from '../../test/paycheckFixtures';
 import PaychecksPage from '../PaychecksPage';
 
 /**
  * Paychecks: the year's figures from GET /paychecks/summary by effect on pay (gross, what came off
- * it, take-home, and what was paid on top), the filters in the address, and a table of GET
- * /paychecks with each one's gross, what came off it (as printed) and net.
+ * it, take-home, and what was paid on top), the filters in the address, a chart of where each
+ * paycheck's gross pay went (every year's by year; a year of more than 200 by month), and a table
+ * of GET /paychecks with each one's gross, what came off it (as printed) and net.
  */
+
+const bar = vi.hoisted(() => ({ props: null as null | { data: Record<string, unknown>[]; keys: string[]; indexBy: string } }));
+vi.mock('@nivo/bar', () => ({
+  ResponsiveBar: (props: typeof bar.props) => {
+    bar.props = props;
+    return null;
+  },
+}));
 
 Object.assign(Element.prototype, { hasPointerCapture: () => false, setPointerCapture: () => {}, releasePointerCapture: () => {}, scrollIntoView: () => {} });
 
@@ -68,17 +77,22 @@ const show = (route = '/paychecks', routes: Record<string, ApiRoute> = {}) => {
     'GET /employers': { employers: [acme] },
     'GET /paychecks/summary': yearSummary,
     'GET /paychecks': paycheckPage([listItem(first), listItem(second)]),
+    'GET /paycheck-categories': tree,
     ...routes,
   });
   return renderWithProviders(<Theme><PaychecksPage /></Theme>, { route });
 };
 
-/** A table's rows after the header, each as its cells' text. */
+/** The list's requests (a page of 50), not the chart's (the year's paychecks, 200 at most). */
+const listCalls = () => api.calls('GET /paychecks').filter((req) => req.query.get('limit') === '50');
 /** The last request the list asked for. */
 const lastList = () => {
-  const calls = api.calls('GET /paychecks');
+  const calls = listCalls();
   return calls[calls.length - 1];
 };
+const taxes = groupOf(tree, 'Taxes').uuid;
+const retirement = groupOf(tree, 'Retirement').uuid;
+const health = groupOf(tree, 'Health & benefits').uuid;
 
 const rows = () =>
   within(screen.getByRole('region', { name: 'Paychecks' }))
@@ -99,9 +113,10 @@ describe('Paychecks', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Paychecks' })).toBeInTheDocument();
     await screen.findByRole('link', { name: /Nov 13, 2026, Robin, Acme Corp/ });
 
-    // The list and the band are this year's.
-    const list = api.calls('GET /paychecks')[0];
+    // The list, the chart and the band are this year's.
+    const list = listCalls()[0];
     expect(Object.fromEntries(list?.query ?? [])).toEqual({ page: '1', limit: '50', from: '2026-01-01', to: '2026-12-31' });
+    expect(api.calls('GET /paychecks').map((req) => Object.fromEntries(req.query))).toContainEqual({ page: '1', limit: '200', from: '2026-01-01', to: '2026-12-31' });
     expect(api.calls('GET /paychecks/summary').map((req) => Object.fromEntries(req.query))).toContainEqual({ period: 'year', from: '2026-01-01', to: '2026-12-31' });
 
     const band = within(screen.getByRole('group', { name: 'Paychecks, 2026 to date' }));
@@ -119,6 +134,52 @@ describe('Paychecks', () => {
     // A paperclip where a document is attached.
     expect(screen.getByRole('img', { name: '1 document' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Nov 13, 2026, Robin, Acme Corp/ })).toHaveAttribute('href', `/paychecks/${first.uuid}`);
+
+    // The chart: each paycheck, oldest first, split into take-home and each group that came off it,
+    // as printed; a paycheck without a group has 0 of it.
+    expect(screen.getByRole('region', { name: 'Where each paycheck went' })).toHaveTextContent('$3,000.00 gross pay in 2 paychecks, $2,229.50 of it taken home.');
+    expect(bar.props?.keys).toEqual(['take_home', taxes, retirement, health]);
+    expect(bar.props?.data).toEqual([
+      { bar: second.uuid, take_home: 390, [taxes]: 110, [retirement]: 0, [health]: 0 },
+      { bar: first.uuid, take_home: 1839.5, [taxes]: 455, [retirement]: 125, [health]: 80.5 },
+    ]);
+    // Its data table names each paycheck as its row's link does.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Show data' }));
+    const figure = screen.getByRole('table', { name: 'Where each paycheck went' });
+    expect(within(figure).getAllByRole('row').map((row) => row.textContent)).toEqual([
+      'PaycheckTake-homeTaxesRetirementHealth & benefits',
+      'Oct 30, 2026, check 2, Robin, Acme Corp$390.00$110.00$0.00$0.00',
+      'Nov 13, 2026, Robin, Acme Corp$1,839.50$455.00$125.00$80.50',
+    ]);
+  });
+
+  it('charts a year of more than 200 paychecks by month', async () => {
+    const months = report({
+      period: 'month',
+      periods: [
+        { period: '2026-10', paycheck_count: 1, gross_pay: '500.00', net_pay: '390.00', ...yearTotals('500.00', '-110.00', '0.00', '0.00', '0.00') },
+        { period: '2026-11', paycheck_count: 1, gross_pay: '2500.00', net_pay: '1839.50', ...yearTotals('2500.00', '-455.00', '-125.00', '-80.50', '0.00') },
+      ],
+      rows: [],
+    });
+    // The year's count, in its figures, decides: a year of 201 is charted by month, and its paychecks aren't read for the chart.
+    const busyYear = { ...yearSummary, periods: yearSummary.periods.map((period) => (period.period === '2026' ? { ...period, paycheck_count: 201 } : period)) };
+    show('/paychecks', { 'GET /paychecks/summary': (req: ApiRequest) => (req.query.get('period') === 'month' ? months : busyYear) });
+    expect(await screen.findByRole('region', { name: 'Where gross pay went, by month' })).toHaveTextContent('$3,000.00 gross pay in 2 months');
+    expect(api.calls('GET /paychecks/summary').map((req) => Object.fromEntries(req.query))).toContainEqual({ period: 'month', from: '2026-01-01', to: '2026-12-31' });
+    expect(bar.props?.data.map((row) => row.bar)).toEqual(['2026-10', '2026-11']);
+    expect(api.calls('GET /paychecks').map((req) => req.query.get('limit'))).not.toContain('200');
+  });
+
+  it('takes the chart away when the filters leave the year no paychecks, never showing the last filter’s', async () => {
+    const user = userEvent.setup();
+    const none = { ...yearSummary, periods: [] };
+    show('/paychecks', { 'GET /paychecks/summary': (req: ApiRequest) => (req.query.get('person') === kit.uuid ? none : yearSummary) });
+    expect(await screen.findByRole('region', { name: 'Where each paycheck went' })).toBeInTheDocument();
+    await user.click(screen.getByRole('combobox', { name: 'Person' }));
+    await user.click(await screen.findByRole('option', { name: 'Kit' }));
+    await waitFor(() => expect(api.calls('GET /paychecks/summary').some((req) => req.query.get('person') === kit.uuid)).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Where each paycheck went' })).not.toBeInTheDocument());
   });
 
   it('filters by person, and by every year, through the address', async () => {
@@ -142,6 +203,10 @@ describe('Paychecks', () => {
     const all = within(screen.getByRole('group', { name: 'Paychecks, All years' }));
     expect(await all.findByText('$53,000.00')).toBeInTheDocument();
     expect(all.getByText('Paid on top').closest('.stat')).toHaveTextContent('$2,000.00');
+    // The chart goes by year, from the band's figures: no list of every paycheck is asked for.
+    expect(await screen.findByRole('region', { name: 'Where gross pay went, by year' })).toBeInTheDocument();
+    expect(bar.props?.data.map((row) => row.bar)).toEqual(['2025', '2026']);
+    expect(api.calls('GET /paychecks').filter((req) => req.query.get('limit') === '200' && req.query.get('from') === null)).toEqual([]);
   });
 
   it('says when there are none yet, and offers to add one', async () => {
@@ -159,6 +224,6 @@ describe('Paychecks', () => {
     expect(screen.getByText('Reference req-500')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(api.calls('GET /paychecks')).toHaveLength(2));
+    await waitFor(() => expect(listCalls()).toHaveLength(2));
   });
 });

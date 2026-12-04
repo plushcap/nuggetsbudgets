@@ -368,9 +368,12 @@ export type PaycheckLineItemsBody = z.infer<typeof paycheckLineItemsSchema>;
 export const paycheckDepositsSchema = z.object({ transaction_uuids: z.array(z.uuid()).max(10) });
 export type PaycheckDepositsBody = z.infer<typeof paycheckDepositsSchema>;
 
+/** The most paychecks GET /api/paychecks answers in one page (the Paychecks tab's chart reads a year in one). */
+export const PAYCHECK_PAGE_MAX = 200;
+
 /** GET /api/paychecks. */
 export const paycheckListQuery = z.object({
-  ...queryPage({ defaultLimit: 50, maxLimit: 200 }),
+  ...queryPage({ defaultLimit: 50, maxLimit: PAYCHECK_PAGE_MAX }),
   person: queryUuid(),
   employer: queryUuid(),
   from: queryCalendarDay(),

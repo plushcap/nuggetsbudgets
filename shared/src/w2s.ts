@@ -240,6 +240,10 @@ export const w2ListQuery = z.object({
 });
 export type W2ListQuery = z.infer<typeof w2ListQuery>;
 
+/** GET /api/w2s/summary: every tax year's W-2s added up, a person's, an employer's or both. */
+export const w2SummaryQuery = w2ListQuery.pick({ person: true, employer: true });
+export type W2SummaryQuery = z.infer<typeof w2SummaryQuery>;
+
 // ---------------------------------------------------------------------------
 // Answers
 // ---------------------------------------------------------------------------
@@ -310,6 +314,25 @@ export const w2ListResponseSchema = z.object({
   pagination: z.object({ page: z.number().int(), limit: z.number().int(), total: responseCount }),
 });
 export type W2ListResponse = z.infer<typeof w2ListResponseSchema>;
+
+/**
+ * A tax year's W-2s added up (GET /api/w2s/summary): box 1 and box 2, and box 1 of those whose
+ * box 2 isn't 0. A W-2 with wages and no federal tax is most often one entered with
+ * its wages alone (from an earnings record), so the withholding rate (box 2 ÷ box 1) reads the
+ * W-2s that show federal tax.
+ */
+export const w2SummaryYearSchema = z.object({
+  tax_year: z.number().int(),
+  wages: responseAmount,
+  federal_income_tax: responseAmount,
+  /** Box 1 of the year's W-2s whose box 2 isn't 0. */
+  wages_with_federal_tax: responseAmount,
+});
+export type W2SummaryYear = z.infer<typeof w2SummaryYearSchema>;
+
+/** GET /api/w2s/summary: each tax year with a W-2, oldest first. */
+export const w2SummaryResponseSchema = z.object({ years: z.array(w2SummaryYearSchema) });
+export type W2SummaryResponse = z.infer<typeof w2SummaryResponseSchema>;
 
 /** DELETE /api/w2s/:uuid's answer. */
 export const w2DeletedResponseSchema = z.object({ deleted: z.literal(true), uuid: z.uuid() });

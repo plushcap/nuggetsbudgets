@@ -15,7 +15,9 @@ import PaycheckReportPage from '../PaycheckReportPage';
  * period, as printed, with their hours.
  */
 
-const bar = vi.hoisted(() => ({ props: null as null | { data: Record<string, unknown>[]; keys: string[]; indexBy: string } }));
+const bar = vi.hoisted(() => ({
+  props: null as null | { data: Record<string, unknown>[]; keys: string[]; indexBy: string; axisBottom: { tickValues: string[]; format: (key: string) => string } },
+}));
 vi.mock('@nivo/bar', () => ({
   ResponsiveBar: (props: typeof bar.props) => {
     bar.props = props;
@@ -133,7 +135,9 @@ describe('The paychecks report', () => {
     // The chart: each month's take-home and each group that came off its gross pay (none from Other deductions).
     // Each group's series keyed by its uuid, take-home by a key no group can have.
     expect(bar.props?.keys).toEqual(['take_home', taxesGroup.uuid, retirementGroup.uuid, healthGroup.uuid]);
-    expect(bar.props?.data[0]).toEqual({ period: 'Jan', take_home: 3800, [taxesGroup.uuid]: 1000, [retirementGroup.uuid]: 300, [healthGroup.uuid]: 100 });
+    // Each bar keyed by its period, labelled by its month (`Jan`) along the bottom.
+    expect(bar.props?.data[0]).toEqual({ bar: '2026-01', take_home: 3800, [taxesGroup.uuid]: 1000, [retirementGroup.uuid]: 300, [healthGroup.uuid]: 100 });
+    expect(bar.props?.axisBottom.tickValues.map((key) => bar.props?.axisBottom.format(key))).toEqual(['Jan', 'Feb']);
   });
 
   it('exports the table as it shows it: gross pay, each category under its group, net pay', async () => {
@@ -222,9 +226,9 @@ describe('The paychecks report', () => {
     show('/reports/paychecks', { 'GET /paychecks/summary': (req: ApiRequest) => (req.query.get('period') === 'year' ? years : odd) });
     await screen.findByRole('region', { name: 'By category' });
     // Net pay and the x axis keep their own keys; each group is a series of its own.
-    expect(bar.props?.indexBy).toBe('period');
+    expect(bar.props?.indexBy).toBe('bar');
     expect(bar.props?.keys).toEqual(['take_home', takeHome.uuid, named.uuid]);
-    expect(bar.props?.data[0]).toEqual({ period: 'Jan', take_home: 3700, [takeHome.uuid]: 1000, [named.uuid]: 300 });
+    expect(bar.props?.data[0]).toEqual({ bar: '2026-01', take_home: 3700, [takeHome.uuid]: 1000, [named.uuid]: 300 });
     // The figure's table names them as the ledger does.
     await user.click(screen.getByRole('button', { name: 'Show data' }));
     const figure = screen.getByRole('table', { name: 'Where gross pay went' });

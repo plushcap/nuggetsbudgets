@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Badge, Button, Flex, Select, Table, Text, VisuallyHidden } from '@radix-ui/themes';
 import { Paperclip } from 'lucide-react';
 import { W2_TAX_YEARS, type W2ListItem } from '@nuggets/shared';
-import { useEmployersQuery, useHouseholdPeopleQuery, useW2sQuery } from '../hooks/queries';
+import { useEmployersQuery, useHouseholdPeopleQuery, useW2SummaryQuery, useW2sQuery } from '../hooks/queries';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { useUrlParams } from '../hooks/useUrlParams';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -18,6 +18,7 @@ import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../com
 import SharedPagination from '../components/SharedPagination';
 import EmptyState from '../components/EmptyState';
 import PaycheckTabs from '../components/paychecks/PaycheckTabs';
+import WithholdingRateChart from '../components/paychecks/WithholdingRateChart';
 import { eyebrowText } from '../components/Eyebrow';
 import { Money } from '../components/LedgerMoneyFormat';
 import { rowClick } from '../components/StretchedLink';
@@ -39,7 +40,9 @@ const documentsWords = (count: number) => (count === 1 ? '1 document' : `${count
 
 /**
  * W-2s: each employer's statement of a household person's pay and withholding for a tax year,
- * newest year first, with its boxes 1, 2 and 5. The filters (person, employer, year) live in the
+ * newest year first, with its boxes 1, 2 and 5, under a chart of the federal tax withheld as a
+ * share of wages, tax year by tax year (GET /w2s/summary: the person's and employer's, every year,
+ * shown once two years have a rate). The filters (person, employer, year) live in the
  * address, so a link opens the same view; every year unless the address names one.
  */
 const W2sPage: React.FC = () => {
@@ -69,6 +72,7 @@ const W2sPage: React.FC = () => {
     year,
   });
   const w2s = listQuery.data?.w2s ?? EMPTY_LIST;
+  const summaryQuery = useW2SummaryQuery({ person, employer }, { meta: { suppressErrorToast: true } });
   const pagination = listQuery.data?.pagination;
 
   const years = useMemo(() => {
@@ -159,6 +163,8 @@ const W2sPage: React.FC = () => {
             </Select.Root>
           </FilterField>
         </FilterBar>
+
+        {summaryQuery.data && <WithholdingRateChart years={summaryQuery.data.years} />}
 
         {listQuery.isLoading ? (
           <PageLoader label="Loading W-2s…" />

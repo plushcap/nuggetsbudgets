@@ -14,6 +14,7 @@ import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../com
 import EmptyState from '../components/EmptyState';
 import StatusDot from '../components/StatusDot';
 import PaycheckTabs from '../components/paychecks/PaycheckTabs';
+import PayYearsChart from '../components/paychecks/PayYearsChart';
 import { eyebrowText } from '../components/Eyebrow';
 import { Money } from '../components/LedgerMoneyFormat';
 import { rowClick } from '../components/StretchedLink';
@@ -65,7 +66,8 @@ const StatusCell: React.FC<{ year: PayYearListItem }> = ({ year }) =>
  * pay), the paystubs' own gross pay beside it, how many W-2s and paychecks it has, how many of its
  * checks found something, and whether it is closed. A closed year's figures are the ones saved at
  * its close; where those couldn't be read, its row shows today's and says so, as its page does. A
- * row opens the year. The person filter lives in the address, so a link opens the same view.
+ * row opens the year. Above them, a chart of each year's pay, by person, the year not over yet
+ * hatched. The person filter lives in the address, so a link opens the same view.
  */
 const PayYearsPage: React.FC = () => {
   const navigate = useNavigate();
@@ -133,6 +135,8 @@ const PayYearsPage: React.FC = () => {
             </Select.Root>
           </FilterField>
         </FilterBar>
+
+        {years.length > 0 && <PayYearsChart payYears={years} order={people.map((p) => p.uuid)} />}
 
         {listQuery.isLoading ? (
           <PageLoader label="Loading pay years…" />

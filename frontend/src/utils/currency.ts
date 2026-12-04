@@ -13,6 +13,10 @@ export const toCents = (amount: number): number => Math.round(amount * 100);
  */
 export const centsOf = (value: unknown): number => toCents(parseFloat(String(value)) || 0);
 
+/** A total in whole cents: each amount as it shows, to the cent, then added. */
+export const sumCents = (amounts: ReadonlyArray<number | string | null | undefined>): number =>
+  amounts.reduce<number>((sum, amount) => sum + centsOf(amount), 0);
+
 /**
  * Whole cents as a dollar amount with at most two decimals: 103031 is 1030.31, the
  * double nearest it, which the box shows and JSON sends as 1030.31, as the API's toCents

@@ -507,4 +507,5 @@ member          PUT    /api/w2s/:uuid
 member          GET    /api/w2s/:uuid/attachments
 member          POST   /api/w2s/:uuid/attachments
 member          POST   /api/w2s/:uuid/attachments/base64
+member          GET    /api/w2s/summary
 public          GET    /health
