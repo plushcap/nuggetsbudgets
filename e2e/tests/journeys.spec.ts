@@ -1,7 +1,8 @@
 import { test, expect, type Page, type ConsoleMessage, type Locator, type Route } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
-import { databaseUrl, householdDay, setHouseholdZone, setupToken } from '../support/deployment';
+import { ADMIN, createLedger, firstRunSetup } from '../support/app';
+import { databaseUrl, householdDay, setHouseholdZone } from '../support/deployment';
 
 /**
  * The core journeys, in a real browser against the built app: first-run setup, signing
@@ -18,12 +19,6 @@ import { databaseUrl, householdDay, setHouseholdZone, setupToken } from '../supp
  * runs under the policy its static server sends (frontend/public/serve.json).
  */
 
-const ADMIN = {
-  firstName: 'Avery',
-  lastName: 'Example',
-  email: 'avery@example.com',
-  password: 'correct horse battery staple',
-};
 const LEDGER = 'Household';
 const ACCOUNT = 'Everyday Checking';
 const SAVINGS = 'Rainy Day Savings';
@@ -209,15 +204,7 @@ test('the app is served with its Content-Security-Policy, and a fresh deployment
 });
 
 test('first-run setup creates the admin and signs them in', async () => {
-  await page.getByLabel('Setup token').fill(setupToken());
-  await page.getByLabel('First name').fill(ADMIN.firstName);
-  await page.getByLabel('Last name').fill(ADMIN.lastName);
-  await page.getByRole('textbox', { name: 'Email', exact: true }).fill(ADMIN.email);
-  await page.getByRole('textbox', { name: 'Password', exact: true }).fill(ADMIN.password);
-  await page.getByRole('textbox', { name: 'Confirm password', exact: true }).fill(ADMIN.password);
-  await page.getByRole('button', { name: 'Create administrator' }).click();
-
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await firstRunSetup(page);
   // Home greets the person by name.
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(`, ${ADMIN.firstName}$`) })).toBeVisible();
   await expect(page.getByRole('button', { name: 'User menu' })).toContainText(ADMIN.firstName);
@@ -240,18 +227,7 @@ test('signing out ends the session, and signing in starts a new one', async () =
 });
 
 test('a new ledger, switched to, starts empty', async () => {
-  await page.goto('/settings/organization');
-  await page.getByRole('region', { name: 'New ledger' }).getByRole('button', { name: 'Create ledger' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Create ledger' });
-  await dialog.getByLabel('Name').fill(LEDGER);
-  await dialog.getByRole('button', { name: 'Create ledger' }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByRole('row', { name: new RegExp(`^${LEDGER}\\b`) })).toBeVisible();
-
-  await page.getByRole('button', { name: /^Switch ledger/ }).click();
-  await page.getByRole('menuitemradio', { name: LEDGER }).click();
-  await expect(page.getByRole('button', { name: `Switch ledger (current: ${LEDGER})` })).toBeVisible();
-
+  await createLedger(page, LEDGER);
   await page.goto('/accounts');
   await expect(page.getByRole('heading', { name: 'No accounts yet' })).toBeVisible();
 });

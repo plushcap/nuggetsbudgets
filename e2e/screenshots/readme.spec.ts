@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import path from 'node:path';
-import { householdDay, setHouseholdZone, setupToken } from '../support/deployment';
+import { ADMIN, createLedger, firstRunSetup } from '../support/app';
+import { householdDay, setHouseholdZone } from '../support/deployment';
 
 /**
  * The README's screenshots (docs/screenshots): a made-up household's ledger, seeded through the
@@ -15,21 +16,18 @@ const OUT = path.resolve(import.meta.dirname, '../../docs/screenshots');
 /** The household's time zone: UTC-6 all year (POSIX signs), so its clock needs no daylight-saving rule. */
 const ZONE = 'Etc/GMT+6';
 const VIEWPORT = { width: 1440, height: 1000 };
-const PERSON = { firstName: 'Avery', lastName: 'Example', email: 'avery@example.com', password: 'correct horse battery staple' };
 const LEDGER = 'Example Household';
 
-let page: Page;
+test.use({ viewport: VIEWPORT, deviceScaleFactor: 1.5, timezoneId: ZONE, colorScheme: 'light' });
 
-/** A call to the API in the browser's session, with its CSRF token, as the pages make it. */
-async function api<T>(method: 'GET' | 'POST' | 'PUT', url: string, data?: unknown): Promise<T> {
-  const csrf = (await page.context().cookies()).find((cookie) => /^(__Host-)?csrf_token$/.test(cookie.name))?.value;
-  const response = await page.request.fetch(`/api${url}`, {
-    method,
-    ...(data === undefined ? {} : { data }),
-    headers: csrf ? { 'X-CSRF-Token': csrf } : {},
-  });
-  if (!response.ok()) throw new Error(`${method} ${url}: ${response.status()} ${await response.text()}`);
-  return (await response.json()) as T;
+/** Calls to the API in the page's session, with its CSRF token, as the pages make them. */
+function apiOf(page: Page) {
+  return async <T>(method: 'GET' | 'POST' | 'PUT', url: string, data?: unknown): Promise<T> => {
+    const csrf = (await page.context().cookies()).find((cookie) => /^(__Host-)?csrf_token$/.test(cookie.name))?.value;
+    const response = await page.request.fetch(`/api${url}`, { method, data, headers: csrf ? { 'X-CSRF-Token': csrf } : {} });
+    if (!response.ok()) throw new Error(`${method} ${url}: ${response.status()} ${await response.text()}`);
+    return (await response.json()) as T;
+  };
 }
 
 /** The same figures on every run: a small seeded generator (mulberry32). */
@@ -165,48 +163,46 @@ function months(today: string): Array<{ offset: number; year: number; month: num
   const [year, month, day] = today.split('-').map(Number) as [number, number, number];
   return [-2, -1, 0].map((offset) => {
     const date = new Date(Date.UTC(year, month - 1 + offset, 1));
-    const days = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
-    return { offset, year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, lastDay: offset === 0 ? day : days };
+    // A month before today's is seeded whole: no line spends past the 28th.
+    return { offset, year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, lastDay: offset === 0 ? day : 31 };
   });
 }
 
 const iso = (year: number, month: number, day: number) =>
   `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
-test('the README screenshots of a made-up household', async ({ browser }) => {
-  test.setTimeout(600_000);
+/** A transaction as POST /api/transactions/bulk takes it. */
+interface Row {
+  account_uuid: string;
+  amount: string;
+  transaction_date: string;
+  type: 'income' | 'expense' | 'starting balance';
+  review_status: 'reviewed' | 'needs review';
+  description?: string;
+  merchant_uuid?: string;
+  budget_item_uuid?: string;
+  budget_period_uuid?: string;
+}
+
+test('the README screenshots of a made-up household', async ({ page }) => {
+  test.setTimeout(180_000);
+  const api = apiOf(page);
   setHouseholdZone(ZONE);
   const { day: today } = householdDay();
   const seededMonths = months(today);
   const first = seededMonths[0]!;
   const lastFull = seededMonths[1]!;
   const lastFullKey = iso(lastFull.year, lastFull.month, 1).slice(0, 7);
+  const openingDay = iso(first.year, first.month, 1);
 
-  page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: 1.5, timezoneId: ZONE, colorScheme: 'light' });
   // 9:40 in the morning of the household's day (15:40 UTC): Home says good morning.
   await page.clock.setSystemTime(new Date(`${today}T15:40:00Z`));
 
   // ---- First-run setup, then the household's own ledger -------------------------------------
   await page.goto('/');
   await expect(page).toHaveURL(/\/admin-setup$/);
-  await page.getByLabel('Setup token').fill(setupToken());
-  await page.getByLabel('First name').fill(PERSON.firstName);
-  await page.getByLabel('Last name').fill(PERSON.lastName);
-  await page.getByRole('textbox', { name: 'Email', exact: true }).fill(PERSON.email);
-  await page.getByRole('textbox', { name: 'Password', exact: true }).fill(PERSON.password);
-  await page.getByRole('textbox', { name: 'Confirm password', exact: true }).fill(PERSON.password);
-  await page.getByRole('button', { name: 'Create administrator' }).click();
-  await expect(page).toHaveURL(/\/dashboard$/);
-
-  await page.goto('/settings/organization');
-  await page.getByRole('region', { name: 'New ledger' }).getByRole('button', { name: 'Create ledger' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Create ledger' });
-  await dialog.getByLabel('Name').fill(LEDGER);
-  await dialog.getByRole('button', { name: 'Create ledger' }).click();
-  await expect(dialog).toBeHidden();
-  await page.getByRole('button', { name: /^Switch ledger/ }).click();
-  await page.getByRole('menuitemradio', { name: LEDGER }).click();
-  await expect(page.getByRole('button', { name: `Switch ledger (current: ${LEDGER})` })).toBeVisible();
+  await firstRunSetup(page);
+  await createLedger(page, LEDGER);
 
   // ---- Categories ---------------------------------------------------------------------------
   const categoryId = new Map<string, number>();
@@ -219,54 +215,53 @@ test('the README screenshots of a made-up household', async ({ browser }) => {
     }
   }
 
-  // ---- Accounts -----------------------------------------------------------------------------
-  const accountUuid = new Map<string, string>();
-  const accountId = new Map<string, number>();
-  const openingDay = iso(first.year, first.month, 1);
-  const openings: Array<{ account_uuid: string; amount: string; transaction_date: string; type: 'starting balance'; review_status: 'reviewed' }> = [];
-  for (const account of CASH_ACCOUNTS) {
-    const { key, opening, ...fields } = account;
+  // ---- Cash accounts, people, the retirement plan and its accounts ----------------------------
+  /** Each account's balance before the first month: [account uuid, amount]. */
+  const openings: Array<[string, number]> = [];
+  const accounts = new Map<Account, { id: number; uuid: string }>();
+  for (const { key, opening, ...fields } of CASH_ACCOUNTS) {
     const created = await api<{ id: number; uuid: string }>('POST', '/accounts', fields);
-    accountUuid.set(key, created.uuid);
-    accountId.set(key, created.id);
-    openings.push({ account_uuid: created.uuid, amount: opening.toFixed(2), transaction_date: openingDay, type: 'starting balance', review_status: 'reviewed' });
+    accounts.set(key, created);
+    openings.push([created.uuid, opening]);
   }
+  const account = (key: Account) => accounts.get(key)!;
 
-  // ---- People and their retirement accounts ---------------------------------------------------
+  const { uuid: planUuid } = await api<{ uuid: string }>('POST', '/retirement/plans', { name: 'Our plan' });
+  await api('PUT', `/retirement/plans/${planUuid}`, { settings: { state_tax_percent: 4.5 } });
   const people: Array<{ id: number; uuid: string }> = [];
-  for (const person of PEOPLE) {
-    const created = await api<{ id: number; uuid: string }>('POST', '/household-people', {
-      name: person.name, birth_date: person.birth_date, relationship: person.relationship, sex: person.sex,
-    });
+  for (const { name, birth_date, relationship, sex, retireAge, claimAge, salary, ssAtFra } of PEOPLE) {
+    const created = await api<{ id: number; uuid: string }>('POST', '/household-people', { name, birth_date, relationship, sex });
     people.push(created);
-  }
-  for (const account of RETIREMENT_ACCOUNTS) {
-    const created = await api<{ id: number; uuid: string }>('POST', '/accounts', {
-      name: account.name, type: 'Asset', account_type: 'investment', account_group: 'investments', icon: 'TrendingUp',
+    await api('PUT', `/retirement/plans/${planUuid}/people/${created.uuid}`, {
+      in_plan: true,
+      retirement_age_months: retireAge * 12,
+      annual_salary: salary,
+      ss_benefit_at_fra: ssAtFra,
+      ss_claim_age_months: claimAge * 12,
     });
-    accountUuid.set(account.name, created.uuid);
+  }
+  for (const { name, owner, treatment, opening, stock, contribution, employer } of RETIREMENT_ACCOUNTS) {
+    const created = await api<{ uuid: string }>('POST', '/accounts', {
+      name, type: 'Asset', account_type: 'investment', account_group: 'investments', icon: 'TrendingUp',
+    });
     await api('PUT', `/accounts/${created.uuid}/retirement`, {
-      tax_treatment: account.treatment,
-      owner_person_id: people[account.owner]!.id,
-      asset_mix: { stock: account.stock, bond: 100 - account.stock, cash: 0 },
+      tax_treatment: treatment,
+      owner_person_id: people[owner]!.id,
+      asset_mix: { stock, bond: 100 - stock, cash: 0 },
       asset_mix_as_of: openingDay,
     });
-    openings.push({ account_uuid: created.uuid, amount: account.opening.toFixed(2), transaction_date: openingDay, type: 'starting balance', review_status: 'reviewed' });
+    await api('PUT', `/retirement/plans/${planUuid}/accounts/${created.uuid}`, {
+      included: true,
+      annual_contribution: contribution,
+      annual_employer_contribution: employer,
+    });
+    openings.push([created.uuid, opening]);
   }
-  await api('POST', '/transactions/bulk', { transactions: openings });
-
-  // ---- Merchants ----------------------------------------------------------------------------
-  const merchantNames = new Set<string>();
-  for (const line of LINES) {
-    if (!line.savesTo) for (const [, , merchant] of line.every ?? []) merchantNames.add(merchant);
-    for (const merchant of line.trips?.merchants ?? []) merchantNames.add(merchant);
-    for (const spent of Object.values(line.once ?? {})) for (const [, , merchant] of spent) merchantNames.add(merchant);
-  }
-  const merchantUuid = new Map<string, string>();
-  for (const name of merchantNames) {
-    const created = await api<{ uuid: string }>('POST', '/merchants', { name });
-    merchantUuid.set(name, created.uuid);
-  }
+  await api('POST', '/transactions/bulk', {
+    transactions: openings.map(([account_uuid, amount]): Row => ({
+      account_uuid, amount: amount.toFixed(2), transaction_date: openingDay, type: 'starting balance', review_status: 'reviewed',
+    })),
+  });
 
   // ---- The budget: its lines, then the three months ------------------------------------------
   const itemUuid = new Map<string, string>();
@@ -274,13 +269,13 @@ test('the README screenshots of a made-up household', async ({ browser }) => {
     const created = await api<{ uuid: string }>('POST', '/budgets/items', {
       name: line.name,
       expense_type: line.income ? 'Income' : 'Expense',
-      ...(line.type ? { type: line.type } : {}),
-      ...(line.subtype ? { subtype: line.subtype } : {}),
+      type: line.type,
+      subtype: line.subtype,
       priority: line.priority,
       default_budget_amount: line.planned,
       category_id: categoryId.get(line.category),
       icon: line.icon,
-      ...(line.type === 'Envelope' ? { rollover: true } : {}),
+      rollover: line.type === 'Envelope',
       ...(line.bill
         ? {
             isbill: true,
@@ -309,31 +304,33 @@ test('the README screenshots of a made-up household', async ({ browser }) => {
   }
 
   // ---- Three months of transactions ---------------------------------------------------------
-  const rows: Array<Record<string, unknown>> = [];
+  const rows: Row[] = [];
+  const thisMonth: Row[] = [];
   const moves: Array<Record<string, unknown>> = [];
   for (const { offset, year, month, lastDay } of seededMonths) {
     const next = seeded(year * 100 + month);
     const add = (line: Line, day: number, amount: number, merchant: string) => {
       if (day > lastDay) return;
-      rows.push({
-        account_uuid: accountUuid.get(line.account),
+      const row: Row = {
+        account_uuid: account(line.account).uuid,
         amount: (line.income ? amount : -amount).toFixed(2),
         transaction_date: iso(year, month, day),
         type: line.income ? 'income' : 'expense',
         description: merchant,
-        merchant_uuid: merchantUuid.get(merchant),
         budget_item_uuid: itemUuid.get(line.name),
         budget_period_uuid: periodUuid(year, month),
         review_status: 'reviewed',
-      });
+      };
+      rows.push(row);
+      if (offset === 0) thisMonth.push(row);
     };
     for (const line of LINES) {
       if (line.savesTo) {
         for (const [day, amount, description] of line.every ?? []) {
           if (day > lastDay) continue;
           moves.push({
-            source_account_uuid: accountUuid.get(line.account),
-            destination_account_uuid: accountUuid.get(line.savesTo),
+            source_account_uuid: account(line.account).uuid,
+            destination_account_uuid: account(line.savesTo).uuid,
             amount: amount.toFixed(2),
             transaction_date: iso(year, month, day),
             type: 'savings move',
@@ -357,42 +354,26 @@ test('the README screenshots of a made-up household', async ({ browser }) => {
     }
   }
   // The last few of this month wait for review, as a bank's new ones do.
-  const thisMonth = rows.filter((row) => String(row.transaction_date) >= iso(seededMonths[2]!.year, seededMonths[2]!.month, 1));
-  for (const row of thisMonth.sort((a, b) => String(b.transaction_date).localeCompare(String(a.transaction_date))).slice(0, 3)) {
-    row.review_status = 'needs review';
+  thisMonth.sort((a, b) => b.transaction_date.localeCompare(a.transaction_date));
+  for (const row of thisMonth.slice(0, 3)) row.review_status = 'needs review';
+  // Each payee is a merchant of the ledger's, named as the bank names it.
+  const merchantUuid = new Map<string, string>();
+  for (const name of new Set(rows.map((row) => row.description!))) {
+    merchantUuid.set(name, (await api<{ uuid: string }>('POST', '/merchants', { name })).uuid);
   }
+  for (const row of rows) row.merchant_uuid = merchantUuid.get(row.description!);
   await api('POST', '/transactions/bulk', { transactions: rows });
   for (const move of moves) await api('POST', '/transfer', move);
 
   // ---- Goals --------------------------------------------------------------------------------
   const nextYear = Number(today.slice(0, 4)) + 1;
-  const goals = [
+  const goals: Array<{ name: string; target_amount: string; target_date: string; estimated_monthly_contribution: string; account: Account }> = [
     { name: 'Emergency fund', target_amount: '30000', target_date: `${nextYear}-12-31`, estimated_monthly_contribution: '500', account: 'savings' },
     { name: 'Summer at the lake', target_amount: '4000', target_date: `${nextYear}-06-30`, estimated_monthly_contribution: '300', account: 'trip' },
   ];
-  for (const { account, ...goal } of goals) {
+  for (const { account: key, ...goal } of goals) {
     const created = await api<{ goal: { uuid: string } }>('POST', '/goals', goal);
-    await api('POST', `/goals/${created.goal.uuid}/accounts`, { account_id: accountId.get(account) });
-  }
-
-  // ---- The retirement plan ------------------------------------------------------------------
-  const { uuid: planUuid } = await api<{ uuid: string }>('POST', '/retirement/plans', { name: 'Our plan' });
-  await api('PUT', `/retirement/plans/${planUuid}`, { settings: { state_tax_percent: 4.5 } });
-  for (const [at, person] of PEOPLE.entries()) {
-    await api('PUT', `/retirement/plans/${planUuid}/people/${people[at]!.uuid}`, {
-      in_plan: true,
-      retirement_age_months: person.retireAge * 12,
-      annual_salary: person.salary,
-      ss_benefit_at_fra: person.ssAtFra,
-      ss_claim_age_months: person.claimAge * 12,
-    });
-  }
-  for (const account of RETIREMENT_ACCOUNTS) {
-    await api('PUT', `/retirement/plans/${planUuid}/accounts/${accountUuid.get(account.name)}`, {
-      included: true,
-      annual_contribution: account.contribution,
-      annual_employer_contribution: account.employer,
-    });
+    await api('POST', `/goals/${created.goal.uuid}/accounts`, { account_id: account(key).id });
   }
 
   // Net worth's history (Home's trend) is kept by day: rebuilt from the transactions.
@@ -420,7 +401,7 @@ test('the README screenshots of a made-up household', async ({ browser }) => {
   const cardOf = (text: string | RegExp) => main().locator('.rt-Card').filter({ has: page.getByText(text) }).last();
 
   await shoot('/dashboard', 'home', async () => {
-    await expect(page.getByRole('heading', { level: 1, name: /, Avery$/ })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: new RegExp(`, ${ADMIN.firstName}$`) })).toBeVisible();
   });
   await shoot(`/budgets?period=${lastFullKey}`, 'budget', async () => {
     await expect(main().getByRole('link', { name: 'Groceries', exact: true }).filter({ visible: true })).toBeVisible();
