@@ -232,7 +232,7 @@ describe('The paychecks report', () => {
     // The figure's table names them as the ledger does.
     await user.click(screen.getByRole('button', { name: 'Show data' }));
     const figure = screen.getByRole('table', { name: 'Where gross pay went' });
-    expect(within(figure).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Period', 'Take-home', 'Take-home', 'period']);
+    expect(within(figure).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Month', 'Take-home', 'Take-home', 'period']);
     expect(within(figure).getAllByRole('row')[1]?.textContent).toBe('January 2026$3,700.00$1,000.00$300.00');
   });
 });

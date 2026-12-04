@@ -20,7 +20,7 @@ import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../com
 import SharedPagination from '../components/SharedPagination';
 import EmptyState from '../components/EmptyState';
 import PaycheckTabs from '../components/paychecks/PaycheckTabs';
-import GrossPayChart, { periodBar } from '../components/paychecks/GrossPayChart';
+import GrossPayChart from '../components/paychecks/GrossPayChart';
 import { eyebrowText } from '../components/Eyebrow';
 import { Money } from '../components/LedgerMoneyFormat';
 import { rowClick } from '../components/StretchedLink';
@@ -33,9 +33,9 @@ const YEAR = /^\d{4}$/;
 const DESKTOP_ONLY = 'max-sm:hidden';
 const PHONE_ONLY = 'sm:hidden';
 
-/** A year's or every year's figures from the summary, added up: what the band shows. */
-export function yearFigures(report: PaycheckReport | undefined, year: string | null) {
-  const periods = (report?.periods ?? []).filter((period) => year === null || period.period === year);
+/** A summary's periods added up: what the band shows. */
+function summaryFigures(report: PaycheckReport | undefined) {
+  const periods = report?.periods ?? [];
   const sum = (pick: (period: PaycheckReport['periods'][number]) => number) => centsAmount(periods.reduce((cents, period) => cents + amountCents(pick(period)), 0));
   return {
     count: periods.reduce((count, period) => count + period.paycheck_count, 0),
@@ -52,14 +52,13 @@ const rowName = (paycheck: PaycheckListItem) =>
 
 /**
  * Paychecks: each paystub's record, newest pay date first, with the year's figures above them
- * (GET /paychecks/summary by year: gross pay, what came off it, take-home, and what the employer
- * paid on top when there was some), and a chart of where the gross pay went: the year's month by
- * month (by pay date), or every year's by year, each split into take-home and each group that came
- * off it, everyone's paychecks from every employer together (the filters narrow it as they narrow
- * the list). The groups are the ledger's own, so the figures go by their
- * effect on pay; a paycheck's page and the report break them down by group. The filters (person,
- * employer, year) live in the address, so a link opens the same view; the year is the household's
- * current one unless the address says another, or `all`.
+ * (gross pay, what came off it, take-home, and what the employer paid on top when there was some)
+ * and a chart of where the gross pay went, both from one summary (GET /paychecks/summary): the
+ * year's paychecks month by month (by pay date), or every year's year by year, every person's and
+ * employer's together unless the filters narrow them, as they narrow the list. The groups are the
+ * ledger's own, so the figures go by their effect on pay; a paycheck's page and the report break
+ * them down by group. The filters (person, employer, year) live in the address, so a link opens
+ * the same view; the year is the household's current one unless the address says another, or `all`.
  */
 const PaychecksPage: React.FC = () => {
   const navigate = useNavigate();
@@ -81,12 +80,10 @@ const PaychecksPage: React.FC = () => {
   const { data: employers = EMPTY_LIST } = useEmployersQuery(true);
   // The years that have paychecks, for the year filter, whoever they are for.
   const yearsQuery = usePaycheckSummaryQuery({ period: 'year' }, { meta: { suppressErrorToast: true } });
-  const bandQuery = usePaycheckSummaryQuery({ period: 'year', person, employer, ...range }, { meta: { suppressErrorToast: true } });
+  // The band's figures and the chart's bars: a year's paychecks by the month of their pay date, or every year's by year.
+  const summaryQuery = usePaycheckSummaryQuery({ period: year === null ? 'year' : 'month', person, employer, ...range }, { meta: { suppressErrorToast: true } });
   const listQuery = usePaychecksQuery({ page, limit: PAGE_SIZE, person, employer, ...range });
   const { data: tree } = usePaycheckCategoriesQuery({ meta: { suppressErrorToast: true } });
-  // The chart's months: a year's paychecks added up by the month of their pay date (every year's
-  // chart is the band's years).
-  const monthsQuery = usePaycheckSummaryQuery({ period: 'month', person, employer, ...range }, { enabled: year !== null, meta: { suppressErrorToast: true } });
 
   const years = useMemo(() => {
     const found = new Set((yearsQuery.data?.periods ?? []).map((period) => period.period.slice(0, 4)));
@@ -95,12 +92,11 @@ const PaychecksPage: React.FC = () => {
     return [...found].sort().reverse();
   }, [yearsQuery.data, thisYear, year]);
 
-  const figures = yearFigures(bandQuery.data, year);
+  const summary = summaryQuery.data;
+  const figures = summaryFigures(summary);
   const yearLabel = year === null ? 'All years' : year === thisYear ? `${year} to date` : year;
   const paychecks = listQuery.data?.paychecks ?? EMPTY_LIST;
 
-  const chartPeriods = (year === null ? bandQuery.data : monthsQuery.data)?.periods;
-  const chartBars = useMemo(() => chartPeriods?.map(periodBar) ?? [], [chartPeriods]);
   const pagination = listQuery.data?.pagination;
 
   const header = (
@@ -194,19 +190,17 @@ const PaychecksPage: React.FC = () => {
           <Stat
             lead
             label="Gross pay"
-            value={bandQuery.isError ? 'Unavailable' : <Money amount={bandQuery.data ? figures.gross : null} />}
+            value={summaryQuery.isError ? 'Unavailable' : <Money amount={summary ? figures.gross : null} />}
             note={`${yearLabel} · ${figures.count} ${figures.count === 1 ? 'paycheck' : 'paychecks'}`}
           />
-          <Stat label="Taken out" value={bandQuery.isError ? 'Unavailable' : <Money amount={bandQuery.data ? figures.takenOff : null} />} note="Taxes and deductions" />
-          <Stat label="Take-home" value={bandQuery.isError ? 'Unavailable' : <Money amount={bandQuery.data ? figures.net : null} />} note="Net pay" />
-          {figures.onTop !== 0 && !bandQuery.isError && <Stat label="Paid on top" value={<Money amount={figures.onTop} />} note="Not in gross or net pay" />}
+          <Stat label="Taken out" value={summaryQuery.isError ? 'Unavailable' : <Money amount={summary ? figures.takenOff : null} />} note="Taxes and deductions" />
+          <Stat label="Take-home" value={summaryQuery.isError ? 'Unavailable' : <Money amount={summary ? figures.net : null} />} note="Net pay" />
+          {figures.onTop !== 0 && !summaryQuery.isError && <Stat label="Paid on top" value={<Money amount={figures.onTop} />} note="Not in gross or net pay" />}
         </StatBand>
 
         {filters}
 
-        {chartBars.length > 0 && (
-          <GrossPayChart title={year === null ? 'Where gross pay went, by year' : 'Where gross pay went, by month'} unit={year === null ? 'year' : 'month'} bars={chartBars} tree={tree} />
-        )}
+        {summary && summary.periods.length > 0 && <GrossPayChart title={`Where gross pay went, by ${summary.period}`} report={summary} tree={tree} />}
 
         {listQuery.isLoading ? (
           <PageLoader label="Loading paychecks…" />
