@@ -903,6 +903,33 @@ describe('Accounts: contributions by percent and the employer match', () => {
     expect(settingsBody(form, false, false)).not.toHaveProperty('annual_after_tax_contribution');
   });
 
+  it('keeps a mixed account’s split like the balance when its deferrals are left as they were', async () => {
+    const server = serve({ 'PUT /retirement/plans/:uuid/accounts/:accountUuid': fail });
+    const base = answerOf();
+    const answer: RetirementModelAnswer = {
+      ...base,
+      model: { ...base.model, accounts: base.model.accounts.map((a) => ({ ...a, tax_treatment: 'mixed' as const, tax_split: { traditional: 0.8, roth: 0.1, taxable: 0.1 }, contribution_percent: null })) },
+      accounts: base.accounts.map((meta) => ({
+        ...meta,
+        tax_treatment: 'mixed' as const,
+        settings: meta.settings && { ...meta.settings, annual_contribution: '20000.00', contribution_percent: null, contribution_split: null },
+      })),
+    };
+    renderWithProviders(
+      <Theme>
+        <RetirementAccounts {...propsOf(answer)} />
+      </Theme>,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit Work 401(k)' }));
+    const dialog = await screen.findByRole('dialog');
+    const expected = within(dialog).getByLabelText(/Expected return/);
+    await userEvent.clear(expected);
+    await userEvent.type(expected, '6');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save for this plan' }));
+    await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
+    expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body).toMatchObject({ annual_contribution: '20000.00', contribution_split: null, expected_return_percent: '6' });
+  });
+
   it('shows a mixed 401(k)’s deferrals as pre-tax and Roth amounts, and fills them from a year of paychecks', async () => {
     const server = serve({ 'PUT /retirement/plans/:uuid/accounts/:accountUuid': fail });
     const base = answerOf({

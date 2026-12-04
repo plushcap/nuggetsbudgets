@@ -364,6 +364,11 @@ const AccountDialog: React.FC<AccountDialogProps> = ({ open, onOpenChange, meta,
       if (changed(values, initial, ['included', ...SETTINGS_FIELDS])) {
         const opened = settingsBody(initial, mixed, takesAfterTax);
         const body = settingsBody(values, mixed, takesAfterTax);
+        // Deferrals left as they were: the split stays the row's own (null: like the balance), not one
+        // worked out from the amounts, which would drop its other parts and stop following the balance.
+        if (mixed && values.contribution_kind === 'amount' && !changed(values, initial, ['contribution_kind', 'pretax_contribution', 'roth_contribution'])) {
+          body.contribution_split = opened.contribution_split = (meta.settings?.contribution_split as TaxSplit | null | undefined) ?? null;
+        }
         // Only the switch changed: only the switch is sent, the rest of the row left as it is.
         // A scenario stores only what changed here; the rest keeps following the base plan.
         const data: RetirementAccountSettingsBody = !changed(values, initial, SETTINGS_FIELDS) ? { included: body.included } : bodyToSend(body, opened, isScenario);
