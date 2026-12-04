@@ -118,7 +118,7 @@ const LINES: Line[] = [
   { name: 'Water', type: 'Monthly', subtype: 'Flexible', priority: 'Essential', planned: 60, category: 'Water', icon: 'Droplet', account: 'checking',
     trips: { count: 1, low: 44, high: 58, merchants: ['Municipal Water'] } },
   { name: 'Household supplies', type: 'Monthly', subtype: 'Flexible', priority: 'Essential', planned: 150, category: 'Home upkeep', icon: 'Package', account: 'checking',
-    trips: { count: 2, low: 35, high: 70, merchants: ['Home Goods Depot'] } },
+    trips: { count: 2, low: 35, high: 70, merchants: ['Fernwood Home Supply'] } },
   { name: 'Kids activities', type: 'Monthly', subtype: 'Flexible', priority: 'Optional', planned: 180, category: 'Activities', icon: 'Trophy', account: 'checking',
     trips: { count: 2, low: 40, high: 85, merchants: ['Rec Center', 'Swim School'] } },
   { name: 'Medical', type: 'Monthly', subtype: 'Flexible', priority: 'Essential', planned: 120, category: 'Medical', icon: 'Stethoscope', account: 'checking',
@@ -187,6 +187,12 @@ interface Row {
 test('the README screenshots of a made-up household', async ({ page }) => {
   test.setTimeout(180_000);
   const api = apiOf(page);
+  /** The bulk route answers 201 with rows it refused, listed in its answer: each must be created. */
+  const createAll = async (transactions: Row[]) => {
+    const answer = await api<{ created: number; results: Array<{ status: string }> }>('POST', '/transactions/bulk', { transactions });
+    const refused = answer.results.filter((result) => result.status !== 'created');
+    if (answer.created !== transactions.length) throw new Error(`bulk created ${answer.created} of ${transactions.length}: ${JSON.stringify(refused)}`);
+  };
   setHouseholdZone(ZONE);
   const { day: today } = householdDay();
   const seededMonths = months(today);
@@ -257,11 +263,9 @@ test('the README screenshots of a made-up household', async ({ page }) => {
     });
     openings.push([created.uuid, opening]);
   }
-  await api('POST', '/transactions/bulk', {
-    transactions: openings.map(([account_uuid, amount]): Row => ({
-      account_uuid, amount: amount.toFixed(2), transaction_date: openingDay, type: 'starting balance', review_status: 'reviewed',
-    })),
-  });
+  await createAll(openings.map(([account_uuid, amount]): Row => ({
+    account_uuid, amount: amount.toFixed(2), transaction_date: openingDay, type: 'starting balance', review_status: 'reviewed',
+  })));
 
   // ---- The budget: its lines, then the three months ------------------------------------------
   const itemUuid = new Map<string, string>();
@@ -362,7 +366,7 @@ test('the README screenshots of a made-up household', async ({ page }) => {
     merchantUuid.set(name, (await api<{ uuid: string }>('POST', '/merchants', { name })).uuid);
   }
   for (const row of rows) row.merchant_uuid = merchantUuid.get(row.description!);
-  await api('POST', '/transactions/bulk', { transactions: rows });
+  await createAll(rows);
   for (const move of moves) await api('POST', '/transfer', move);
 
   // ---- Goals --------------------------------------------------------------------------------
@@ -377,7 +381,8 @@ test('the README screenshots of a made-up household', async ({ page }) => {
   }
 
   // Net worth's history (Home's trend) is kept by day: rebuilt from the transactions.
-  await api('POST', '/net-worth/rebuild');
+  const rebuilt = await api<{ warning?: string }>('POST', '/net-worth/rebuild');
+  if (rebuilt.warning) throw new Error(`net worth rebuild: ${rebuilt.warning}`);
 
   // ---- The screenshots ----------------------------------------------------------------------
   /**
@@ -417,4 +422,6 @@ test('the README screenshots of a made-up household', async ({ page }) => {
     await expect(main().getByRole('img', { name: /Total savings/ })).toBeVisible();
     return cardOf(/^The middle market/);
   });
+  // The household's day turned during the run: the seeded month and the pages may not agree.
+  expect(householdDay().day, 'the household day changed during the run: run it again').toBe(today);
 });
