@@ -1,6 +1,6 @@
 import { useWatch, type Control, type FieldPath, type FieldValues } from 'react-hook-form';
 import { Flex, Grid, Text } from '@radix-ui/themes';
-import { MODEL_TAX_TREATMENTS, taxSplitProblem, type ModelTaxTreatment, type TaxSplit } from '@nuggets/shared';
+import { MODEL_TAX_TREATMENTS, taxSplitProblem, type ModelTaxTreatment, type TaxSplit, type TaxSplitKind } from '@nuggets/shared';
 import { createDefaultTaxSplitForm, type TaxSplitFormData } from '../../types/forms';
 import { TONE_TEXT } from '../displayTones';
 import { SMALL_TEXT, cx } from '../templateStyles';
@@ -39,11 +39,11 @@ export function splitOf(form: TaxSplitFormData): TaxSplit {
   return split;
 }
 
-/** Why the split can't be saved, said for people, or null: a balance's has two parts or more, a contribution's (`minParts` 1) may have one. */
-export function splitFormProblem(form: TaxSplitFormData, minParts: 1 | 2 = 2): string | null {
+/** Why the split of its kind can't be saved, said for people, or null (taxSplitProblem: a balance's has two parts or more, a contribution's may have one). */
+export function splitFormProblem(form: TaxSplitFormData, kind: TaxSplitKind = 'balance'): string | null {
   const split = splitOf(form);
   if (Object.values(split).some((v) => v !== undefined && Number.isNaN(v))) return 'Each part is a percent, like 62.5.';
-  return taxSplitProblem(split, minParts);
+  return taxSplitProblem(split, kind);
 }
 
 /** The parts' sum, in hundredths (exact for 2 decimals). */

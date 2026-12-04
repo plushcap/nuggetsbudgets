@@ -25,6 +25,7 @@ import {
   planPersonAgeProblem,
   cashFlowAmountProblem,
   RETIREMENT_LIMITS,
+  SCENARIO_AS_OF_FOLLOWS,
   phasesProblem,
   problemTouches,
   type ScenarioRowKind,
@@ -630,8 +631,8 @@ export async function putPlanPerson(planUuid: string, personUuid: string, body: 
   Object.assign(
     fields,
     await asOfStamps<PlanPersonValues>(pick(defaults, basis), fields as Partial<PlanPersonValues>, [
-      { field: 'salary_as_of', tracks: ['annual_salary'], isSet: (v) => Number(v.annual_salary) > 0 },
-      { field: 'ss_benefit_as_of', tracks: ['ss_benefit_at_fra', 'ss_benefit_in_payment'], isSet: (v) => v.ss_benefit_at_fra !== null || v.ss_benefit_in_payment !== null },
+      { field: 'salary_as_of', tracks: SCENARIO_AS_OF_FOLLOWS.people.salary_as_of, isSet: (v) => Number(v.annual_salary) > 0 },
+      { field: 'ss_benefit_as_of', tracks: SCENARIO_AS_OF_FOLLOWS.people.ss_benefit_as_of, isSet: (v) => v.ss_benefit_at_fra !== null || v.ss_benefit_in_payment !== null },
     ]),
   );
   const values = overlay<PlanPersonValues>(pick(defaults, basis), fields);
@@ -821,7 +822,7 @@ export async function putAccountSettings(planUuid: string, accountUuid: string, 
     await asOfStamps<AccountSettingsValues>(pick(defaults, basis), body as Partial<AccountSettingsValues>, [
       {
         field: 'contributions_as_of',
-        tracks: ['annual_contribution', 'annual_employer_contribution', 'annual_after_tax_contribution', 'contribution_percent', 'employer_match_percent', 'employer_match_limit_percent'],
+        tracks: SCENARIO_AS_OF_FOLLOWS.accounts.contributions_as_of,
         isSet: (v) =>
           Number(v.annual_contribution) > 0 ||
           Number(v.annual_employer_contribution) > 0 ||

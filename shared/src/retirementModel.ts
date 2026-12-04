@@ -58,24 +58,34 @@ export type TaxSplit = { [K in ModelTaxTreatment]?: number | undefined };
 const atMostTwoDecimals = (value: number): boolean => /^\d+(?:\.\d{1,2})?$/.test(String(value));
 
 /**
- * Why a split can't be used, or null. An account's balance split has at least two parts (one part
- * is just that treatment); a mixed account's contribution split may have one (all of it pre-tax,
- * say): `minParts` 1.
+ * A split's kind and its rules. An account's balance split (`balance`) has at least two parts (one
+ * part is just that treatment), each with at most 2 decimals. A mixed account's split of the
+ * member's own contribution (`contribution`) may have one (all of it Roth, say), each with at most
+ * 6 decimals, so a split worked out from pre-tax and Roth amounts gives them back to the cent.
  */
-export function taxSplitProblem(split: TaxSplit, minParts: 1 | 2 = 2): string | null {
-  let hundredths = 0;
+export type TaxSplitKind = 'balance' | 'contribution';
+const SPLIT_RULES: Readonly<Record<TaxSplitKind, { minParts: 1 | 2; decimals: number; shape: RegExp }>> = {
+  balance: { minParts: 2, decimals: 2, shape: /^\d+(?:\.\d{1,2})?$/ },
+  contribution: { minParts: 1, decimals: 6, shape: /^\d+(?:\.\d{1,6})?$/ },
+};
+
+/** Why a split of its kind can't be used, or null. */
+export function taxSplitProblem(split: TaxSplit, kind: TaxSplitKind = 'balance'): string | null {
+  const { minParts, decimals, shape } = SPLIT_RULES[kind];
+  const scale = 10 ** decimals;
+  let units = 0;
   let parts = 0;
   for (const value of Object.values(split)) {
     if (value === undefined) continue;
     if (!Number.isFinite(value) || value < 0 || value > 100) return 'Each part of a split is a percent from 0 to 100.';
-    if (!atMostTwoDecimals(value)) return 'Each part of a split has at most 2 decimals.';
-    const h = Math.round(value * 100);
-    hundredths += h;
-    if (h > 0) parts += 1;
+    if (!shape.test(String(value))) return `Each part of a split has at most ${decimals} decimals.`;
+    const u = Math.round(value * scale);
+    units += u;
+    if (u > 0) parts += 1;
   }
   if (minParts === 2 && parts < 2) return 'A split has at least two parts above zero (one part is just that treatment).';
   if (parts < 1) return 'A split has a part above zero.';
-  if (hundredths !== 10_000) return 'The parts of a split add up to 100.';
+  if (units !== 100 * scale) return 'The parts of a split add up to 100.';
   return null;
 }
 
@@ -92,17 +102,18 @@ export const taxSplitShapeSchema = z.strictObject({
   pension: splitPart.optional(),
 });
 
-/** A split as a body sends it: the shape, and {@link taxSplitProblem} as a refinement. */
-export const taxSplitSchema: z.ZodType<TaxSplit, unknown> = taxSplitShapeSchema.superRefine((split, context) => {
-  const problem = taxSplitProblem(split);
-  if (problem) context.addIssue({ code: 'custom', message: problem });
-});
+/** A split of its kind as a body sends it: the shape, and {@link taxSplitProblem} as a refinement. */
+const splitSchemaOf = (kind: TaxSplitKind): z.ZodType<TaxSplit, unknown> =>
+  taxSplitShapeSchema.superRefine((split, context) => {
+    const problem = taxSplitProblem(split, kind);
+    if (problem) context.addIssue({ code: 'custom', message: problem });
+  });
 
-/** A mixed account's split of the member's own contribution: as {@link taxSplitSchema}, but one part will do (all of it Roth, say). */
-export const contributionSplitSchema: z.ZodType<TaxSplit, unknown> = taxSplitShapeSchema.superRefine((split, context) => {
-  const problem = taxSplitProblem(split, 1);
-  if (problem) context.addIssue({ code: 'custom', message: problem });
-});
+/** An account's balance split. */
+export const taxSplitSchema = splitSchemaOf('balance');
+
+/** A mixed account's split of the member's own contribution. */
+export const contributionSplitSchema = splitSchemaOf('contribution');
 
 /** A split in percent as fractions summing to 1 (each part ÷ 100), zero parts left out. */
 export function splitFractions(split: TaxSplit): Partial<Record<ModelTaxTreatment, number>> {

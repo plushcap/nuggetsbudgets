@@ -240,7 +240,9 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   **pre-tax** and **Roth**, in place of an amount and its split (a percent of salary keeps the
   split). The owner's paychecks show last year's and this year's money by source, each with
   **Use these** to put it in the plan's amounts. `set_retirement_account_settings` takes
-  `annual_after_tax_contribution` and `after_tax_to_roth`, and a contribution split of one part.
+  `annual_after_tax_contribution` and `after_tax_to_roth`, and a contribution split of one part,
+  each part with up to 6 decimals (so pre-tax and Roth amounts saved as a split read back to the
+  cent).
 
 - **Closing a month.** Monthly close-out ends with **Close** for the period: enabled once
   every step is done (nothing overspent and no transaction of the month waiting for review,

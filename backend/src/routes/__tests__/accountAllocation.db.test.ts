@@ -174,6 +174,9 @@ describe('Account allocation, the Overview and the plan', () => {
     expect(inPlan).toMatchObject({ plan: { uuid: plan, name: 'Our plan' }, included: true, annual_contribution: 0, contribution_percent: null });
     await request(app).put(`/api/retirement/plans/${plan}/accounts/${a.uuid}`).send({ included: true, annual_contribution: '12000.00' }).expect(200);
     expect((await request(app).get(`/api/accounts/${a.uuid}/retirement-plan`).expect(200)).body).toMatchObject({ included: true, annual_contribution: '12000.00' });
+    // After-tax money stored from when the account was a workplace plan: none, as the plan reads it.
+    await tenant.pool.query(`UPDATE retirement_account_settings SET annual_after_tax_contribution = 5000 WHERE account_id = $1`, [a.id]);
+    expect((await request(app).get(`/api/accounts/${a.uuid}/retirement-plan`).expect(200)).body).toMatchObject({ annual_after_tax_contribution: '0.00' });
 
     // The Overview sums every investment account by the same definition, and says which the plan includes.
     const overview = investmentsOverviewResponseSchema.parse((await request(app).get('/api/investments/overview').expect(200)).body);

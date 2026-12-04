@@ -16,11 +16,11 @@ import type {
   SustainableSpending,
   TreatmentCents,
 } from './retirementModel.js';
-import { MODEL_TAX_TREATMENTS, isAdultRelationship } from './retirementModel.js';
+import { MODEL_TAX_TREATMENTS, accountContributes, isAdultRelationship } from './retirementModel.js';
 import { settingsReturns, type RetirementPlanSettings } from './retirementSettings.js';
 import { deathMonthIndex, marriedCouple, socialSecurityPlans, type PersonSocialSecurityPlan } from './retirementSocialSecurity.js';
 import { additionalMedicareTax, payrollTax, requiredDistributionCents, returnTax, taxYearParams, type ReturnTax, type TaxYearParams } from './retirementTax.js';
-import { SEP_WAGE_SHARE, contributionLimitsFor } from './retirementContributionLimits.js';
+import { SEP_WAGE_SHARE, contributionLimitKind, contributionLimitsFor } from './retirementContributionLimits.js';
 import { personWorks } from './retirementWork.js';
 import { CHILD_HEALTHCARE_RELATIONSHIPS, DEFAULT_CHILD_COVER_UNTIL_AGE, DEFAULT_MEDICARE_MONTHLY_CENTS, HSA_QUALIFIED_MEDICARE_SHARE, MEDICARE_AGE_MONTHS, defaultPre65MonthlyCents } from './retirementHealthcare.js';
 import { flowRealRate, flowSpan, flowYearCents, milestoneMonthIndex, modelTiming, realRate } from './retirementTiming.js';
@@ -199,28 +199,6 @@ export const UNALLOCATED_SAVINGS_UUID = 'unallocated-savings';
 
 /** A non-spouse beneficiary's inherited traditional money is all out by the tenth year after the death (SECURE Act). */
 const INHERITED_YEARS = 10;
-
-/**
- * Which IRS limit an account's contributions are under: a mixed account is a workplace plan; a
- * traditional or Roth account the kind the model says (`contribution_limit`: an IRA's, a SEP's, a
- * workplace plan's; absent, a workplace plan's; null, none but the wages: `wages`); an HSA its
- * own; any other kind none.
- */
-function contributionLimitKind(account: RetirementModelAccount): 'workplace' | 'ira' | 'sep' | 'hsa' | 'wages' | 'inherited' | null {
-  // An inherited account takes no contributions, whatever its treatment.
-  if (account.contribution_limit === 'inherited') return 'inherited';
-  switch (account.tax_treatment) {
-    case 'mixed':
-      return 'workplace';
-    case 'traditional':
-    case 'roth':
-      return account.contribution_limit === undefined ? 'workplace' : (account.contribution_limit ?? 'wages');
-    case 'hsa':
-      return 'hsa';
-    default:
-      return null;
-  }
-}
 
 // Who works: retirementWork.ts (Social Security's earnings record reads it too).
 export { personWorks } from './retirementWork.js';
@@ -933,7 +911,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     for (const entry of contributionsByAccount) {
       const percentOfSalary = entry.account.contribution_percent ?? null;
       const match = entry.account.employer_match ?? null;
-      if ((entry.member === 0 && entry.employer === 0 && entry.afterTax === 0 && !percentOfSalary && !match) || entry.limit === 'inherited') continue;
+      if (!accountContributes(entry.account) || entry.limit === 'inherited') continue;
       const worked = overlap(yearStart, yearEnd, Number.NEGATIVE_INFINITY, entry.untilIndex);
       if (worked === 0) continue;
       const holder = entry.limitHolder;
@@ -948,12 +926,13 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
       if (entry.limit !== null && holder) {
         const asked = member + employer + afterTax;
         const who = holder.person.uuid;
+        const deferralKey = `deferral:${who}`;
         const limits = contributionLimitsFor(year, startYear, settings.inflation_percent, year - holder.birthYear, familyHsa);
         const part = (cents: number): number => Math.round(cents * yearShare);
         const wageRoom = Math.max(0, entry.ownerUuid === null ? householdWagesLeft : Math.min(wagesLeft.get(entry.ownerUuid) ?? 0, householdWagesLeft));
         let byLimit: number;
         if (entry.limit === 'workplace') {
-          byLimit = Math.min(member, Math.max(0, part(limits.deferral_cents) - usedOf(`deferral:${who}`)));
+          byLimit = Math.min(member, Math.max(0, part(limits.deferral_cents) - usedOf(deferralKey)));
         } else if (entry.limit === 'ira') {
           byLimit = Math.min(member, Math.max(0, part(limits.ira_cents) - usedOf(`ira:${who}`)));
         } else if (entry.limit === 'sep') {
@@ -986,14 +965,14 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
           // past the regular limit), the employer's money and the after-tax money together, and at
           // most the wages. The plan stops after-tax money first: the employer's comes before it.
           const regular = part(limits.deferral_cents - limits.catch_up_cents);
-          const deferredBefore = usedOf(`deferral:${who}`);
+          const deferredBefore = usedOf(deferralKey);
           const catchUp = Math.max(0, deferredBefore + paidMember - regular) - Math.max(0, deferredBefore - regular);
           const room = Math.max(0, part(limits.annual_additions_cents) - (paidMember - catchUp));
           const wages = Math.max(0, (entry.ownerUuid === null ? householdWagesLeft : (wagesLeft.get(entry.ownerUuid) ?? 0)) - paidMember);
           employer = Math.min(employer, room, wages);
           afterTaxByLimit = Math.min(afterTax, room - employer);
           paidAfterTax = Math.min(afterTaxByLimit, Math.max(0, Math.min(wageRoom - paidMember, wages - employer)));
-          use(`deferral:${who}`, paidMember);
+          use(deferralKey, paidMember);
         } else if (entry.limit === 'ira') {
           use(`ira:${who}`, paidMember);
         } else if (entry.limit === 'sep') {
@@ -1050,15 +1029,12 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     }
     const debt = debts.reduce((sum, [, owed]) => sum + owed, 0);
 
-    // Early access: the share of the year each bucket's withdrawals owe the additional tax. Its
-    // holder (the in-plan owner, else the first in-plan person) under 59½ for traditional money, no
-    // exception applying (a 457(b)'s; a workplace plan's after the holder left work in or after
-    // the year they turned 55; an heir's, after the holder's death); under 65 for an HSA's taken
-    // for other than medical costs. Penalized traditional money comes after every other source
-    // but an HSA's (whose penalty is higher), so the plan takes the free money first.
+    // Early access: penalized traditional money comes after every other source but an HSA's (whose
+    // penalty is higher), so the plan takes the free money first.
     /**
-     * The share of the year a withdrawal from the bucket owes the additional tax: its holder (alive;
-     * an heir's money owes none) under its age (59½, 65 for an HSA) with no exception. A workplace
+     * The share of the year a withdrawal from the bucket owes the additional tax: its holder (the
+     * in-plan owner, else the first in-plan person; alive: an heir's money owes none) under its age
+     * (59½, 65 for an HSA's taken for other than medical costs) with no exception. A workplace
      * plan's money: a 457(b)'s never owes it, and the rule of 55 frees it from the month its holder
      * left work in or after the year they turned 55.
      */

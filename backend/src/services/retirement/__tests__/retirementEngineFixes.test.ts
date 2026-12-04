@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   SIMULATION_METHOD_TEXT,
   UNALLOCATED_SAVINGS_UUID,
+  contributionLimitKind,
   contributionLimitOfSubtype,
   contributionLimitsFor,
   earliestRetirement,
@@ -10,6 +11,7 @@ import {
   personWorks,
   projectRetirement,
   retirementModelWarnings,
+  takesAfterTaxMoney,
   type ProjectionReport,
   type ProjectionYear,
   type RetirementModel,
@@ -444,6 +446,17 @@ describe('contribution limits', () => {
     expect(contributionLimitOfSubtype('Roth IRA')).toBe('ira');
     expect(contributionLimitOfSubtype('401k')).toBe('workplace');
     expect(contributionLimitOfSubtype(null)).toBeNull();
+  });
+
+  it('takes after-tax money in a workplace plan only, as the engine pays it: never in an inherited one, mixed or not', () => {
+    expect(takesAfterTaxMoney({ tax_treatment: 'mixed', subtype: null })).toBe(true);
+    expect(takesAfterTaxMoney({ tax_treatment: 'traditional', subtype: '401k' })).toBe(true);
+    expect(takesAfterTaxMoney({ tax_treatment: 'roth', subtype: 'Roth 403(b)' })).toBe(true);
+    expect(takesAfterTaxMoney({ tax_treatment: 'mixed', subtype: 'Inherited 401(k)' })).toBe(false);
+    expect(takesAfterTaxMoney({ tax_treatment: 'traditional', subtype: 'Traditional IRA' })).toBe(false);
+    expect(takesAfterTaxMoney({ tax_treatment: 'taxable', subtype: '401k' })).toBe(false);
+    // The engine's own reading of an inherited mixed account: no limit's money at all.
+    expect(contributionLimitKind({ tax_treatment: 'mixed', contribution_limit: contributionLimitOfSubtype('Inherited 401(k)') })).toBe('inherited');
   });
 
   it('holds a SEP IRA to 415(c) and a quarter of the wages, with no deferral limit', () => {

@@ -12,6 +12,8 @@ import {
   RETIREMENT_RETURN_SETS,
   defaultPre65MonthlyCents,
   projectRetirement,
+  splitFractions,
+  taxSplitProblem,
   type RetirementModelAnswer,
   type RetirementModelPerson,
   type RetirementPaycheckHint,
@@ -875,16 +877,25 @@ describe('Accounts: contributions by percent and the employer match', () => {
   });
 
   it('reads a mixed account’s deferrals as pre-tax and Roth amounts, and sends them as an amount and its split', () => {
-    expect(deferralAmounts(3_250_000, { traditional: 0.6806, roth: 0.3194 })).toEqual({ pretax: 2_211_950, roth: 1_038_050, others: [] });
-    // A split with after-tax money in it: the two amounts take all of it, and the dialog says so.
-    expect(deferralAmounts(1_000_000, { traditional: 0.8, roth: 0.1, taxable: 0.1 })).toEqual({ pretax: 888_889, roth: 111_111, others: ['taxable'] });
-    expect(splitOfDeferrals(2_212_001, 1_037_999)).toEqual({ traditional: 68.06, roth: 31.94 });
+    // A split with after-tax money in it: the two amounts take all of it.
+    expect(deferralAmounts(1_000_000, { traditional: 0.8, roth: 0.1, taxable: 0.1 })).toEqual({ pretax: 888_889, roth: 111_111 });
+    // Amounts as a split (6 decimals, a contribution split's rule) and back, to the cent.
+    for (const [pretax, roth] of [
+      [2_350_000, 900_000],
+      [2_212_001, 1_037_999],
+      [1, 2_999_999],
+    ] as const) {
+      const split = splitOfDeferrals(pretax, roth)!;
+      expect(taxSplitProblem(split, 'contribution')).toBeNull();
+      expect(deferralAmounts(pretax + roth, splitFractions(split))).toEqual({ pretax, roth });
+    }
+    expect(splitOfDeferrals(2_350_000, 900_000)).toEqual({ traditional: 72.307692, roth: 27.692308 });
     expect(splitOfDeferrals(3_250_000, 0)).toEqual({ traditional: 100 });
     expect(splitOfDeferrals(0, 0)).toBeNull();
     const form = { ...createDefaultRetirementAccountForm(), pretax_contribution: 22_120.01, roth_contribution: 10_379.99, annual_after_tax_contribution: 40_300 };
     expect(settingsBody(form, true, true)).toMatchObject({
       annual_contribution: '32500.00',
-      contribution_split: { traditional: 68.06, roth: 31.94 },
+      contribution_split: { traditional: 68.061569, roth: 31.938431 },
       annual_after_tax_contribution: '40300.00',
       after_tax_to_roth: true,
     });
@@ -932,7 +943,7 @@ describe('Accounts: contributions by percent and the employer match', () => {
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')).toHaveLength(1));
     expect(server.calls('PUT /retirement/plans/:uuid/accounts/:accountUuid')[0]?.body).toMatchObject({
       annual_contribution: '32500.00',
-      contribution_split: { traditional: 68.06, roth: 31.94 },
+      contribution_split: { traditional: 68.061569, roth: 31.938431 },
       annual_after_tax_contribution: '40300.00',
     });
   });
@@ -1197,7 +1208,8 @@ describe('Paycheck hints: what the paychecks say, beside the plan’s figures', 
     await userEvent.click(within(row).getByRole('button', { name: 'Edit Work 401(k)' }));
     const dialog = await screen.findByRole('dialog');
     const note = within(dialog).getByText('From Sam’s paychecks').closest('[role="note"]') as HTMLElement;
-    expect(note).toHaveTextContent(`${whole(4_030_000)} after tax, which the deferral limit doesn’t hold`);
+    // This year's after-tax money once, in the year's line by source.
+    expect(note).not.toHaveTextContent('which the deferral limit');
     expect(note).toHaveTextContent(`2025: pre-tax ${whole(2_000_000)}, Roth ${whole(350_000)}, after-tax ${whole(3_800_000)}`);
     expect(note).toHaveTextContent(`2026 to Nov 13, 2026: pre-tax ${whole(2_212_001)}, Roth ${whole(1_037_999)}, after-tax ${whole(4_030_000)}`);
     await userEvent.click(within(note).getByRole('button', { name: 'Use 2026’s paychecks' }));

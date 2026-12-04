@@ -416,32 +416,26 @@ export async function paycheckHintsOf(today: string, people: readonly { id: numb
     return ga - gb || gna.localeCompare(gnb) || gia - gib || pa - pb || na.localeCompare(nb) || ia - ib;
   });
 
-  // Last year's and this year's own money into workplace plans, by source (a calendar year each, so
-  // a year's figures are under one year's limits).
-  const byYear = await sql<{ person_id: number; year: number; through: string; pretax: string | null; roth: string | null; after_tax: string | null }>`
-    SELECT p.person_id, extract(year FROM p.pay_date)::int AS year, max(p.pay_date) AS through,
+  // Last year's own money into workplace plans, by source (a calendar year, under one year's
+  // limits); this year's is the days' above.
+  const lastYear = await sql<{ person_id: number; through: string; pretax: string | null; roth: string | null; after_tax: string | null }>`
+    SELECT p.person_id, max(p.pay_date) AS through,
            ${sumOf(COUNTS.pretax)} AS pretax,
            ${sumOf(COUNTS.roth)} AS roth,
            ${sumOf(COUNTS.afterTax)} AS after_tax
       FROM paychecks p
       JOIN paycheck_line_items l ON l.tenant_id = p.tenant_id AND l.paycheck_id = p.id
       JOIN paycheck_categories c ON c.tenant_id = l.tenant_id AND c.id = l.category_id
-     WHERE p.pay_date >= ${`${year - 1}-01-01`}::date AND p.pay_date <= ${today}::date
-     GROUP BY p.person_id, year
-     ORDER BY p.person_id, year
+     WHERE p.pay_date >= ${`${year - 1}-01-01`}::date AND p.pay_date < ${yearStart}::date
+       AND c.counts_as IN (${COUNTS.pretax}, ${COUNTS.roth}, ${COUNTS.afterTax})
+     GROUP BY p.person_id
   `.execute(getDb());
-  const contributionsOf = new Map<number, RetirementPaycheckContributionYear[]>();
-  for (const row of byYear.rows) {
-    const one: RetirementPaycheckContributionYear = {
-      year: row.year,
-      through: row.through,
-      pretax_cents: taken(numericToCents(row.pretax)),
-      roth_cents: taken(numericToCents(row.roth)),
-      after_tax_cents: taken(numericToCents(row.after_tax)),
-    };
-    if (one.pretax_cents === 0 && one.roth_cents === 0 && one.after_tax_cents === 0) continue;
-    contributionsOf.set(row.person_id, [...(contributionsOf.get(row.person_id) ?? []), one]);
-  }
+  const lastYearOf = new Map(
+    lastYear.rows.map((row): [number, RetirementPaycheckContributionYear] => [
+      row.person_id,
+      { year: year - 1, through: row.through, pretax_cents: taken(numericToCents(row.pretax)), roth_cents: taken(numericToCents(row.roth)), after_tax_cents: taken(numericToCents(row.after_tax)) },
+    ]),
+  );
 
   // By person, then by job.
   const jobsOf = new Map<number, Map<number, { employer: RetirementPaycheckJob['employer']; days: PayDay[] }>>();
@@ -484,15 +478,23 @@ export async function paycheckHintsOf(today: string, people: readonly { id: numb
     // This year's, every job's.
     const thisYear = ofPerson.flatMap((job) => job.days.filter((d) => d.pay_date >= yearStart));
     let deferrals: RetirementPaycheckHint['deferrals'] = null;
+    let thisYearBySource: RetirementPaycheckContributionYear | undefined;
     if (thisYear.length > 0) {
       // The limits for their age at the year's end, in the year's own dollars.
       const limits = contributionLimitsFor(year, year, 0, year - Number(person.birth_date.slice(0, 4)), false);
       const total = (pick: (d: PayDay) => number) => thisYear.reduce((sum, d) => sum + pick(d), 0);
-      deferrals = {
+      thisYearBySource = {
         year,
-        total_cents: taken(total((d) => d.traditional + d.roth)),
+        through: thisYear.reduce((last, d) => (d.pay_date > last ? d.pay_date : last), yearStart),
+        pretax_cents: taken(total((d) => d.traditional)),
         roth_cents: taken(total((d) => d.roth)),
         after_tax_cents: taken(total((d) => d.afterTax)),
+      };
+      deferrals = {
+        year,
+        total_cents: thisYearBySource.pretax_cents + thisYearBySource.roth_cents,
+        roth_cents: thisYearBySource.roth_cents,
+        after_tax_cents: thisYearBySource.after_tax_cents,
         limit_cents: limits.deferral_cents,
         catch_up_cents: limits.catch_up_cents,
         limit_year: limitTableYear(year),
@@ -529,7 +531,10 @@ export async function paycheckHintsOf(today: string, people: readonly { id: numb
       },
       deferrals,
       premiums,
-      contributions_by_year: contributionsOf.get(person.id) ?? [],
+      // Years with some money into a plan.
+      contributions_by_year: [lastYearOf.get(person.id), thisYearBySource].filter(
+        (y): y is RetirementPaycheckContributionYear => y !== undefined && (y.pretax_cents !== 0 || y.roth_cents !== 0 || y.after_tax_cents !== 0),
+      ),
     });
   }
   return hints;

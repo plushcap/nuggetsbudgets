@@ -156,11 +156,35 @@ export function earlyAccessOfSubtype(subtype: string | null | undefined): { exem
 }
 
 /**
+ * Which IRS limit an account's contributions are under: a mixed account is a workplace plan; a
+ * traditional or Roth account the kind its `contribution_limit` says (an IRA's, a SEP's, a
+ * workplace plan's, as contributionLimitOfSubtype reads its subtype; absent, a workplace plan's;
+ * null, none but the wages: `wages`); an HSA its own; any other kind none. An inherited account
+ * takes no contributions, whatever its treatment.
+ */
+export function contributionLimitKind(account: {
+  tax_treatment: string | null;
+  contribution_limit?: ContributionLimitKind | null | undefined;
+}): ContributionLimitKind | 'hsa' | 'wages' | null {
+  if (account.contribution_limit === 'inherited') return 'inherited';
+  switch (account.tax_treatment) {
+    case 'mixed':
+      return 'workplace';
+    case 'traditional':
+    case 'roth':
+      return account.contribution_limit === undefined ? 'workplace' : (account.contribution_limit ?? 'wages');
+    case 'hsa':
+      return 'hsa';
+    default:
+      return null;
+  }
+}
+
+/**
  * Whether an account takes after-tax (not Roth) money from its member: a workplace plan's, as the
- * projection reads it (a mixed account, or a traditional or Roth one of a workplace plan's kind,
- * {@link contributionLimitOfSubtype}). The plans refuse after-tax money for any other account.
+ * projection reads it ({@link contributionLimitKind} of its subtype). The plans refuse after-tax
+ * money for any other account.
  */
 export function takesAfterTaxMoney(account: { tax_treatment: string | null; subtype: string | null | undefined }): boolean {
-  if (account.tax_treatment === 'mixed') return true;
-  return (account.tax_treatment === 'traditional' || account.tax_treatment === 'roth') && contributionLimitOfSubtype(account.subtype) === 'workplace';
+  return contributionLimitKind({ tax_treatment: account.tax_treatment, contribution_limit: contributionLimitOfSubtype(account.subtype) }) === 'workplace';
 }

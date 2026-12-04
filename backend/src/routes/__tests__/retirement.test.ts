@@ -496,6 +496,11 @@ describe('Retirement planning routes', () => {
       expect(afterTax.status, JSON.stringify(afterTax.body)).toBe(200);
       expect(afterTax.body).toMatchObject({ annual_contribution: '12000.00', annual_after_tax_contribution: '40300.00', after_tax_to_roth: false, contribution_split: { roth: 100 } });
       expect((await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { contribution_split: { roth: 0 } })).status).toBe(400);
+      // Its parts may have 6 decimals (pre-tax and Roth amounts as a split, to the cent), not 7.
+      const fine = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { contribution_split: { traditional: 72.307692, roth: 27.692308 } });
+      expect(fine.status, JSON.stringify(fine.body)).toBe(200);
+      expect(fine.body).toMatchObject({ contribution_split: { traditional: 72.307692, roth: 27.692308 } });
+      expect((await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${workplace.uuid}`, { contribution_split: { traditional: 72.3076923, roth: 27.6923077 } })).status).toBe(400);
       const notWorkplace = await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${brokerage.uuid}`, { annual_after_tax_contribution: 1000 });
       expect(notWorkplace.body).toMatchObject({ code: 'VALIDATION_ERROR', field: 'annual_after_tax_contribution' });
       await put(`/api/retirement/plans/${basePlan.uuid}/accounts/${brokerage.uuid}`, { annual_after_tax_contribution: 0 }).expect(200);

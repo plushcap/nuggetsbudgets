@@ -319,7 +319,7 @@ export const retirementAccountSettingsBodySchema = z
     after_tax_to_roth: z.boolean({ error: 'after_tax_to_roth must be true or false' }),
     /**
      * A mixed account's split of the member's own contribution, in percent (contributionSplitSchema:
-     * one part will do); null uses the account's tax_split. Only for a mixed account (else 400
+     * one part will do, each with up to 6 decimals); null uses the account's tax_split. Only for a mixed account (else 400
      * VALIDATION_ERROR).
      */
     contribution_split: contributionSplitSchema.nullable(),

@@ -91,7 +91,7 @@ const movedArg = (message: string) => z.never({ error: message }).optional().des
 const MIX_MOVED = 'the mix is the account’s now, the same in every plan: set it with set_account_retirement_facts (asset_mix).';
 
 const CONTRIBUTION_SPLIT_DESCRIPTION =
-  'How a mixed account’s own contribution (its deferrals) splits, in percent: as a balance split (taxable, traditional, roth, …, each 0 to 100 with at most 2 decimals, summing to exactly 100), but one part will do (e.g. { "traditional": 68.06, "roth": 31.94 }, or { "roth": 100 }).';
+  'How a mixed account’s own contribution (its deferrals) splits, in percent: as a balance split (taxable, traditional, roth, …, each 0 to 100, summing to exactly 100), but one part will do and each may have up to 6 decimals (e.g. pre-tax 23,500.00 and Roth 9,000.00 of 32,500.00: { "traditional": 72.307692, "roth": 27.692308 }; or { "roth": 100 }).';
 
 /** A split's shape (the backend checks the sum and the parts). */
 const taxSplitArg = () =>
