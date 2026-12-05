@@ -18,6 +18,9 @@
 #   E2E_DATABASE_URL=postgresql://OWNER:PASSWORD@localhost:5432/nuggets_e2e \
 #     APP_DB_PASSWORD=... e2e/run.sh [playwright test arguments]
 #
+# With `--config screenshots.config.ts` it takes the README's screenshots instead (a made-up
+# household, e2e/screenshots), into docs/screenshots.
+#
 #   E2E_DATABASE_URL  the schema owner's connection to the database to use. It is DROPPED and
 #                     created again, so its name must contain "e2e". The owner needs CREATEDB
 #                     (CI's is a superuser). The backend runs as production, which refuses a

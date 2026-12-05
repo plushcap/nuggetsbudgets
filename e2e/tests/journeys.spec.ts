@@ -1,7 +1,8 @@
 import { test, expect, type Page, type ConsoleMessage, type Locator, type Route } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
-import path from 'node:path';
+import { ADMIN, createLedger, firstRunSetup } from '../support/app';
+import { databaseUrl, householdDay, setHouseholdZone } from '../support/deployment';
 
 /**
  * The core journeys, in a real browser against the built app: first-run setup, signing
@@ -18,12 +19,6 @@ import path from 'node:path';
  * runs under the policy its static server sends (frontend/public/serve.json).
  */
 
-const ADMIN = {
-  firstName: 'Avery',
-  lastName: 'Example',
-  email: 'avery@example.com',
-  password: 'correct horse battery staple',
-};
 const LEDGER = 'Household';
 const ACCOUNT = 'Everyday Checking';
 const SAVINGS = 'Rainy Day Savings';
@@ -54,49 +49,15 @@ function middayZone(now = new Date()): { name: string; offsetHours: number } {
 }
 const zone = middayZone();
 
-/** The run's database, as its owner (e2e/run.sh sets it). */
-function databaseUrl(): string {
-  const url = process.env.E2E_DATABASE_URL;
-  if (!url) throw new Error('E2E_DATABASE_URL is not set: run the tests through e2e/run.sh');
-  return url;
-}
-
-/**
- * Set the deployment's time zone (application_timezone, which a ledger that sets none, as
- * the run's, takes), as the deployment-settings page would. The backend reads it per request.
- */
-function setHouseholdZone(name: string): void {
-  execFileSync('psql', [databaseUrl(), '-XAq', '-v', 'ON_ERROR_STOP=1', '-v', `zone=${name}`], {
-    input:
-      "INSERT INTO system_settings (setting_key, setting_value, category) VALUES ('application_timezone', :'zone', 'general')\n" +
-      '  ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value;\n',
-    encoding: 'utf8',
-  });
-}
-
 /**
  * The household's day as the backend has it (app_today() in the run's database). Read once,
  * so the browser's steps keep one day: steps 6 and 7 both use "this month", and the
  * zone (middayZone) keeps the backend's own day the same until the run ends.
  */
 function backendToday(): string {
-  const [household, day] = execFileSync('psql', [databaseUrl(), '-XAtc', 'SELECT app_timezone(), app_today()'], { encoding: 'utf8' })
-    .trim()
-    .split('|');
+  const { zone: household, day } = householdDay();
   if (household !== zone.name) throw new Error(`app_timezone() answered "${household}", not the run's ${zone.name}`);
-  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error(`app_today() answered "${day}"`);
   return day;
-}
-
-/** A new one-time setup token, from the backend's own command (backend/dist/scripts). */
-function setupToken(): string {
-  const out = execFileSync('node', ['dist/scripts/setup-token.js'], {
-    cwd: path.resolve(import.meta.dirname, '../../backend'),
-    encoding: 'utf8',
-  });
-  const token = out.match(/\b[0-9a-f]{64}\b/)?.[0];
-  if (!token) throw new Error(`no setup token in: ${out}`);
-  return token;
 }
 
 /** An amount as the app shows it, e.g. 1000 -> "$1,000.00". */
@@ -243,15 +204,7 @@ test('the app is served with its Content-Security-Policy, and a fresh deployment
 });
 
 test('first-run setup creates the admin and signs them in', async () => {
-  await page.getByLabel('Setup token').fill(setupToken());
-  await page.getByLabel('First name').fill(ADMIN.firstName);
-  await page.getByLabel('Last name').fill(ADMIN.lastName);
-  await page.getByRole('textbox', { name: 'Email', exact: true }).fill(ADMIN.email);
-  await page.getByRole('textbox', { name: 'Password', exact: true }).fill(ADMIN.password);
-  await page.getByRole('textbox', { name: 'Confirm password', exact: true }).fill(ADMIN.password);
-  await page.getByRole('button', { name: 'Create administrator' }).click();
-
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await firstRunSetup(page);
   // Home greets the person by name.
   await expect(page.getByRole('heading', { level: 1, name: new RegExp(`, ${ADMIN.firstName}$`) })).toBeVisible();
   await expect(page.getByRole('button', { name: 'User menu' })).toContainText(ADMIN.firstName);
@@ -274,18 +227,7 @@ test('signing out ends the session, and signing in starts a new one', async () =
 });
 
 test('a new ledger, switched to, starts empty', async () => {
-  await page.goto('/settings/organization');
-  await page.getByRole('region', { name: 'New ledger' }).getByRole('button', { name: 'Create ledger' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Create ledger' });
-  await dialog.getByLabel('Name').fill(LEDGER);
-  await dialog.getByRole('button', { name: 'Create ledger' }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByRole('row', { name: new RegExp(`^${LEDGER}\\b`) })).toBeVisible();
-
-  await page.getByRole('button', { name: /^Switch ledger/ }).click();
-  await page.getByRole('menuitemradio', { name: LEDGER }).click();
-  await expect(page.getByRole('button', { name: `Switch ledger (current: ${LEDGER})` })).toBeVisible();
-
+  await createLedger(page, LEDGER);
   await page.goto('/accounts');
   await expect(page.getByRole('heading', { name: 'No accounts yet' })).toBeVisible();
 });
@@ -520,10 +462,8 @@ test("a deployment admin's pages answer from /api/admin: the users, and the orga
 
 /** One row's columns from the run's database, as psql prints them unaligned (|-separated). */
 function databaseRow(query: string, ...args: string[]): string[] {
-  const url = process.env.E2E_DATABASE_URL;
-  if (!url) throw new Error('E2E_DATABASE_URL is not set: run the tests through e2e/run.sh');
   const vars = args.flatMap((value, i) => ['-v', `a${i + 1}=${value}`]);
-  return execFileSync('psql', [url, '-XAt', ...vars], { input: query, encoding: 'utf8' }).trim().split('|');
+  return execFileSync('psql', [databaseUrl(), '-XAt', ...vars], { input: query, encoding: 'utf8' }).trim().split('|');
 }
 
 /**
