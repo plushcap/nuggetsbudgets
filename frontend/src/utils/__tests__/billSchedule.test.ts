@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { nextDueDate } from '../billSchedule';
+import { BILL_SCHEDULES, billBudgetToSave, billKind, billScheduleKey, billScheduleOf, nextDueDate } from '../billSchedule';
 
 describe('nextDueDate', () => {
   it('is the anchor while it is today or later', () => {
@@ -49,5 +49,47 @@ describe('nextDueDate', () => {
 
   it('reads an ISO timestamp by its date part', () => {
     expect(nextDueDate('2026-01-15T00:00:00.000Z', 1, '2026-03-10')).toBe('2026-03-15');
+  });
+});
+
+describe('bill schedules', () => {
+  it('finds every schedule by its own Frequency choice, and only a monthly one may be either kind', () => {
+    for (const schedule of BILL_SCHEDULES) {
+      expect(billScheduleOf(billScheduleKey(schedule.months, schedule.envelope))).toBe(schedule);
+    }
+    expect(BILL_SCHEDULES.filter((schedule) => !schedule.envelope).map((schedule) => schedule.months)).toEqual([1]);
+  });
+
+  // A bill due less often than monthly always saves up, whatever it holds (one made through the API).
+  it('shows a less frequent bill by its months, whether or not it rolls over', () => {
+    expect(billScheduleKey(6, false)).toBe('6');
+    expect(billScheduleKey(6, true)).toBe('6');
+    expect(billScheduleOf('7')).toBeUndefined();
+  });
+
+  it('makes one that saves up an Envelope that rolls over, else a Monthly item', () => {
+    expect(billKind(true)).toEqual({ type: 'Envelope', rollover: true });
+    expect(billKind(false)).toEqual({ type: 'Monthly', rollover: false });
+  });
+});
+
+describe('billBudgetToSave', () => {
+  it('keeps a budget given', () => {
+    expect(billBudgetToSave({ default_budget_amount: 90, recurring_payment_amount: 600 }, 6)).toBe(90);
+  });
+
+  it('covers a less frequent bill by when it is due, less what its envelope holds', () => {
+    expect(billBudgetToSave({ recurring_payment_amount: 600, rollover_starting_balance: 120 }, 6)).toBe(80);
+  });
+
+  // An envelope that evens out a monthly bill keeps its balance; it isn't spent down month by month.
+  it('budgets a monthly bill its amount, whatever its envelope holds', () => {
+    expect(billBudgetToSave({ recurring_payment_amount: 260, rollover_starting_balance: 300 }, 1)).toBe(260);
+    expect(billBudgetToSave({ recurring_payment_amount: 150.3 }, 1)).toBe(150.3);
+  });
+
+  it('leaves it as it is without an amount', () => {
+    expect(billBudgetToSave({ default_budget_amount: null }, 1)).toBeNull();
+    expect(billBudgetToSave({}, 1)).toBeUndefined();
   });
 });

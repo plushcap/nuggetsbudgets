@@ -63,7 +63,8 @@ const budgetItemFields = {
     .optional()
     .describe(
       'Envelope behavior: when true, the unspent (or overspent) balance carries forward into the next ' +
-        'period instead of resetting. Use for sinking funds / envelopes and for bills paid less often than monthly. ' +
+        'period instead of resetting. Use for sinking funds / envelopes, for bills paid less often than monthly, and for a ' +
+        'monthly bill whose amount varies, saved in an envelope. ' +
         DEFINITION_LOCK_NOTE,
     ),
   isbill: z
@@ -170,6 +171,9 @@ const CREATE_DESCRIPTION = [
   "• Bill (e.g. Insurance every 6 months): expense_type 'Expense', isbill true, subtype 'Fixed',",
   '  recurring_payment true, recurring_payment_amount = full payment, recurring_payment_frequency = 6,',
   '  rollover true (so the monthly set-aside accumulates between payments).',
+  "• Monthly bill whose amount varies, evened out by an envelope (e.g. electricity): as a bill, with",
+  "  recurring_payment_frequency = 1, type 'Envelope', rollover true and default_budget_amount the level amount",
+  '  set aside each month; a high bill takes from the balance and a low one adds to it.',
 ].join('\n');
 
 export const BUDGET_ITEM_TOOLS = defineTools((tool) => {

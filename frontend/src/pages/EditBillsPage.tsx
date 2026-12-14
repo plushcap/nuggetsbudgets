@@ -52,9 +52,8 @@ import BillFormFields, {
   type BillFormData,
   createDefaultBillForm,
 } from '../components/forms/BillFormFields';
-import { calculateNextPaymentDate, nextDueDate } from '../utils/billSchedule';
+import { billBudgetToSave, billKind, calculateNextPaymentDate, nextDueDate } from '../utils/billSchedule';
 import { amountSpent } from '../utils/budgetRemaining';
-import { perMonthToCover } from '../utils/currency';
 import PageContainer from '../components/PageContainer';
 import TagRulesCard from '../components/tagRules/TagRulesCard';
 import { tagRulePaths } from '../components/tagRules/tagRulePaths';
@@ -71,18 +70,16 @@ const HISTORY_PER_PAGE = 10;
 export const formFrequency = (months: number | null | undefined): number => (months != null && months >= 1 ? months : 1);
 
 /**
- * The kind a bill is saved as with `frequency` (months): a monthly bill is paid from the month's
- * budget and a less frequent one saves up as an envelope, so a change of frequency across monthly
- * makes it the other kind. Any other save keeps the type and rollover it holds.
+ * The kind a bill is saved as when its Frequency says it saves up in an envelope (`envelope`) or
+ * not: a change of that makes it the other kind (an Envelope or a Monthly item). Any other save
+ * keeps the type and rollover it holds, which a bill made through the API or MCP may hold in any
+ * pairing with its frequency.
  */
-export function billKindAfterSave(
-  bill: Pick<BudgetItem, 'type' | 'rollover' | 'recurring_payment_frequency'>,
-  frequency: number,
-): { type: string | null; rollover: boolean } {
-  const saved = formFrequency(bill.recurring_payment_frequency);
-  if ((frequency > 1) !== (saved > 1)) return { type: frequency > 1 ? 'Envelope' : 'Monthly', rollover: frequency > 1 };
-  return { type: bill.type, rollover: bill.rollover === true };
-}
+export const billKindAfterSave = (
+  bill: Pick<BudgetItem, 'type' | 'rollover'>,
+  envelope: boolean,
+): { type: string | null; rollover: boolean } =>
+  (envelope === (bill.rollover === true) ? { type: bill.type, rollover: envelope } : billKind(envelope));
 
 /** How often a bill is due, as the header's line says it. */
 const FREQUENCY_WORDS: Record<number, string> = {
@@ -116,10 +113,10 @@ const EditBillsPage: React.FC = () => {
   });
   const { handleSubmit, reset, control } = form;
 
-  // Watched values consumed by the "Progress Toward Goal" sidebar.
-  const [watchedDefaultBudget, watchedFrequency, watchedTarget, watchedNextDate] = useWatch({
+  // Watched values consumed by the "Progress Toward Goal" sidebar, and whether it saves up.
+  const [watchedDefaultBudget, watchedFrequency, watchedTarget, watchedNextDate, watchedRollover] = useWatch({
     control,
-    name: ['default_budget_amount', 'recurring_payment_frequency', 'rollover_target_amount', 'recurring_next_payment_date'],
+    name: ['default_budget_amount', 'recurring_payment_frequency', 'rollover_target_amount', 'recurring_next_payment_date', 'rollover'],
   });
 
   // Data
@@ -130,13 +127,10 @@ const EditBillsPage: React.FC = () => {
     [budgetItems, uuid],
   );
   const loading = itemsLoading || tagsLoading;
-  // A monthly bill doesn't roll over and a less frequent one does, but only a change of frequency
-  // across monthly changes that: a bill made through the API or MCP may hold either,
-  // and every save sent `frequency > 1`, so such a bill with history refused even a name change.
-  // A change its history fixes is refused.
+  // Whether it saves up in an envelope changes only with a Frequency that says the other, and its
+  // history fixes that: such a change is refused.
   const definitionLocked = billItem?.definition_locked === true;
-  const kindAfter = billItem ? billKindAfterSave(billItem, watchedFrequency || 1) : null;
-  const changesLockedKind = !!billItem && !!kindAfter && definitionLocked && kindAfter.rollover !== (billItem.rollover === true);
+  const changesLockedKind = definitionLocked && (watchedRollover === true) !== (billItem?.rollover === true);
   // Where a change of its envelope's starting balance is filed, when its month is closed.
   const { startingBalanceFiling, startingBalanceDate } = useDefinitionLock(billItem?.rollover ? billItem.uuid : null);
 
@@ -177,6 +171,8 @@ const EditBillsPage: React.FC = () => {
       ...(billItem.recurring_payment_amount != null ? { recurring_payment_amount: billItem.recurring_payment_amount } : {}),
       recurring_amount_varies: billItem.recurring_amount_varies === true,
       recurring_payment_frequency: formFrequency(billItem.recurring_payment_frequency),
+      // Whether it saves up in an envelope, which the Frequency shows and changes.
+      rollover: billItem.rollover === true,
       category_id: billItem.category_id || null,
       // Essential or Optional as stored. A bill without one (or with an older value) shows neither
       // and is saved without one until one is chosen, rather than as the add form's Essential.
@@ -262,12 +258,8 @@ const EditBillsPage: React.FC = () => {
 
     try {
       const frequency = formData.recurring_payment_frequency || 1;
-
       // Calculate default_budget_amount if not provided
-      let defaultBudgetAmount = formData.default_budget_amount;
-      if (!defaultBudgetAmount && formData.recurring_payment_amount) {
-        defaultBudgetAmount = perMonthToCover(formData.recurring_payment_amount, formData.rollover_starting_balance || 0, frequency);
-      }
+      const defaultBudgetAmount = billBudgetToSave(formData, frequency);
 
       const submitData = {
         ...formData,
@@ -277,8 +269,9 @@ const EditBillsPage: React.FC = () => {
         // Once its history fixes its kind, what the bill holds is sent back as it is.
         expense_type: definitionLocked ? billItem.expense_type : ('Expense' as const),
         subtype: 'Fixed' as const,
-        // Its kind (type and rollover): kept, unless the frequency moves across monthly.
-        ...(definitionLocked ? { type: billItem.type, rollover: billItem.rollover } : billKindAfterSave(billItem, frequency)),
+        // Its kind (type and rollover): kept, unless the Frequency changes whether it saves up
+        // (refused above once its history fixes that).
+        ...billKindAfterSave(billItem, formData.rollover === true),
         recurring_payment_frequency: frequency,
         // Left out when the form has none.
         ...(defaultBudgetAmount !== undefined ? { default_budget_amount: defaultBudgetAmount } : {}),

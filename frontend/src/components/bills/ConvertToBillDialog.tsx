@@ -14,26 +14,22 @@ import FormActions from '../FormActions';
 import Notice from '../Notice';
 import { DefinitionLockedNote } from '../budget/DefinitionLock';
 import { apiErrorMessage } from '../../utils/errors';
+import { BILL_SCHEDULES, billKind, billScheduleKey, billScheduleOf } from '../../utils/billSchedule';
 
 interface ConvertValues {
   amount: number | null;
-  frequency: number;
+  /** The Frequency chosen: how often it's due, and whether it saves up in an envelope (`BILL_SCHEDULES`). */
+  schedule: string;
   dueDate: string;
 }
 
-const frequencies = [
-  [1, 'Monthly'],
-  [2, 'Every 2 months'],
-  [3, 'Quarterly (3 months)'],
-  [6, 'Every 6 months'],
-  [12, 'Yearly (12 months)'],
-  [24, 'Every 2 years'],
-] as const;
+/** A Frequency the list has, else Yearly. */
+const scheduleOrYearly = (key: string) => billScheduleOf(key) ?? { months: 12, envelope: true };
 
 interface ConvertToBillDialogProps {
   open: boolean;
   onClose: () => void;
-  /** `rollover`: it's an envelope now, so it can only become a monthly bill once empty. */
+  /** `rollover`: it's an envelope now, so it can only become a monthly bill paid from each month's budget once empty. */
   item: { uuid: string; name: string; rollover?: boolean };
   /** Start from what the item has: an envelope's target amount and date, a monthly item's budget. */
   defaults: { amount?: number | null; dueDate?: string | null; frequency?: number };
@@ -42,33 +38,37 @@ interface ConvertToBillDialogProps {
 /**
  * Turn an expense, monthly or envelope, into a bill: give it an amount, how
  * often it's due and its next due date. It keeps its name and history; a bill
- * due less often than monthly saves up as an envelope (an envelope keeps its
- * balance, a monthly item starts with what's left this month). From then on
- * it's tracked on the Bills page and in the forecast.
+ * due less often than monthly, or a monthly one saved in an envelope, saves up
+ * as an envelope (an envelope keeps its balance, a monthly item starts with
+ * what's left this month). From then on it's tracked on the Bills page and in
+ * the forecast.
  */
 const ConvertToBillDialog: React.FC<ConvertToBillDialogProps> = ({ open, onClose, item, defaults }) => {
   const fieldId = useId();
   const update = useUpdateBudgetItemMutation();
   // Its usage: its balance, and whether its history fixes its rolling over.
   const usage = useBudgetItemUsageQuery(open ? item.uuid : null);
+  // Yearly unless told; an envelope offered as monthly stays one: "Monthly, saved in an envelope".
+  const defaultSchedule = billScheduleKey(defaults.frequency ?? 12, !!item.rollover);
   const { control, handleSubmit, reset, formState: { errors } } = useForm<ConvertValues>({
-    defaultValues: { amount: null, frequency: 12, dueDate: '' },
+    defaultValues: { amount: null, schedule: defaultSchedule, dueDate: '' },
   });
 
   useEffect(() => {
-    if (open) reset({ amount: defaults.amount || null, frequency: defaults.frequency ?? 12, dueDate: defaults.dueDate ?? '' });
-  }, [open, defaults.amount, defaults.dueDate, defaults.frequency, reset]);
+    if (open) reset({ amount: defaults.amount || null, schedule: defaultSchedule, dueDate: defaults.dueDate ?? '' });
+  }, [open, defaults.amount, defaults.dueDate, defaultSchedule, reset]);
 
-  // A monthly bill doesn't roll over, and only an empty envelope can stop rolling over.
+  // Only an empty envelope can stop saving up.
   const balance = usage.data?.balance ?? 0;
-  const frequency = useWatch({ control, name: 'frequency' });
-  const holdsMoney = !!item.rollover && frequency === 1 && balance !== 0;
-  // A monthly bill doesn't roll over and a less frequent one does: a change of that its history fixes.
+  const { envelope } = scheduleOrYearly(useWatch({ control, name: 'schedule' }));
+  const holdsMoney = !!item.rollover && !envelope && balance !== 0;
+  // Whether it saves up in an envelope: a change of that its history fixes.
   const definitionLocked = usage.data?.definition_locked === true;
-  const rolloverLocked = definitionLocked && (frequency > 1) !== !!item.rollover;
+  const rolloverLocked = definitionLocked && envelope !== !!item.rollover;
   const blocked = holdsMoney || rolloverLocked;
 
-  const onSubmit = async ({ amount, frequency, dueDate }: ConvertValues) => {
+  const onSubmit = async ({ amount, schedule, dueDate }: ConvertValues) => {
+    const { months, envelope } = scheduleOrYearly(schedule);
     try {
       await update.mutateAsync({
         uuid: item.uuid,
@@ -76,12 +76,12 @@ const ConvertToBillDialog: React.FC<ConvertToBillDialogProps> = ({ open, onClose
           isbill: true,
           recurring_payment: true,
           recurring_payment_amount: amount ?? 0,
-          recurring_payment_frequency: frequency,
+          recurring_payment_frequency: months,
           recurring_next_payment_date: dueDate,
           subtype: 'Fixed',
-          // Monthly bills are paid from the month's budget; anything less frequent saves up.
-          // Once its history fixes its kind it keeps the type and rollover it has: neither is sent.
-          ...(definitionLocked ? {} : { type: frequency === 1 ? 'Monthly' : 'Envelope', rollover: frequency > 1 }),
+          // Whether it saves up, as its Frequency chose. Once its history fixes its kind it keeps
+          // the type and rollover it has: neither is sent.
+          ...(definitionLocked ? {} : billKind(envelope)),
           rollover_target_amount: amount ?? 0,
         },
       });
@@ -115,13 +115,13 @@ const ConvertToBillDialog: React.FC<ConvertToBillDialogProps> = ({ open, onClose
               <FormField label="How often it’s due" htmlFor={`${fieldId}-frequency`}>
                 <Controller
                   control={control}
-                  name="frequency"
+                  name="schedule"
                   render={({ field }) => (
-                    <FormSelectRoot size="3" value={String(field.value)} onValueChange={(value) => field.onChange(Number(value))}>
+                    <FormSelectRoot size="3" value={field.value} onValueChange={field.onChange}>
                       <Select.Trigger id={`${fieldId}-frequency`} />
                       <Select.Content>
-                        {frequencies.map(([months, label]) => (
-                          <Select.Item key={months} value={String(months)}>{label}</Select.Item>
+                        {BILL_SCHEDULES.map(({ months, envelope, label }) => (
+                          <Select.Item key={label} value={billScheduleKey(months, envelope)}>{label}</Select.Item>
                         ))}
                       </Select.Content>
                     </FormSelectRoot>
@@ -148,7 +148,7 @@ const ConvertToBillDialog: React.FC<ConvertToBillDialogProps> = ({ open, onClose
             {rolloverLocked && <DefinitionLockedNote name={item.name} />}
             {holdsMoney && !rolloverLocked && (
               <Notice tone="warn">
-                It holds {ledgerMoney(balance)}. A monthly bill doesn’t save up, so transfer that to another budget item from the Budget page first, or pick a longer frequency.
+                It holds {ledgerMoney(balance)}. A monthly bill paid from each month’s budget doesn’t save up, so transfer that to another budget item from the Budget page first, or pick a frequency that saves up in an envelope.
               </Notice>
             )}
             <FormActions>
