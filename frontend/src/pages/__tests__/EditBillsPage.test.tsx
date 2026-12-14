@@ -180,7 +180,7 @@ describe('EditBillsPage (react-hook-form)', () => {
 
   // Monthly hid the envelope section with "1,00o" still in its starting
   // balance, and Save did nothing: no request, no message, the focus left on the button.
-  const quarterly = { ...billItem, recurring_payment_frequency: 3, rollover_target_amount: 360, rollover_starting_balance: 50 };
+  const quarterly = { ...billItem, recurring_payment_frequency: 3, rollover: true, type: 'Envelope', rollover_target_amount: 360, rollover_starting_balance: 50 };
   const pickFrequency = async (name: string) => {
     await userEvent.click(screen.getByRole('combobox', { name: /^frequency/i }));
     await userEvent.click(await screen.findByRole('option', { name }));

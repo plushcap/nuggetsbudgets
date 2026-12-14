@@ -145,9 +145,9 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
   const watchedStarting = watch('rollover_starting_balance');
   const watchedNextDate = watch('recurring_next_payment_date');
   const watchedRollover = watch('rollover') === true;
+  const frequency = watchedFrequency || 1;
   // A monthly bill saved in an envelope: the same budget every month, its envelope taking the highs and lows.
-  const monthlyEnvelope = (watchedFrequency || 1) === 1 && watchedRollover;
-  const showRecurringSection = (!!watchedFrequency && watchedFrequency > 1) || watchedRollover;
+  const monthlyEnvelope = frequency === 1 && watchedRollover;
   const showEnvelopeWarning = (watchedBillAmount || 0) > 0 && (watchedTarget || 0) > (watchedBillAmount || 0);
 
   const handleCreateMerchant = async (merchantName: string) => {
@@ -169,7 +169,6 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
   // amount chosen: a month's bill above it takes from the envelope, one below adds to it.
   const billAmount = watchedBillAmount || 0;
   const defaultBudgetAmount = watchedDefaultBudget || 0;
-  const frequency = watchedFrequency || 1;
   // The live calculated balance, falling back to the entered starting balance for new bills
   // (no period data yet).
   const currentBalance = currentBudgetData ? Math.max(0, currentBudgetData.calculated_remaining) : (watchedStarting || 0);
@@ -267,7 +266,7 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
             name="recurring_payment_frequency"
             render={({ field }) => (
               <FormSelectRoot
-                value={billScheduleKey(field.value || 1, watchedRollover)}
+                value={billScheduleKey(frequency, watchedRollover)}
                 onValueChange={(value) => {
                   const schedule = billScheduleOf(value);
                   if (!schedule) return;
@@ -278,8 +277,14 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
               >
                 <Select.Trigger id={id('frequency')} {...(kindLocked ? { 'aria-describedby': fieldHintId(id('frequency')) } : {})} />
                 <Select.Content>
-                  {BILL_SCHEDULES.map(({ key, envelope, label }) => (
-                    <Select.Item key={key} value={key} disabled={kindLocked != null && envelope !== kindLocked.rollover}>{label}</Select.Item>
+                  {BILL_SCHEDULES.map(({ months, envelope, label }) => (
+                    <Select.Item
+                      key={label}
+                      value={billScheduleKey(months, envelope)}
+                      disabled={kindLocked != null && envelope !== kindLocked.rollover}
+                    >
+                      {label}
+                    </Select.Item>
                   ))}
                 </Select.Content>
               </FormSelectRoot>
@@ -346,8 +351,8 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
         )}
       </FormSection>
 
-      {/* A bill due less often than monthly saves up between payments, as an envelope; a monthly envelope evens out its bills. */}
-      {showRecurringSection && (
+      {/* A bill that saves up, as its Frequency says: between payments, or a monthly envelope evening out its bills. */}
+      {watchedRollover && (
         <FormSection title={monthlyEnvelope ? 'Envelope' : 'Envelope (saving up between payments)'}>
           <FormField
             label="Envelope target amount"

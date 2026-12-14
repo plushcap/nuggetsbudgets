@@ -57,35 +57,43 @@ export function calculateNextPaymentDate(anchor: string | undefined | null, freq
  * The item's history fixes whether it saves up (`definition_locked`).
  */
 export interface BillSchedule {
-  /** The select's value. */
-  key: string;
   months: number;
   envelope: boolean;
   label: string;
 }
 
 export const BILL_SCHEDULES: readonly BillSchedule[] = [
-  { key: '1', months: 1, envelope: false, label: 'Monthly' },
-  { key: '1-envelope', months: 1, envelope: true, label: 'Monthly, saved in an envelope' },
-  { key: '2', months: 2, envelope: true, label: 'Every 2 months' },
-  { key: '3', months: 3, envelope: true, label: 'Quarterly (3 months)' },
-  { key: '6', months: 6, envelope: true, label: 'Every 6 months' },
-  { key: '12', months: 12, envelope: true, label: 'Yearly (12 months)' },
-  { key: '24', months: 24, envelope: true, label: 'Every 2 years' },
+  { months: 1, envelope: false, label: 'Monthly' },
+  { months: 1, envelope: true, label: 'Monthly, saved in an envelope' },
+  { months: 2, envelope: true, label: 'Every 2 months' },
+  { months: 3, envelope: true, label: 'Quarterly (3 months)' },
+  { months: 6, envelope: true, label: 'Every 6 months' },
+  { months: 12, envelope: true, label: 'Yearly (12 months)' },
+  { months: 24, envelope: true, label: 'Every 2 years' },
 ];
 
-/** The Frequency choice of a bill due every `months` that saves up (`envelope`) or not. */
+/** The Frequency choice (the select's value) of a bill due every `months` that saves up (`envelope`) or not. */
 export const billScheduleKey = (months: number, envelope: boolean): string =>
   months === 1 && envelope ? '1-envelope' : String(months);
 
 /** The schedule a Frequency choice stands for; undefined for a value the list doesn't have. */
 export const billScheduleOf = (key: string): BillSchedule | undefined =>
-  BILL_SCHEDULES.find((schedule) => schedule.key === key);
+  BILL_SCHEDULES.find((schedule) => billScheduleKey(schedule.months, schedule.envelope) === key);
+
+/** The kind of item a bill is: one that saves up is an Envelope that rolls over, else a Monthly item. */
+export const billKind = (envelope: boolean): { type: 'Envelope' | 'Monthly'; rollover: boolean } =>
+  ({ type: envelope ? 'Envelope' : 'Monthly', rollover: envelope });
 
 /**
- * What a bill budgets each month when no amount is given: what covers its `amount` by when it is
- * due, less what its envelope holds (`held`). A monthly bill budgets its amount: a monthly
- * envelope's balance takes a bill's highs and lows rather than being spent down.
+ * The monthly budget a bill is saved with: the one given, else, with an amount, what covers the
+ * amount by when it is due less what its envelope holds. A monthly bill budgets its amount: a
+ * monthly envelope's balance takes a bill's highs and lows rather than being spent down.
  */
-export const defaultBillBudget = (amount: number, held: number, months: number): number =>
-  perMonthToCover(amount, months > 1 ? held : 0, months);
+export function billBudgetToSave(
+  values: { default_budget_amount?: number | null | undefined; recurring_payment_amount?: number | null | undefined; rollover_starting_balance?: number | null | undefined },
+  months: number,
+): number | null | undefined {
+  const amount = values.recurring_payment_amount;
+  if (values.default_budget_amount || !amount) return values.default_budget_amount;
+  return perMonthToCover(amount, months > 1 ? values.rollover_starting_balance || 0 : 0, months);
+}

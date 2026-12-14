@@ -11,7 +11,6 @@ import BillFormFields, { createDefaultBillForm, type BillFormData } from '../Bil
 Object.assign(window.HTMLElement.prototype, {
   hasPointerCapture: () => false,
   releasePointerCapture: () => {},
-  scrollIntoView: () => {},
 });
 
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() }, toast: { success: vi.fn(), error: vi.fn() } }));

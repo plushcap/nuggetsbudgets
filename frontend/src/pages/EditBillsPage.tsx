@@ -52,7 +52,7 @@ import BillFormFields, {
   type BillFormData,
   createDefaultBillForm,
 } from '../components/forms/BillFormFields';
-import { calculateNextPaymentDate, defaultBillBudget, nextDueDate } from '../utils/billSchedule';
+import { billBudgetToSave, billKind, calculateNextPaymentDate, nextDueDate } from '../utils/billSchedule';
 import { amountSpent } from '../utils/budgetRemaining';
 import PageContainer from '../components/PageContainer';
 import TagRulesCard from '../components/tagRules/TagRulesCard';
@@ -75,13 +75,11 @@ export const formFrequency = (months: number | null | undefined): number => (mon
  * keeps the type and rollover it holds, which a bill made through the API or MCP may hold in any
  * pairing with its frequency.
  */
-export function billKindAfterSave(
+export const billKindAfterSave = (
   bill: Pick<BudgetItem, 'type' | 'rollover'>,
   envelope: boolean,
-): { type: string | null; rollover: boolean } {
-  if (envelope !== (bill.rollover === true)) return { type: envelope ? 'Envelope' : 'Monthly', rollover: envelope };
-  return { type: bill.type, rollover: bill.rollover === true };
-}
+): { type: string | null; rollover: boolean } =>
+  (envelope === (bill.rollover === true) ? { type: bill.type, rollover: envelope } : billKind(envelope));
 
 /** How often a bill is due, as the header's line says it. */
 const FREQUENCY_WORDS: Record<number, string> = {
@@ -129,13 +127,10 @@ const EditBillsPage: React.FC = () => {
     [budgetItems, uuid],
   );
   const loading = itemsLoading || tagsLoading;
-  // Whether it saves up in an envelope changes only with a Frequency that says the other: a bill
-  // made through the API or MCP may hold either with any frequency, and every save sent
-  // `frequency > 1`, so such a bill with history refused even a name change.
-  // A change its history fixes is refused.
+  // Whether it saves up in an envelope changes only with a Frequency that says the other, and its
+  // history fixes that: such a change is refused.
   const definitionLocked = billItem?.definition_locked === true;
-  const kindAfter = billItem ? billKindAfterSave(billItem, watchedRollover === true) : null;
-  const changesLockedKind = !!billItem && !!kindAfter && definitionLocked && kindAfter.rollover !== (billItem.rollover === true);
+  const changesLockedKind = definitionLocked && (watchedRollover === true) !== (billItem?.rollover === true);
   // Where a change of its envelope's starting balance is filed, when its month is closed.
   const { startingBalanceFiling, startingBalanceDate } = useDefinitionLock(billItem?.rollover ? billItem.uuid : null);
 
@@ -263,12 +258,8 @@ const EditBillsPage: React.FC = () => {
 
     try {
       const frequency = formData.recurring_payment_frequency || 1;
-
       // Calculate default_budget_amount if not provided
-      let defaultBudgetAmount = formData.default_budget_amount;
-      if (!defaultBudgetAmount && formData.recurring_payment_amount) {
-        defaultBudgetAmount = defaultBillBudget(formData.recurring_payment_amount, formData.rollover_starting_balance || 0, frequency);
-      }
+      const defaultBudgetAmount = billBudgetToSave(formData, frequency);
 
       const submitData = {
         ...formData,
@@ -278,8 +269,9 @@ const EditBillsPage: React.FC = () => {
         // Once its history fixes its kind, what the bill holds is sent back as it is.
         expense_type: definitionLocked ? billItem.expense_type : ('Expense' as const),
         subtype: 'Fixed' as const,
-        // Its kind (type and rollover): kept, unless the Frequency changes whether it saves up.
-        ...(definitionLocked ? { type: billItem.type, rollover: billItem.rollover } : billKindAfterSave(billItem, formData.rollover === true)),
+        // Its kind (type and rollover): kept, unless the Frequency changes whether it saves up
+        // (refused above once its history fixes that).
+        ...billKindAfterSave(billItem, formData.rollover === true),
         recurring_payment_frequency: frequency,
         // Left out when the form has none.
         ...(defaultBudgetAmount !== undefined ? { default_budget_amount: defaultBudgetAmount } : {}),

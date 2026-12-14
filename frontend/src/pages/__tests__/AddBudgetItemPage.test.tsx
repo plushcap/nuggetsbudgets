@@ -155,6 +155,11 @@ Object.assign(window.HTMLElement.prototype, {
 });
 
 describe('BillAddForm', () => {
+  const pickFrequency = async (name: string) => {
+    await userEvent.click(screen.getByRole('combobox', { name: /^frequency/i }));
+    await userEvent.click(await screen.findByRole('option', { name }));
+  };
+
   const render = () => renderWithProviders(<Theme><BillAddForm /></Theme>);
 
   it('blocks submit and shows the name validation when empty', async () => {
@@ -181,10 +186,6 @@ describe('BillAddForm', () => {
   // text it can't read in the starting balance; the bill is created without that amount (NaN
   // would go as null), and its default budget is worked out from none.
   it('creates the bill once Monthly hides an envelope amount it can\'t read, leaving that amount out', async () => {
-    const pickFrequency = async (name: string) => {
-      await userEvent.click(screen.getByRole('combobox', { name: /^frequency/i }));
-      await userEvent.click(await screen.findByRole('option', { name }));
-    };
     render();
     await userEvent.type(screen.getByPlaceholderText(/Electric Bill/i), 'Electric');
     await userEvent.type(screen.getByRole('textbox', { name: /^amount/i }), '120');
@@ -207,10 +208,6 @@ describe('BillAddForm', () => {
   // A monthly bill whose amount varies, levelled by an envelope: it saves up, and budgets its
   // amount each month, which its starting balance doesn't lower.
   it('creates a monthly bill saved in an envelope as an Envelope that rolls over', async () => {
-    const pickFrequency = async (name: string) => {
-      await userEvent.click(screen.getByRole('combobox', { name: /^frequency/i }));
-      await userEvent.click(await screen.findByRole('option', { name }));
-    };
     render();
     await userEvent.type(screen.getByPlaceholderText(/Electric Bill/i), 'Electric');
     await userEvent.type(screen.getByRole('textbox', { name: /^amount/i }), '260');
