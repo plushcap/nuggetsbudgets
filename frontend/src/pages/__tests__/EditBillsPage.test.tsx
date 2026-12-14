@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { UNREADABLE_AMOUNT_MESSAGE } from '../../components/forms/optionalAmount';
+import { toast } from 'react-hot-toast';
 import EditBillsPage from '../EditBillsPage';
 
 const updateBudgetItem = vi.fn().mockResolvedValue({});
@@ -164,6 +165,50 @@ describe('EditBillsPage (react-hook-form)', () => {
       expect(await options()).toEqual([
         'Monthly, saved in an envelope', 'Every 2 months', 'Quarterly (3 months)', 'Every 6 months', 'Yearly (12 months)', 'Every 2 years',
       ]);
+    } finally {
+      budgetItems[0] = billItem;
+    }
+  });
+
+  // A bill made through the API or MCP may pair its kind with any frequency: a save that leaves
+  // whether it saves up as it is sends back what it holds.
+  it.each([
+    { recurring_payment_frequency: 6, rollover: false, type: 'Monthly', definition_locked: false },
+    { recurring_payment_frequency: 1, rollover: true, type: 'Fixed', definition_locked: true },
+  ])('keeps the type and rollover a bill holds on a rename: %j', async (held) => {
+    budgetItems[0] = { ...billItem, ...held };
+    try {
+      renderPage();
+      const nameInput = await screen.findByDisplayValue('Electric');
+      await userEvent.clear(nameInput);
+      await userEvent.type(nameInput, 'Power Bill');
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+      await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
+      expect(updateBudgetItem.mock.calls[0][0].data).toMatchObject({
+        type: held.type, rollover: held.rollover, recurring_payment_frequency: held.recurring_payment_frequency,
+      });
+    } finally {
+      budgetItems[0] = billItem;
+    }
+  });
+
+  // The other kind's choices are disabled, but a value can still reach the select's hidden
+  // native element (a browser's autofill): the save refuses it, and sends nothing.
+  it.each([
+    [{ rollover: true, type: 'Envelope', recurring_payment_frequency: 12 }, '1'],
+    [{ rollover: false, type: 'Monthly', recurring_payment_frequency: 1 }, '1-envelope'],
+  ])('refuses a kind change its history fixes: %j to %s', async (held, value) => {
+    vi.mocked(toast.error).mockClear();
+    budgetItems[0] = { ...billItem, ...held, definition_locked: true };
+    try {
+      const { container } = renderPage();
+      await screen.findByDisplayValue('Electric');
+      const native = Array.from(container.querySelectorAll('select'))
+        .find((select) => Array.from(select.options).some((option) => option.value === '1-envelope'));
+      fireEvent.change(native!, { target: { value } });
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/has transactions or budget history/)));
+      expect(updateBudgetItem).not.toHaveBeenCalled();
     } finally {
       budgetItems[0] = billItem;
     }

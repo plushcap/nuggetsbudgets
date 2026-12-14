@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
@@ -12,15 +12,19 @@ Object.assign(window.HTMLElement.prototype, {
 });
 
 const update = vi.hoisted(() => vi.fn());
+// The item's usage: what it holds, and whether its history fixes its kind.
+const usage = vi.hoisted(() => ({ data: { balance: 120 } as { balance: number; definition_locked?: boolean } }));
 vi.mock('../../../hooks/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../hooks/queries')>();
   return {
     ...actual,
     useUpdateBudgetItemMutation: () => ({ mutateAsync: update, isPending: false }),
-    useBudgetItemUsageQuery: (uuid: string | null) => ({ data: uuid ? { balance: 120 } : undefined, isLoading: false }),
+    useBudgetItemUsageQuery: (uuid: string | null) => ({ data: uuid ? usage.data : undefined, isLoading: false }),
   };
 });
 vi.mock('react-hot-toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+beforeEach(() => { usage.data = { balance: 120 }; });
 
 describe('ConvertToBillDialog', () => {
   it("makes the envelope a bill from its target amount and date, due yearly unless changed", async () => {
@@ -137,6 +141,39 @@ describe('ConvertToBillDialog', () => {
       data: expect.objectContaining({ recurring_payment_frequency: 1, type: 'Envelope', rollover: true }),
     }));
   });
+  // Its history fixes whether it saves up: the dialog keeps the kind it has, and sends neither.
+  it('keeps the kind of an envelope with history, sending no type or rollover', async () => {
+    update.mockReset().mockResolvedValue({});
+    usage.data = { balance: 120, definition_locked: true };
+    renderWithProviders(fundedEnvelope);
+    await userEvent.click(screen.getByRole('button', { name: 'Convert' }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    const { data } = update.mock.calls[0][0];
+    expect(data).toMatchObject({ recurring_payment_frequency: 1 });
+    expect(data).not.toHaveProperty('type');
+    expect(data).not.toHaveProperty('rollover');
+  });
+
+  it("won't make a monthly expense with history save up, and says why", async () => {
+    update.mockReset();
+    usage.data = { balance: 0, definition_locked: true };
+    renderWithProviders(
+      <Theme>
+        <ConvertToBillDialog
+          open
+          onClose={vi.fn()}
+          item={{ uuid: 'item-5', name: 'Electric', rollover: false }}
+          defaults={{ amount: 250, frequency: 1, dueDate: '2026-12-23' }}
+        />
+      </Theme>,
+    );
+    expect(screen.getByRole('button', { name: 'Convert' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('combobox', { name: /how often/i }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Monthly, saved in an envelope' }));
+    expect(screen.getByText('This can’t change any more')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Convert' })).toBeDisabled();
+  });
+
 });
 
 // Text the box can't read was null in the form, as no amount is, so a reset to
