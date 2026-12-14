@@ -85,19 +85,57 @@ describe('ConvertToBillDialog', () => {
     }));
   });
 
-  it("won't make a funded envelope a monthly bill", async () => {
+  const fundedEnvelope = (
+    <Theme>
+      <ConvertToBillDialog
+        open
+        onClose={vi.fn()}
+        item={{ uuid: 'item-3', name: 'Gifts', rollover: true }}
+        defaults={{ amount: 175, frequency: 1, dueDate: '2026-12-01' }}
+      />
+    </Theme>
+  );
+
+  it("won't make a funded envelope a monthly bill paid from each month's budget", async () => {
+    renderWithProviders(fundedEnvelope);
+    await userEvent.click(screen.getByRole('combobox', { name: /how often/i }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Monthly' }));
+    expect(await screen.findByText(/It holds \$120\.00/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Convert' })).toBeDisabled();
+  });
+
+  // An envelope offered as monthly stays an envelope, with what it holds.
+  it('makes a funded envelope a monthly bill saved in an envelope', async () => {
+    update.mockReset().mockResolvedValue({});
+    renderWithProviders(fundedEnvelope);
+    expect(screen.getByRole('combobox', { name: /how often/i })).toHaveTextContent('Monthly, saved in an envelope');
+    expect(screen.queryByText(/It holds/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Convert' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith({
+      uuid: 'item-3',
+      data: expect.objectContaining({ recurring_payment_frequency: 1, type: 'Envelope', rollover: true, recurring_payment_amount: 175 }),
+    }));
+  });
+
+  it('makes a monthly expense a monthly bill saved in an envelope when that is picked', async () => {
+    update.mockReset().mockResolvedValue({});
     renderWithProviders(
       <Theme>
         <ConvertToBillDialog
           open
           onClose={vi.fn()}
-          item={{ uuid: 'item-3', name: 'Gifts', rollover: true }}
-          defaults={{ amount: 175, frequency: 1, dueDate: '2026-12-01' }}
+          item={{ uuid: 'item-4', name: 'Electric', rollover: false }}
+          defaults={{ amount: 250, frequency: 1, dueDate: '2026-12-23' }}
         />
       </Theme>,
     );
-    expect(await screen.findByText(/It holds \$120\.00/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Convert' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('combobox', { name: /how often/i }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Monthly, saved in an envelope' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Convert' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith({
+      uuid: 'item-4',
+      data: expect.objectContaining({ recurring_payment_frequency: 1, type: 'Envelope', rollover: true }),
+    }));
   });
 });
 

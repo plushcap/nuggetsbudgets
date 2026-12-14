@@ -101,6 +101,14 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **A monthly bill can save up in an envelope.** A bill's Frequency has **Monthly, saved in an
+  envelope**, for a bill whose amount changes, such as electricity: you budget the same amount
+  every month, what a low bill leaves stays in the envelope, and a high bill takes from it. It
+  shows the envelope's starting balance and target, as a bill due less often does, and makes no
+  "too low" or "more than it needs" check of the monthly budget, which is yours to choose. Converting an
+  expense to a bill offers it too, and an envelope converted to a monthly bill can stay an
+  envelope. An existing monthly bill with history can't become one, since past months would
+  show differently: make a new bill and archive the old one.
 - **An agent can delete a transaction.** The MCP tool `delete_transaction` deletes one, as a
   transaction page's Delete does: its splits and the other side of a transfer, payment or savings
   move go with it, and a closed period refuses it. Only an MCP token at level 4 may. The tool tells the agent to delete only what you asked it to, that a

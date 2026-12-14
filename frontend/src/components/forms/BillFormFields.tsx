@@ -11,7 +11,7 @@ import {
   useCreateMerchantMutation,
 } from '../../hooks/queries';
 import { logger } from '../../utils/logger';
-import { calculateNextPaymentDate } from '../../utils/billSchedule';
+import { BILL_SCHEDULES, billScheduleKey, billScheduleOf, calculateNextPaymentDate } from '../../utils/billSchedule';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { perMonthToCover } from '../../utils/currency';
 import RadixDatePicker from '../RadixDatePicker';
@@ -78,9 +78,9 @@ interface BillFormFieldsProps {
   /** Something before the name, in the first group, which then has no heading: the add page's kind switch. */
   leading?: React.ReactNode;
   /**
-   * The bill's history fixes its kind (the server's `definition_locked`): whether it saves up
-   * (`rollover`). A monthly bill is paid from the month's budget and a less frequent one saves
-   * up, so the frequencies that would make it the other kind are disabled, with the reason.
+   * The bill's history fixes its kind (the server's `definition_locked`): whether it saves up in
+   * an envelope (`rollover`). The frequencies that would make it the other kind are disabled,
+   * with the reason.
    */
   kindLocked?: { rollover: boolean } | null;
   /** Under the starting balance: where a change of it is filed when its month is closed (the edit page's). */
@@ -98,26 +98,17 @@ interface BillFormFieldsProps {
 const DEFAULT_ICON = 'Receipt';
 const DEFAULT_COLOR = '#F59E0B';
 
-/** How often a bill is due, in months. */
 /** Under the frequency of a bill whose history fixes its kind: which frequencies it keeps, and why. */
 const kindLockedHint = (rollover: boolean): string =>
   `${rollover
-    ? 'This bill saves up between payments, so it can’t become monthly'
-    : 'This bill is paid from each month’s budget, so it can’t become less frequent'}: it has transactions or budget history, and past months would show differently. Make a new bill for the new schedule, and archive this one.`;
-
-const FREQUENCIES = [
-  [1, 'Monthly'],
-  [2, 'Every 2 Months'],
-  [3, 'Quarterly (3 Months)'],
-  [6, 'Every 6 Months'],
-  [12, 'Yearly (12 Months)'],
-  [24, 'Every 2 Years'],
-] as const;
+    ? 'This bill saves up in an envelope, so it can’t be paid from each month’s budget instead'
+    : 'This bill is paid from each month’s budget, so it can’t save up in an envelope'}: it has transactions or budget history, and past months would show differently. Make a new bill for the new schedule, and archive this one.`;
 
 /**
  * The add and edit bill forms' fields, as the groups of an entry form (`FormSection`s): the
- * bill, its schedule (what makes it a bill), the envelope a bill due less often than monthly
- * saves up in, and the rarely used rest folded under "More". The page supplies the card and the
+ * bill, its schedule (what makes it a bill), the envelope it saves up in (a bill due less often
+ * than monthly, or a monthly one saved in an envelope), and the rarely used rest folded under
+ * "More". The page supplies the card and the
  * buttons.
  */
 const BillFormFields: React.FC<BillFormFieldsProps> = ({
@@ -153,7 +144,10 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
   const watchedTarget = watch('rollover_target_amount');
   const watchedStarting = watch('rollover_starting_balance');
   const watchedNextDate = watch('recurring_next_payment_date');
-  const showRecurringSection = !!watchedFrequency && watchedFrequency > 1;
+  const watchedRollover = watch('rollover') === true;
+  // A monthly bill saved in an envelope: the same budget every month, its envelope taking the highs and lows.
+  const monthlyEnvelope = (watchedFrequency || 1) === 1 && watchedRollover;
+  const showRecurringSection = (!!watchedFrequency && watchedFrequency > 1) || watchedRollover;
   const showEnvelopeWarning = (watchedBillAmount || 0) > 0 && (watchedTarget || 0) > (watchedBillAmount || 0);
 
   const handleCreateMerchant = async (merchantName: string) => {
@@ -171,7 +165,8 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
   };
 
   // The budget check: what the bill needs put aside each month to be covered when it is due,
-  // against the monthly budget entered.
+  // against the monthly budget entered. Not for a monthly envelope, whose budget is the level
+  // amount chosen: a month's bill above it takes from the envelope, one below adds to it.
   const billAmount = watchedBillAmount || 0;
   const defaultBudgetAmount = watchedDefaultBudget || 0;
   const frequency = watchedFrequency || 1;
@@ -185,7 +180,7 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
   const monthsUntilPayment = nextPaymentDate
     ? Math.max(1, (nextPaymentDate.getFullYear() - today.getFullYear()) * 12 + (nextPaymentDate.getMonth() - today.getMonth()))
     : frequency;
-  const checked = billAmount > 0 && defaultBudgetAmount > 0;
+  const checked = !monthlyEnvelope && billAmount > 0 && defaultBudgetAmount > 0;
   const requiredBudgetAmount = checked ? perMonthToCover(billAmount, currentBalance, monthsUntilPayment) : 0;
   const tooLow = checked && defaultBudgetAmount < requiredBudgetAmount;
   const tooHigh = checked && !tooLow && defaultBudgetAmount > requiredBudgetAmount * 1.05;
@@ -272,14 +267,19 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
             name="recurring_payment_frequency"
             render={({ field }) => (
               <FormSelectRoot
-                value={(field.value || 1).toString()}
-                onValueChange={(value) => field.onChange(parseInt(value))}
+                value={billScheduleKey(field.value || 1, watchedRollover)}
+                onValueChange={(value) => {
+                  const schedule = billScheduleOf(value);
+                  if (!schedule) return;
+                  field.onChange(schedule.months);
+                  setValue('rollover', schedule.envelope, { shouldDirty: true });
+                }}
                 size="3"
               >
                 <Select.Trigger id={id('frequency')} {...(kindLocked ? { 'aria-describedby': fieldHintId(id('frequency')) } : {})} />
                 <Select.Content>
-                  {FREQUENCIES.map(([months, label]) => (
-                    <Select.Item key={months} value={String(months)} disabled={kindLocked != null && (months > 1) !== kindLocked.rollover}>{label}</Select.Item>
+                  {BILL_SCHEDULES.map(({ key, envelope, label }) => (
+                    <Select.Item key={key} value={key} disabled={kindLocked != null && envelope !== kindLocked.rollover}>{label}</Select.Item>
                   ))}
                 </Select.Content>
               </FormSelectRoot>
@@ -308,7 +308,9 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
           label="Budget each month"
           htmlFor={id('budget')}
           error={errors.default_budget_amount?.message}
-          hint="Left empty, it is worked out from the amount and how often it is due."
+          hint={monthlyEnvelope
+            ? 'The same each month, for a bill whose amount changes: what a month’s bill doesn’t use stays in the envelope, and a bigger bill takes from it. Left empty, it is the amount.'
+            : 'Left empty, it is worked out from the amount and how often it is due.'}
         >
           <Controller
             control={control}
@@ -344,9 +346,9 @@ const BillFormFields: React.FC<BillFormFieldsProps> = ({
         )}
       </FormSection>
 
-      {/* A bill due less often than monthly saves up between payments, as an envelope. */}
+      {/* A bill due less often than monthly saves up between payments, as an envelope; a monthly envelope evens out its bills. */}
       {showRecurringSection && (
-        <FormSection title="Envelope (saving up between payments)">
+        <FormSection title={monthlyEnvelope ? 'Envelope' : 'Envelope (saving up between payments)'}>
           <FormField
             label="Envelope target amount"
             htmlFor={id('target')}

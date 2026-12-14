@@ -25,7 +25,7 @@ import { startingBalanceCorrectionText } from '../components/budget/DefinitionLo
 import IncomeFormFields, { type IncomeFormData, createDefaultIncomeForm } from '../components/forms/IncomeFormFields';
 import ExpenseFormFields, { type ExpenseFormData, createDefaultExpenseForm } from '../components/forms/ExpenseFormFields';
 import BillFormFields, { type BillFormData, createDefaultBillForm } from '../components/forms/BillFormFields';
-import { perMonthToCover } from '../utils/currency';
+import { defaultBillBudget } from '../utils/billSchedule';
 import PageContainer from '../components/PageContainer';
 
 /**
@@ -199,11 +199,13 @@ export const BillAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', kin
   // frequency that can't be read is left out there (withUnreadableAmounts).
   const onSubmit = (formData: BillFormData) => {
     const frequency = formData.recurring_payment_frequency || 1;
+    // A bill due less often than monthly saves up in an envelope; a monthly one when its Frequency says so.
+    const envelope = frequency > 1 || formData.rollover === true;
 
     // Derive default_budget_amount from the payment amount when not set.
     let defaultBudgetAmount = formData.default_budget_amount;
     if (!defaultBudgetAmount && formData.recurring_payment_amount) {
-      defaultBudgetAmount = perMonthToCover(formData.recurring_payment_amount, formData.rollover_starting_balance || 0, frequency);
+      defaultBudgetAmount = defaultBillBudget(formData.recurring_payment_amount, formData.rollover_starting_balance || 0, frequency);
     }
 
     return submitNew(
@@ -215,8 +217,8 @@ export const BillAddForm: React.FC<AddFormProps> = ({ returnTo = '/budgets', kin
           isbill: true,
           expense_type: 'Expense' as const,
           subtype: 'Fixed' as const,
-          type: frequency === 1 ? ('Monthly' as const) : ('Envelope' as const),
-          rollover: frequency > 1,
+          type: envelope ? ('Envelope' as const) : ('Monthly' as const),
+          rollover: envelope,
           recurring_payment_frequency: frequency,
           // Left out when the form has none.
           ...(defaultBudgetAmount !== undefined ? { default_budget_amount: defaultBudgetAmount } : {}),

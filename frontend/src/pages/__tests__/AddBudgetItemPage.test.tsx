@@ -188,7 +188,7 @@ describe('BillAddForm', () => {
     render();
     await userEvent.type(screen.getByPlaceholderText(/Electric Bill/i), 'Electric');
     await userEvent.type(screen.getByRole('textbox', { name: /^amount/i }), '120');
-    await pickFrequency('Quarterly (3 Months)');
+    await pickFrequency('Quarterly (3 months)');
     const starting = screen.getByLabelText(/envelope starting balance/i);
     await userEvent.clear(starting);
     await userEvent.type(starting, '1,00o');
@@ -202,6 +202,30 @@ describe('BillAddForm', () => {
     expect(arg.rollover_starting_balance).toBeUndefined();
     expect(JSON.parse(JSON.stringify(arg))).not.toHaveProperty('rollover_starting_balance');
     expect(arg.default_budget_amount).toBe(120);
+  });
+
+  // A monthly bill whose amount varies, levelled by an envelope: it saves up, and budgets its
+  // amount each month, which its starting balance doesn't lower.
+  it('creates a monthly bill saved in an envelope as an Envelope that rolls over', async () => {
+    const pickFrequency = async (name: string) => {
+      await userEvent.click(screen.getByRole('combobox', { name: /^frequency/i }));
+      await userEvent.click(await screen.findByRole('option', { name }));
+    };
+    render();
+    await userEvent.type(screen.getByPlaceholderText(/Electric Bill/i), 'Electric');
+    await userEvent.type(screen.getByRole('textbox', { name: /^amount/i }), '260');
+    await pickFrequency('Monthly, saved in an envelope');
+    await userEvent.type(screen.getByLabelText(/envelope starting balance/i), '300');
+    await userEvent.click(screen.getByRole('button', { name: /create bill/i }));
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    expect(mutateAsync.mock.calls[0][0]).toMatchObject({
+      recurring_payment_frequency: 1,
+      type: 'Envelope',
+      rollover: true,
+      rollover_starting_balance: 300,
+      default_budget_amount: 260,
+    });
   });
 
   it('applies selected tags after the bill is created', async () => {

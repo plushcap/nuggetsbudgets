@@ -108,7 +108,7 @@ describe('EditBillsPage (react-hook-form)', () => {
 
   // Every save sent `rollover: frequency > 1`, so a monthly bill that rolls over (made
   // through the API or MCP), once it had history, showed the locked note and refused every save.
-  it("keeps a bill's kind unless its frequency moves across monthly, so a bill with history saves", async () => {
+  it("keeps a bill's kind unless its Frequency changes whether it saves up, so a bill with history saves", async () => {
     const saved = budgetItems[0];
     budgetItems[0] = { ...billItem, rollover: true, type: 'Envelope', definition_locked: true };
     try {
@@ -116,8 +116,10 @@ describe('EditBillsPage (react-hook-form)', () => {
       const nameInput = await screen.findByDisplayValue('Electric');
       // Its history fixes its kind: the frequency says which way it can't go, and why.
       expect(screen.getByRole('combobox', { name: /frequency/i })).toHaveAccessibleDescription(
-        /This bill saves up between payments, so it can’t become monthly: it has transactions or budget history/,
+        /This bill saves up in an envelope, so it can’t be paid from each month’s budget instead: it has transactions or budget history/,
       );
+      // It shows as the monthly envelope it is.
+      expect(screen.getByRole('combobox', { name: /frequency/i })).toHaveTextContent('Monthly, saved in an envelope');
       await userEvent.clear(nameInput);
       await userEvent.type(nameInput, 'Power Bill');
       await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
@@ -125,6 +127,45 @@ describe('EditBillsPage (react-hook-form)', () => {
       expect(updateBudgetItem.mock.calls[0][0].data).toMatchObject({ name: 'Power Bill', rollover: true, type: 'Envelope', recurring_payment_frequency: 1 });
     } finally {
       budgetItems[0] = saved!;
+    }
+  });
+
+  it('makes a monthly bill an envelope when its Frequency is Monthly, saved in an envelope', async () => {
+    budgetItems[0] = { ...billItem, rollover: false, type: 'Monthly', definition_locked: false };
+    try {
+      renderPage();
+      await screen.findByDisplayValue('Electric');
+      await pickFrequency('Monthly, saved in an envelope');
+      expect(screen.getByLabelText(/envelope starting balance/i)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+      await waitFor(() => expect(updateBudgetItem).toHaveBeenCalledTimes(1));
+      expect(updateBudgetItem.mock.calls[0][0].data).toMatchObject({ recurring_payment_frequency: 1, type: 'Envelope', rollover: true });
+    } finally {
+      budgetItems[0] = billItem;
+    }
+  });
+
+  // Its history fixes whether it saves up: only the frequencies of its own kind are offered.
+  it('offers a monthly bill with history no frequency that saves up, and an envelope one no plain Monthly', async () => {
+    const options = async () => {
+      await userEvent.click(screen.getByRole('combobox', { name: /^frequency/i }));
+      const enabled = (await screen.findAllByRole('option')).filter((option) => option.getAttribute('aria-disabled') !== 'true');
+      return enabled.map((option) => option.textContent);
+    };
+    budgetItems[0] = { ...billItem, rollover: false, type: 'Monthly', definition_locked: true };
+    try {
+      const { unmount } = renderPage();
+      await screen.findByDisplayValue('Electric');
+      expect(await options()).toEqual(['Monthly']);
+      unmount();
+      budgetItems[0] = { ...billItem, rollover: true, type: 'Envelope', definition_locked: true };
+      renderPage();
+      await screen.findByDisplayValue('Electric');
+      expect(await options()).toEqual([
+        'Monthly, saved in an envelope', 'Every 2 months', 'Quarterly (3 months)', 'Every 6 months', 'Yearly (12 months)', 'Every 2 years',
+      ]);
+    } finally {
+      budgetItems[0] = billItem;
     }
   });
 
@@ -175,7 +216,7 @@ describe('EditBillsPage (react-hook-form)', () => {
       renderPage();
       await screen.findByDisplayValue('Electric');
       await pickFrequency('Monthly');
-      await pickFrequency('Quarterly (3 Months)');
+      await pickFrequency('Quarterly (3 months)');
       expect(screen.getByLabelText(/envelope target amount/i)).toHaveValue('360.00');
       expect(screen.getByLabelText(/envelope starting balance/i)).toHaveValue('50.00');
 
