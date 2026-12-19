@@ -2,15 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isMainThread, Worker } from 'node:worker_threads';
 import { RetirementFiguresOutOfRange, SIMULATION_WORK_BUDGET, collapseSpending, projectRetirement, retirementModelWarnings, simulationPathsWithinBudget, runProjectionJob, simulateRetirement, simulationPathWork, simulationPathsAllowed, type ProjectionJob, type RetirementModel } from '@nuggets/shared';
 import { DomainError } from '../../domainErrors.js';
-import { MAX_CONCURRENT_SIMULATIONS, MODEL_WARNINGS_INLINE_ROWS, runClaiming, runModelWarnings, runProjection, runSimulation } from '../simulationRunner.js';
-import { account, cashFlow, model, person, spendingItem } from './retirementFixtures.js';
-
-const plan = (): RetirementModel =>
-  model({
-    people: [person({ birth_date: '1962-03-15', planning_age_years: 92 })],
-    accounts: [account({ uuid: 'b', tax_treatment: 'taxable', balance_cents: 80_000_000, expected_return_percent: null, allocation: { stock: 0.6, bond: 0.4, cash: 0 } })],
-    spending: [spendingItem({ monthly_cents: 300_000 })],
-  });
+import { MAX_CONCURRENT_SIMULATIONS, MODEL_WARNINGS_INLINE_ROWS, runModelWarnings, runProjection, runSimulation } from '../simulationRunner.js';
+import { account, cashFlow, model, person, plan, projectionAnswer, spendingItem } from './retirementFixtures.js';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -42,28 +35,6 @@ describe('runSimulation', () => {
     terminate.mockRestore();
   });
 
-  it('answers a worker out of memory as a 503 SIMULATION_FAILED refusal, not a bare error', async () => {
-    // A 16 MB heap can't hold a model with 300,000 budget lines (the worker reads it into its own heap).
-    const heavy = { ...plan(), spending: Array.from({ length: 300_000 }, (_, i) => spendingItem({ budget_item_uuid: `item-${i}`, name: `Item ${i}`, monthly_cents: 1 })) };
-    const refused = await runSimulation(heavy, { paths: 100 }, 60_000, { resourceLimits: { maxOldGenerationSizeMb: 16 } }).catch((err: unknown) => err);
-    expect(refused).toBeInstanceOf(DomainError);
-    expect(refused).toMatchObject({ status: 503, code: 'SIMULATION_FAILED' });
-    // The slot is given back.
-    await expect(runSimulation(plan(), { paths: 100, solve_spending: false })).resolves.toMatchObject({ paths: 100 });
-  }, 60_000);
-
-  it('answers a projection’s and a claiming search’s worker out of memory as SIMULATION_FAILED too', async () => {
-    const heavy = { ...plan(), spending: Array.from({ length: 300_000 }, (_, i) => spendingItem({ budget_item_uuid: `item-${i}`, name: `Item ${i}`, monthly_cents: 1 })) };
-    const small = { resourceLimits: { maxOldGenerationSizeMb: 16 } };
-    const answer = { plan: { uuid: 'p', name: 'P', is_scenario: false, base_plan_uuid: 'p' }, model: heavy } as unknown as ProjectionJob['answer'];
-    const projection = await runProjection({ answer, detail: 'summary', simulation: null }, 901, small).catch((err: unknown) => err);
-    expect(projection).toMatchObject({ status: 503, code: 'SIMULATION_FAILED' });
-    const claiming = await runClaiming(heavy, answer.plan, 902, small).catch((err: unknown) => err);
-    expect(claiming).toMatchObject({ status: 503, code: 'SIMULATION_FAILED' });
-    // Each user's turn is given back.
-    await expect(runClaiming(plan(), answer.plan, 902)).resolves.toMatchObject({ plan: { uuid: 'p' } });
-  }, 120_000);
-
   it('ends the worker when the request is given up, and frees its slot', async () => {
     const terminate = vi.spyOn(Worker.prototype, 'terminate');
     const gone = new AbortController();
@@ -83,10 +54,7 @@ describe('runSimulation', () => {
 
 describe('runProjection', () => {
   const job = (m: RetirementModel, simulation: ProjectionJob['simulation'] = null): ProjectionJob => ({
-    answer: { plan: { uuid: 'p', name: 'Plan', is_scenario: false, base_plan_uuid: 'p' }, model: m, people: [], accounts: [], spending: [], income_items: [], paycheck_hints: [], cash_flows: [], removed_cash_flows: [],
-    liabilities: [],
-    spending_basis: { window_start: '2025-11-01', window_end: '2026-10-31', unreviewed: { count: 0, cents: 0 }, archived: { count: 0, monthly_cents: 0, names: [] }, loan_transfers: { count: 0, monthly_cents: 0 } },
-    money: { currency: 'USD', us: true }, warnings: [] },
+    answer: projectionAnswer(m),
     detail: 'summary',
     simulation,
   });
