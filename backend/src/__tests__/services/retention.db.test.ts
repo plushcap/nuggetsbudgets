@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { randomBytes, randomUUID } from 'crypto';
 import { promises as fsp, readdirSync } from 'fs';
 import os from 'os';
@@ -19,6 +19,17 @@ import {
   runRetention,
   type RetentionPolicy,
 } from '../../services/maintenance/retention.js';
+
+// withTenant, but for a ledger a test says can't be read.
+const unreadable = vi.hoisted(() => ({ tenantId: null as number | null }));
+vi.mock('../../db/withTenant.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../db/withTenant.js')>();
+  const withTenant: typeof original.withTenant = async (tenantId, ...rest) => {
+    if (tenantId === unreadable.tenantId) throw new Error('the ledger can’t be read');
+    return original.withTenant(tenantId, ...rest);
+  };
+  return { ...original, withTenant };
+});
 
 /**
  * The daily retention job deletes exactly what has outlived its use:
@@ -194,6 +205,7 @@ describe('Retention', () => {
     });
 
     afterEach(async () => {
+      unreadable.tenantId = null;
       await fsp.rm(dir, { recursive: true, force: true });
     });
 
@@ -248,8 +260,10 @@ describe('Retention', () => {
 
     it('removes at most batchSize * maxBatches a run, and stops when asked to', async () => {
       for (let i = 0; i < 4; i++) await file(`${randomUUID()}_receipt.pdf`);
+      unreadable.tenantId = b.tenantId; // stopped before a ledger is read: this would fail it
       expect(await purgeOrphanAttachmentFiles(dir, { shouldStop: () => true })).toBe(0);
       expect(await left()).toHaveLength(5);
+      unreadable.tenantId = null;
       // Asked to once the first file has gone: the rest stay.
       expect(await purgeOrphanAttachmentFiles(dir, { shouldStop: () => readdirSync(dir).length < 5 })).toBe(1);
       expect(await left()).toHaveLength(4);
@@ -259,14 +273,34 @@ describe('Retention', () => {
       expect(await left()).toEqual([kept]);
     });
 
-    it('leaves the rest for the next run once a backup is being made', async () => {
-      for (let i = 0; i < 3; i++) await file(`${randomUUID()}_receipt.pdf`);
-      expect(await purgeOrphanAttachmentFiles(dir, { backupRunning: () => true })).toBe(0);
-      // One that starts once the first file has gone.
-      expect(await purgeOrphanAttachmentFiles(dir, { backupRunning: () => readdirSync(dir).length < 4 })).toBe(1);
-      expect(await left()).toHaveLength(3);
-      expect(await purgeOrphanAttachmentFiles(dir, { backupRunning: () => false })).toBe(2);
+    it('waits while a backup is being made, then goes on; asked to stop, it stops waiting', async () => {
+      for (let i = 0; i < 2; i++) await file(`${randomUUID()}_receipt.pdf`);
+      // A backup that starts once the first file has gone, and is made by the third look.
+      const seen: number[] = [];
+      const backupRunning = () => {
+        const files = readdirSync(dir).length;
+        if (files < 3) seen.push(files);
+        return files < 3 && seen.length < 3;
+      };
+      expect(await purgeOrphanAttachmentFiles(dir, { backupRunning })).toBe(2);
+      expect(seen).toEqual([2, 2, 2]); // nothing went while it was being made
       expect(await left()).toEqual([kept]);
+
+      const orphan = await file(`${randomUUID()}_receipt.pdf`);
+      let looks = 0;
+      const stopping = { backupRunning: () => ++looks > 0, shouldStop: () => looks > 1 };
+      expect(await purgeOrphanAttachmentFiles(dir, stopping)).toBe(0);
+      expect(await left()).toEqual([kept, orphan].sort());
+    });
+
+    it("removes nothing, and fails, when a ledger's rows can't be read", async () => {
+      await file(`${randomUUID()}_receipt.pdf`);
+      const named = await file(await onMerchant(b)); // the ledger whose names it can't know
+      const before = await left();
+      unreadable.tenantId = b.tenantId;
+      await expect(purgeOrphanAttachmentFiles(dir)).rejects.toThrow('the ledger can’t be read');
+      expect(await left()).toEqual(before);
+      expect(before).toContain(named);
     });
 
     it('counts only the files it removes against the bound, not the ones it leaves', async () => {
@@ -289,18 +323,25 @@ describe('Retention', () => {
       expect(await left()).toEqual([orphan]);
     });
 
-    it('fails when a file can’t be removed', async () => {
-      await file(`${randomUUID()}_receipt.pdf`);
+    it.each(['lstat', 'unlink'] as const)('fails when %s fails on a file, after removing the rest, and names no file', async (call) => {
+      const orphans: string[] = [];
+      for (let i = 0; i < 3; i++) orphans.push(await file(`${randomUUID()}_receipt.pdf`));
+      orphans.sort();
+      const real = fsp[call] as (at: string) => Promise<unknown>;
+      // The first fails; the second went meanwhile (its attachment's delete removed it), which is no failure.
+      const spy = vi.spyOn(fsp, call).mockImplementation((async (at: string) => {
+        const code = { [orphans[0]]: 'EACCES', [orphans[1]]: 'ENOENT' }[path.basename(at)];
+        if (code) throw Object.assign(new Error(`${code}: ${call} '${at}'`), { code });
+        return real(at);
+      }) as never);
       try {
-        // Not writable: the file can't be unlinked. Not searchable: it can't even be looked at.
-        for (const mode of [0o555, 0o444]) {
-          await fsp.chmod(dir, mode);
-          await expect(purgeOrphanAttachmentFiles(dir)).rejects.toThrow(/could not remove others \(EACCES\)/);
-        }
+        await expect(purgeOrphanAttachmentFiles(dir)).rejects.toMatchObject({
+          message: 'Removed 1 attachment files no row names; could not remove others (EACCES)',
+        });
       } finally {
-        await fsp.chmod(dir, 0o755);
+        spy.mockRestore();
       }
-      expect(await left()).toHaveLength(2);
+      expect(await left()).toEqual([kept, orphans[0], orphans[1]].sort());
     });
 
     it("runs in runRetention given the directory; a directory that isn't there has none, one that can't be read fails the job", async () => {

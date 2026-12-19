@@ -38,10 +38,12 @@
  * at most `maxBatches` of them per run, so a first run over a long backlog neither holds
  * locks for long nor runs for ever: the rest goes the next day. Ledger jobs run in that
  * ledger's transaction (getDb(), RLS-scoped), the organization job in that
- * organization's (withOrganization, RLS-scoped), and the global one on globalDb.
+ * organization's (withOrganization, RLS-scoped), and the global ones on globalDb. The files go
+ * one at a time, as many a run at most, after every ledger's rows have been read.
  */
 
 import { promises as fsp } from 'fs';
+import { setTimeout as sleep } from 'timers/promises';
 import { sql, type RawBuilder } from 'kysely';
 import { getDb, globalDb, withOrganization, withTenant } from '../../db/withTenant.js';
 import { getAllOrganizationIds } from '../../db/forEachTenant.js';
@@ -74,6 +76,9 @@ export const DEFAULT_LIMITS: RetentionLimits = { batchSize: 500, maxBatches: 50 
 /** An image, or an attachment's file, nothing points at is kept this long after it was stored. */
 const ORPHAN_GRACE_HOURS = 24;
 
+/** While a backup is being made, the attachment files' job looks this often whether it has been. */
+const BACKUP_POLL_MS = 1000;
+
 /** The retention settings (see the module comment); checked at startup too (index.ts). */
 export function retentionPolicy(env: NodeJS.ProcessEnv = process.env): RetentionPolicy {
   return {
@@ -103,13 +108,13 @@ export interface RetentionOptions {
   attachmentUploadDir?: string | undefined;
   /**
    * Whether a backup is being made (BackupService.isBackupInProgress): the attachment_files job
-   * then leaves the rest for the next run, since a backup starts again when a file it listed
-   * goes before it is read, and fails after a few times.
+   * waits until it has been, since a backup starts again when a file it listed goes before it
+   * is read, and fails after a few times.
    */
   backupRunning?: (() => boolean) | undefined;
 }
 
-/** Rows deleted, by job. */
+/** Rows (or files) deleted, by job. */
 export type RetentionCounts = Record<string, number>;
 
 const daysAgo = (days: number) => sql`now() - make_interval(days => ${days})`;
@@ -219,7 +224,7 @@ export async function purgeOldBackupRuns(fileNames: readonly string[], options: 
  * names, last written more than a day ago: at most `batchSize * maxBatches` a run. Every
  * ledger's rows are read first, whatever `tenantIds` says: one that can't be read fails the
  * job, and nothing goes. A file that can't be removed fails it too, after the rest have gone.
- * It stops while a backup is being made (`backupRunning`).
+ * It waits while a backup is being made (`backupRunning`).
  *
  * While the database names none of the directory's files, nothing goes either, with a
  * warning: that is a new database beside an old uploads volume (or a deployment whose every
@@ -228,6 +233,7 @@ export async function purgeOldBackupRuns(fileNames: readonly string[], options: 
  */
 export async function purgeOrphanAttachmentFiles(uploadDir: string, options: RetentionOptions = {}): Promise<number> {
   const opts = withDefaults(options);
+  const writtenBefore = Date.now() - ORPHAN_GRACE_HOURS * 3_600_000;
   let names: string[];
   try {
     names = (await fsp.readdir(uploadDir)).filter(isAttachmentFileName);
@@ -251,15 +257,11 @@ export async function purgeOrphanAttachmentFiles(uploadDir: string, options: Ret
   }
 
   const bound = opts.limits.batchSize * opts.limits.maxBatches;
-  const writtenBefore = Date.now() - ORPHAN_GRACE_HOURS * 3_600_000;
   const failures = new Set<string>();
   let removed = 0;
   for (const name of unnamed) {
+    while (opts.backupRunning?.() && !opts.shouldStop()) await sleep(BACKUP_POLL_MS);
     if (opts.shouldStop()) break;
-    if (opts.backupRunning?.()) {
-      logger.info({ job: 'attachment_files', deleted: removed }, 'A backup is being made; the rest of the files go next run');
-      break;
-    }
     const file = storedFilePath(name, uploadDir);
     if (file === null) continue;
     try {
@@ -405,9 +407,9 @@ export async function purgeTenant(
 }
 
 /**
- * One retention run: the global jobs (the attachment files' among them), then every
- * organization's, then every ledger's (suspended ones too). A job that fails is logged and
- * the others still run; the run then throws, so the scheduler records it.
+ * One retention run: the global jobs, then every organization's, then every ledger's (suspended
+ * ones too), then the attachment files'. A job that fails is logged and the others still run;
+ * the run then throws, so the scheduler records it.
  */
 export async function runRetention(policy: RetentionPolicy, options: RetentionOptions = {}): Promise<RetentionCounts> {
   const opts = withDefaults(options);
@@ -429,10 +431,6 @@ export async function runRetention(policy: RetentionPolicy, options: RetentionOp
   await attempt('sessions', async () => add('sessions', await purgeEndedSessions(policy, opts)));
   const { backupFileNames } = opts;
   if (backupFileNames) await attempt('backup_runs', async () => add('backup_runs', await purgeOldBackupRuns(await backupFileNames(), opts)));
-  const { attachmentUploadDir } = opts;
-  if (attachmentUploadDir) {
-    await attempt('attachment_files', async () => add('attachment_files', await purgeOrphanAttachmentFiles(attachmentUploadDir, opts)));
-  }
   counts.organization_price_sync_runs = 0;
   for (const organizationId of opts.organizationIds ?? (await getAllOrganizationIds())) {
     await attempt(`organization ${organizationId}`, async () =>
@@ -443,6 +441,11 @@ export async function runRetention(policy: RetentionPolicy, options: RetentionOp
     await attempt(`tenant ${tenantId}`, async () => {
       for (const [job, n] of Object.entries(await purgeTenant(tenantId, policy, opts))) add(job, n);
     }, { tenantId });
+  }
+  // Last: it may wait for a backup, which the others needn't.
+  const { attachmentUploadDir } = opts;
+  if (attachmentUploadDir) {
+    await attempt('attachment_files', async () => add('attachment_files', await purgeOrphanAttachmentFiles(attachmentUploadDir, opts)));
   }
 
   logger.info({ deleted: counts, failed: failures, stopped: opts.shouldStop() || undefined }, 'Retention run finished');

@@ -444,7 +444,8 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   removes an attachment file no record names, a day or more after it was written, those left
   from before included. **If you restore the database by hand, restore the uploads directory
   with it**, before starting the server: a file the database doesn't name is removed. Restoring
-  a backup, in the app or with the restore command, does both.
+  a backup, in the app or with the restore command, does both; run one that was cut short
+  while it replaced the data again.
 - The retirement plan held all of a 401(k)'s money from the member to the deferral limit
   (402(g)), so after-tax money past it was cut, and a plan of a mega backdoor Roth paid in far
   less than it should. After-tax money is now held only to the plan's yearly limit (415(c)),

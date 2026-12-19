@@ -10,6 +10,8 @@ import type { RetentionOptions } from '../../services/maintenance/retention.js';
 describe('MaintenanceScheduler', () => {
   const MIN = 60_000;
   const DAY = 24 * 60 * MIN;
+  // What the jobs that need them get: the backup directory's names, the uploads directory, whether a backup runs.
+  const inputs = { backupFileNames: async () => [], attachmentUploadDir: '/app/uploads', backupRunning: () => false };
 
   afterEach(() => {
     vi.useRealTimers();
@@ -19,9 +21,7 @@ describe('MaintenanceScheduler', () => {
   it('runs 10 minutes after it starts, then every 24 hours', async () => {
     vi.useFakeTimers();
     const run = vi.fn(async (_policy: unknown, _options: RetentionOptions) => ({ sessions: 2 }));
-    const backupFileNames = async () => [];
-    const backupRunning = () => false;
-    const scheduler = new MaintenanceScheduler({ run, backupFileNames, attachmentUploadDir: '/app/uploads', backupRunning });
+    const scheduler = new MaintenanceScheduler({ ...inputs, run });
     await scheduler.startScheduler();
     expect(scheduler.getStatus().nextRunAt?.getTime()).toBe(Date.now() + 10 * MIN);
 
@@ -30,8 +30,7 @@ describe('MaintenanceScheduler', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(run).toHaveBeenCalledTimes(1);
     expect(run.mock.calls[0][0]).toEqual({ sessionDays: 30, notificationDays: 90, notificationDeliveryDays: 365, syncLogDays: 180 });
-    // The jobs that need them get the backup directory's names, the uploads directory and whether a backup runs.
-    expect(run.mock.calls[0][1]).toMatchObject({ backupFileNames, attachmentUploadDir: '/app/uploads', backupRunning });
+    expect(run.mock.calls[0][1]).toMatchObject(inputs);
     expect(scheduler.getStatus()).toMatchObject({ lastRunOutcome: 'success', running: false });
     expect(scheduler.getStatus()).not.toHaveProperty('lastRunDeleted');
 
@@ -50,7 +49,7 @@ describe('MaintenanceScheduler', () => {
     const run = vi.fn(async () => {
       throw new Error('database away');
     });
-    const scheduler = new MaintenanceScheduler({ run, firstRunDelayMs: 1000, intervalMs: DAY });
+    const scheduler = new MaintenanceScheduler({ ...inputs, run, firstRunDelayMs: 1000, intervalMs: DAY });
     await scheduler.startScheduler();
     await vi.advanceTimersByTimeAsync(1000);
     expect(scheduler.getStatus().lastRunOutcome).toBe('failed');
@@ -69,7 +68,7 @@ describe('MaintenanceScheduler', () => {
         finish = () => resolve({});
       });
     });
-    const scheduler = new MaintenanceScheduler({ run, firstRunDelayMs: 1000, intervalMs: 5000 });
+    const scheduler = new MaintenanceScheduler({ ...inputs, run, firstRunDelayMs: 1000, intervalMs: 5000 });
     await scheduler.startScheduler();
     await vi.advanceTimersByTimeAsync(1000);
     expect(scheduler.getStatus().running).toBe(true);
@@ -89,7 +88,7 @@ describe('MaintenanceScheduler', () => {
 
   it('refuses to start with invalid retention settings', async () => {
     process.env.RETENTION_SESSION_DAYS = '0';
-    const scheduler = new MaintenanceScheduler({ run: vi.fn() });
+    const scheduler = new MaintenanceScheduler({ ...inputs, run: vi.fn() });
     await expect(scheduler.startScheduler()).rejects.toThrow('RETENTION_SESSION_DAYS must be a whole number from 1');
     expect(scheduler.getStatus().nextRunAt).toBeNull();
   });
