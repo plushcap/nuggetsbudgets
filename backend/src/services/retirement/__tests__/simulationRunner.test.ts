@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fork } from 'node:child_process';
+import path from 'node:path';
 import { isMainThread, Worker } from 'node:worker_threads';
 import { RetirementFiguresOutOfRange, SIMULATION_WORK_BUDGET, collapseSpending, projectRetirement, retirementModelWarnings, simulationPathsWithinBudget, runProjectionJob, simulateRetirement, simulationPathWork, simulationPathsAllowed, type ProjectionJob, type RetirementModel } from '@nuggets/shared';
 import { DomainError } from '../../domainErrors.js';
-import { MAX_CONCURRENT_SIMULATIONS, MODEL_WARNINGS_INLINE_ROWS, runClaiming, runModelWarnings, runProjection, runSimulation } from '../simulationRunner.js';
+import { MAX_CONCURRENT_SIMULATIONS, MODEL_WARNINGS_INLINE_ROWS, runModelWarnings, runProjection, runSimulation } from '../simulationRunner.js';
 import { account, cashFlow, model, person, spendingItem } from './retirementFixtures.js';
+import { STARVED_PROCESS_FLAGS, type StarvedAnswers } from './starvedWorkers.js';
 
 const plan = (): RetirementModel =>
   model({
@@ -42,28 +45,6 @@ describe('runSimulation', () => {
     terminate.mockRestore();
   });
 
-  it('answers a worker out of memory as a 503 SIMULATION_FAILED refusal, not a bare error', async () => {
-    // A 16 MB heap can't hold a model with 300,000 budget lines (the worker reads it into its own heap).
-    const heavy = { ...plan(), spending: Array.from({ length: 300_000 }, (_, i) => spendingItem({ budget_item_uuid: `item-${i}`, name: `Item ${i}`, monthly_cents: 1 })) };
-    const refused = await runSimulation(heavy, { paths: 100 }, 60_000, { resourceLimits: { maxOldGenerationSizeMb: 16 } }).catch((err: unknown) => err);
-    expect(refused).toBeInstanceOf(DomainError);
-    expect(refused).toMatchObject({ status: 503, code: 'SIMULATION_FAILED' });
-    // The slot is given back.
-    await expect(runSimulation(plan(), { paths: 100, solve_spending: false })).resolves.toMatchObject({ paths: 100 });
-  }, 60_000);
-
-  it('answers a projection’s and a claiming search’s worker out of memory as SIMULATION_FAILED too', async () => {
-    const heavy = { ...plan(), spending: Array.from({ length: 300_000 }, (_, i) => spendingItem({ budget_item_uuid: `item-${i}`, name: `Item ${i}`, monthly_cents: 1 })) };
-    const small = { resourceLimits: { maxOldGenerationSizeMb: 16 } };
-    const answer = { plan: { uuid: 'p', name: 'P', is_scenario: false, base_plan_uuid: 'p' }, model: heavy } as unknown as ProjectionJob['answer'];
-    const projection = await runProjection({ answer, detail: 'summary', simulation: null }, 901, small).catch((err: unknown) => err);
-    expect(projection).toMatchObject({ status: 503, code: 'SIMULATION_FAILED' });
-    const claiming = await runClaiming(heavy, answer.plan, 902, small).catch((err: unknown) => err);
-    expect(claiming).toMatchObject({ status: 503, code: 'SIMULATION_FAILED' });
-    // Each user's turn is given back.
-    await expect(runClaiming(plan(), answer.plan, 902)).resolves.toMatchObject({ plan: { uuid: 'p' } });
-  }, 120_000);
-
   it('ends the worker when the request is given up, and frees its slot', async () => {
     const terminate = vi.spyOn(Worker.prototype, 'terminate');
     const gone = new AbortController();
@@ -79,6 +60,48 @@ describe('runSimulation', () => {
       MAX_CONCURRENT_SIMULATIONS,
     );
   }, 60_000);
+});
+
+/** What starvedWorkers.ts answers, run in a process of its own (why is there). */
+function starvedAnswers(): Promise<StarvedAnswers> {
+  return new Promise((resolve, reject) => {
+    const child = fork(path.join(import.meta.dirname, 'starvedWorkers.ts'), {
+      execArgv: STARVED_PROCESS_FLAGS,
+      // A --max-old-space-size in NODE_OPTIONS would win over the workers' own limits.
+      env: { ...process.env, NODE_OPTIONS: '' },
+      silent: true,
+      timeout: 100_000,
+    });
+    let answers: StarvedAnswers | undefined;
+    let output = '';
+    const keep = (chunk: Buffer) => {
+      output = (output + chunk.toString()).slice(-4_000);
+    };
+    child.stdout?.on('data', keep);
+    child.stderr?.on('data', keep);
+    child.once('message', (message) => {
+      answers = message as StarvedAnswers;
+    });
+    child.once('error', reject);
+    child.once('close', (code, signal) => {
+      if (answers) resolve(answers);
+      else reject(new Error(`The starved workers' process ended (${signal ?? code}) without its answers:\n${output}`));
+    });
+  });
+}
+
+describe('a worker out of memory', () => {
+  it('is a 503 SIMULATION_FAILED refusal, not a bare error, and gives back its slot and its user’s turn', async () => {
+    const { small, starved, causes, after } = await starvedAnswers();
+    // The heap is enough for the engine: it is the 300,000 budget lines the worker can't hold.
+    expect(small).toEqual({ simulation: { answered: true }, projection: { answered: true }, claiming: { answered: true } });
+    const refused = { answered: false, domainError: true, status: 503, code: 'SIMULATION_FAILED' };
+    expect(starved).toEqual({ simulation: refused, projection: refused, claiming: refused });
+    expect(causes).toEqual(Array.from({ length: 3 }, () => 'ERR_WORKER_OUT_OF_MEMORY'));
+    // Every slot is free again, and both users may run another.
+    expect(after).toEqual(Array.from({ length: after.length }, () => ({ answered: true })));
+    expect(after.length).toBeGreaterThanOrEqual(MAX_CONCURRENT_SIMULATIONS);
+  }, 120_000);
 });
 
 describe('runProjection', () => {
