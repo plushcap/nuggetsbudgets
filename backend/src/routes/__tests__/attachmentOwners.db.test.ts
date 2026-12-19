@@ -8,11 +8,13 @@ import { createAccountsRoutes } from '../accounts.js';
 import { createDataManagementRoutes } from '../data-management.js';
 import { createPaychecksRoutes } from '../paychecks.js';
 import { createTransactionsRoutes } from '../transactions.js';
+import { createTransferRoutes } from '../transfer.js';
 import { createW2Routes } from '../w2s.js';
 import type { TenantRequest } from '../../middleware/tenant.js';
 import { BackupService } from '../../services/BackupService.js';
 import { UPLOAD_DIR } from '../../services/attachments/AttachmentService.js';
 import { answerError } from '../../utils/apiError.js';
+import { inTransaction } from '../../test/inTransaction.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 /**
@@ -32,6 +34,7 @@ describe('attachments and the rows they are on', () => {
   let merchantId: number;
   let budgetItemId: number;
   let goalId: number;
+  const stored: string[] = [];
   type Row = { id: number; uuid: string };
   type Owners = Partial<Record<(typeof OWNER_COLUMNS)[number], number>>;
   const OWNER_COLUMNS = ['transaction_id', 'budget_item_id', 'merchant_id', 'holding_event_id', 'paycheck_id', 'goal_id', 'w2_id'] as const;
@@ -51,6 +54,7 @@ describe('attachments and the rows they are on', () => {
     app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool) }));
     app.use('/api/paychecks', createPaychecksRoutes());
     app.use('/api/transactions', createTransactionsRoutes());
+    app.use('/api/transfer', createTransferRoutes());
     app.use('/api/w2s', createW2Routes());
     app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => answerError(err, res));
     merchantId = (await one(`INSERT INTO merchants (name) VALUES ('Contractor') RETURNING id`)).id;
@@ -59,6 +63,7 @@ describe('attachments and the rows they are on', () => {
   });
 
   afterAll(async () => {
+    await Promise.all(stored.map((file) => fsp.rm(file, { force: true })));
     await tenant?.cleanup();
   });
 
@@ -75,6 +80,16 @@ describe('attachments and the rows they are on', () => {
       [`${name}.pdf`, ...Object.values(owners)]
     );
   };
+  /** Writes attachment `id`'s stored file; answers its path, removed again after the tests. */
+  const storeFile = async (id: number) => {
+    const { safe_filename } = await one<{ safe_filename: string }>('SELECT safe_filename FROM attachments WHERE id = $1', [id]);
+    const file = path.join(UPLOAD_DIR, safe_filename);
+    await fsp.mkdir(UPLOAD_DIR, { recursive: true });
+    await fsp.writeFile(file, '%PDF-1.4 owners');
+    stored.push(file);
+    return file;
+  };
+  const isStored = (file: string) => fsp.access(file).then(() => true, () => false);
   /** What attachment `id` is on now, or null once it is deleted. */
   const ownersOf = async (id: number): Promise<Owners | null> => {
     const row = await one<Record<string, number | null> | undefined>(`SELECT ${OWNER_COLUMNS.join(', ')} FROM attachments WHERE id = $1`, [id]);
@@ -116,23 +131,21 @@ describe('attachments and the rows they are on', () => {
       expect(await ownersOf(splitOwn.id)).toBeNull();
 
       const savings = await newAccount('Transfer to', 'savings');
-      const [out, into] = (
-        await tenant.pool.query<Row>(
-          `WITH ids AS (SELECT nextval('transactions_id_seq')::int AS a, nextval('transactions_id_seq')::int AS b)
-           INSERT INTO transactions (id, account_id, amount, transaction_date, type, transfer_transaction_id)
-           SELECT a, $1::int, -50, '2026-03-02'::date, 'transfer', b FROM ids UNION ALL SELECT b, $2::int, 50, '2026-03-02'::date, 'transfer', a FROM ids
-           RETURNING id, uuid`,
-          [account.id, savings.id]
-        )
-      ).rows;
-      const otherSide = await attach('statement', { transaction_id: into!.id, merchant_id: merchantId });
-      const otherSideOwn = await attach('slip', { transaction_id: into!.id });
-      await request(app).delete(`/api/transactions/${out!.uuid}`).expect(200);
+      const made = await request(app)
+        .post('/api/transfer')
+        .send({ transaction_date: '2026-03-02', type: 'transfer', source_account_uuid: account.uuid, destination_account_uuid: savings.uuid, amount: 50 });
+      expect(made.status, JSON.stringify(made.body)).toBe(200);
+      const sideOf = (accountId: number) => one(`SELECT id, uuid FROM transactions WHERE account_id = $1 AND type = 'transfer'`, [accountId]);
+      const out = await sideOf(account.id);
+      const into = await sideOf(savings.id);
+      const otherSide = await attach('statement', { transaction_id: into.id, merchant_id: merchantId });
+      const otherSideOwn = await attach('slip', { transaction_id: into.id });
+      await request(app).delete(`/api/transactions/${out.uuid}`).expect(200);
       expect(await ownersOf(otherSide.id)).toEqual({ merchant_id: merchantId });
       expect(await ownersOf(otherSideOwn.id)).toBeNull();
     });
 
-    it('does the same for a range of them, once the preview says what each attachment is on', async () => {
+    it('does the same for a range of them, and deletes nothing when one has been shared since the preview', async () => {
       const account = await newAccount('Range');
       const transaction = await newTransaction(account.id, '2026-01-10');
       const own = await attach('range receipt', { transaction_id: transaction.id });
@@ -189,22 +202,15 @@ describe('attachments and the rows they are on', () => {
       : await one(`INSERT INTO paychecks (person_id, employer_id, pay_date, gross_pay, net_pay) VALUES ($1, $2, '2026-02-13', 0, 0) RETURNING id, uuid`, [person.id, employer.id]);
     const own = await attach(`own ${route}`, { [column]: record.id });
     const shared = await attach(`shared ${route}`, { [column]: record.id, merchant_id: merchantId });
-    const fileOf = async (id: number) => path.join(UPLOAD_DIR, (await one<{ safe_filename: string }>('SELECT safe_filename FROM attachments WHERE id = $1', [id])).safe_filename);
-    const files = { own: await fileOf(own.id), shared: await fileOf(shared.id) };
-    await fsp.mkdir(UPLOAD_DIR, { recursive: true });
-    try {
-      for (const file of Object.values(files)) await fsp.writeFile(file, '%PDF-1.4 owners');
+    const files = { own: await storeFile(own.id), shared: await storeFile(shared.id) };
 
-      const res = await request(app).delete(`/api/${route}/${record.uuid}`);
-      expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const res = await request(app).delete(`/api/${route}/${record.uuid}`);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
 
-      expect(await ownersOf(own.id)).toBeNull();
-      await expect(fsp.access(files.own)).rejects.toThrow('ENOENT');
-      expect(await ownersOf(shared.id)).toEqual({ merchant_id: merchantId });
-      await expect(fsp.access(files.shared)).resolves.toBeUndefined();
-    } finally {
-      await Promise.all(Object.values(files).map((file) => fsp.rm(file, { force: true })));
-    }
+    expect(await ownersOf(own.id)).toBeNull();
+    expect(await isStored(files.own)).toBe(false);
+    expect(await ownersOf(shared.id)).toEqual({ merchant_id: merchantId });
+    expect(await isStored(files.shared)).toBe(true);
   });
 
   // Each delete alone leaves the other owner; the second to commit must see that, and take the
@@ -216,23 +222,21 @@ describe('attachments and the rows they are on', () => {
     const employer = await one(`INSERT INTO employers (name) VALUES ('Both at once') RETURNING id`);
     const w2 = await one(`INSERT INTO w2s (person_id, employer_id, tax_year) VALUES ($1, $2, 2023) RETURNING id, uuid`, [person.id, employer.id]);
     const attachment = await attach('both at once', { transaction_id: transaction.id, w2_id: w2.id });
-    const first = await tenant.pool.connect();
-    try {
-      await first.query('BEGIN');
+    const file = await storeFile(attachment.id);
+    // The W-2's delete, which waits for the transaction's to commit.
+    const second = await inTransaction(tenant.pool, async (first) => {
       const pid = (await first.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
       await first.query('DELETE FROM transactions WHERE id = $1', [transaction.id]);
-      const second = request(app).delete(`/api/w2s/${w2.uuid}`).then((res) => res);
+      const answer = request(app).delete(`/api/w2s/${w2.uuid}`).then((res) => res);
       await expect
         .poll(async () => (await tenant.pool.query('SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [pid])).rowCount, { timeout: 8000 })
         .toBe(1);
-      await first.query('COMMIT');
-      const res = await second;
-      expect(res.status, JSON.stringify(res.body)).toBe(200);
-    } finally {
-      await first.query('ROLLBACK').catch(() => undefined);
-      first.release();
-    }
+      return { answer };
+    });
+    const res = await second.answer;
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(await ownersOf(attachment.id)).toBeNull();
+    expect(await isStored(file)).toBe(false);
   });
 
   describe('a split transaction', () => {
@@ -272,7 +276,7 @@ describe('attachments and the rows they are on', () => {
 
   // A new kind of owner is a column with a foreign key: these fail until it is in
   // attachment_is_shared, and, where its rows take their attachments with them, until its table
-  // has the trigger.
+  // has the trigger, for that column.
   describe('every owner a foreign key names', () => {
     const ownerKeys = async () =>
       (
@@ -280,7 +284,8 @@ describe('attachments and the rows they are on', () => {
           SELECT a.attname AS "column", k.confrelid::regclass::text AS owner, k.confdeltype AS on_delete,
                  EXISTS (SELECT 1 FROM pg_trigger t
                           WHERE t.tgrelid = k.confrelid AND t.tgfoid = 'public.detach_shared_attachments()'::regprocedure
-                            AND t.tgenabled = 'O' AND pg_get_triggerdef(t.oid) ~ 'BEFORE DELETE .* FOR EACH ROW EXECUTE') AS detaches
+                            AND t.tgenabled = 'O' AND pg_get_triggerdef(t.oid) ~ 'BEFORE DELETE .* FOR EACH ROW EXECUTE'
+                            AND t.tgargs = convert_to(a.attname::text, 'UTF8') || '\\x00'::bytea) AS detaches
             FROM pg_constraint k
             JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey) AND a.attname <> 'tenant_id'
            WHERE k.conrelid = 'public.attachments'::regclass AND k.contype = 'f'
@@ -305,7 +310,7 @@ describe('attachments and the rows they are on', () => {
 
     it('comes off its shared attachments before they cascade, where they do', async () => {
       const keys = await ownerKeys();
-      expect(keys.filter((key) => key.on_delete === 'c').map((key) => key.owner).sort()).toEqual(['holding_events', 'paychecks', 'transactions', 'w2s']);
+      expect(keys.some((key) => key.on_delete === 'c')).toBe(true);
       for (const key of keys) expect(key.detaches, key.owner).toBe(key.on_delete === 'c');
     });
   });

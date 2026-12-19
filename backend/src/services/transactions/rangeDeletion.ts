@@ -107,8 +107,8 @@ export interface DeletionTotals {
  * The fingerprint (`contents`) is a digest of what the deletion removes, as the people of
  * the ledger see it: the transactions and their splits, and what goes with them, by the
  * polymorphic-reference trigger or ON DELETE CASCADE: their tags, annotations, attachments,
- * bill links and paycheck deposit links. (An attachment on something else too, which each other
- * column naming an owner says, only comes off them.) Their content, not their bookkeeping: a bank sync
+ * bill links and paycheck deposit links. An attachment on something else too stays there, so
+ * whether it is one is part of it. Their content, not their bookkeeping: a bank sync
  * rewrites every row the bank sends again (import_imported_at, and so updated_at), changed or
  * not, so a version column would turn every sync into a change. Each row is jsonb, which prints
  * a date as YYYY-MM-DD whatever the session's DateStyle, but a timestamptz in the session's
@@ -157,8 +157,8 @@ async function deletionNow(range: DeletionRange) {
                'transaction', at.transaction_id, 'name', at.name, 'original_filename', at.original_filename,
                'file', at.safe_filename, 'size', at.file_size, 'mime_type', at.mime_type,
                'bill_date', at.bill_date, 'notes', at.notes, 'attachment_type', at.attachment_type,
-               'merchant', at.merchant_id, 'budget_item', at.budget_item_id, 'holding_event', at.holding_event_id,
-               'paycheck', at.paycheck_id, 'goal', at.goal_id, 'w2', at.w2_id
+               'merchant', at.merchant_id, 'budget_item', at.budget_item_id,
+               'shared', attachment_is_shared(at)
              )::text) FROM attachments at
        WHERE at.transaction_id IN (SELECT id FROM removed)
       UNION ALL

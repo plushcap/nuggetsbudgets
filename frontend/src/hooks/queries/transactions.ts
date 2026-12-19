@@ -121,7 +121,11 @@ export function useRemoveTagFromTransactionMutation() {
   const invalidate = useInvalidateTransactions();
   return useMutation({ mutationFn: (args: Parameters<typeof removeTagFromTransaction>) => removeTagFromTransaction(...args), onSuccess: invalidate });
 }
-/** Refreshes what a split or an unsplit of a transaction changes: its attachments too, which the splits it had leave to it. */
+/**
+ * Refreshes what a split or an unsplit of a transaction changes: its attachments too, which the
+ * splits it had leave to it. No other transaction write moves any, and a deleted transaction's
+ * would be asked for again, a 404, so they aren't in invalidateTransactionData's list.
+ */
 function useInvalidateSplit() {
   const qc = useQueryClient();
   return (uuid: string) => {

@@ -9,6 +9,7 @@
  *   Account CRUD / import settings / image ........ accountKeys.all
  *   Transaction CRUD / split / tag / merge / rule . invalidateTransactionData (invalidation.ts):
  *                                                   transactions, balances, spend and derived totals
+ *                                                   (a split or unsplit: + the transaction's attachments)
  *   Budget amount / transfer / period ............. budgetKeys.all
  *   Budget item (bill/expense/income) CRUD ........ budgetKeys.all + categoryKeys.all (budget item counts)
  *   Goal CRUD / account link ...................... goalKeys.all + accountKeys.all (a goal isn't in the budget)

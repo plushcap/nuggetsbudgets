@@ -57,20 +57,18 @@ async function lockSplitsForDelete(parentId: number): Promise<void> {
 /**
  * Delete transaction `parentId`'s splits, once {@link lockSplitsForDelete} holds them. Their
  * attachments move to the parent first: they would go with the splits, and the pages never show
- * a split's, only its parent's. Another write holding one of the attachments past the pool's
- * lock_timeout is a 409 TRANSACTION_BUSY, nothing saved.
+ * a split's, only its parent's. Another write holding one of them past the pool's lock_timeout is
+ * a 409 TRANSACTION_BUSY, nothing saved.
  */
 async function deleteSplits(parentId: number): Promise<void> {
-  const moved = await lockingTransactions(async () => {
-    const attachments = await getDb()
+  await lockingTransactions(() =>
+    getDb()
       .updateTable('attachments')
       .set({ transaction_id: parentId })
       .where('transaction_id', 'in', (eb) => eb.selectFrom('transactions').select('id').where('parent_transaction_id', '=', parentId))
-      .executeTakeFirst();
-    await getDb().deleteFrom('transactions').where('parent_transaction_id', '=', parentId).execute();
-    return Number(attachments.numUpdatedRows);
-  });
-  if (moved > 0) logger.info({ parentId, moved }, "Moved the splits' attachments to their parent");
+      .execute()
+  );
+  await getDb().deleteFrom('transactions').where('parent_transaction_id', '=', parentId).execute();
 }
 
 /**
