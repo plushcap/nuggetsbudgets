@@ -210,16 +210,14 @@ export async function purgeOldBackupRuns(fileNames: readonly string[], options: 
 
 /**
  * The attachment files (isAttachmentFileName) directly in `uploadDir` that no ledger's row
- * names, last written more than a day ago. Every ledger's rows are read, whatever
- * `tenantIds` says, before any file goes; a ledger that can't be read fails the job, and
- * nothing goes. A folder or a link is no file here.
+ * names, last written more than a day ago: at most `batchSize * maxBatches` a run. Every
+ * ledger's rows are read first, whatever `tenantIds` says: one that can't be read fails the
+ * job, and nothing goes. A file that can't be removed fails it too, after the rest have gone.
  *
- * While no row in any ledger names any of the directory's attachment files, it removes
- * nothing and logs a warning: that is a new database beside an old uploads volume (or a
- * deployment whose every attachment went, which keeps its last orphans until it has
- * another). It guards only until the database names a file: a database and its uploads are
- * restored together (the restore in the app does). A file that can't be removed fails the
- * job, after the rest have gone.
+ * While the database names none of the directory's files, nothing goes either, with a
+ * warning: that is a new database beside an old uploads volume (or a deployment whose every
+ * attachment went, which keeps its last orphans until it has another). It guards only until
+ * one is named: a database and its uploads are restored together, as the app's restore does.
  */
 export async function purgeOrphanAttachmentFiles(uploadDir: string, options: RetentionOptions = {}): Promise<number> {
   const opts = withDefaults(options);
@@ -244,32 +242,31 @@ export async function purgeOrphanAttachmentFiles(uploadDir: string, options: Ret
     logger.warn({ job: 'attachment_files', files: names.length }, 'No row names any attachment file in the uploads directory; none was removed');
     return 0;
   }
-  // The orphans: regular files (lstat: a link isn't followed), written more than a day ago.
-  // Found before the bound applies, so what is never removed doesn't use it up.
+
+  const bound = opts.limits.batchSize * opts.limits.maxBatches;
   const writtenBefore = Date.now() - ORPHAN_GRACE_HOURS * 3_600_000;
-  const orphans: string[] = [];
-  for (const name of unnamed) {
-    const file = storedFilePath(name, uploadDir);
-    // One gone meanwhile (its attachment's delete removed it) is none.
-    const stats = file === null ? null : await fsp.lstat(file).catch(() => null);
-    if (file !== null && stats?.isFile() && stats.mtimeMs < writtenBefore) orphans.push(file);
-  }
   const failures = new Set<string>();
   let removed = 0;
-  await inBatches('attachment_files', opts, async (limit) => {
-    const batch = orphans.splice(0, limit);
-    for (const file of batch) {
-      try {
-        await fsp.unlink(file);
-        removed++;
-      } catch (err) {
-        // Only the code: the error's message names the file, whose name is the person's.
-        const code = errorCode(err) ?? 'unknown';
-        if (code !== 'ENOENT') failures.add(code);
-      }
+  for (const name of unnamed) {
+    if (opts.shouldStop()) break;
+    const file = storedFilePath(name, uploadDir);
+    if (file === null) continue;
+    // lstat: a link isn't followed. One gone meanwhile (its attachment's delete removed it) is none.
+    const stats = await fsp.lstat(file).catch(() => null);
+    if (!stats?.isFile() || stats.mtimeMs >= writtenBefore) continue;
+    if (removed === bound) {
+      logger.info({ job: 'attachment_files', deleted: removed }, 'Retention stopped at its bound for this run; the rest goes next run');
+      break;
     }
-    return batch.length;
-  });
+    try {
+      await fsp.unlink(file);
+      removed++;
+    } catch (err) {
+      // Only the code: the error's message names the file, whose name is the person's.
+      const code = errorCode(err) ?? 'unknown';
+      if (code !== 'ENOENT') failures.add(code);
+    }
+  }
   if (failures.size > 0) {
     throw new Error(`Removed ${removed} attachment files no row names; could not remove others (${[...failures].join(', ')})`);
   }

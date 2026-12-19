@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { randomBytes, randomUUID } from 'crypto';
-import { promises as fsp } from 'fs';
+import { promises as fsp, readdirSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { Pool } from 'pg';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
-import { withTenant } from '../../db/withTenant.js';
+import { fixtureAccountId } from '../../test/fixtureAccount.js';
+import { getDb, withTenant } from '../../db/withTenant.js';
 import { deleteTransaction } from '../../services/transactions/index.js';
 import { temporaryUploadName } from '../../services/attachments/uploadChecks.js';
 import {
@@ -184,7 +185,7 @@ describe('Retention', () => {
     const onMerchant = async (t: TestTenant, fileName?: string) =>
       attachment(t, 'merchant_id', (await insert(t, 'merchants', { name: `Retention files ${randomUUID()}` })).id, fileName);
 
-    // A file a row names, in every directory: the sweep refuses one the database names none of.
+    // A file ledger A's row names: the sweep removes nothing while the database names none.
     let kept: string;
 
     beforeEach(async () => {
@@ -197,7 +198,6 @@ describe('Retention', () => {
     });
 
     it("removes the files no ledger's row names, a day after they were written, and nothing else", async () => {
-      const namedByA = await file(await onMerchant(a));
       // Named by the other ledger's row: every ledger's rows are read, not one's.
       const namedByB = await file(await onMerchant(b, 'w2 form.pdf'));
       await file(`${randomUUID()}_receipt.pdf`);
@@ -211,8 +211,6 @@ describe('Retention', () => {
       await fsp.mkdir(path.join(dir, folder));
       await fsp.writeFile(path.join(dir, folder, `${randomUUID()}_inside.pdf`), 'x');
       await backdate(path.join(dir, folder));
-      const legacyImages = 'merchant-images';
-      await fsp.mkdir(path.join(dir, legacyImages));
       // To an old file outside the directory: followed, the link would be one.
       const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'nuggets-outside-'));
       const target = path.join(outside, 'kept.pdf');
@@ -224,7 +222,7 @@ describe('Retention', () => {
 
       try {
         expect(await purgeOrphanAttachmentFiles(dir)).toBe(2);
-        expect(await left()).toEqual([kept, namedByA, namedByB, justWritten, uploading, notOurs, folder, legacyImages, link].sort());
+        expect(await left()).toEqual([kept, namedByB, justWritten, uploading, notOurs, folder, link].sort());
         expect(await fsp.readdir(path.join(dir, folder))).toHaveLength(1);
         await expect(fsp.readFile(target, 'utf8')).resolves.toBe('x');
         expect(await purgeOrphanAttachmentFiles(dir)).toBe(0);
@@ -234,9 +232,8 @@ describe('Retention', () => {
     });
 
     it("removes a deleted transaction's attachment file, which the delete left (ON DELETE CASCADE)", async () => {
-      const account = await insert(a, 'accounts', { name: `Retention files ${randomUUID()}`, account_type: 'checking', account_group: 'cash' });
       const transaction = await insert(a, 'transactions', {
-        account_id: account.id, amount: -12.34, transaction_date: '2026-01-15', type: 'expense', description: 'Receipt',
+        account_id: await withTenant(a.tenantId, () => fixtureAccountId(getDb())), amount: -12.34, transaction_date: '2026-01-15', type: 'expense', description: 'Receipt',
       });
       const receipt = await file(await attachment(a, 'transaction_id', transaction.id));
       expect(await purgeOrphanAttachmentFiles(dir)).toBe(0);
@@ -250,8 +247,11 @@ describe('Retention', () => {
     });
 
     it('removes at most batchSize * maxBatches a run, and stops when asked to', async () => {
-      for (let i = 0; i < 3; i++) await file(`${randomUUID()}_receipt.pdf`);
+      for (let i = 0; i < 4; i++) await file(`${randomUUID()}_receipt.pdf`);
       expect(await purgeOrphanAttachmentFiles(dir, { shouldStop: () => true })).toBe(0);
+      expect(await left()).toHaveLength(5);
+      // Asked to once the first file has gone: the rest stay.
+      expect(await purgeOrphanAttachmentFiles(dir, { shouldStop: () => readdirSync(dir).length < 5 })).toBe(1);
       expect(await left()).toHaveLength(4);
       expect(await purgeOrphanAttachmentFiles(dir, { limits: { batchSize: 1, maxBatches: 2 } })).toBe(2);
       expect(await left()).toHaveLength(2);
@@ -273,21 +273,13 @@ describe('Retention', () => {
     });
 
     it('removes nothing from a directory the database names none of', async () => {
-      const elsewhere = await fsp.mkdtemp(path.join(os.tmpdir(), 'nuggets-uploads-'));
-      try {
-        const old = [`${randomUUID()}_receipt.pdf`, `${randomUUID()}_paystub.pdf`];
-        for (const name of old) {
-          await fsp.writeFile(path.join(elsewhere, name), 'x');
-          await backdate(path.join(elsewhere, name));
-        }
-        expect(await purgeOrphanAttachmentFiles(elsewhere)).toBe(0);
-        expect((await fsp.readdir(elsewhere)).sort()).toEqual(old.sort());
-      } finally {
-        await fsp.rm(elsewhere, { recursive: true, force: true });
-      }
+      const orphan = await file(`${randomUUID()}_receipt.pdf`);
+      await fsp.unlink(path.join(dir, kept));
+      expect(await purgeOrphanAttachmentFiles(dir)).toBe(0);
+      expect(await left()).toEqual([orphan]);
     });
 
-    it('fails when a file can’t be removed, after removing the rest', async () => {
+    it('fails when a file can’t be removed', async () => {
       await file(`${randomUUID()}_receipt.pdf`);
       await fsp.chmod(dir, 0o555);
       try {
