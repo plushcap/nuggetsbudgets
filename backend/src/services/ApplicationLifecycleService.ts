@@ -207,6 +207,7 @@ export class ApplicationLifecycleService {
           create: () => new MaintenanceScheduler({
             backupFileNames: () => this.backupService.listBackupFileNames(),
             attachmentUploadDir: UPLOAD_DIR,
+            backupRunning: () => BackupService.isBackupInProgress(),
           }),
         },
       },

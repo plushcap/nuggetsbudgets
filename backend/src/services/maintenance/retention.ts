@@ -101,6 +101,12 @@ export interface RetentionOptions {
   backupFileNames?: (() => Promise<readonly string[]>) | undefined;
   /** The attachments' directory (UPLOAD_DIR), for the attachment_files job. Without it the job doesn't run. */
   attachmentUploadDir?: string | undefined;
+  /**
+   * Whether a backup is being made (BackupService.isBackupInProgress): the attachment_files job
+   * then leaves the rest for the next run, since a backup starts again when a file it listed
+   * goes before it is read, and fails after a few times.
+   */
+  backupRunning?: (() => boolean) | undefined;
 }
 
 /** Rows deleted, by job. */
@@ -213,6 +219,7 @@ export async function purgeOldBackupRuns(fileNames: readonly string[], options: 
  * names, last written more than a day ago: at most `batchSize * maxBatches` a run. Every
  * ledger's rows are read first, whatever `tenantIds` says: one that can't be read fails the
  * job, and nothing goes. A file that can't be removed fails it too, after the rest have gone.
+ * It stops while a backup is being made (`backupRunning`).
  *
  * While the database names none of the directory's files, nothing goes either, with a
  * warning: that is a new database beside an old uploads volume (or a deployment whose every
@@ -249,20 +256,24 @@ export async function purgeOrphanAttachmentFiles(uploadDir: string, options: Ret
   let removed = 0;
   for (const name of unnamed) {
     if (opts.shouldStop()) break;
-    const file = storedFilePath(name, uploadDir);
-    if (file === null) continue;
-    // lstat: a link isn't followed. One gone meanwhile (its attachment's delete removed it) is none.
-    const stats = await fsp.lstat(file).catch(() => null);
-    if (!stats?.isFile() || stats.mtimeMs >= writtenBefore) continue;
-    if (removed === bound) {
-      logger.info({ job: 'attachment_files', deleted: removed }, 'Retention stopped at its bound for this run; the rest goes next run');
+    if (opts.backupRunning?.()) {
+      logger.info({ job: 'attachment_files', deleted: removed }, 'A backup is being made; the rest of the files go next run');
       break;
     }
+    const file = storedFilePath(name, uploadDir);
+    if (file === null) continue;
     try {
+      const stats = await fsp.lstat(file); // a link isn't followed
+      if (!stats.isFile() || stats.mtimeMs >= writtenBefore) continue;
+      if (removed === bound) {
+        logger.info({ job: 'attachment_files', deleted: removed }, 'Retention stopped at its bound for this run; the rest goes next run');
+        break;
+      }
       await fsp.unlink(file);
       removed++;
     } catch (err) {
-      // Only the code: the error's message names the file, whose name is the person's.
+      // Gone meanwhile (its attachment's delete removed it), or a failure: only its code, since
+      // the error's message names the file, whose name is the person's.
       const code = errorCode(err) ?? 'unknown';
       if (code !== 'ENOENT') failures.add(code);
     }

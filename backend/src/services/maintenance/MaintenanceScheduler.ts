@@ -7,8 +7,8 @@ const logger = createLogger({ service: 'MaintenanceScheduler' });
 
 const HOUR_MS = 60 * 60 * 1000;
 
-/** What the jobs that need them are given: the backup directory's names, the attachments' directory. */
-type RetentionInputs = Pick<RetentionOptions, 'backupFileNames' | 'attachmentUploadDir'>;
+/** What the jobs that need them are given: the backup directory's names, the attachments' directory, whether a backup runs. */
+type RetentionInputs = Pick<RetentionOptions, 'backupFileNames' | 'attachmentUploadDir' | 'backupRunning'>;
 
 export interface MaintenanceSchedulerOptions extends RetentionInputs {
   /** After a start, the first run waits this long, so it doesn't compete with startup. */
@@ -54,7 +54,7 @@ export class MaintenanceScheduler implements Scheduler {
     this.firstRunDelayMs = options.firstRunDelayMs ?? 10 * 60 * 1000;
     this.intervalMs = options.intervalMs ?? 24 * HOUR_MS;
     this.run = options.run ?? runRetention;
-    this.inputs = { backupFileNames: options.backupFileNames, attachmentUploadDir: options.attachmentUploadDir };
+    this.inputs = { backupFileNames: options.backupFileNames, attachmentUploadDir: options.attachmentUploadDir, backupRunning: options.backupRunning };
   }
 
   /** Arm the first run. Throws, arming nothing, when the retention settings are invalid. */

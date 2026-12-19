@@ -259,6 +259,16 @@ describe('Retention', () => {
       expect(await left()).toEqual([kept]);
     });
 
+    it('leaves the rest for the next run once a backup is being made', async () => {
+      for (let i = 0; i < 3; i++) await file(`${randomUUID()}_receipt.pdf`);
+      expect(await purgeOrphanAttachmentFiles(dir, { backupRunning: () => true })).toBe(0);
+      // One that starts once the first file has gone.
+      expect(await purgeOrphanAttachmentFiles(dir, { backupRunning: () => readdirSync(dir).length < 4 })).toBe(1);
+      expect(await left()).toHaveLength(3);
+      expect(await purgeOrphanAttachmentFiles(dir, { backupRunning: () => false })).toBe(2);
+      expect(await left()).toEqual([kept]);
+    });
+
     it('counts only the files it removes against the bound, not the ones it leaves', async () => {
       const fresh = [];
       for (let i = 0; i < 5; i++) fresh.push(await file(`${randomUUID()}_receipt.pdf`, false));
@@ -281,9 +291,12 @@ describe('Retention', () => {
 
     it('fails when a file can’t be removed', async () => {
       await file(`${randomUUID()}_receipt.pdf`);
-      await fsp.chmod(dir, 0o555);
       try {
-        await expect(purgeOrphanAttachmentFiles(dir)).rejects.toThrow(/could not remove others \(EACCES\)/);
+        // Not writable: the file can't be unlinked. Not searchable: it can't even be looked at.
+        for (const mode of [0o555, 0o444]) {
+          await fsp.chmod(dir, mode);
+          await expect(purgeOrphanAttachmentFiles(dir)).rejects.toThrow(/could not remove others \(EACCES\)/);
+        }
       } finally {
         await fsp.chmod(dir, 0o755);
       }
