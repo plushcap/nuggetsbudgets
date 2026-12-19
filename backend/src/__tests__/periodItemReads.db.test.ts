@@ -14,10 +14,10 @@ import { createTestTenant, type TestTenant } from '../test/testTenant.js';
  * The Budget page's period items (budgetPeriodItems) and the notifications' budget-item facts
  * (loadBudgetItemSubjects) take every row's remaining from one call of
  * calculate_remaining_for_period_items. They answer what they answered when each row called
- * calculate_remaining_for_period_item: the same rows, in the same order, with the same figures,
- * an archived envelope listed by the balance it carries (and not once it carries none), over a
- * tenant with envelopes and monthly items of expense and income, archived ones, spending, and
- * a closed period.
+ * calculate_remaining_for_period_item: the same rows with the same figures (the Budget page's in
+ * the same order; the notifications' have none), an archived envelope listed by the balance it
+ * carries (and not once it carries none), over a tenant with envelopes and monthly items of
+ * expense and income, archived ones, spending, and a closed period.
  */
 
 const connectionString = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
@@ -143,7 +143,7 @@ describeDb('period items read with the set remaining function', () => {
     expect(Number(may.find((row) => row.budget_item_name === 'Old envelope, money left')!.calculated_remaining)).not.toBe(0);
   });
 
-  it('gives the notifications the remaining, rows and order the per-row query gave', async () => {
+  it('gives the notifications the rows and remaining the per-row query gave', async () => {
     for (const period of periods) {
       const today = `${period.start.slice(0, 8)}15`;
       const [subjects, reference] = await withTenant(t.tenantId, async () => [
@@ -162,7 +162,10 @@ describeDb('period items read with the set remaining function', () => {
           `.execute(getDb())
         ).rows,
       ]);
-      expect(subjects.map((s) => [s.periodItemUuid, s.facts.remaining]), today).toEqual(reference.map((r) => [r.uuid, Number(r.remaining)]));
+      // By uuid, not in order: neither query has an ORDER BY, so each answers in its plan's order.
+      expect(Object.fromEntries(subjects.map((s) => [s.periodItemUuid, s.facts.remaining])), today).toEqual(
+        Object.fromEntries(reference.map((r) => [r.uuid, Number(r.remaining)]))
+      );
       // The active items: not the archived or the paused ones.
       expect(subjects).toHaveLength(7);
     }
