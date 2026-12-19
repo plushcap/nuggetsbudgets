@@ -95,6 +95,19 @@ describe('attachments and the rows they are on', () => {
     const row = await one<Record<string, number | null> | undefined>(`SELECT ${OWNER_COLUMNS.join(', ')} FROM attachments WHERE id = $1`, [id]);
     return row ? Object.fromEntries(Object.entries(row).filter(([, owner]) => owner !== null)) : null;
   };
+  /** The answer of the request `send` makes while `write` is uncommitted: it waits for it, and then `write` commits. */
+  const whileHolding = async (write: string, params: unknown[], send: () => request.Test): Promise<request.Response> => {
+    const { answer } = await inTransaction(tenant.pool, async (first) => {
+      const pid = (await first.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+      await first.query(write, params);
+      const answer = send().then((res) => res);
+      await expect
+        .poll(async () => (await tenant.pool.query('SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [pid])).rowCount, { timeout: 8000 })
+        .toBe(1);
+      return { answer };
+    });
+    return answer;
+  };
   const split = async (parent: Row, amounts: number[]) => {
     const res = await request(app).post(`/api/transactions/${parent.uuid}/split`).send({ splits: amounts.map((amount) => ({ amount })) });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
@@ -166,6 +179,21 @@ describe('attachments and the rows they are on', () => {
       expect(await ownersOf(own.id)).toBeNull();
       expect(await ownersOf(shared.id)).toEqual({ goal_id: goalId });
     });
+
+    // Read as staying on the goal, then deleted with its transaction, once the goal's side was off it.
+    it('waits, in a range, for a change of what an attachment is on, and then deletes nothing', async () => {
+      const account = await newAccount('Range at once');
+      const transaction = await newTransaction(account.id, '2025-11-10');
+      const shared = await attach('range plan', { transaction_id: transaction.id, goal_id: goalId });
+      const range = { dateFrom: '2025-11-01', dateTo: '2025-11-30', excludeBudgetPeriod: false };
+      const { selectionKey } = (await request(app).post('/api/data-management/preview-delete-transactions').send(range).expect(200)).body as { selectionKey: string };
+
+      const deletion = await whileHolding('UPDATE attachments SET goal_id = NULL WHERE id = $1', [shared.id], () =>
+        request(app).post('/api/data-management/delete-transactions').send({ ...range, createBackup: false, selectionKey })
+      );
+      expect([deletion.status, deletion.body.code]).toEqual([409, 'PREVIEW_OUTDATED']);
+      expect(await ownersOf(shared.id)).toEqual({ transaction_id: transaction.id });
+    });
   });
 
   it('deleting an account takes it off what its opening balance and its holding events share', async () => {
@@ -223,17 +251,7 @@ describe('attachments and the rows they are on', () => {
     const w2 = await one(`INSERT INTO w2s (person_id, employer_id, tax_year) VALUES ($1, $2, 2023) RETURNING id, uuid`, [person.id, employer.id]);
     const attachment = await attach('both at once', { transaction_id: transaction.id, w2_id: w2.id });
     const file = await storeFile(attachment.id);
-    // The W-2's delete, which waits for the transaction's to commit.
-    const second = await inTransaction(tenant.pool, async (first) => {
-      const pid = (await first.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
-      await first.query('DELETE FROM transactions WHERE id = $1', [transaction.id]);
-      const answer = request(app).delete(`/api/w2s/${w2.uuid}`).then((res) => res);
-      await expect
-        .poll(async () => (await tenant.pool.query('SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [pid])).rowCount, { timeout: 8000 })
-        .toBe(1);
-      return { answer };
-    });
-    const res = await second.answer;
+    const res = await whileHolding('DELETE FROM transactions WHERE id = $1', [transaction.id], () => request(app).delete(`/api/w2s/${w2.uuid}`));
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(await ownersOf(attachment.id)).toBeNull();
     expect(await isStored(file)).toBe(false);

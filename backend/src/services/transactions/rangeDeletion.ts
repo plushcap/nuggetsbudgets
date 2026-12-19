@@ -288,6 +288,14 @@ export async function deleteRange(
          WHERE id = ANY(${[...candidates]}::int[]) OR parent_transaction_id = ANY(${[...candidates]}::int[])
          ORDER BY id FOR UPDATE
       `.execute(getDb());
+      // Then their attachments: step 4 reads one that is on something else too as staying, and it
+      // would go after all if it came off that before step 5. No other can join them: its foreign
+      // key check waits on the transaction's lock.
+      await sql`
+        SELECT at.id FROM attachments at
+         WHERE at.transaction_id IN (SELECT id FROM transactions WHERE id = ANY(${[...candidates]}::int[]) OR parent_transaction_id = ANY(${[...candidates]}::int[]))
+         ORDER BY at.id FOR UPDATE OF at
+      `.execute(getDb());
 
       // Step 4: the set again, in a statement of its own, so it reads what committed while
       // the locks waited (a date moved out of the range, a split put in a budget period)

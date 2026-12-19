@@ -563,7 +563,9 @@ export async function deleteAccount(uuid: string): Promise<{ name: string }> {
     // other order (a note on both, which locks the account first) can deadlock with it, and
     // Postgres fails one side: here, 409 and try again, not a 500. Locking the
     // account first instead deadlocked with splitting the opening balance, which locks the
-    // transaction and then, inserting its splits, the account.
+    // transaction and then, inserting its splits, the account. A merge or a
+    // delete of a third thing (a merchant, a W-2) that an attachment of both the opening balance and
+    // a holding event is on can deadlock with it too.
     deleted = await refuseIfBusy(
       () =>
         withSavepoint(async () => {

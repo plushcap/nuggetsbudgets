@@ -488,7 +488,8 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
 /**
  * DELETE /api/transactions/:uuid: delete a transaction, with its splits (by cascade)
  * and the other side of a transfer. One split on its own isn't deleted. An attachment goes with
- * them unless it is on something else too, where it stays (detach_shared_attachments).
+ * them unless it is on something else too, where it stays (detach_shared_attachments); its file is
+ * left in the uploads directory.
  */
 export async function deleteTransaction(uuid: string): Promise<void> {
   const transactionId = await transactionIdByUuid(uuid);
