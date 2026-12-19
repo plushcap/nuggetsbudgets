@@ -76,8 +76,13 @@ export const DEFAULT_LIMITS: RetentionLimits = { batchSize: 500, maxBatches: 50 
 /** An image, or an attachment's file, nothing points at is kept this long after it was stored. */
 const ORPHAN_GRACE_HOURS = 24;
 
-/** While a backup is being made, the attachment files' job looks this often whether it has been. */
+/**
+ * While a backup is being made, the attachment files' job looks this often whether it has been,
+ * and leaves the files for the next run after this long: a backup that hangs would otherwise
+ * keep this run going, and the next ones from starting.
+ */
 const BACKUP_POLL_MS = 1000;
+const BACKUP_WAIT_MS = 2 * 3_600_000;
 
 /** The retention settings (see the module comment); checked at startup too (index.ts). */
 export function retentionPolicy(env: NodeJS.ProcessEnv = process.env): RetentionPolicy {
@@ -108,8 +113,8 @@ export interface RetentionOptions {
   attachmentUploadDir?: string | undefined;
   /**
    * Whether a backup is being made (BackupService.isBackupInProgress): the attachment_files job
-   * waits until it has been, since a backup starts again when a file it listed goes before it
-   * is read, and fails after a few times.
+   * waits until it has been (two hours at most), since a backup starts again when a file it
+   * listed goes before it is read, and fails after a few times.
    */
   backupRunning?: (() => boolean) | undefined;
 }
@@ -219,12 +224,28 @@ export async function purgeOldBackupRuns(fileNames: readonly string[], options: 
   );
 }
 
+/** Waits while a backup is being made. False when it was asked to stop, or the backup takes too long. */
+async function backupMade(opts: ResolvedOptions): Promise<boolean> {
+  if (!opts.backupRunning?.()) return true;
+  logger.info({ job: 'attachment_files' }, 'Waiting for the backup being made before removing files');
+  const giveUpAt = Date.now() + BACKUP_WAIT_MS;
+  while (opts.backupRunning()) {
+    if (opts.shouldStop()) return false;
+    if (Date.now() >= giveUpAt) {
+      logger.warn({ job: 'attachment_files' }, 'The backup is still being made; the files go next run');
+      return false;
+    }
+    await sleep(BACKUP_POLL_MS);
+  }
+  return !opts.shouldStop();
+}
+
 /**
  * The attachment files (isAttachmentFileName) directly in `uploadDir` that no ledger's row
  * names, last written more than a day ago: at most `batchSize * maxBatches` a run. Every
  * ledger's rows are read first, whatever `tenantIds` says: one that can't be read fails the
  * job, and nothing goes. A file that can't be removed fails it too, after the rest have gone.
- * It waits while a backup is being made (`backupRunning`).
+ * Before removing one it waits while a backup is being made (`backupRunning`).
  *
  * While the database names none of the directory's files, nothing goes either, with a
  * warning: that is a new database beside an old uploads volume (or a deployment whose every
@@ -233,6 +254,7 @@ export async function purgeOldBackupRuns(fileNames: readonly string[], options: 
  */
 export async function purgeOrphanAttachmentFiles(uploadDir: string, options: RetentionOptions = {}): Promise<number> {
   const opts = withDefaults(options);
+  // From before the names are read: a file whose row commits after that is newer, however long this takes.
   const writtenBefore = Date.now() - ORPHAN_GRACE_HOURS * 3_600_000;
   let names: string[];
   try {
@@ -260,7 +282,6 @@ export async function purgeOrphanAttachmentFiles(uploadDir: string, options: Ret
   const failures = new Set<string>();
   let removed = 0;
   for (const name of unnamed) {
-    while (opts.backupRunning?.() && !opts.shouldStop()) await sleep(BACKUP_POLL_MS);
     if (opts.shouldStop()) break;
     const file = storedFilePath(name, uploadDir);
     if (file === null) continue;
@@ -271,6 +292,7 @@ export async function purgeOrphanAttachmentFiles(uploadDir: string, options: Ret
         logger.info({ job: 'attachment_files', deleted: removed }, 'Retention stopped at its bound for this run; the rest goes next run');
         break;
       }
+      if (!(await backupMade(opts))) break;
       await fsp.unlink(file);
       removed++;
     } catch (err) {

@@ -293,6 +293,35 @@ describe('Retention', () => {
       expect(await left()).toEqual([kept, orphan].sort());
     });
 
+    it('gives up on a backup that goes on for hours, leaving the files for the next run', async () => {
+      const orphan = await file(`${randomUUID()}_receipt.pdf`);
+      const now = Date.now();
+      let hours = 0;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + hours * 3_600_000);
+      try {
+        expect(await purgeOrphanAttachmentFiles(dir, { backupRunning: () => (hours += 3) > 0 })).toBe(0);
+      } finally {
+        clock.mockRestore();
+      }
+      expect(await left()).toEqual([kept, orphan].sort());
+    });
+
+    it('keeps a file written since the run began, however long the run takes', async () => {
+      // Its row may have committed after its ledger's rows were read.
+      const uploaded = await file(`${randomUUID()}_receipt.pdf`, false);
+      await file(`${randomUUID()}_receipt.pdf`);
+      const now = Date.now();
+      let days = 0;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + days * 24 * 3_600_000);
+      try {
+        // Two days go by from the first ledger read on.
+        expect(await purgeOrphanAttachmentFiles(dir, { shouldStop: () => ((days = 2), false) })).toBe(1);
+      } finally {
+        clock.mockRestore();
+      }
+      expect(await left()).toEqual([kept, uploaded].sort());
+    });
+
     it("removes nothing, and fails, when a ledger's rows can't be read", async () => {
       await file(`${randomUUID()}_receipt.pdf`);
       const named = await file(await onMerchant(b)); // the ledger whose names it can't know
@@ -323,7 +352,7 @@ describe('Retention', () => {
       expect(await left()).toEqual([orphan]);
     });
 
-    it.each(['lstat', 'unlink'] as const)('fails when %s fails on a file, after removing the rest, and names no file', async (call) => {
+    it.each(['lstat', 'unlink'] as const)('fails when %s fails on a file, after removing the rest, with an error that names no file', async (call) => {
       const orphans: string[] = [];
       for (let i = 0; i < 3; i++) orphans.push(await file(`${randomUUID()}_receipt.pdf`));
       orphans.sort();

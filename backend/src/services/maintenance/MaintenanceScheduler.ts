@@ -7,7 +7,7 @@ const logger = createLogger({ service: 'MaintenanceScheduler' });
 
 const HOUR_MS = 60 * 60 * 1000;
 
-/** What the jobs that need them are given, all of it required, since a job without its own doesn't run: the backup directory's names, the attachments' directory, whether a backup runs. */
+/** What the jobs that need them are given, all of it required, so none is left out unnoticed: the backup directory's names, the attachments' directory, whether a backup runs. */
 type RetentionInputs = Required<Pick<RetentionOptions, 'backupFileNames' | 'attachmentUploadDir' | 'backupRunning'>>;
 
 export interface MaintenanceSchedulerOptions extends RetentionInputs {
