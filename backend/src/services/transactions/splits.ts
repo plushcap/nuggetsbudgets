@@ -36,6 +36,9 @@ import { runTagRuleQueue } from '../tagRules/queue.js';
  * changes an account balance, and balances are computed on read. The splits add
  * up to the parent to the cent, which the database checks at COMMIT, so
  * the parent and its splits are written in the request's one transaction.
+ *
+ * Either one deletes the splits there are, so their attachments move to the parent
+ * ({@link deleteSplits}).
  */
 
 const logger = createLogger({ service: 'TransactionSplits' });
@@ -49,6 +52,25 @@ async function lockSplitsForDelete(parentId: number): Promise<void> {
   await lockingTransactions(() =>
     getDb().selectFrom('transactions').select('id').where('parent_transaction_id', '=', parentId).orderBy('id').forUpdate().execute()
   );
+}
+
+/**
+ * Delete transaction `parentId`'s splits, once {@link lockSplitsForDelete} holds them. Their
+ * attachments move to the parent first: they would go with the splits, and the pages never show
+ * a split's, only its parent's. Another write holding one of the attachments past the pool's
+ * lock_timeout is a 409 TRANSACTION_BUSY, nothing saved.
+ */
+async function deleteSplits(parentId: number): Promise<void> {
+  const moved = await lockingTransactions(async () => {
+    const attachments = await getDb()
+      .updateTable('attachments')
+      .set({ transaction_id: parentId })
+      .where('transaction_id', 'in', (eb) => eb.selectFrom('transactions').select('id').where('parent_transaction_id', '=', parentId))
+      .executeTakeFirst();
+    await getDb().deleteFrom('transactions').where('parent_transaction_id', '=', parentId).execute();
+    return Number(attachments.numUpdatedRows);
+  });
+  if (moved > 0) logger.info({ parentId, moved }, "Moved the splits' attachments to their parent");
 }
 
 /**
@@ -220,7 +242,7 @@ export async function splitTransaction(uuid: string, splits: SplitInput[], split
   // one held by another write (a bulk edit) is then a 409, not a 500 at the delete.
   if (parent.is_split_parent) {
     await lockSplitsForDelete(parent.id);
-    await db.deleteFrom('transactions').where('parent_transaction_id', '=', parent.id).execute();
+    await deleteSplits(parent.id);
     logger.info({ parentId: parent.id }, 'Deleted existing splits for re-split');
   }
 
@@ -307,7 +329,7 @@ export async function splitTransaction(uuid: string, splits: SplitInput[], split
   return updated;
 }
 
-/** Delete a split transaction's splits; it is an ordinary transaction again. */
+/** Delete a split transaction's splits; it is an ordinary transaction again, with their attachments. */
 export async function unsplitTransaction(uuid: string): Promise<Selectable<Transactions>> {
   const db = getDb();
   // The parent, locked before its splits are (locks.ts): deleting the splits first and
@@ -328,7 +350,7 @@ export async function unsplitTransaction(uuid: string): Promise<Selectable<Trans
   await lockSplitsForDelete(parent.id);
   // Its splits stay while it, or one of them, is in a closed period (409 BUDGET_PERIOD_CLOSED).
   await assertTransactionsOpen([parent.id]);
-  await db.deleteFrom('transactions').where('parent_transaction_id', '=', parent.id).execute();
+  await deleteSplits(parent.id);
   await db.updateTable('transactions').set({ is_split_parent: false }).where('id', '=', parent.id).execute();
 
   logger.info({ parentId: parent.id, parentUuid: uuid }, 'Transaction unsplit successfully');

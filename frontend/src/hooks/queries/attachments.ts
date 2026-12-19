@@ -5,7 +5,7 @@ import {
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
 
-const attachmentKeys = {
+export const attachmentKeys = {
   all: ['attachments'] as const,
   byTransaction: (uuid: string) => ['attachments', 'transaction', uuid] as const,
 };

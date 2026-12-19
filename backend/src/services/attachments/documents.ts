@@ -1,6 +1,7 @@
 import path from 'path';
 import fs, { promises as fsp } from 'fs';
 import multer from 'multer';
+import { sql } from 'kysely';
 import type { AttachmentResponse, DocumentBase64Body } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
@@ -132,9 +133,17 @@ export async function attachBase64Document(tenantId: number, record: DocumentRec
   }
 }
 
-/** The stored file names of record `id`'s documents, for its delete to answer (in the delete's transaction). */
+/**
+ * The stored file names of the documents that go with record `id`, for its delete to answer (in the
+ * delete's transaction). One on something else too stays there, file and all (detach_shared_attachments).
+ */
 export async function documentFileNames(record: DocumentRecord, id: number): Promise<string[]> {
-  const files = await getDb().selectFrom('attachments').select('safe_filename').where(record.column, '=', id).execute();
+  const files = await getDb()
+    .selectFrom('attachments')
+    .select('safe_filename')
+    .where(record.column, '=', id)
+    .where(sql<boolean>`NOT attachment_is_shared(attachments)`)
+    .execute();
   return files.map((file) => file.safe_filename).filter((name) => name !== '');
 }
 

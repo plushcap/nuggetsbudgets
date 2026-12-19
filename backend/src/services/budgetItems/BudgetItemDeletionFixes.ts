@@ -339,12 +339,10 @@ export class BudgetItemDeletionFixes {
       'no attachments were deleted');
       const item = await fixItem(uuid);
       const { rows } = await sql<{ id: number; safe_filename: string | null; also_linked: boolean }>`
-        SELECT id, safe_filename,
-               (transaction_id IS NOT NULL OR merchant_id IS NOT NULL OR holding_event_id IS NOT NULL
-                OR paycheck_id IS NOT NULL OR goal_id IS NOT NULL OR w2_id IS NOT NULL) AS also_linked
-          FROM attachments
-         WHERE tenant_id = ${currentTenant} AND budget_item_id = ${item.id}::int AND uuid = ANY(${[...attachmentUuids]}::uuid[])
-         ORDER BY id FOR UPDATE`.execute(getDb());
+        SELECT a.id, a.safe_filename, attachment_is_shared(a) AS also_linked
+          FROM attachments a
+         WHERE a.tenant_id = ${currentTenant} AND a.budget_item_id = ${item.id}::int AND a.uuid = ANY(${[...attachmentUuids]}::uuid[])
+         ORDER BY a.id FOR UPDATE`.execute(getDb());
       if (rows.length !== attachmentUuids.length) throw notOnItem(item);
       const detach = rows.filter((row) => row.also_linked).map((row) => row.id);
       const remove = rows.filter((row) => !row.also_linked);

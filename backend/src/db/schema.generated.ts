@@ -250,7 +250,7 @@ export interface Attachments {
   notes: string | null;
   original_filename: string;
   /**
-   * The paycheck a document (its paystub) is attached to; deleted with it.
+   * The paycheck a document (its paystub) is attached to; deleted with it, unless it is on something else too.
    */
   paycheck_id: number | null;
   safe_filename: string;
@@ -259,7 +259,7 @@ export interface Attachments {
   updated_at: Generated<Timestamp | null>;
   uuid: Generated<string>;
   /**
-   * The W-2 a document (the form, or its W-2c) is attached to; deleted with it.
+   * The W-2 a document (the form, or its W-2c) is attached to; deleted with it, unless it is on something else too.
    */
   w2_id: number | null;
 }

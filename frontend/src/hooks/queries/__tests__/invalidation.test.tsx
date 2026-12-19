@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { useRemoveTagFromTransactionMutation } from '../transactions';
+import { useRemoveTagFromTransactionMutation, useSplitTransactionMutation, useUnsplitTransactionMutation } from '../transactions';
+import { attachmentKeys } from '../attachments';
 import { useAdjustBalanceMutation } from '../accounts';
 import { useCreateManagedBudgetPeriodMutation, useDeleteBudgetItemMutation, useDeleteBudgetPeriodMutation } from '../budgets';
 import { useDeleteMerchantMutation } from '../referenceData';
@@ -10,13 +11,15 @@ import { invalidateTransactionData } from '../invalidation';
 import { authKeys } from '../auth';
 import { billKeys } from '../bills';
 import { budgetKeys, goalKeys, merchantKeys, netWorthKeys, reportKeys, settingsKeys, tagKeys, transactionKeys } from '../keys';
-import { adjustAccountBalance, createManagedBudgetPeriod, deleteBudgetItem, deleteBudgetPeriod, deleteMerchant, removeTagFromTransaction } from '../../../services/api';
+import { adjustAccountBalance, createManagedBudgetPeriod, deleteBudgetItem, deleteBudgetPeriod, deleteMerchant, removeTagFromTransaction, splitTransaction, unsplitTransaction } from '../../../services/api';
 
 vi.mock('../../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../services/api')>();
   return {
     ...actual,
     removeTagFromTransaction: vi.fn(),
+    splitTransaction: vi.fn(),
+    unsplitTransaction: vi.fn(),
     adjustAccountBalance: vi.fn(),
     createManagedBudgetPeriod: vi.fn(),
     deleteBudgetPeriod: vi.fn(),
@@ -64,6 +67,31 @@ describe('invalidateTransactionData', () => {
 
     expect(invalidated(client, tagKeys.detail('tag-1'))).toBe(true);
     expect(invalidated(client, [...netWorthKeys.all, 'current'])).toBe(true);
+  });
+
+  // The splits a re-split or an unsplit deletes leave their attachments to the transaction,
+  // whose page showed the ones it had before.
+  it("refreshes a transaction's attachments after a split or an unsplit of it, and no other's", async () => {
+    vi.mocked(splitTransaction).mockResolvedValue(undefined as never);
+    vi.mocked(unsplitTransaction).mockResolvedValue(undefined as never);
+    const writes = [
+      { hook: useSplitTransactionMutation, args: ['t1', []] },
+      { hook: useUnsplitTransactionMutation, args: 't1' },
+    ];
+    for (const { hook, args } of writes) {
+      const client = seeded();
+      for (const uuid of ['t1', 't2']) client.setQueryData(attachmentKeys.byTransaction(uuid), { attachments: [] });
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      const { result } = renderHook(() => hook(), { wrapper });
+
+      await result.current.mutateAsync(args as never);
+
+      expect(invalidated(client, attachmentKeys.byTransaction('t1'))).toBe(true);
+      expect(invalidated(client, attachmentKeys.byTransaction('t2'))).toBe(false);
+      for (const key of derived) expect(invalidated(client, key), JSON.stringify(key)).toBe(true);
+    }
   });
 
   // The net-worth report kept the old total after Adjust Balance.
