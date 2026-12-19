@@ -34,7 +34,7 @@ export interface BudgetItemSubject {
  * come from one call of calculate_figures_for_period_items: a monthly item's remaining from the
  * budget and actual it answers, where calculate_remaining_for_period_item worked both out again,
  * and the envelopes' from their histories summed in one pass (each answers what the per-row
- * functions did); each row looks its own up, so the rows come in the order they always did.
+ * functions did); each row looks its own up. The rows come in no set order.
  */
 export async function loadBudgetItemSubjects(today: string): Promise<BudgetItemSubject[]> {
   const subjects = sql`
