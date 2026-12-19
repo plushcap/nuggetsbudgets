@@ -34,7 +34,7 @@ const logger = createLogger({ service: 'RetirementSimulation' });
  * can't hold every slot. A worker that runs out of memory or fails is 503 SIMULATION_FAILED, the
  * cause logged.
  *
- * Not every worker out of memory ends that way: V8 compiles hot functions on background threads,
+ * Not every worker out of memory ends that way: V8 also compiles functions on background threads,
  * which allocate in the worker's heap, and one that finds it full can end the whole process
  * (SIGABRT), whatever the limit.
  */
@@ -49,7 +49,7 @@ export const SIMULATION_TIME_LIMIT_MS = 60_000;
 /** How many jobs run at once. */
 export const MAX_CONCURRENT_SIMULATIONS = 2;
 
-/** A worker's heap: the largest plan the limits allow, simulated, fits in 32 MB with 200 budget lines, as does the projection of 5,000. */
+/** A worker's heap: the largest plan the limits allow fits in 32 MB with 200 budget lines, simulated, and in 48 MB with 5,000, projected. */
 const WORKER_RESOURCE_LIMITS: ResourceLimits = { maxOldGenerationSizeMb: 256 };
 
 /** The worker's file: the built one beside this module (dist), else the TypeScript source (the tests). */
