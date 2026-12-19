@@ -100,9 +100,9 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   organization.
 - css-what 8.1 and minimatch 11.0.13, which fix three moderate advisories and a low one.
   css-what, which reads the CSS selectors in the email templates, overflowed the stack on
-  deeply nested selectors and wrote some characters back unescaped. The packages that use it
-  still ask for 6 and 7, so an override raises it. The selectors are the templates' own,
-  never something a person typed. Only development tools use the minimatch that was affected.
+  deeply nested selectors and wrote some characters back unescaped; the selectors are the
+  templates' own, never something a person typed. The low one is minimatch's, which the
+  server never gives a pattern to match.
 
 ### Added
 
