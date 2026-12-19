@@ -14,6 +14,7 @@ vi.hoisted(() => {
 import path from 'path';
 import { promises as fsp } from 'fs';
 import type request from 'supertest';
+import { UPLOAD_DIR } from '../../services/attachments/AttachmentService.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { startRouteHarness, type RouteHarness } from './routeHarness.js';
 import { addDays, daysBetween } from '../../utils/calendarDate.js';
@@ -47,7 +48,6 @@ describeDb('Ledger record routes: whole answers', () => {
   let session: string;
   let today: string;
   let accountId: number;
-  const uploadDir = path.join(process.cwd(), 'uploads');
   const written: string[] = [];
 
   const one = async <T>(text: string, params: unknown[] = [], t: TestTenant = tenant) => (await t.pool.query(text, params)).rows[0] as T;
@@ -92,7 +92,7 @@ describeDb('Ledger record routes: whole answers', () => {
   }, 60_000);
 
   afterAll(async () => {
-    await Promise.all(written.map((f) => fsp.unlink(path.join(uploadDir, f)).catch(() => undefined)));
+    await Promise.all(written.map((f) => fsp.unlink(path.join(UPLOAD_DIR, f)).catch(() => undefined)));
     // The harness's people first: their sessions name this ledger.
     const settled = [...(await Promise.allSettled([h?.close()])), ...(await Promise.allSettled([tenant?.cleanup(), other?.cleanup()]))];
     const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');

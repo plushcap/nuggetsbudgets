@@ -6,6 +6,7 @@ import path from 'path';
 import { promises as fsp } from 'fs';
 import { createAttachmentRoutes } from '../attachments.js';
 import { createInvestmentsRoutes } from '../investments.js';
+import { UPLOAD_DIR } from '../../services/attachments/AttachmentService.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 // Attachment upload/delete integration test (requires Postgres test DB).
@@ -19,13 +20,12 @@ describe('Attachments upload API', () => {
   let accountUuid: string;
   let securityUuid: string;
   let holdingEventId: number;
-  const uploadDir = path.join(process.cwd(), 'uploads');
   const writtenFiles: string[] = [];
   // Every upload names its file with this run's mark, and a check of the directory reads only
   // the files with it: other files' tests write to the same directory at the same time.
   const MARK = `au${process.pid}${Date.now().toString(36)}`;
   const marked = (name: string) => `${MARK}-${name}`;
-  const ownFiles = async () => (await fsp.readdir(uploadDir)).filter((f) => f.includes(MARK)).sort();
+  const ownFiles = async () => (await fsp.readdir(UPLOAD_DIR)).filter((f) => f.includes(MARK)).sort();
 
   beforeAll(async () => {
     tenant = await createTestTenant('Attachments upload API');
@@ -46,7 +46,7 @@ describe('Attachments upload API', () => {
   });
 
   afterAll(async () => {
-    await Promise.all(writtenFiles.map((f) => fsp.unlink(path.join(uploadDir, f)).catch(() => undefined)));
+    await Promise.all(writtenFiles.map((f) => fsp.unlink(path.join(UPLOAD_DIR, f)).catch(() => undefined)));
     await tenant.cleanup();
   });
 
@@ -69,7 +69,7 @@ describe('Attachments upload API', () => {
     // Persisted to the DB and to disk.
     const row = await pool.query('SELECT uuid FROM attachments WHERE uuid = $1', [att.uuid]);
     expect(row.rowCount).toBe(1);
-    await expect(fsp.access(path.join(uploadDir, att.safe_filename))).resolves.toBeUndefined();
+    await expect(fsp.access(path.join(UPLOAD_DIR, att.safe_filename))).resolves.toBeUndefined();
   });
 
   // A name over 255 characters (attachments.name is varchar(255)) failed the INSERT, a 500;

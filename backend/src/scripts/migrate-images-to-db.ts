@@ -31,22 +31,15 @@
  * read every tenant's rows and set tenant_id explicitly.
  */
 
-import dotenv from 'dotenv';
-import * as path from 'path';
+// First: UPLOAD_DIR is read as its module loads, and .env may set UPLOADS_DIR.
+import 'dotenv/config';
 import { createMigrationPool } from '../db/migrationPool.js';
 import { createLogger } from '../utils/logger.js';
-import { config } from '../config.js';
 import { secretsInEnvironment } from '../utils/docker-secrets.js';
-import { getDirname } from '../utils/esm-compat.js';
 import { readLegacyImage } from '../utils/legacyImageFile.js';
-
-dotenv.config();
+import { UPLOAD_DIR } from '../utils/uploadDir.js';
 
 const logger = createLogger({ service: 'migrate-images-to-db' });
-
-// The uploads directory, as BackupService resolves it: UPLOADS_DIR, else `<backend>/uploads`
-// (/app/uploads in the production image, /app/backend/uploads in the dev compose).
-const UPLOADS_ROOT = config().UPLOADS_DIR || path.join(getDirname(import.meta.url), '../../uploads');
 
 // The four columns that hold small identity images. `global` = a non-tenant
 // (users) table → a profile picture, stored in user_profile_images by user id.
@@ -86,7 +79,7 @@ async function main(): Promise<void> {
         const columnValue: string = row.val;
         const where = { table: target.table, id: row.id, columnValue };
         // Never throws: a file that can't be read is counted, and the rest still move.
-        const image = readLegacyImage(columnValue, UPLOADS_ROOT);
+        const image = readLegacyImage(columnValue, UPLOAD_DIR);
         if (image.kind === 'missing') {
           logger.warn(where, 'Image file missing on disk; leaving column unchanged (rerun after restoring it)');
           skippedMissing++;

@@ -439,6 +439,14 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Fixed
 
+- With `UPLOADS_DIR` set, attachments (receipts, paystubs, W-2s) were still stored in
+  `uploads` beside the app, while backups and restores used the directory it names: backups held
+  no attachments, and those a restore put back weren't found. Attachments now follow the
+  setting too. The compose files leave it unset, where nothing changes.
+
+  **Upgrading:** if you set `UPLOADS_DIR` yourself, move the files from `/app/uploads` into the
+  directory it names before starting the new version, or attachments stored until now aren't
+  found. Then make a backup: earlier ones hold none of them.
 - Deleting a transaction (or splitting it again, or deleting an account) left its attachments'
   files in the uploads directory, where nothing named or removed them. The daily cleanup now
   removes an attachment file no record names, a day or more after it was written, those left
