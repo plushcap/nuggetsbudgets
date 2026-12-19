@@ -31,13 +31,14 @@
  * read every tenant's rows and set tenant_id explicitly.
  */
 
-// First: UPLOAD_DIR is read as its module loads, and .env may set UPLOADS_DIR.
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import { createMigrationPool } from '../db/migrationPool.js';
 import { createLogger } from '../utils/logger.js';
 import { secretsInEnvironment } from '../utils/docker-secrets.js';
 import { readLegacyImage } from '../utils/legacyImageFile.js';
 import { UPLOAD_DIR } from '../utils/uploadDir.js';
+
+dotenv.config();
 
 const logger = createLogger({ service: 'migrate-images-to-db' });
 
