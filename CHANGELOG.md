@@ -98,6 +98,11 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   does. A session taken from an admin could otherwise set the admin's own password without the
   current one, take over another account, or give an account of its own a lasting place in an
   organization.
+- css-what 8.1 and minimatch 11.0.13, which fix three moderate advisories and a low one.
+  css-what, which reads the CSS selectors in the email templates, overflowed the stack on
+  deeply nested selectors and wrote some characters back unescaped. The packages that use it
+  still ask for 6 and 7, so an override raises it. The selectors are the templates' own,
+  never something a person typed. Only development tools use the minimatch that was affected.
 
 ### Added
 
