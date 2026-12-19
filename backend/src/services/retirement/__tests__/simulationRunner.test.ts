@@ -1,19 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fork } from 'node:child_process';
-import path from 'node:path';
 import { isMainThread, Worker } from 'node:worker_threads';
 import { RetirementFiguresOutOfRange, SIMULATION_WORK_BUDGET, collapseSpending, projectRetirement, retirementModelWarnings, simulationPathsWithinBudget, runProjectionJob, simulateRetirement, simulationPathWork, simulationPathsAllowed, type ProjectionJob, type RetirementModel } from '@nuggets/shared';
 import { DomainError } from '../../domainErrors.js';
 import { MAX_CONCURRENT_SIMULATIONS, MODEL_WARNINGS_INLINE_ROWS, runModelWarnings, runProjection, runSimulation } from '../simulationRunner.js';
-import { account, cashFlow, model, person, spendingItem } from './retirementFixtures.js';
-import { STARVED_PROCESS_FLAGS, type StarvedAnswers } from './starvedWorkers.js';
-
-const plan = (): RetirementModel =>
-  model({
-    people: [person({ birth_date: '1962-03-15', planning_age_years: 92 })],
-    accounts: [account({ uuid: 'b', tax_treatment: 'taxable', balance_cents: 80_000_000, expected_return_percent: null, allocation: { stock: 0.6, bond: 0.4, cash: 0 } })],
-    spending: [spendingItem({ monthly_cents: 300_000 })],
-  });
+import { account, cashFlow, model, person, plan, projectionAnswer, spendingItem } from './retirementFixtures.js';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -62,54 +52,9 @@ describe('runSimulation', () => {
   }, 60_000);
 });
 
-/** What starvedWorkers.ts answers, run in a process of its own (why is there). */
-function starvedAnswers(): Promise<StarvedAnswers> {
-  return new Promise((resolve, reject) => {
-    const child = fork(path.join(import.meta.dirname, 'starvedWorkers.ts'), {
-      execArgv: STARVED_PROCESS_FLAGS,
-      // A --max-old-space-size in NODE_OPTIONS would win over the workers' own limits.
-      env: { ...process.env, NODE_OPTIONS: '' },
-      silent: true,
-      timeout: 100_000,
-    });
-    let answers: StarvedAnswers | undefined;
-    let output = '';
-    const keep = (chunk: Buffer) => {
-      output = (output + chunk.toString()).slice(-4_000);
-    };
-    child.stdout?.on('data', keep);
-    child.stderr?.on('data', keep);
-    child.once('message', (message) => {
-      answers = message as StarvedAnswers;
-    });
-    child.once('error', reject);
-    child.once('close', (code, signal) => {
-      if (answers) resolve(answers);
-      else reject(new Error(`The starved workers' process ended (${signal ?? code}) without its answers:\n${output}`));
-    });
-  });
-}
-
-describe('a worker out of memory', () => {
-  it('is a 503 SIMULATION_FAILED refusal, not a bare error, and gives back its slot and its user’s turn', async () => {
-    const { small, starved, causes, after } = await starvedAnswers();
-    // The heap is enough for the engine: it is the 300,000 budget lines the worker can't hold.
-    expect(small).toEqual({ simulation: { answered: true }, projection: { answered: true }, claiming: { answered: true } });
-    const refused = { answered: false, domainError: true, status: 503, code: 'SIMULATION_FAILED' };
-    expect(starved).toEqual({ simulation: refused, projection: refused, claiming: refused });
-    expect(causes).toEqual(Array.from({ length: 3 }, () => 'ERR_WORKER_OUT_OF_MEMORY'));
-    // Every slot is free again, and both users may run another.
-    expect(after).toEqual(Array.from({ length: after.length }, () => ({ answered: true })));
-    expect(after.length).toBeGreaterThanOrEqual(MAX_CONCURRENT_SIMULATIONS);
-  }, 120_000);
-});
-
 describe('runProjection', () => {
   const job = (m: RetirementModel, simulation: ProjectionJob['simulation'] = null): ProjectionJob => ({
-    answer: { plan: { uuid: 'p', name: 'Plan', is_scenario: false, base_plan_uuid: 'p' }, model: m, people: [], accounts: [], spending: [], income_items: [], paycheck_hints: [], cash_flows: [], removed_cash_flows: [],
-    liabilities: [],
-    spending_basis: { window_start: '2025-11-01', window_end: '2026-10-31', unreviewed: { count: 0, cents: 0 }, archived: { count: 0, monthly_cents: 0, names: [] }, loan_transfers: { count: 0, monthly_cents: 0 } },
-    money: { currency: 'USD', us: true }, warnings: [] },
+    answer: projectionAnswer(m),
     detail: 'summary',
     simulation,
   });

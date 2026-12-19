@@ -1,6 +1,7 @@
 import {
   DEFAULT_RETIREMENT_SETTINGS,
   mergeRetirementSettings,
+  type ProjectionJob,
   type RetirementModel,
   type RetirementModelAccount,
   type RetirementModelCashFlow,
@@ -99,3 +100,19 @@ export const model = (over: Partial<Omit<RetirementModel, 'settings'>> & { setti
 
 /** A model in the federal tax mode (the default for a real plan). */
 export const federalModel = (over: Parameters<typeof model>[0] = {}): RetirementModel => model({ ...over, settings: { tax_mode: 'federal', ...(over.settings ?? {}) } });
+
+/** A small plan: one retiree, one taxable account, one budget line. */
+export const plan = (): RetirementModel =>
+  model({
+    people: [person({ birth_date: '1962-03-15', planning_age_years: 92 })],
+    accounts: [account({ uuid: 'b', tax_treatment: 'taxable', balance_cents: 80_000_000, expected_return_percent: null, allocation: { stock: 0.6, bond: 0.4, cash: 0 } })],
+    spending: [spendingItem({ monthly_cents: 300_000 })],
+  });
+
+/** The projection job's answer to fill in (the model route's), for a model. */
+export const projectionAnswer = (m: RetirementModel): ProjectionJob['answer'] => ({
+  plan: { uuid: 'p', name: 'Plan', is_scenario: false, base_plan_uuid: 'p' }, model: m, people: [], accounts: [], spending: [], income_items: [], paycheck_hints: [], cash_flows: [], removed_cash_flows: [],
+  liabilities: [],
+  spending_basis: { window_start: '2025-11-01', window_end: '2026-10-31', unreviewed: { count: 0, cents: 0 }, archived: { count: 0, monthly_cents: 0, names: [] }, loan_transfers: { count: 0, monthly_cents: 0 } },
+  money: { currency: 'USD', us: true }, warnings: [],
+});

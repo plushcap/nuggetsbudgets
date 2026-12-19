@@ -36,8 +36,7 @@ const logger = createLogger({ service: 'RetirementSimulation' });
  *
  * Not every worker out of memory ends that way: V8 compiles hot functions on background threads,
  * which allocate in the worker's heap, and one that finds it full can end the whole process
- * (SIGABRT), whatever the limit. So the limit is a last stop, not what keeps a large model from
- * harm: plans stay far under it.
+ * (SIGABRT), whatever the limit.
  */
 
 /**
