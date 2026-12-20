@@ -39,7 +39,6 @@ const child = (id: number, amount: number, tags: ReturnType<typeof tag>[] | unde
   category_name: null as string | null,
   category_source: null as string | null,
   category_rule_name: null as string | null,
-  paid_bill: null as { name: string; due_date: string } | null,
   ...(tags === undefined ? {} : { tags }),
 });
 
@@ -133,24 +132,29 @@ describe("TransactionDetailPage: a split's tags", () => {
     await user.click(screen.getByRole('button', { name: /edit splits/i }));
     for (const [split, amount] of [[1, '30'], [2, '10']] as const) {
       await user.click(screen.getByRole('button', { name: `Change split ${split}` }));
+      expect(screen.getByLabelText(/^Amount/)).toHaveFocus();
       expect(screen.getByRole('button', { name: /save splits/i })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Remove split 1' })).toBeDisabled();
       const box = screen.getByLabelText(/^Amount/);
       await user.clear(box);
       await user.type(box, amount);
       await user.click(screen.getByRole('button', { name: `Update split ${split}` }));
+      expect(screen.getByRole('button', { name: `Change split ${split}` })).toHaveFocus();
     }
     await user.click(screen.getByRole('button', { name: /save splits/i }));
     await waitFor(() => expect(splitTransaction).toHaveBeenCalledTimes(1));
     expect(splitTransaction).toHaveBeenCalledWith([
       PARENT_UUID,
       [{ uuid: splitChildren[0]!.uuid, amount: -30 }, { uuid: splitChildren[1]!.uuid, amount: -10 }],
+      false,
     ]);
   });
 
   // Over the editor, which is a dialog itself.
   it('asks before removing a split that paid a bill, naming the bill, and saves once confirmed', async () => {
-    splitChildren = [{ ...child(11, -25, []), paid_bill: { name: 'Internet', due_date: '2026-06-01' } }, child(12, -10, []), child(13, -5, [])];
+    const refusal = { code: 'SPLIT_PAYS_BILL', bills: [{ name: 'Internet', due_date: '2026-06-01' }] };
+    splitTransaction.mockRejectedValueOnce(Object.assign(new Error('Nothing was saved'), { status: 409, code: refusal.code, response: { data: refusal } }));
+    splitChildren = [child(11, -25, []), child(12, -15, [])];
     current = transaction();
     const user = userEvent.setup();
     renderPage();
@@ -161,9 +165,12 @@ describe("TransactionDetailPage: a split's tags", () => {
     await user.click(screen.getByRole('button', { name: /save splits/i }));
     const confirmation = await screen.findByRole('alertdialog', { name: 'Remove the payment from a bill?' });
     expect(confirmation).toHaveTextContent(/Internet, due Jun 1, 2026, was paid by a split this removes/);
-    expect(splitTransaction).not.toHaveBeenCalled();
-    await user.click(within(confirmation).getByRole('button', { name: 'Save splits' }));
-    await waitFor(() => expect(splitTransaction).toHaveBeenCalledTimes(1));
+    expect(splitTransaction).toHaveBeenCalledTimes(1);
+    await user.click(within(confirmation).getByRole('button', { name: 'Remove payment' }));
+    await waitFor(() => expect(splitTransaction).toHaveBeenCalledTimes(2));
+    const [first, second] = splitTransaction.mock.calls.map(([args]) => args as unknown[]);
+    expect(second).toEqual([...first!.slice(0, 2), true]);
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it('shows each split with its category, in the editor only one a person chose, and sends none unchanged', async () => {

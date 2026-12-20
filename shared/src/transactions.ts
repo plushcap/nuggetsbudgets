@@ -5,6 +5,7 @@ import {
   isCalendarDay,
   moneyInput,
   queryAmountFilter,
+  queryBoolean,
   queryDayFilter,
   queryIdFilter,
   queryInt,
@@ -13,6 +14,7 @@ import {
   emptyAsUndefined,
   readDecimal,
   rowIdInput,
+  uniqueUuids,
 } from './primitives.js';
 import {
   dayText,
@@ -153,8 +155,6 @@ export const transactionSplitChildResponseSchema = z.object({
   status: storedValue(transactionStatus.options).optional(),
   transaction_date: dayText.optional(),
   type: storedValue(transactionType.options).optional(),
-  /** The bill's due date this split pays, which loses the payment when the split is removed; null for none. Sent as the tags are. */
-  paid_bill: z.object({ name: z.string(), due_date: dayText }).nullable().optional(),
   /** The split's own tags: GET /api/transactions/:uuid and the split answer send them. */
   tags: z.array(transactionTagResponseSchema).optional(),
   /** The split's own category, which the money flow counts it under: GET /api/transactions/:uuid and the split answer send it. */
@@ -167,9 +167,8 @@ export type TransactionSplitChild = z.infer<typeof transactionSplitChildResponse
 
 /**
  * One split as `GET /api/transactions/:uuid` lists it: with its budget item's name, its
- * type, status and date, its own tags and its category. The tags, and a category a person
- * chose, are what re-editing the splits sends back; without them it sent none, and the
- * re-split lost them.
+ * type, status and date, its own tags and its category. The split editor starts from them;
+ * without them it would show a split with none.
  */
 export const transactionSplitChildDetailResponseSchema = transactionSplitChildResponseSchema.required({
   budget_item_name: true,
@@ -177,7 +176,6 @@ export const transactionSplitChildDetailResponseSchema = transactionSplitChildRe
   status: true,
   transaction_date: true,
   type: true,
-  paid_bill: true,
   tags: true,
   category_uuid: true,
   category_name: true,
@@ -612,9 +610,17 @@ export const transactionSplitItemSchema = z.looseObject(
 
 /** Whether no two splits name the same one to keep. */
 const eachSplitOnce = (splits: readonly { uuid?: string | null | undefined }[]): boolean => {
-  const kept = splits.flatMap((split) => (split.uuid ? [split.uuid.toLowerCase()] : []));
-  return new Set(kept).size === kept.length;
+  const kept = splits.flatMap((split) => (split.uuid ? [split.uuid] : []));
+  return uniqueUuids(kept).length === kept.length;
 };
+
+/**
+ * The code of the 409 a split or an unsplit answers when a split it removes paid a bill, which
+ * would lose the payment: nothing is saved until `unlink_bills` says the person was told.
+ */
+export const SPLIT_PAYS_BILL_CODE = 'SPLIT_PAYS_BILL';
+/** The bills that 409 names, each by the due date that was paid. */
+export const splitPaysBillDetailsSchema = z.object({ bills: z.array(z.object({ name: z.string(), due_date: dayText })).min(1) });
 
 /**
  * POST /api/transactions/:uuid/split body: at least two splits, which the service checks add up
@@ -625,8 +631,13 @@ export const transactionSplitSchema = z.looseObject({
     .array(transactionSplitItemSchema, { error: 'At least 2 splits are required' })
     .min(2, 'At least 2 splits are required')
     .refine(eachSplitOnce, "Each split's uuid can be listed once"),
+  /** The person knows which bills lose a payment ({@link SPLIT_PAYS_BILL_CODE}). */
+  unlink_bills: z.boolean({ error: 'unlink_bills must be true or false' }).optional(),
 });
 export type TransactionSplitInput = z.infer<typeof transactionSplitSchema>;
+
+/** DELETE /api/transactions/:uuid/unsplit: `unlink_bills`, as {@link transactionSplitSchema} has it. */
+export const transactionUnsplitQuerySchema = z.object({ unlink_bills: queryBoolean({ default: false }) });
 
 // ---------------------------------------------------------------------------
 // Delete Transactions (POST /api/data-management/preview-delete-transactions and

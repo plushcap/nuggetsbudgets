@@ -1,13 +1,20 @@
 import { useState } from 'react';
 import toast from 'react-hot-toast';
-import { transactionCategorySource, type TransactionSplitChild, type TransactionTag, type TransactionWithSplits } from '@nuggets/shared';
+import {
+  SPLIT_PAYS_BILL_CODE,
+  splitPaysBillDetailsSchema,
+  transactionCategorySource,
+  type TransactionSplitChild,
+  type TransactionTag,
+  type TransactionWithSplits,
+} from '@nuggets/shared';
 import { useSplitTransactionMutation, useUnsplitTransactionMutation } from '../../hooks/queries';
 import type { UseConfirmationReturn } from '../../hooks/useConfirmation';
 import type { SplitItem } from '../../services/api/transactions';
 import { toCents } from '../../utils/currency';
 import { logger } from '../../utils/logger';
-import { localMediumDate } from '../../utils/dateUtils';
-import { errorMessage } from '../../utils/errors';
+import { mediumDate } from '../../utils/dateUtils';
+import { errorCode, errorMessage, errorResponseData } from '../../utils/errors';
 
 /**
  * A split's category that stays (a person's, or one a one-way rule gave, which stays as a
@@ -31,8 +38,14 @@ export interface PendingSplit extends SplitFields {
   kept?: { uuid: string; was: SplitFields };
 }
 
-const tagIdsOf = (split: SplitFields): number[] => split.tags.map((tag) => tag.id);
-const sameIds = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && a.every((id) => b.includes(id));
+/** The form: the split being added or changed, its amount as the box holds it. */
+interface SplitForm {
+  amount: string;
+  budgetItem: number | null;
+  tags: TransactionTag[];
+  category: string | null;
+}
+const EMPTY_FORM: SplitForm = { amount: '', budgetItem: null, tags: [], category: null };
 
 /**
  * A split as a save sends it, `sign`ed as its transaction is. One the transaction has goes by its
@@ -40,27 +53,28 @@ const sameIds = (a: readonly number[], b: readonly number[]): boolean => a.lengt
  * rest of it stays.
  */
 function toSplitItem({ kept, ...split }: PendingSplit, sign: 1 | -1): SplitItem {
-  const amount = sign * Math.abs(split.amount);
+  const amount = sign * split.amount;
   const { budget_item_id, budget_period_id, category_uuid } = split;
-  if (!kept) return { amount, budget_item_id, budget_period_id, tag_ids: tagIdsOf(split), category_uuid };
+  const tag_ids = split.tags.map((tag) => tag.id);
+  if (!kept) return { amount, budget_item_id, budget_period_id, tag_ids, category_uuid };
   const { uuid, was } = kept;
   return {
     uuid,
     amount,
     ...(budget_item_id !== was.budget_item_id && { budget_item_id }),
     ...(budget_period_id !== was.budget_period_id && { budget_period_id }),
-    ...(!sameIds(tagIdsOf(split), tagIdsOf(was)) && { tag_ids: tagIdsOf(split) }),
+    // The same list until the picker makes another.
+    ...(split.tags !== was.tags && { tag_ids }),
     ...(category_uuid !== was.category_uuid && { category_uuid }),
   };
 }
 
-/**
- * What to say before the splits `removed` go: the bills they paid, which lose the payment (a bill
- * can't count the whole transaction for one split of it). Null when they paid none.
- */
-function billsLosingPayment(removed: readonly TransactionSplitChild[]): string | null {
-  const bills = removed.flatMap(({ paid_bill: bill }) => (bill ? [`${bill.name}, due ${localMediumDate(bill.due_date)}`] : []));
-  if (bills.length === 0) return null;
+/** What to tell the person when the server says (409 SPLIT_PAYS_BILL) which bills would lose a payment; null for any other error. */
+function billsLosingPayment(error: unknown): string | null {
+  if (errorCode(error) !== SPLIT_PAYS_BILL_CODE) return null;
+  const details = splitPaysBillDetailsSchema.safeParse(errorResponseData(error));
+  if (!details.success) return null;
+  const bills = details.data.bills.map((bill) => `${bill.name}, due ${mediumDate(bill.due_date)}`);
   return bills.length === 1
     ? `${bills[0]}, was paid by a split this removes. It will show as unpaid unless another payment covers it.`
     : `These bills were paid by splits this removes, and will show as unpaid unless another payment covers them:\n\n${bills.join('\n')}`;
@@ -79,10 +93,10 @@ interface SplitEditorOptions {
  * transaction; and Unsplit.
  *
  * A split the transaction has is changed in place, so its notes, links and whatever isn't
- * changed here stay ({@link toSplitItem}). Before one that paid a bill goes, removed or unsplit, the
- * person is told which bill loses its payment. Splits whose tags or categories the page doesn't have
- * aren't edited: a production build keeps an answer that didn't match its schema, and one
- * without them would show none, and drop them once its tags were changed.
+ * changed here stay ({@link toSplitItem}). One that paid a bill goes, removed or unsplit, only once
+ * the person is told which bill loses its payment ({@link billsLosingPayment}). Splits whose tags or
+ * categories the page doesn't have aren't edited: a production build keeps an answer that didn't
+ * match its schema, and one without them would show none, and drop them once its tags were changed.
  */
 export function useSplitEditor({ transaction, confirmAsync, whileSaving }: SplitEditorOptions) {
   const splitMutation = useSplitTransactionMutation();
@@ -92,18 +106,13 @@ export function useSplitEditor({ transaction, confirmAsync, whileSaving }: Split
   const [pendingSplits, setPendingSplits] = useState<PendingSplit[]>([]);
   /** The listed split the form is changing; null while it is for a new one. */
   const [changing, setChanging] = useState<number | null>(null);
-  const [newAmount, setNewAmount] = useState('');
-  const [newBudgetItem, setNewBudgetItem] = useState<number | null>(null);
-  const [newTags, setNewTags] = useState<TransactionTag[]>([]);
-  const [newCategory, setNewCategory] = useState<string | null>(null);
+  const [newSplit, setNewSplit] = useState(EMPTY_FORM);
+  const editNewSplit = (change: Partial<SplitForm>) => setNewSplit((form) => ({ ...form, ...change }));
 
   /** Empty the form, ready for a new split. */
   const resetNewSplit = () => {
     setChanging(null);
-    setNewAmount('');
-    setNewBudgetItem(null);
-    setNewTags([]);
-    setNewCategory(null);
+    setNewSplit(EMPTY_FORM);
   };
 
   /** Start editing: the splits there are (none for a transaction not split yet). */
@@ -134,29 +143,28 @@ export function useSplitEditor({ transaction, confirmAsync, whileSaving }: Split
     const split = pendingSplits[index];
     if (!split) return;
     setChanging(index);
-    setNewAmount(String(split.amount));
-    setNewBudgetItem(split.budget_item_id);
-    setNewTags(split.tags);
-    setNewCategory(split.category_uuid);
+    setNewSplit({ amount: String(split.amount), budgetItem: split.budget_item_id, tags: split.tags, category: split.category_uuid });
   };
 
   /** Put the split in the form in the list: a new one last, one being changed in its place. */
   const addSplit = () => {
     // Above zero, which NaN (text the box can't read) isn't.
-    if (!(parseFloat(newAmount) > 0)) {
+    const amount = parseFloat(newSplit.amount);
+    if (!(amount > 0)) {
       toast.error('Please enter a valid amount');
       return;
     }
+    const { budgetItem, tags, category } = newSplit;
     const before = changing === null ? undefined : pendingSplits[changing];
     const split: PendingSplit = {
       ...before,
-      amount: parseFloat(newAmount),
-      budget_item_id: newBudgetItem,
-      // A split keeps its period; one filed under another budget item needs one, or the budget doesn't count it.
-      budget_period_id:
-        before && (before.budget_period_id !== null || newBudgetItem === before.budget_item_id) ? before.budget_period_id : transaction.budget_period_id || null,
-      tags: newTags,
-      category_uuid: newCategory,
+      amount,
+      budget_item_id: budgetItem,
+      // Its own period. One with none gets the transaction's once it is filed under another budget
+      // item, or the budget wouldn't count it.
+      budget_period_id: before?.budget_period_id ?? (before?.budget_item_id === budgetItem ? null : transaction.budget_period_id || null),
+      tags,
+      category_uuid: category,
     };
     setPendingSplits(before ? pendingSplits.map((each) => (each === before ? split : each)) : [...pendingSplits, split]);
     resetNewSplit();
@@ -172,25 +180,37 @@ export function useSplitEditor({ transaction, confirmAsync, whileSaving }: Split
   // Not while one is being changed: the save would leave out what is in the form.
   const canSave = remainingCents === 0 && pendingSplits.length >= 2 && changing === null;
 
-  /** Save the listed splits as the transaction's. */
-  const save = async () => {
-    if (!canSave) return;
-    const keptUuids = pendingSplits.map((split) => split.kept?.uuid);
-    const losing = billsLosingPayment((transaction.split_children ?? []).filter((child) => !keptUuids.includes(child.uuid)));
-    if (losing !== null) {
+  /**
+   * Run `write`. When it would take a payment off a bill, the server saves nothing and names the
+   * bills: ask the person, and run it again once they agree. False when they don't.
+   */
+  const askingAboutBills = async (write: (unlinkBills: boolean) => Promise<unknown>): Promise<boolean> => {
+    try {
+      await write(false);
+      return true;
+    } catch (error) {
+      const losing = billsLosingPayment(error);
+      if (losing === null) throw error;
       const confirmed = await confirmAsync({
         title: 'Remove the payment from a bill?',
         message: losing,
         variant: 'warning',
-        confirmText: 'Save splits',
+        confirmText: 'Remove payment',
         cancelText: 'Cancel',
       });
-      if (!confirmed) return;
+      if (confirmed) await write(true);
+      return confirmed;
     }
+  };
+
+  /** Save the listed splits as the transaction's. */
+  const save = async () => {
+    if (!canSave) return;
     // The splits are entered positive; the server takes them signed.
     const sign = transaction.amount < 0 ? -1 : 1;
+    const splits = pendingSplits.map((split) => toSplitItem(split, sign));
     try {
-      await splitMutation.mutateAsync([transaction.uuid, pendingSplits.map((split) => toSplitItem(split, sign))]);
+      if (!(await askingAboutBills((unlinkBills) => splitMutation.mutateAsync([transaction.uuid, splits, unlinkBills])))) return;
       setPendingSplits([]);
       setIsEditing(false);
       toast.success('Transaction split successfully');
@@ -207,14 +227,10 @@ export function useSplitEditor({ transaction, confirmAsync, whileSaving }: Split
 
   /** Put the transaction back together, once confirmed. */
   const unsplit = async () => {
-    const losing = billsLosingPayment(transaction.split_children ?? []);
     const confirmed = await confirmAsync({
       title: 'Unsplit transaction',
-      message: [
-        'This will remove all splits and restore the original transaction. The original budget assignment will need to be reassigned.',
-        ...(losing === null ? [] : [losing]),
-        'Continue?',
-      ].join(losing === null ? ' ' : '\n\n'),
+      message:
+        'This will remove all splits and restore the original transaction. The original budget assignment will need to be reassigned. Continue?',
       variant: 'warning',
       confirmText: 'Unsplit',
       cancelText: 'Cancel',
@@ -223,7 +239,7 @@ export function useSplitEditor({ transaction, confirmAsync, whileSaving }: Split
 
     await whileSaving(async () => {
       try {
-        await unsplitMutation.mutateAsync(transaction.uuid);
+        if (!(await askingAboutBills((unlinkBills) => unsplitMutation.mutateAsync([transaction.uuid, unlinkBills])))) return;
         toast.success('Transaction unsplit successfully');
       } catch (error) {
         logger.error({ err: error, uuid: transaction.uuid }, 'Failed to unsplit transaction');
@@ -235,11 +251,8 @@ export function useSplitEditor({ transaction, confirmAsync, whileSaving }: Split
   return {
     isEditing,
     pendingSplits,
-    newSplit: { amount: newAmount, budgetItem: newBudgetItem, tags: newTags, category: newCategory },
-    setNewAmount,
-    setNewBudgetItem,
-    setNewTags,
-    setNewCategory,
+    newSplit,
+    editNewSplit,
     start,
     changing,
     changeSplit,

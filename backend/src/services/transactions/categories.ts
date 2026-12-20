@@ -82,7 +82,7 @@ export async function withCategories<T extends { id: number }>(rows: readonly T[
  * (lockCategoryRowsOf).
  */
 export async function writeCategoriesByHand(choices: ReadonlyMap<number, number | null>, userId: number | null): Promise<void> {
-  const chosen = [...choices].filter((choice): choice is [number, number] => choice[1] !== null).sort(([a], [b]) => a - b);
+  const chosen = [...choices].filter(([, categoryId]) => categoryId !== null);
   const cleared = [...choices].filter(([, categoryId]) => categoryId === null).map(([id]) => id);
   await lockCategoryRowsOf([...choices.keys()]);
   if (chosen.length > 0) {

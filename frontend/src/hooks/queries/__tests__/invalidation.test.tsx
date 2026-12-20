@@ -76,7 +76,7 @@ describe('invalidateTransactionData', () => {
     vi.mocked(unsplitTransaction).mockResolvedValue(undefined as never);
     const writes = [
       { hook: useSplitTransactionMutation, args: ['t1', []] },
-      { hook: useUnsplitTransactionMutation, args: 't1' },
+      { hook: useUnsplitTransactionMutation, args: ['t1'] },
     ];
     for (const { hook, args } of writes) {
       const client = seeded();

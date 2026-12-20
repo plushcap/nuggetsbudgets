@@ -143,7 +143,7 @@ export function useSplitTransactionMutation() {
 }
 export function useUnsplitTransactionMutation() {
   const invalidate = useInvalidateSplit();
-  return useMutation({ mutationFn: (uuid: string) => unsplitTransaction(uuid), onSuccess: (_answer, uuid) => invalidate(uuid) });
+  return useMutation({ mutationFn: (args: Parameters<typeof unsplitTransaction>) => unsplitTransaction(...args), onSuccess: (_answer, [uuid]) => invalidate(uuid) });
 }
 
 /**

@@ -1,3 +1,4 @@
+import { SPLIT_PAYS_BILL_CODE } from '@nuggets/shared';
 import { violates } from '../../utils/errors.js';
 import { DomainError, refusalFromBody, type RefusalBody } from '../domainErrors.js';
 import { missingReferenceError, type TenantReferenceField } from '../tenantReferences.js';
@@ -133,6 +134,18 @@ export const splitsChanged = () =>
     code: 'SPLITS_CHANGED',
     field: 'uuid',
     message: "This transaction's splits have changed since you opened them, so nothing was saved. Reload it and try again.",
+  });
+
+/**
+ * A split that paid a bill would be removed, and the request doesn't say (`unlink_bills`) that the
+ * person knows: the bill would be unpaid again without a word. Names the bills.
+ */
+export const splitPaysBill = (bills: { name: string; due_date: string }[]) =>
+  new TransactionRefusal(409, {
+    error: 'A split this removes paid a bill, and unlink_bills is not true',
+    code: SPLIT_PAYS_BILL_CODE,
+    bills,
+    message: `This removes a split that paid a bill, which would lose the payment: ${bills.map((bill) => `${bill.name}, due ${bill.due_date}`).join('; ')}. Nothing was saved.`,
   });
 
 /**

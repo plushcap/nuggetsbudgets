@@ -109,8 +109,7 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 - **Change a split without removing it.** In a transaction's split editor each split has
   **Change**, for its amount, budget item, category and tags; before, you removed it and added
   another. `POST /api/transactions/:uuid/split` and the `split_transaction` MCP tool take each
-  split's `uuid`: one sent with it is changed in place and keeps what is left out, and
-  `GET /api/transactions/:uuid` says which bill each split paid (`paid_bill`).
+  split's `uuid`: one sent with it is changed in place and keeps what is left out.
 - **A monthly bill can save up in an envelope.** A bill's Frequency has **Monthly, saved in an
   envelope**, for a bill whose amount changes, such as electricity: you budget the same amount
   every month, what a low bill leaves stays in the envelope, and a high bill takes from it. It
@@ -453,7 +452,9 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   Every split was deleted and made again, so a change of one amount lost all but the tags and
   hand-picked categories. When a split is removed, or the transaction unsplit, its notes,
   attachments and paycheck link move to the transaction. If it paid a bill, the page names the
-  bill, which will lose the payment, and asks first.
+  bill, which would lose the payment, and asks first. The API refuses it (409
+  `SPLIT_PAYS_BILL`) until the request says so: `unlink_bills: true`, or `unlinkBills` in the
+  MCP tool.
 - With `UPLOADS_DIR` set, attachments (receipts, paystubs, W-2s) were still stored in
   `uploads` beside the app, while backups and restores used the directory it names: backups held
   no attachments, and those a restore put back weren't found. Attachments now follow the

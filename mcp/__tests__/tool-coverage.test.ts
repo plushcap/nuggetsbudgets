@@ -298,6 +298,10 @@ const CASES: Record<string, ToolCase[]> = {
       })],
       rejects: [{ splits: [{ amount: -50 }] }, { splits: [{ amount: 'lots' }, { amount: -1 }] }],
     },
+    {
+      args: { uuid: TXN, splits: [{ amount: -30 }, { amount: -20 }], unlinkBills: true },
+      calls: [send('POST', `/api/transactions/${TXN}/split`, { splits: [{ amount: -30 }, { amount: -20 }], unlink_bills: true })],
+    },
   ],
   delete_transaction: [{ args: { uuid: TXN }, calls: [send('DELETE', `/api/transactions/${TXN}`)] }],
   bulk_classify: [

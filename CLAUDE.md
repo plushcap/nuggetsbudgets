@@ -127,13 +127,6 @@ These are the patterns most likely to be violated. Treat them as hard rules.
 - **The database checks the ledger's money rules at COMMIT:** a split transaction's
   splits add up to it, and a transfer's two sides point at each other with opposite amounts.
   Write a parent and its splits, or both sides of a transfer, in one transaction.
-- **A re-split keeps the splits it names** (`services/transactions/splits.ts`): one sent with its
-  `uuid` is changed in place, a field left out staying as it is, so the bill and paycheck links,
-  notes, attachments and tags on it stay; one without is new; one left out is deleted. A deleted
-  split (an unsplit deletes them all) leaves its attachments, notes and paycheck links to the
-  parent (`deleteSplits`), never its bill link: a bill counts a payment's whole amount. So the
-  pages name the bill (`paid_bill` on each split) and ask first. A new thing that can hang off a
-  transaction gets its place there.
 - RLS doesn't apply to a superuser or BYPASSRLS role, so the server **refuses to start** as a
   role that is one, can act as one (or as a REPLICATION or server file/program role), or owns
   `public` tables (`db/servingRole.ts`, checked in `index.ts`). `ALLOW_RLS_BYPASS_ROLE=true`
@@ -215,6 +208,16 @@ These are the patterns most likely to be violated. Treat them as hard rules.
 - **A split counts, never its parent:** each split has its own category (the detail answers it
   on each split; a split write takes a person's as `category_uuid`), and a split transaction
   takes none of its own (409 `SPLIT_PARENT_CATEGORY`).
+- **A re-split keeps the splits it names** (`services/transactions/splits.ts`): one sent with its
+  `uuid` is changed in place, so its bill and paycheck links, notes, attachments and tags stay, and
+  so do the description, budget item, period, category and tags the request leaves out; the date,
+  merchant, status, review status and assignee are the parent's again, as a new split's are. One
+  without a `uuid` is new; one left out is deleted, as an unsplit deletes them all.
+  `deleteSplits` decides what becomes of what hangs off it: attachments, notes and paycheck links
+  move to the parent, the rest goes, and while it pays a bill nothing is saved, 409
+  `SPLIT_PAYS_BILL` naming the bills, until the request says the person knows (`unlink_bills`).
+  A table that starts to point at a transaction gets a decision there
+  (`splitsKeptInPlace.db.test.ts` lists them).
 - **Four levels, nothing built in:** each top-level category has a designation (expense, income,
   other), which everything under it shares; any number may share one. The money flow
   (`MoneyFlowService`, the main Sankey) draws income left, expense right, and leaves other out.

@@ -300,7 +300,7 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
     name: 'split_transaction',
     title: 'Split a transaction across budget items',
     description:
-      'Split an existing transaction into 2+ child transactions, each with its own amount, budget item, and optional tags. Children inherit the parent’s account, merchant, date, type, and review status. The split amounts must sum to the parent’s amount exactly, to the cent, with at most 2 decimal places each. To change a transaction that is split already, send all its splits: one sent with its uuid (split_children in get_transaction) is changed in place and keeps what you leave out, with its notes, attachments and links (a bill’s payment, a paycheck’s deposit); one without a uuid is new; a split you leave out is deleted: its notes, attachments and paycheck link move to the parent, but a bill it paid (its paid_bill in get_transaction) loses that payment, so tell the user which bill first. A side of a transfer (one with a transfer_transaction_id) is not split: the server answers 409 TRANSFER_SPLIT_REFUSED. Nor is one split (a child) split again: 409 SPLIT_OF_SPLIT_REFUSED; split its parent instead. Use this when a single charge covers multiple categories (e.g. a Target run that’s part Groceries, part Household). Each split has its own category (get_transaction lists the splits with theirs), which the money flow counts it under; the split transaction itself takes none (set_transaction_category on it answers 409 SPLIT_PARENT_CATEGORY). A transaction of a closed budget period isn’t split, and no split is filed under one (409 BUDGET_PERIOD_CLOSED): don’t retry.',
+      'Split an existing transaction into 2+ child transactions, each with its own amount, budget item, and optional tags. Children take the parent’s account, merchant, date, type, status, review status and assignee, each time. The split amounts must sum to the parent’s amount exactly, to the cent, with at most 2 decimal places each. To change a transaction that is split already, send all its splits: one sent with its uuid (split_children in get_transaction) is changed in place and keeps the description, budget item, period, category and tags you leave out, with its notes, attachments and links (a bill’s payment, a paycheck’s deposit); one without a uuid is new; a split you leave out is deleted: its notes, attachments and paycheck link move to the parent. If it paid a bill, nothing is saved (409 SPLIT_PAYS_BILL, naming the bill, which would lose the payment): tell the user, and send unlinkBills only once they agree. A side of a transfer (one with a transfer_transaction_id) is not split: the server answers 409 TRANSFER_SPLIT_REFUSED. Nor is one split (a child) split again: 409 SPLIT_OF_SPLIT_REFUSED; split its parent instead. Use this when a single charge covers multiple categories (e.g. a Target run that’s part Groceries, part Household). Each split has its own category (get_transaction lists the splits with theirs), which the money flow counts it under; the split transaction itself takes none (set_transaction_category on it answers 409 SPLIT_PARENT_CATEGORY). A transaction of a closed budget period isn’t split, and no split is filed under one (409 BUDGET_PERIOD_CLOSED): don’t retry.',
     inputSchema: {
       uuid: z.string().uuid().describe('UUID of the parent transaction to split.'),
       splits: z
@@ -322,15 +322,19 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
         )
         .min(2)
         .describe('At least 2 splits. Sum of amounts must equal the parent’s amount exactly.'),
+      unlinkBills: z
+        .boolean()
+        .optional()
+        .describe('true only after a 409 SPLIT_PAYS_BILL, once the user agrees that the bill it names loses the payment.'),
     },
     destructive: true,
     level: 2,
     routes: ['POST /api/transactions/:uuid/split'],
     handler: async (args, { client }) => {
       const splits = args.splits.map((s) => ({
-        ...definedFields(s, { uuid: 'uuid' }),
         amount: s.amount,
         ...definedFields(s, {
+          uuid: 'uuid',
           description: 'description',
           budgetItemUuid: 'budget_item_uuid',
           budgetPeriodUuid: 'budget_period_uuid',
@@ -338,7 +342,7 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
           categoryUuid: 'category_uuid',
         }),
       }));
-      return client.post(apiPath`/api/transactions/${args.uuid}/split`, { splits });
+      return client.post(apiPath`/api/transactions/${args.uuid}/split`, { splits, ...definedFields(args, { unlinkBills: 'unlink_bills' }) });
     },
   });
 

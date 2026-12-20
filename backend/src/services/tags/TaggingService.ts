@@ -121,7 +121,7 @@ async function reportRootsOf(tags: readonly number[]): Promise<number[]> {
  * the root's tag a thing had, a rule's tag becomes the person's, a tag taken off before can come
  * back. Two of `tagIds` in one report root are refused (a thing has one tag of each). Answers
  * how many taggings it added; one a thing had already isn't counted. For the tag lists of a new
- * transaction or split, and the bulk tagging route.
+ * transaction or split, and the bulk tagging route; {@link setTagsByHand} for one that has tags.
  */
 export async function tagManyByHand(
   taggable: TaggableType,
@@ -203,13 +203,14 @@ export async function untagByHand(taggable: TaggableType, id: number, tagId: num
  * One it has already stays as it is, a rule's a rule's. Two of one report root are refused.
  */
 export async function setTagsByHand(taggable: TaggableType, id: number, tagIds: readonly number[], userId: number | null): Promise<void> {
-  const tagsOn = async () =>
-    (await getDb().selectFrom('taggings').select('tag_id').where('taggable_type', '=', taggable).where('taggable_id', '=', id).execute()).map((row) => row.tag_id);
-  const has = new Set(await tagsOn());
-  await reportRootsOf([...new Set(tagIds)]);
-  await tagManyByHand(taggable, [id], tagIds.filter((tagId) => !has.has(tagId)), userId);
-  // Read again: a tag put on replaced the one of its report root.
-  for (const tagId of await tagsOn()) if (!tagIds.includes(tagId)) await untagByHand(taggable, id, tagId, userId);
+  const rows = await getDb().selectFrom('taggings').select('tag_id').where('taggable_type', '=', taggable).where('taggable_id', '=', id).execute();
+  const has = rows.map((row) => row.tag_id);
+  const lacks = tagIds.filter((tagId) => !has.includes(tagId));
+  // With the ones it keeps: tagManyByHand looks only at those it puts on.
+  if (lacks.length > 0) await reportRootsOf([...new Set(tagIds)]);
+  await tagManyByHand(taggable, [id], lacks, userId);
+  // One a tag just replaced (its report root's) is gone already, and untagByHand notes nothing for it.
+  for (const tagId of has) if (!tagIds.includes(tagId)) await untagByHand(taggable, id, tagId, userId);
 }
 
 /** The foreign keys of a tagging to its tag, and to the report root its tag is under. */

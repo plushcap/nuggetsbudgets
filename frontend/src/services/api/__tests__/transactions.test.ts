@@ -21,7 +21,7 @@ const splitParent = (split: Record<string, unknown>) => ({
     id: 11, uuid: '0190a000-0000-7000-8000-0000000000b1', amount: '-40.00', description: null,
     budget_item_id: null, budget_period_id: null, budget_period_item_id: null, budget_item_name: null,
     budget_item_uuid: null, status: 'cleared', transaction_date: '2026-10-15', type: 'expense',
-    category_uuid: null, category_name: null, category_source: null, category_rule_name: null, paid_bill: null, ...split,
+    category_uuid: null, category_name: null, category_source: null, category_rule_name: null, ...split,
   }],
 });
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
-import { categoryWriteSchema, tagRuleWriteSchema, transactionDetailResponseSchema, type CategoryWriteInput } from '@nuggets/shared';
+import { answerProblem, categoryWriteSchema, tagRuleWriteSchema, transactionWithSplitsResponseSchema, type CategoryWriteInput } from '@nuggets/shared';
 import { createAnnotationsRoutes } from '../annotations.js';
 import { createBillRoutes } from '../bills.js';
 import { createPaychecksRoutes } from '../paychecks.js';
@@ -19,8 +19,22 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
  * taken it off counted it again, a paycheck lost its deposit, and its notes and own description
  * were gone. Now a re-split names the splits it keeps by uuid and changes them in place. Of one
  * that goes, the notes and paycheck link move to the transaction, as its attachments do
- * (attachmentOwners.db.test.ts); its bill loses the payment, and the detail says which bill.
+ * (attachmentOwners.db.test.ts); its bill loses the payment only once the request says the person
+ * knows.
  */
+/** What becomes of each when its split is deleted (deleteSplits). */
+const HANGS_OFF_A_SPLIT: Record<string, string> = {
+  annotations: 'moves to the transaction',
+  attachments: 'moves to the transaction',
+  paycheck_deposits: 'moves to the transaction',
+  bill_occurrence_transactions: 'goes, once the person knows which bill loses a payment',
+  taggings: 'goes',
+  tag_exclusions: 'goes',
+  tag_rule_queue: "goes: the rules' work list, emptied before COMMIT",
+  transaction_categories: 'goes',
+  transactions: "a split's parent, or a transfer's other side: a split has neither splits nor one",
+};
+
 describe('the splits of a transaction, kept and removed', () => {
   let app: Express;
   let tenant: TestTenant;
@@ -36,7 +50,6 @@ describe('the splits of a transaction, kept and removed', () => {
     amount: number;
     description: string;
     budget_item_id: number | null;
-    paid_bill: { name: string; due_date: string } | null;
     tags: { id: number; name: string }[];
     category_uuid: string | null;
     category_source: string | null;
@@ -88,11 +101,12 @@ describe('the splits of a transaction, kept and removed', () => {
     one(`INSERT INTO paychecks (person_id, employer_id, pay_date, sequence, gross_pay, net_pay) VALUES ($1, $2, $3, $4, 0, 0) RETURNING id, uuid`, [personId, employerId, day, ++made]);
   const newTag = (name: string, parentId: number | null = null) => one(`INSERT INTO tags (name, parent_id) VALUES ($1, $2) RETURNING id, uuid`, [name, parentId]);
 
-  const send = (parent: Row, splits: object[]) => request(app).post(`/api/transactions/${parent.uuid}/split`).send({ splits });
-  const split = async (parent: Row, splits: object[]): Promise<Split[]> => {
-    const res = await send(parent, splits);
+  const send = (parent: Row, splits: object[], unlinkBills?: boolean) =>
+    request(app).post(`/api/transactions/${parent.uuid}/split`).send({ splits, ...(unlinkBills !== undefined && { unlink_bills: unlinkBills }) });
+  const split = async (parent: Row, splits: object[], unlinkBills?: boolean): Promise<Split[]> => {
+    const res = await send(parent, splits, unlinkBills);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(transactionDetailResponseSchema.safeParse(res.body).error).toBeUndefined();
+    expect(answerProblem(transactionWithSplitsResponseSchema, res.body)).toBeNull();
     return res.body.split_children as Split[];
   };
   const splitsOf = async (parent: Row) => (await request(app).get(`/api/transactions/${parent.uuid}`).expect(200)).body.split_children as Split[];
@@ -145,7 +159,6 @@ describe('the splits of a transaction, kept and removed', () => {
       await annotate(first, 'Ask about the modem fee');
       await request(app).put(`/api/transactions/${first.uuid}`).send({ notes: 'Account 12' }).expect(200);
       const file = await one(`INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, transaction_id) VALUES ('a.pdf', 'a.pdf', '', '', '', $1) RETURNING id`, [first.id]);
-      expect((await splitsOf(parent)).map((each) => each.paid_bill)).toEqual([{ name: 'Internet', due_date: day }, null]);
 
       const again = await split(parent, [{ uuid: second.uuid.toUpperCase(), amount: -59 }, { uuid: first.uuid, amount: -61 }]);
 
@@ -155,7 +168,6 @@ describe('the splits of a transaction, kept and removed', () => {
       ]);
       expect(await occurrence(linked)).toMatchObject({ status: 'paid', paid: 61 });
       expect(await occurrence(excluded)).toMatchObject({ paid: 0 });
-      expect(again.map((each) => each.paid_bill)).toEqual([{ name: 'Internet', due_date: day }, null]);
       expect(await depositsOf(paycheck)).toEqual([first.uuid]);
       expect(await notesOn(first)).toEqual(['Ask about the modem fee']);
       expect(await notesOn(parent)).toEqual([]);
@@ -263,12 +275,10 @@ describe('the splits of a transaction, kept and removed', () => {
   });
 
   describe('a split that goes', () => {
-    it('leaves its notes and paycheck link to the transaction, and its bill without the payment', async () => {
-      const bill = await newBill('Water');
+    it('leaves its notes and paycheck link to the transaction, and takes the rest with it', async () => {
       const parent = await newTransaction(-120);
       await request(app).put(`/api/transactions/${parent.uuid}`).send({ notes: 'Of the whole' }).expect(200);
       const [first, second, third] = (await split(parent, [{ amount: -60 }, { amount: -40 }, { amount: -20 }])) as [Split, Split, Split];
-      await payBill(bill, first);
       const question = await annotate(first, 'Why so much?');
       await annotate(first, 'A leak', question);
       await annotate(second, 'Stays here');
@@ -285,8 +295,43 @@ describe('the splits of a transaction, kept and removed', () => {
       expect(await notesField(parent)).toBe('Of the whole\nMeter 4\nMeter 5');
       expect(await notesField(added!)).toBeNull();
       expect(await depositsOf(paycheck)).toEqual([parent.uuid]);
-      expect(await occurrence(bill)).toMatchObject({ paid: 0 });
-      expect(await rowsOf('SELECT 1 FROM bill_occurrence_transactions WHERE transaction_id = $1', [parent.id])).toEqual([]);
+    });
+
+    it('is refused while it pays a bill, named, until the request says the person knows; then the bill loses the payment', async () => {
+      const [paid, excluded] = [await newBill('Water'), await newBill('Gas')];
+      const parent = await newTransaction(-180);
+      const splits = (await split(parent, [{ amount: -60 }, { amount: -60, budget_item_id: excluded.id }, { amount: -60 }])) as [Split, Split, Split];
+      await payBill(paid, splits[0]);
+      expect((await occurrence(excluded)).status).toBe('paid');
+      await unpayBill(excluded, splits[1]);
+      await annotate(splits[0], 'Meter 4');
+
+      const without = [{ uuid: splits[2].uuid, amount: -100 }, { amount: -80 }];
+      const unsplitting = (query = '') => request(app).delete(`/api/transactions/${parent.uuid}/unsplit${query}`);
+      for (const refused of [await send(parent, without), await send(parent, without, false), await unsplitting(), await unsplitting('?unlink_bills=false')]) {
+        expect(refused.status).toBe(409);
+        // Not the one a person took off its bill.
+        expect(refused.body).toMatchObject({ code: 'SPLIT_PAYS_BILL', bills: [{ name: 'Water', due_date: day }] });
+        expect(refused.body.message).toContain('Water');
+      }
+      expect((await splitsOf(parent)).map((each) => [each.uuid, each.amount])).toEqual(splits.map((each) => [each.uuid, -60]));
+      expect(await notesOn(splits[0])).toEqual(['Meter 4']);
+      expect((await occurrence(paid)).status).toBe('paid');
+
+      // The one that pays it staying, nothing is asked.
+      await split(parent, [{ uuid: splits[0].uuid, amount: -60 }, { uuid: splits[2].uuid, amount: -120 }]);
+      expect((await occurrence(paid)).status).toBe('paid');
+
+      await split(parent, without, true);
+      expect(await occurrence(paid)).toMatchObject({ paid: 0 });
+      expect(await rowsOf('SELECT 1 FROM bill_occurrence_transactions l JOIN transactions t ON t.id = l.transaction_id WHERE $1 IN (t.id, t.parent_transaction_id)', [parent.id])).toEqual([]);
+
+      const again = await newTransaction(-60);
+      const [whole] = await split(again, [{ amount: -60 }, { amount: 0 }]);
+      await payBill(paid, whole!);
+      expect((await unsplitting('?unlink_bills=maybe')).status).toBe(400);
+      await request(app).delete(`/api/transactions/${again.uuid}/unsplit?unlink_bills=true`).expect(200);
+      expect(await occurrence(paid)).toMatchObject({ paid: 0 });
     });
 
     it('does the same on an unsplit, once for a paycheck two of them were linked to', async () => {
@@ -313,6 +358,18 @@ describe('the splits of a transaction, kept and removed', () => {
       expect(await depositsOf(onBoth)).toEqual([second.uuid]);
       expect(await depositsOf(onParent)).toEqual([parent.uuid]);
     });
+  });
+
+  // A table that starts to point at a transaction gets a decision in deleteSplits, and a line here.
+  it('knows every table whose rows go with a deleted transaction', async () => {
+    const tables = await rowsOf<{ name: string }>(
+      `SELECT DISTINCT conrelid::regclass::text AS name FROM pg_constraint
+        WHERE contype = 'f' AND confrelid = 'transactions'::regclass
+       UNION
+       SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name IN ('taggable_id', 'subject_id')
+        ORDER BY 1`
+    );
+    expect(Object.fromEntries(tables.map(({ name }) => [name, HANGS_OFF_A_SPLIT[name] ?? 'not decided in deleteSplits']))).toEqual(HANGS_OFF_A_SPLIT);
   });
 
   describe('refuses, changing nothing,', () => {

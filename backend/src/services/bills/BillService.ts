@@ -142,6 +142,20 @@ export function billStatus(
 /** A due date (a bill occurrence) that isn't there: 404. */
 const occurrenceNotFound = () => new BillError('That bill payment wasn’t found.', 404);
 
+/** The bills the transactions `ids` pay, matched or by hand, each by the due date paid: what loses a payment when they go. */
+export function billsPaidBy(ids: readonly number[]): Promise<{ name: string; due_date: string }[]> {
+  return getDb()
+    .selectFrom('bill_occurrence_transactions as l')
+    .innerJoin('bill_occurrences as o', 'o.id', 'l.bill_occurrence_id')
+    .innerJoin('budget_items as b', 'b.id', 'o.budget_item_id')
+    .select(['b.name', 'o.due_date'])
+    .where('l.transaction_id', 'in', ids)
+    .where('l.matched_by', '<>', billPaymentMatch.enum.excluded)
+    .orderBy('o.due_date')
+    .orderBy('l.id')
+    .execute();
+}
+
 /** A bill that isn't there, or has no schedule: 404. */
 const billNotFound = () => new BillError('That bill wasn’t found, or has no due date and frequency set.', 404);
 

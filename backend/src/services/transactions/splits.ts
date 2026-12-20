@@ -15,11 +15,11 @@ import {
   notFound,
   savingsMoveSplitRefused,
   splitOfSplitRefused,
+  splitPaysBill,
   splitsChanged,
   transferSplitRefused,
 } from './refusal.js';
 import { INCOME_ON_LIABILITY_SPLIT_ERROR, isIncomeOnLiability } from './rules.js';
-import { periodItemId } from './lookup.js';
 import { lockingTransactions } from './locks.js';
 import { assertPeriodsOpen, assertTransactionsOpen } from '../budgetPeriods/closedPeriods.js';
 import { present } from '../../utils/present.js';
@@ -27,7 +27,8 @@ import { isUuid } from '../../middleware/routeParams.js';
 import { getTransactionDetail, type TransactionDetail } from './list.js';
 import { writeCategoriesByHand } from './categories.js';
 import { annotationSubjectType, taggableType, transactionType } from '@nuggets/shared';
-import { setTagsByHand } from '../tags/TaggingService.js';
+import { setTagsByHand, tagManyByHand } from '../tags/TaggingService.js';
+import { billsPaidBy } from '../bills/BillService.js';
 import { runTagRuleQueue } from '../tagRules/queue.js';
 
 /**
@@ -41,8 +42,7 @@ import { runTagRuleQueue } from '../tagRules/queue.js';
  *
  * A re-split names the splits it keeps by uuid and changes them in place, so what hangs off one
  * (bill and paycheck links, notes, attachments, tags, its category) stays on it. The ones it
- * leaves out, and all of them on an unsplit, are deleted ({@link deleteSplits}): their attachments,
- * notes and paycheck links move to the parent, and a bill one paid loses its payment.
+ * leaves out, and all of them on an unsplit, are deleted ({@link deleteSplits}).
  */
 
 const logger = createLogger({ service: 'TransactionSplits' });
@@ -59,20 +59,25 @@ function lockSplits(parentId: number): Promise<{ id: number; uuid: string }[]> {
 }
 
 /**
- * Delete the splits `ids` of transaction `parentId`, once {@link lockSplits} holds them. What is
- * on them and fits the whole transaction moves to it first, since it would go with them:
+ * Delete the splits `ids` of transaction `parentId`, once {@link lockSplits} holds them. What a
+ * person recorded on them moves to the transaction first, since it would go with them:
  *   - their attachments, and their notes (annotations, and the notes field, each on a line of its
  *     own after the parent's). The pages never show a split's, only its parent's;
  *   - their paycheck links, one to a paycheck, unless the parent or a split that stays is linked to
- *     it already.
- * A link to a bill goes with its split: a bill counts a payment's whole amount, so on the parent it
- * would count the other splits' money too. The pages say which bill before they ask for this
- * (`paid_bill` on each split, list.ts). Another write holding one of these rows past the pool's
- * lock_timeout is a 409 TRANSACTION_BUSY, nothing saved.
+ *     it already. The paycheck's page compares what its deposits add up to with its net pay.
+ * What says how a split was filed goes with it: its description, tags, category, and link to a bill
+ * (or that it isn't the bill's payment). The bill it paid would be unpaid again without a word, and
+ * on the parent the link would count the other splits' money toward it: so that is a 409
+ * SPLIT_PAYS_BILL, naming the bills, until `unlinkBills` says the person knows. Another write
+ * holding one of these rows past the pool's lock_timeout is a 409 TRANSACTION_BUSY.
  */
-async function deleteSplits(parentId: number, ids: readonly number[]): Promise<void> {
+async function deleteSplits(parentId: number, ids: readonly number[], unlinkBills: boolean): Promise<void> {
   if (ids.length === 0) return;
   const db = getDb();
+  if (!unlinkBills) {
+    const bills = await billsPaidBy(ids);
+    if (bills.length > 0) throw splitPaysBill(bills);
+  }
   await lockingTransactions(async () => {
     await db.updateTable('attachments').set({ transaction_id: parentId }).where('transaction_id', 'in', ids).execute();
     await db.updateTable('annotations').set({ subject_id: parentId }).where('subject_type', '=', annotationSubjectType.enum.transaction).where('subject_id', 'in', ids).execute();
@@ -101,7 +106,7 @@ async function deleteSplits(parentId: number, ids: readonly number[]): Promise<v
  * One split as a request sends it. Each may name its budget item, period and tags by
  * uuid alongside (or instead of) the numeric ids. Checked loosely, as the route always
  * has: `amount` is a number, the rest is resolved here. One with a `uuid` is a split there is,
- * kept: a field it leaves out stays as it is.
+ * kept: a field it leaves out (undefined) stays as it is, and null clears it.
  */
 export interface SplitInput {
   uuid?: string | null | undefined;
@@ -116,7 +121,7 @@ export interface SplitInput {
   tag_uuids?: unknown[];
   /** A category a person chose for the split, by uuid; resolved to `category_id`. */
   category_uuid?: string | null | undefined;
-  category_id?: number | null;
+  category_id?: number | null | undefined;
   [key: string]: unknown;
 }
 
@@ -136,9 +141,9 @@ async function idsByUuid(table: 'budget_items' | 'budget_period' | 'tags' | 'cat
 }
 
 /**
- * Resolve each split's uuids to ids, check its ids name rows of this ledger, and
- * file it in its envelope when it names a budget item and a period. Fills in the splits
- * as it goes, as the route always did.
+ * Resolve each split's uuids to ids, and check its ids name rows of this ledger. Fills in the
+ * splits as it goes: each field by id (tags as `tag_ids`), null where it is cleared, undefined
+ * where the split leaves it out.
  */
 async function resolveSplits(splits: SplitInput[]): Promise<void> {
   const uuidsOf = (key: 'budget_item_uuid' | 'budget_period_uuid' | 'category_uuid'): string[] => {
@@ -170,9 +175,11 @@ async function resolveSplits(splits: SplitInput[]): Promise<void> {
       if (id === undefined) throw invalidUuidReference('budget_period_uuid');
       split.budget_period_id = id;
     }
+    if (split.budget_item_id !== undefined || split.budget_item_uuid !== undefined) split.budget_item_id ||= null;
+    if (split.budget_period_id !== undefined || split.budget_period_uuid !== undefined) split.budget_period_id ||= null;
     // A category chosen for the split is the ledger's too (only by uuid: a split names no
     // category by id).
-    split.category_id = null;
+    split.category_id = split.category_uuid === undefined ? undefined : null;
     if (split.category_uuid) {
       const id = categoryIds.get(split.category_uuid.toLowerCase());
       if (id === undefined) throw invalidCategoryReference();
@@ -181,7 +188,7 @@ async function resolveSplits(splits: SplitInput[]): Promise<void> {
     // Each tag a split names is the ledger's, or the split is refused, 400 INVALID_REFERENCE,
     // as its other references are: one that named another ledger's tag, or none,
     // was dropped, the split saved without it, 200.
-    if (Array.isArray(split.tag_uuids) && split.tag_uuids.length > 0) {
+    if (Array.isArray(split.tag_uuids)) {
       const resolved = split.tag_uuids.map((u) => (typeof u === 'string' ? tagIds.get(u.toLowerCase()) : undefined));
       if (resolved.some((id) => id === undefined)) throw invalidTagReference('tag_uuids');
       split.tag_ids = Array.from(new Set([...(split.tag_ids || []), ...(resolved as number[])]));
@@ -200,19 +207,14 @@ async function resolveSplits(splits: SplitInput[]): Promise<void> {
       if (found.length !== asked.length) throw invalidTagReference('tag_ids');
       split.tag_ids = found;
     }
-    // The envelope, when both pieces are there (as create files one).
-    if (split.budget_item_id && split.budget_period_id && !split.budget_period_item_id) {
-      const envelope = await periodItemId(split.budget_item_id, split.budget_period_id);
-      if (envelope !== null) split.budget_period_item_id = envelope;
-    }
   }
 }
 
 /**
  * Write one split of `parent`: a new one, or with `keptId` the one it keeps, changed in place.
  * Either takes the parent's type, status, account, merchant, date, review status and assignee. Of
- * the rest a kept one changes only what the request says, and the database works out its
- * budget line again from its budget item and period. Answers its id.
+ * the rest a kept one changes only what the request says. The database works out its budget line
+ * (`budget_period_item_id`) from its budget item and period. Answers its id.
  */
 async function writeSplit(parent: Selectable<Transactions>, split: SplitInput, cents: number, keptId: number | undefined): Promise<number> {
   const values = {
@@ -224,43 +226,39 @@ async function writeSplit(parent: Selectable<Transactions>, split: SplitInput, c
     transaction_date: parent.transaction_date,
     review_status: parent.review_status,
     assigned_to: parent.assigned_to,
+    // A field left out is undefined, which Kysely leaves out of the statement.
+    budget_item_id: split.budget_item_id,
+    budget_period_id: split.budget_period_id,
+    description: keptId !== undefined && split.description === undefined ? undefined : split.description || parent.description,
   };
-  const description = split.description || parent.description;
-  const budget_item_id = split.budget_item_id || null;
-  const budget_period_id = split.budget_period_id || null;
   // Its budget item deleted since it was checked: 400 INVALID_REFERENCE, naming the field it was named by.
   return filingUnderBudgetItem(split.budget_item_uuid ? 'budget_item_uuid' : 'budget_item_id', async () => {
-    if (keptId === undefined) {
-      const child = await getDb()
-        .insertInto('transactions')
-        .values({ ...values, parent_transaction_id: parent.id, description, budget_item_id, budget_period_id, budget_period_item_id: split.budget_period_item_id || null })
-        .returning('id')
-        .executeTakeFirstOrThrow();
-      return child.id;
+    if (keptId !== undefined) {
+      await getDb().updateTable('transactions').set(values).where('id', '=', keptId).execute();
+      return keptId;
     }
-    await getDb()
-      .updateTable('transactions')
-      .set({
-        ...values,
-        ...(split.description !== undefined && { description }),
-        ...((split.budget_item_id !== undefined || split.budget_item_uuid !== undefined) && { budget_item_id }),
-        ...((split.budget_period_id !== undefined || split.budget_period_uuid !== undefined) && { budget_period_id }),
-      })
-      .where('id', '=', keptId)
-      .execute();
-    return keptId;
+    const child = await getDb()
+      .insertInto('transactions')
+      .values({ ...values, parent_transaction_id: parent.id })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    return child.id;
   });
 }
 
-/** The uuid a split names the one it keeps by, as Postgres answers one; null for a new split. */
-const keptUuid = (split: SplitInput): string | null => split.uuid?.toLowerCase() || null;
-
 /**
  * Make `splits` the splits of a transaction: one that names a split it has (its `uuid`) is
- * changed in place, the others are new, and the splits it has that none names are deleted.
- * `splitCents` are the splits' amounts in whole cents, which the route has checked.
+ * changed in place, the others are new, and the splits it has that none names are deleted
+ * ({@link deleteSplits}, which `unlinkBills` is for). `splitCents` are the splits' amounts in
+ * whole cents, which the route has checked.
  */
-export async function splitTransaction(uuid: string, splits: SplitInput[], splitCents: number[], userId: number | null): Promise<TransactionDetail> {
+export async function splitTransaction(
+  uuid: string,
+  splits: SplitInput[],
+  splitCents: number[],
+  userId: number | null,
+  { unlinkBills = false }: { unlinkBills?: boolean } = {}
+): Promise<TransactionDetail> {
   const db = getDb();
   // The parent, locked: an edit of its amount made meanwhile waits, or is waited
   // for, so the splits are checked against the amount it ends up with. And
@@ -313,19 +311,18 @@ export async function splitTransaction(uuid: string, splits: SplitInput[], split
   await assertPeriodsOpen(splits.map((split) => split.budget_period_id));
 
   // The splits there are, locked after the parent, in id order: one held by another write (a
-  // bulk edit) is then a 409, not a 500 at its change or delete. Each one named is kept; one
-  // named that isn't there is refused (409 SPLITS_CHANGED); the rest go.
-  const there = new Map((parent.is_split_parent ? await lockSplits(parent.id) : []).map((split) => [split.uuid.toLowerCase(), split.id]));
-  const keptIds = new Set<number>();
-  for (const split of splits) {
-    const named = keptUuid(split);
-    if (named === null) continue;
-    const id = there.get(named);
-    if (id === undefined) throw splitsChanged();
-    keptIds.add(id);
-  }
-  const goneIds = [...there.values()].filter((id) => !keptIds.has(id));
-  await deleteSplits(parent.id, goneIds);
+  // bulk edit) is then a 409, not a 500 at its change or delete.
+  const there = parent.is_split_parent ? await lockSplits(parent.id) : [];
+  // The id of the one each split keeps, undefined for a new one. One it names that isn't there is
+  // refused (409 SPLITS_CHANGED). Those that none names go.
+  const keptIds = splits.map(({ uuid: named }) => {
+    if (!named) return undefined;
+    const kept = there.find((split) => split.uuid === named.toLowerCase());
+    if (!kept) throw splitsChanged();
+    return kept.id;
+  });
+  const goneIds = there.map((split) => split.id).filter((id) => !keptIds.includes(id));
+  await deleteSplits(parent.id, goneIds, unlinkBills);
 
   // Mark parent as split and clear its ENVELOPE assignment only.
   //
@@ -345,13 +342,16 @@ export async function splitTransaction(uuid: string, splits: SplitInput[], split
 
   const categories = new Map<number, number | null>();
   for (const [index, split] of splits.entries()) {
-    const named = keptUuid(split);
-    const keptId = named === null ? undefined : there.get(named);
+    const keptId = keptIds[index];
     const id = await writeSplit(parent, split, present(splitCents[index], "each split's cents"), keptId);
     // Its tags, by hand, as listed: two of one report on a split are refused.
-    if (Array.isArray(split.tag_ids) || Array.isArray(split.tag_uuids)) await setTagsByHand(taggableType.enum.transaction, id, (split.tag_ids ?? []) as number[], userId);
-    // A category a person chose for it stays, whatever the rules say; a kept one's goes when none is sent.
-    if (split.category_id || (keptId !== undefined && split.category_uuid !== undefined)) categories.set(id, split.category_id ?? null);
+    if (split.tag_ids) {
+      const tagIds = split.tag_ids as number[];
+      if (keptId === undefined) await tagManyByHand(taggableType.enum.transaction, [id], tagIds, userId);
+      else await setTagsByHand(taggableType.enum.transaction, id, tagIds, userId);
+    }
+    // A category a person chose for it stays, whatever the rules say; null takes a kept one's off.
+    if (split.category_id !== undefined) categories.set(id, split.category_id);
   }
   await writeCategoriesByHand(categories, userId);
 
@@ -359,7 +359,7 @@ export async function splitTransaction(uuid: string, splits: SplitInput[], split
   // the answer says what they have; settling again before COMMIT finds nothing.
   await runTagRuleQueue();
 
-  logger.info({ parentId: parent.id, parentUuid: uuid, splits: splits.length, kept: keptIds.size, deleted: goneIds.length }, 'Transaction split successfully');
+  logger.info({ parentId: parent.id, parentUuid: uuid, splits: splits.length, kept: there.length - goneIds.length, deleted: goneIds.length }, 'Transaction split successfully');
 
   // The parent with its names, tags and splits (each with its budget item and tags), as
   // GET /:uuid answers it: the split answer listed the splits without them.
@@ -370,7 +370,7 @@ export async function splitTransaction(uuid: string, splits: SplitInput[], split
 }
 
 /** Delete a split transaction's splits ({@link deleteSplits}); it is an ordinary transaction again. */
-export async function unsplitTransaction(uuid: string): Promise<Selectable<Transactions>> {
+export async function unsplitTransaction(uuid: string, { unlinkBills = false }: { unlinkBills?: boolean } = {}): Promise<Selectable<Transactions>> {
   const db = getDb();
   // The parent, locked before its splits are (locks.ts): deleting the splits first and
   // then updating the parent deadlocked with Delete Transactions, which locks the parent
@@ -390,7 +390,7 @@ export async function unsplitTransaction(uuid: string): Promise<Selectable<Trans
   const splits = await lockSplits(parent.id);
   // Its splits stay while it, or one of them, is in a closed period (409 BUDGET_PERIOD_CLOSED).
   await assertTransactionsOpen([parent.id]);
-  await deleteSplits(parent.id, splits.map((split) => split.id));
+  await deleteSplits(parent.id, splits.map((split) => split.id), unlinkBills);
   await db.updateTable('transactions').set({ is_split_parent: false }).where('id', '=', parent.id).execute();
 
   logger.info({ parentId: parent.id, parentUuid: uuid }, 'Transaction unsplit successfully');

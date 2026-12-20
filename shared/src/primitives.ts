@@ -369,6 +369,9 @@ export function queryEnum<const T extends readonly [string, ...string[]]>(
   return queryValue(z.enum(values, { error: message }), options.default);
 }
 
+/** A list's uuids once each, in lower case as Postgres answers them (a uuid's case means nothing). */
+export const uniqueUuids = (list: readonly string[]): string[] => [...new Set(list.map((uuid) => uuid.toLowerCase()))];
+
 /** The largest id an `integer` column holds: a larger one names no row. */
 export const INT4_MAX = 2147483647;
 

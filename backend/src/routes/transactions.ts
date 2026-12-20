@@ -10,6 +10,7 @@ import {
   transactionNeighboursQuerySchema,
   transactionPageQuerySchema,
   transactionSplitSchema,
+  transactionUnsplitQuerySchema,
   transactionUpdateSchema,
   type BulkTransactionsCreateInput,
   type TransactionBulkTagInput,
@@ -156,19 +157,20 @@ export function createTransactionsRoutes(): Router {
   // Split a transaction into multiple budget allocations (or re-split one). The body is
   // checked by transactionSplitSchema: two splits or more, each amount whole cents.
   router.post('/:uuid/split', validateBody(transactionSplitSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const { splits } = req.body as TransactionSplitInput;
+    const { splits, unlink_bills: unlinkBills = false } = req.body as TransactionSplitInput;
     const splitCents = splits.map((split) => {
       const cents = toCents(split.amount);
       // transactionSplitSchema refuses an amount toCents can't read.
       if (cents === null) throw new Error('A split amount passed the schema but is not whole cents');
       return cents;
     });
-    res.json(await splitTransaction(String(req.params.uuid), splits as SplitInput[], splitCents, req.user.userId));
+    res.json(await splitTransaction(String(req.params.uuid), splits as SplitInput[], splitCents, req.user.userId, { unlinkBills }));
   }));
 
   // Unsplit a transaction (remove all children and restore parent)
-  router.delete('/:uuid/unsplit', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    res.json(await unsplitTransaction(String(req.params.uuid)));
+  router.delete('/:uuid/unsplit', validateQuery(transactionUnsplitQuerySchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const { unlink_bills: unlinkBills } = parsedQuery(req, transactionUnsplitQuerySchema);
+    res.json(await unsplitTransaction(String(req.params.uuid), { unlinkBills }));
   }));
 
   return router;
