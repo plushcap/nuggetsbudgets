@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { answerProblem, categoryWriteSchema, tagRuleWriteSchema, transactionWithSplitsResponseSchema, type CategoryWriteInput } from '@nuggets/shared';
@@ -332,6 +332,57 @@ describe('the splits of a transaction, kept and removed', () => {
       expect((await unsplitting('?unlink_bills=maybe')).status).toBe(400);
       await request(app).delete(`/api/transactions/${again.uuid}/unsplit?unlink_bills=true`).expect(200);
       expect(await occurrence(paid)).toMatchObject({ paid: 0 });
+    });
+
+    it('names a due date two of its splits paid once', async () => {
+      const bill = await newBill('Phone');
+      const parent = await newTransaction(-60);
+      for (const part of await split(parent, [{ amount: -20 }, { amount: -40 }])) await payBill(bill, part);
+      const refused = await request(app).delete(`/api/transactions/${parent.uuid}/unsplit`);
+      expect(refused.body).toMatchObject({ code: 'SPLIT_PAYS_BILL', bills: [{ name: 'Phone', due_date: day }] });
+      expect(refused.body.bills).toHaveLength(1);
+    });
+
+    // A link put back on one taken off its bill changes the link's row alone, which no lock on the split held off.
+    it('loses no payment linked while it is being removed: the link waits, then finds the split gone', async () => {
+      const bill = await newBill('Insurance');
+      const parent = await newTransaction(-60);
+      const [first] = (await split(parent, [{ amount: -50, budget_item_id: bill.id }, { amount: -10 }])) as [Split];
+      expect((await occurrence(bill)).paid).toBe(50);
+      await unpayBill(bill, first);
+      const note = await annotate(first, 'Held');
+      const { uuid } = await occurrence(bill);
+
+      // Holds the unsplit between its look at the bills and its delete.
+      const holder = await tenant.pool.connect();
+      try {
+        await holder.query('BEGIN');
+        await holder.query('SELECT 1 FROM annotations WHERE uuid = $1 FOR UPDATE', [note]);
+        const { pid } = (await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!;
+        const waiting = async () =>
+          (await one<{ n: number }>(
+            `WITH RECURSIVE held AS (
+               SELECT pid FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid))
+               UNION SELECT a.pid FROM pg_stat_activity a JOIN held h ON h.pid = ANY (pg_blocking_pids(a.pid)))
+             SELECT count(*)::int AS n FROM held`,
+            [pid]
+          )).n;
+        const removing = unsplit(parent).then((res) => res);
+        await vi.waitFor(async () => expect(await waiting()).toBe(1));
+        let answered = false;
+        const linking = request(app).post(`/api/bills/occurrences/${uuid}/payments`).send({ transaction_uuid: first.uuid }).then((res) => {
+          answered = true;
+          return res;
+        });
+        await vi.waitFor(async () => expect(answered || (await waiting()) === 2).toBe(true));
+        await holder.query('COMMIT');
+        await removing;
+        expect((await linking).status).toBe(404);
+      } finally {
+        await holder.query('ROLLBACK');
+        holder.release();
+      }
+      expect(await occurrence(bill)).toMatchObject({ paid: 0 });
     });
 
     it('does the same on an unsplit, once for a paycheck two of them were linked to', async () => {
