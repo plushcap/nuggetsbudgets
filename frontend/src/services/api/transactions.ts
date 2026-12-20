@@ -243,7 +243,9 @@ export const applyTagsToTransactions = async (transactionUuids: string[], tagUui
 export const removeTagFromTransaction = async (transactionUuid: string, tagUuid: string): Promise<void> => {
   parseAnswer(transactionTagDoneResponseSchema, await apiDelete<unknown>(`/transactions/${transactionUuid}/tags/${tagUuid}`), 'transaction tag');
 };
+/** One split of a save: with a `uuid` the one there is, changed in place, each field left out staying as it is; without one, a new split. */
 export interface SplitItem {
+  uuid?: string;
   amount: number;
   budget_item_id?: number | null;
   budget_period_id?: number | null;

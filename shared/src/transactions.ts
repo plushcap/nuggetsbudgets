@@ -153,6 +153,8 @@ export const transactionSplitChildResponseSchema = z.object({
   status: storedValue(transactionStatus.options).optional(),
   transaction_date: dayText.optional(),
   type: storedValue(transactionType.options).optional(),
+  /** The bill's due date this split pays, which loses the payment when the split is removed; null for none. Sent as the tags are. */
+  paid_bill: z.object({ name: z.string(), due_date: dayText }).nullable().optional(),
   /** The split's own tags: GET /api/transactions/:uuid and the split answer send them. */
   tags: z.array(transactionTagResponseSchema).optional(),
   /** The split's own category, which the money flow counts it under: GET /api/transactions/:uuid and the split answer send it. */
@@ -175,6 +177,7 @@ export const transactionSplitChildDetailResponseSchema = transactionSplitChildRe
   status: true,
   transaction_date: true,
   type: true,
+  paid_bill: true,
   tags: true,
   category_uuid: true,
   category_name: true,
@@ -582,7 +585,10 @@ const SPLIT_TAGS = "Each split's tag_ids and tag_uuids must be lists";
 const splitUuid = (field: string) => emptyAsUndefined(z.uuid({ error: `Each split's ${field} must be a uuid` }).nullable());
 
 /**
- * One split of POST /api/transactions/:uuid/split: its amount (a JSON number, whole cents:
+ * One split of POST /api/transactions/:uuid/split. With a `uuid` it is that split of the
+ * transaction, changed in place: what hangs off it (bill and paycheck links, notes, attachments)
+ * stays, and so does every field left out (null clears one; an empty tag list takes its tags
+ * off). Without one it is a new split. Its amount (a JSON number, whole cents:
  * 33.333 is refused, not rounded to a split that no longer adds up), its tags as
  * lists (a number beside tag_ids was a TypeError, and a string's characters were taken for
  * ids), and its budget item, period and category uuids, when sent, as uuids (other text failed
@@ -591,6 +597,8 @@ const splitUuid = (field: string) => emptyAsUndefined(z.uuid({ error: `Each spli
  */
 export const transactionSplitItemSchema = z.looseObject(
   {
+    /** The split this is now, kept and changed in place; none for a new one. */
+    uuid: splitUuid('uuid'),
     amount: z.number({ error: SPLIT_AMOUNT }).refine(isWholeCents, 'Each split amount must have at most 2 decimal places'),
     tag_ids: z.array(z.unknown(), { error: SPLIT_TAGS }).nullish(),
     tag_uuids: z.array(z.unknown(), { error: SPLIT_TAGS }).nullish(),
@@ -602,9 +610,21 @@ export const transactionSplitItemSchema = z.looseObject(
   { error: SPLIT_AMOUNT }
 );
 
-/** POST /api/transactions/:uuid/split body: at least two splits, which the service checks add up to the transaction. */
+/** Whether no two splits name the same one to keep. */
+const eachSplitOnce = (splits: readonly { uuid?: string | null | undefined }[]): boolean => {
+  const kept = splits.flatMap((split) => (split.uuid ? [split.uuid.toLowerCase()] : []));
+  return new Set(kept).size === kept.length;
+};
+
+/**
+ * POST /api/transactions/:uuid/split body: at least two splits, which the service checks add up
+ * to the transaction. They are all of its splits: one it has that no `uuid` here names is deleted.
+ */
 export const transactionSplitSchema = z.looseObject({
-  splits: z.array(transactionSplitItemSchema, { error: 'At least 2 splits are required' }).min(2, 'At least 2 splits are required'),
+  splits: z
+    .array(transactionSplitItemSchema, { error: 'At least 2 splits are required' })
+    .min(2, 'At least 2 splits are required')
+    .refine(eachSplitOnce, "Each split's uuid can be listed once"),
 });
 export type TransactionSplitInput = z.infer<typeof transactionSplitSchema>;
 

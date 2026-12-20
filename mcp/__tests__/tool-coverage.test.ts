@@ -285,13 +285,15 @@ const CASES: Record<string, ToolCase[]> = {
         uuid: TXN,
         splits: [
           { amount: -30, description: 'Groceries', budgetItemUuid: ITEM, budgetPeriodUuid: PERIOD, tagUuids: [TAG] },
-          { amount: -20.5, categoryUuid: CATEGORY },
+          { uuid: TXN2, amount: -20.5, categoryUuid: CATEGORY },
+          { uuid: U(37), amount: -4, budgetItemUuid: null, tagUuids: [], categoryUuid: null },
         ],
       },
       calls: [send('POST', `/api/transactions/${TXN}/split`, {
         splits: [
           { amount: -30, description: 'Groceries', budget_item_uuid: ITEM, budget_period_uuid: PERIOD, tag_uuids: [TAG] },
-          { amount: -20.5, category_uuid: CATEGORY },
+          { uuid: TXN2, amount: -20.5, category_uuid: CATEGORY },
+          { uuid: U(37), amount: -4, budget_item_uuid: null, tag_uuids: [], category_uuid: null },
         ],
       })],
       rejects: [{ splits: [{ amount: -50 }] }, { splits: [{ amount: 'lots' }, { amount: -1 }] }],

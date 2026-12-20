@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import type { TransactionWithSplits } from '@nuggets/shared';
-import type { Tag } from '../../TagSelector';
 import { useSplitEditor } from '../useSplitEditor';
 
 const splitTransaction = vi.hoisted(() => vi.fn().mockResolvedValue({}));
@@ -16,14 +15,17 @@ import toast from 'react-hot-toast';
 
 const UUID = '0190a000-0000-7000-8000-0000000000a1';
 const tag = { id: 4, uuid: '0190a000-0000-7000-8000-0000000000f4', name: 'Trip', color: null, icon: null };
+const kids = { ...tag, id: 5, uuid: '0190a000-0000-7000-8000-0000000000f5', name: 'Kids' };
+const splitUuid = (id: number) => `0190a000-0000-7000-8000-00000000010${id}`;
 
 /** Only the fields the editor reads. */
 const transaction = (over: Partial<TransactionWithSplits>) =>
   ({ uuid: UUID, amount: -0.3, budget_period_id: 9, is_split_parent: false, split_children: [], ...over }) as TransactionWithSplits;
 
 const NO_CATEGORY = { category_uuid: null, category_name: null, category_source: null, category_rule_name: null };
-const child = (id: number, amount: number, tags = [tag], category: Partial<typeof NO_CATEGORY> | Record<string, string | null> = NO_CATEGORY) =>
-  ({ id, uuid: `0190a000-0000-7000-8000-0000000001${id}`, amount, budget_item_id: 2, budget_period_id: 9, tags, ...NO_CATEGORY, ...category }) as TransactionWithSplits['split_children'][number];
+type Child = TransactionWithSplits['split_children'][number];
+const child = (id: number, amount: number, tags = [tag], over: Partial<Child> = {}) =>
+  ({ id, uuid: splitUuid(id), amount, budget_item_id: 2, budget_period_id: 9, tags, ...NO_CATEGORY, paid_bill: null, ...over }) as Child;
 
 const setUp = (tx: TransactionWithSplits, confirmed = true) => {
   const whileSaving = vi.fn(async (write: () => Promise<void>) => write());
@@ -43,14 +45,127 @@ describe('useSplitEditor', () => {
     const { result } = setUp(transaction({ amount: -40, is_split_parent: true, split_children: [child(1, -25), child(2, -15, [])] }));
     act(() => result.current.start());
     expect(result.current.isEditing).toBe(true);
-    expect(result.current.pendingSplits).toEqual([
-      { amount: 25, budget_item_id: 2, budget_period_id: 9, tag_ids: [4], category_uuid: null },
-      { amount: 15, budget_item_id: 2, budget_period_id: 9, tag_ids: [], category_uuid: null },
+    expect(result.current.pendingSplits).toMatchObject([
+      { amount: 25, budget_item_id: 2, budget_period_id: 9, tags: [tag], category_uuid: null, kept: { uuid: splitUuid(1) } },
+      { amount: 15, budget_item_id: 2, budget_period_id: 9, tags: [], category_uuid: null, kept: { uuid: splitUuid(2) } },
     ]);
     expect(result.current.canSave).toBe(true);
   });
 
-  it("sends back a split's category that stays (a person's or a one-way rule's), not a two-way rule's or its budget item's", () => {
+  // The server changes a split sent by its uuid in place, so its links and notes stay.
+  it('sends a split there is by its uuid, with its amount and only what was changed, and one left out not at all', async () => {
+    const { result } = setUp(transaction({ amount: -60, is_split_parent: true, split_children: [child(1, -25), child(2, -15), child(3, -20)] }));
+    act(() => result.current.start());
+    act(() => result.current.changeSplit(0));
+    expect(result.current.changing).toBe(0);
+    expect(result.current.newSplit).toEqual({ amount: '25', budgetItem: 2, tags: [tag], category: null });
+    // What is in the form isn't in the list yet, so a save would leave it out.
+    expect(result.current.canSave).toBe(false);
+    act(() => result.current.setNewAmount('30'));
+    act(() => result.current.addSplit());
+    expect(result.current.changing).toBeNull();
+    expect(result.current.newSplit.amount).toBe('');
+    act(() => result.current.changeSplit(1));
+    act(() => result.current.setNewBudgetItem(null));
+    act(() => result.current.setNewTags([tag, kids]));
+    act(() => result.current.setNewCategory(UUID));
+    act(() => result.current.addSplit());
+    act(() => result.current.removeSplit(2));
+    act(() => result.current.setNewAmount('15'));
+    act(() => result.current.addSplit());
+    await act(async () => result.current.save());
+    expect(splitTransaction).toHaveBeenCalledWith([
+      UUID,
+      [
+        { uuid: splitUuid(1), amount: -30 },
+        { uuid: splitUuid(2), amount: -15, budget_item_id: null, tag_ids: [4, 5], category_uuid: UUID },
+        { amount: -15, budget_item_id: null, budget_period_id: 9, tag_ids: [], category_uuid: null },
+      ],
+    ]);
+  });
+
+  it('leaves the split as it was when its change is cancelled', () => {
+    const { result } = setUp(transaction({ amount: -40, is_split_parent: true, split_children: [child(1, -25), child(2, -15)] }));
+    act(() => result.current.start());
+    const before = result.current.pendingSplits;
+    act(() => result.current.changeSplit(1));
+    act(() => result.current.setNewAmount('99'));
+    act(() => result.current.stopChanging());
+    expect(result.current.changing).toBeNull();
+    expect(result.current.newSplit.amount).toBe('');
+    expect(result.current.pendingSplits).toBe(before);
+    expect(result.current.canSave).toBe(true);
+  });
+
+  it("gives a split with no period the transaction's once it is filed under a budget item, and not before", async () => {
+    const bare = { budget_item_id: null, budget_period_id: null };
+    const { result } = setUp(transaction({ amount: -40, is_split_parent: true, split_children: [child(1, -25, [], bare), child(2, -15, [], bare)] }));
+    act(() => result.current.start());
+    act(() => result.current.changeSplit(0));
+    act(() => result.current.setNewBudgetItem(2));
+    act(() => result.current.addSplit());
+    act(() => result.current.changeSplit(1));
+    act(() => result.current.addSplit());
+    await act(async () => result.current.save());
+    expect(splitTransaction).toHaveBeenCalledWith([
+      UUID,
+      [
+        { uuid: splitUuid(1), amount: -25, budget_item_id: 2, budget_period_id: 9 },
+        { uuid: splitUuid(2), amount: -15 },
+      ],
+    ]);
+  });
+
+  describe('a split that paid a bill', () => {
+    const paid = (name: string, due_date = '2026-06-01') => ({ paid_bill: { name, due_date } });
+    const split = () =>
+      transaction({
+        amount: -60,
+        is_split_parent: true,
+        split_children: [child(1, -25, [], paid('Internet')), child(2, -15, [], paid('Water', '2026-06-15')), child(3, -20, [])],
+      });
+
+    it('goes only once the person has been told which bill loses its payment', async () => {
+      for (const confirmed of [false, true]) {
+        splitTransaction.mockClear();
+        const { result, confirmAsync } = setUp(split(), confirmed);
+        act(() => result.current.start());
+        act(() => result.current.removeSplit(0));
+        act(() => result.current.setNewAmount('25'));
+        act(() => result.current.addSplit());
+        await act(async () => result.current.save());
+        expect(confirmAsync).toHaveBeenCalledTimes(1);
+        const { title, message } = confirmAsync.mock.calls[0]![0] as { title: string; message: string };
+        expect(title).toBe('Remove the payment from a bill?');
+        expect(message).toMatch(/^Internet, due Jun 1, 2026, was paid by a split this removes\. It will show as unpaid/);
+        expect(message).not.toContain('Water');
+        expect(splitTransaction).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+        expect(result.current.isEditing).toBe(!confirmed);
+      }
+    });
+
+    it('asks nothing when it stays, or when the one that goes paid none', async () => {
+      const { result, confirmAsync } = setUp(split());
+      act(() => result.current.start());
+      act(() => result.current.removeSplit(2));
+      act(() => result.current.changeSplit(0));
+      act(() => result.current.setNewAmount('45'));
+      act(() => result.current.addSplit());
+      await act(async () => result.current.save());
+      expect(confirmAsync).not.toHaveBeenCalled();
+      expect(splitTransaction).toHaveBeenCalledWith([UUID, [{ uuid: splitUuid(1), amount: -45 }, { uuid: splitUuid(2), amount: -15 }]]);
+    });
+
+    it('is named, with every other, before an unsplit', async () => {
+      const { result, confirmAsync } = setUp(split());
+      await act(async () => result.current.unsplit());
+      const { message } = confirmAsync.mock.calls[0]![0] as { message: string };
+      expect(message).toContain('Internet, due Jun 1, 2026\nWater, due Jun 15, 2026');
+      expect(message).toMatch(/Continue\?$/);
+    });
+  });
+
+  it("shows a split's category that stays (a person's or a one-way rule's) as chosen, not a two-way rule's or its budget item's", () => {
     const chosen = '0190a000-0000-7000-8000-00000000c001';
     const { result } = setUp(
       transaction({
@@ -90,7 +205,7 @@ describe('useSplitEditor', () => {
     expect(result.current.canSave).toBe(false);
     act(() => result.current.setNewAmount('0.2'));
     // A tag as the ledger's list has it (only its id is sent).
-    act(() => result.current.setNewTags([{ ...tag, color: '#123456' } as unknown as Tag]));
+    act(() => result.current.setNewTags([{ ...tag, color: '#123456' }]));
     act(() => result.current.addSplit());
     // 0.1 + 0.2 in floats is 0.30000000000000004; in cents it is 30, the transaction's.
     expect(result.current.totalCents).toBe(30);

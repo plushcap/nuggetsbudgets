@@ -10,7 +10,7 @@ import { useDeleteMerchantMutation } from '../referenceData';
 import { invalidateTransactionData } from '../invalidation';
 import { authKeys } from '../auth';
 import { billKeys } from '../bills';
-import { budgetKeys, goalKeys, merchantKeys, netWorthKeys, reportKeys, settingsKeys, tagKeys, transactionKeys } from '../keys';
+import { annotationKeys, budgetKeys, goalKeys, merchantKeys, netWorthKeys, paycheckKeys, reportKeys, settingsKeys, tagKeys, transactionKeys } from '../keys';
 import { adjustAccountBalance, createManagedBudgetPeriod, deleteBudgetItem, deleteBudgetPeriod, deleteMerchant, removeTagFromTransaction, splitTransaction, unsplitTransaction } from '../../../services/api';
 
 vi.mock('../../../services/api', async (importOriginal) => {
@@ -69,9 +69,9 @@ describe('invalidateTransactionData', () => {
     expect(invalidated(client, [...netWorthKeys.all, 'current'])).toBe(true);
   });
 
-  // The splits a re-split or an unsplit deletes leave their attachments to the transaction,
-  // whose page showed the ones it had before.
-  it("refreshes a transaction's attachments after a split or an unsplit of it, and no other's", async () => {
+  // The splits a re-split or an unsplit deletes leave their attachments, notes and paycheck
+  // links to the transaction, whose page showed the ones it had before.
+  it("refreshes the notes, the paychecks and a transaction's attachments, no other's, after a split or an unsplit of it", async () => {
     vi.mocked(splitTransaction).mockResolvedValue(undefined as never);
     vi.mocked(unsplitTransaction).mockResolvedValue(undefined as never);
     const writes = [
@@ -81,6 +81,8 @@ describe('invalidateTransactionData', () => {
     for (const { hook, args } of writes) {
       const client = seeded();
       for (const uuid of ['t1', 't2']) client.setQueryData(attachmentKeys.byTransaction(uuid), { attachments: [] });
+      const moved = [annotationKeys.bySubject('transaction', 't1'), annotationKeys.counts(), paycheckKeys.detail('p1')];
+      for (const key of moved) client.setQueryData(key, { seeded: true });
       const wrapper = ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={client}>{children}</QueryClientProvider>
       );
@@ -90,7 +92,7 @@ describe('invalidateTransactionData', () => {
 
       expect(invalidated(client, attachmentKeys.byTransaction('t1'))).toBe(true);
       expect(invalidated(client, attachmentKeys.byTransaction('t2'))).toBe(false);
-      for (const key of derived) expect(invalidated(client, key), JSON.stringify(key)).toBe(true);
+      for (const key of [...derived, ...moved]) expect(invalidated(client, key), JSON.stringify(key)).toBe(true);
     }
   });
 

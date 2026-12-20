@@ -1,5 +1,5 @@
 import { sql, type RawBuilder, type Selectable } from 'kysely';
-import { isUuid, type TransactionCategoryResponse, type TransactionFilterQuery } from '@nuggets/shared';
+import { billPaymentMatch, isUuid, type TransactionCategoryResponse, type TransactionFilterQuery } from '@nuggets/shared';
 import type { Transactions } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
 import { arrivedInClosedPeriod, withClosedPeriodNames, closedPeriodNamesOfTransactions } from '../budgetPeriods/closedPeriods.js';
@@ -113,6 +113,8 @@ type SplitChildRow = {
   budget_period_item_id: number | null;
   budget_item_name: string | null;
   budget_item_uuid: string | null;
+  /** The bill's due date it pays (by hand or matched), which loses the payment when the split is removed. */
+  paid_bill: { name: string; due_date: string } | null;
   /** The split's own tags (without them, re-editing the splits sent none, and lost them). */
   tags: TagJson[];
 };
@@ -447,6 +449,13 @@ export async function getTransactionDetail(uuid: string): Promise<TransactionDet
             'budget_period_item_id', c.budget_period_item_id,
             'budget_item_name', bi_child.name,
             'budget_item_uuid', bi_child.uuid,
+            'paid_bill', (
+              SELECT jsonb_build_object('name', bill.name, 'due_date', o.due_date::TEXT)
+                FROM bill_occurrence_transactions l
+                JOIN bill_occurrences o ON o.id = l.bill_occurrence_id
+                JOIN budget_items bill ON bill.id = o.budget_item_id
+               WHERE l.transaction_id = c.id AND l.matched_by <> ${billPaymentMatch.enum.excluded}
+            ),
             'tags', COALESCE(
               (SELECT jsonb_agg(
                 jsonb_build_object(

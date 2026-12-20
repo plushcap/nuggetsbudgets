@@ -1522,6 +1522,7 @@ exports[`Transaction routes: whole answers > answers every route as before > get
         "category_uuid": null,
         "description": null,
         "id": "<transaction:6>",
+        "paid_bill": null,
         "status": "cleared",
         "tags": [],
         "transaction_date": "2026-06-12",
@@ -1541,6 +1542,7 @@ exports[`Transaction routes: whole answers > answers every route as before > get
         "category_uuid": null,
         "description": null,
         "id": "<transaction:7>",
+        "paid_bill": null,
         "status": "cleared",
         "tags": [],
         "transaction_date": "2026-06-12",
@@ -1560,6 +1562,7 @@ exports[`Transaction routes: whole answers > answers every route as before > get
         "category_uuid": null,
         "description": null,
         "id": "<transaction:8>",
+        "paid_bill": null,
         "status": "cleared",
         "tags": [],
         "transaction_date": "2026-06-12",
@@ -3247,6 +3250,7 @@ exports[`Transaction routes: whole answers > answers every route as before > spl
         "category_uuid": null,
         "description": null,
         "id": "<transaction:6>",
+        "paid_bill": null,
         "status": "cleared",
         "tags": [],
         "transaction_date": "2026-06-12",
@@ -3266,6 +3270,7 @@ exports[`Transaction routes: whole answers > answers every route as before > spl
         "category_uuid": null,
         "description": null,
         "id": "<transaction:7>",
+        "paid_bill": null,
         "status": "cleared",
         "tags": [],
         "transaction_date": "2026-06-12",
@@ -3285,6 +3290,7 @@ exports[`Transaction routes: whole answers > answers every route as before > spl
         "category_uuid": null,
         "description": null,
         "id": "<transaction:8>",
+        "paid_bill": null,
         "status": "cleared",
         "tags": [],
         "transaction_date": "2026-06-12",
@@ -3422,6 +3428,7 @@ exports[`Transaction routes: whole answers > answers every route as before > spl
         "category_uuid": null,
         "description": "Food",
         "id": "<transaction:4>",
+        "paid_bill": null,
         "status": "cleared",
         "tags": [
           {
@@ -3449,6 +3456,7 @@ exports[`Transaction routes: whole answers > answers every route as before > spl
         "category_uuid": null,
         "description": null,
         "id": "<transaction:5>",
+        "paid_bill": null,
         "status": "cleared",
         "tags": [
           {

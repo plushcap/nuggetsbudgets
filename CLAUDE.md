@@ -127,6 +127,13 @@ These are the patterns most likely to be violated. Treat them as hard rules.
 - **The database checks the ledger's money rules at COMMIT:** a split transaction's
   splits add up to it, and a transfer's two sides point at each other with opposite amounts.
   Write a parent and its splits, or both sides of a transfer, in one transaction.
+- **A re-split keeps the splits it names** (`services/transactions/splits.ts`): one sent with its
+  `uuid` is changed in place, a field left out staying as it is, so the bill and paycheck links,
+  notes, attachments and tags on it stay; one without is new; one left out is deleted. A deleted
+  split (an unsplit deletes them all) leaves its attachments, notes and paycheck links to the
+  parent (`deleteSplits`), never its bill link: a bill counts a payment's whole amount. So the
+  pages name the bill (`paid_bill` on each split) and ask first. A new thing that can hang off a
+  transaction gets its place there.
 - RLS doesn't apply to a superuser or BYPASSRLS role, so the server **refuses to start** as a
   role that is one, can act as one (or as a REPLICATION or server file/program role), or owns
   `public` tables (`db/servingRole.ts`, checked in `index.ts`). `ALLOW_RLS_BYPASS_ROLE=true`
@@ -206,7 +213,7 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   (`lockCategoryRowsOf`, `services/tagRules/engine.ts`): one taking them in the table's order (a
   bare delete, a cascade) deadlocked with one taking them in transaction order.
 - **A split counts, never its parent:** each split has its own category (the detail answers it
-  on each split; a re-split takes back a person's as `category_uuid`), and a split transaction
+  on each split; a split write takes a person's as `category_uuid`), and a split transaction
   takes none of its own (409 `SPLIT_PARENT_CATEGORY`).
 - **Four levels, nothing built in:** each top-level category has a designation (expense, income,
   other), which everything under it shares; any number may share one. The money flow
@@ -411,8 +418,8 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   takes only its own, by cascade; a service that removes the files reads which rows went after the
   delete (`deleteRecordRow`); the files a transaction's or an account's delete leaves go in the
   daily retention job (`purgeOrphanAttachmentFiles`). Deleting the attachment itself
-  (`DELETE /api/attachments/:uuid`) takes it from everything. A re-split or an unsplit moves the
-  splits' attachments to the parent. A new owner column goes in `attachment_is_shared`, and its
+  (`DELETE /api/attachments/:uuid`) takes it from everything. A split that goes leaves
+  its attachments to the parent. A new owner column goes in `attachment_is_shared`, and its
   table, if it cascades, gets the trigger (`attachmentOwners.db.test.ts`).
 
 ### Security (financial app)

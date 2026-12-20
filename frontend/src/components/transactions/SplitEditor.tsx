@@ -1,6 +1,7 @@
 import React from 'react';
 import { Badge, Box, Button, Dialog, Flex, IconButton, Text } from '@radix-ui/themes';
-import { Trash2 } from 'lucide-react';
+import { Pencil, Trash2 } from 'lucide-react';
+import type { TransactionTag } from '@nuggets/shared';
 import type { BudgetItem, Category } from '../../services/api';
 import { useCategoriesQuery } from '../../hooks/queries';
 import { EMPTY_LIST } from '../../utils/emptyList';
@@ -27,16 +28,19 @@ interface SplitEditorProps {
   saving: boolean;
 }
 
-/** One split in the list being made: its budget item, tags and amount, and Remove. */
+/** One split in the list being made: its budget item, tags and amount, Change and Remove. */
 const PendingSplitRow: React.FC<{
   index: number;
   amount: number;
   share: string;
   budgetItemName: string | null;
   categoryName: string | null;
-  tags: Tag[];
+  tags: TransactionTag[];
+  /** A split is being changed in the form: neither button does anything until that is done. */
+  disabled: boolean;
+  onChange: () => void;
   onRemove: () => void;
-}> = ({ index, amount, share, budgetItemName, categoryName, tags, onRemove }) => (
+}> = ({ index, amount, share, budgetItemName, categoryName, tags, disabled, onChange, onRemove }) => (
   <Flex asChild align="center" justify="between" gap="3" py="3" className="border-b border-[var(--hairline-soft)] last:border-b-0">
     <li>
       <Flex direction="column" gap="1" minWidth="0">
@@ -72,7 +76,10 @@ const PendingSplitRow: React.FC<{
             {share}
           </Text>
         </Flex>
-        <IconButton type="button" variant="ghost" color="gray" onClick={onRemove} aria-label={`Remove split ${index + 1}`}>
+        <IconButton type="button" variant="ghost" color="gray" disabled={disabled} onClick={onChange} aria-label={`Change split ${index + 1}`}>
+          <Pencil size={15} />
+        </IconButton>
+        <IconButton type="button" variant="ghost" color="gray" disabled={disabled} onClick={onRemove} aria-label={`Remove split ${index + 1}`}>
           <Trash2 size={15} />
         </IconButton>
       </Flex>
@@ -83,6 +90,7 @@ const PendingSplitRow: React.FC<{
 /** Why the splits can't be saved yet, in the words of what is left to do; null once they can. */
 const whatIsLeft = (editor: SplitEditorState): string | null => {
   if (editor.canSave) return null;
+  if (editor.changing !== null) return `Update split ${editor.changing + 1} or cancel its change before the splits can be saved.`;
   if (editor.remainingCents > 0) return `${ledgerMoney(centsToAmount(editor.remainingCents))} is left to assign before the splits can be saved.`;
   if (editor.remainingCents < 0) return `The splits are ${ledgerMoney(centsToAmount(-editor.remainingCents))} over the transaction. Remove one or enter less.`;
   return 'A split needs two parts or more.';
@@ -90,7 +98,7 @@ const whatIsLeft = (editor: SplitEditorState): string | null => {
 
 /**
  * The split editor (useSplitEditor): what the splits add up to and what's left, the splits so
- * far, a form for the next one, and Save splits once they add up to the transaction (the
+ * far, a form for the next one (or to change a listed one), and Save splits once they add up to the transaction (the
  * database checks the sum again at commit). Amounts are entered and shown positive; they are
  * saved with the transaction's sign.
  */
@@ -133,7 +141,9 @@ export const SplitEditor: React.FC<SplitEditorProps> = ({ editor, amount, budget
                   share={`${((Math.abs(split.amount) / Math.abs(amount)) * 100).toFixed(1)}%`}
                   budgetItemName={(split.budget_item_id && budgetItems.find((bi) => bi.id === split.budget_item_id)?.name) || null}
                   categoryName={pathOf(split.category_uuid)}
-                  tags={split.tag_ids && split.tag_ids.length > 0 ? tags.filter((tag) => split.tag_ids?.includes(tag.id)) : []}
+                  tags={split.tags}
+                  disabled={editor.changing !== null}
+                  onChange={() => editor.changeSplit(index)}
                   onRemove={() => editor.removeSplit(index)}
                 />
               ))}
@@ -142,7 +152,7 @@ export const SplitEditor: React.FC<SplitEditorProps> = ({ editor, amount, budget
         </Flex>
       )}
 
-      <FormSection title="Add a split">
+      <FormSection title={editor.changing === null ? 'Add a split' : `Change split ${editor.changing + 1}`}>
         <FormField label="Amount" htmlFor="new-split-amount" required>
           {/* Entered positive; it reads `1,234.56` and `1.234,56`, and keeps text it can't read
               in the box, explained, rather than cut it (the editor holds it as text). */}
@@ -184,7 +194,7 @@ export const SplitEditor: React.FC<SplitEditorProps> = ({ editor, amount, budget
         <FormField label="Tags" htmlFor="new-split-tags-picker" labelId="new-split-tags" span="full">
           <TagSelector aria-labelledby="new-split-tags" selectedTags={newSplit.tags} tags={tags} onChange={editor.setNewTags} />
         </FormField>
-        <Flex gridColumn="1 / -1">
+        <Flex gridColumn="1 / -1" gap="3">
           <Button
             type="button"
             variant="soft"
@@ -193,8 +203,13 @@ export const SplitEditor: React.FC<SplitEditorProps> = ({ editor, amount, budget
             onClick={editor.addSplit}
             disabled={newSplit.amount === '' || Number.isNaN(Number(newSplit.amount))}
           >
-            Add split
+            {editor.changing === null ? 'Add split' : `Update split ${editor.changing + 1}`}
           </Button>
+          {editor.changing !== null && (
+            <Button type="button" variant="ghost" color="gray" size="3" onClick={editor.stopChanging} className="self-center">
+              Cancel change
+            </Button>
+          )}
         </Flex>
       </FormSection>
 

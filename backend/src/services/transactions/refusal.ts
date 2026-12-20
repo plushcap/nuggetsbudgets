@@ -124,6 +124,18 @@ export const splitOfSplitRefused = () =>
   });
 
 /**
+ * A re-split that names, by uuid, a split the transaction doesn't have: split again or unsplit
+ * since the caller read it, most likely. Taken for a new split, it would lose what it had.
+ */
+export const splitsChanged = () =>
+  new TransactionRefusal(409, {
+    error: "A split's uuid names no split of this transaction",
+    code: 'SPLITS_CHANGED',
+    field: 'uuid',
+    message: "This transaction's splits have changed since you opened them, so nothing was saved. Reload it and try again.",
+  });
+
+/**
  * A savings move asked of one transaction on its own (a create, or a type change of one that is no
  * pair's side): a savings move is money moved between two accounts, made as a pair (POST
  * /api/transfer). On its own, filed under a budget item, it would count as spending or income

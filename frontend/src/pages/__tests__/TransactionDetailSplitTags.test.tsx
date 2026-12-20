@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
@@ -9,8 +9,9 @@ import TransactionDetailPage from '../TransactionDetailPage';
 /**
  * GET /api/transactions/:uuid listed the splits without their tags, so re-editing them
  * sent `tag_ids: []`, and the re-split replaced them with untagged ones. Now the answer has
- * them and the editor sends them back; a split whose tags the page doesn't have (an answer a
- * production build kept although it didn't match its schema) isn't re-split at all.
+ * them, and the editor sends each split by its uuid with only what was changed, so its tags
+ * and category stay; a split whose tags the page doesn't have (an answer a production build
+ * kept although it didn't match its schema) isn't edited at all.
  */
 
 const splitTransaction = vi.hoisted(() => vi.fn().mockResolvedValue({}));
@@ -38,6 +39,7 @@ const child = (id: number, amount: number, tags: ReturnType<typeof tag>[] | unde
   category_name: null as string | null,
   category_source: null as string | null,
   category_rule_name: null as string | null,
+  paid_bill: null as { name: string; due_date: string } | null,
   ...(tags === undefined ? {} : { tags }),
 });
 
@@ -120,7 +122,7 @@ describe("TransactionDetailPage: a split's tags", () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows each split with its tags, and sends them back when the splits are re-edited', async () => {
+  it('shows each split with its tags, and sends a changed amount alone', async () => {
     splitChildren = [child(11, -25, [trip, kids]), child(12, -15, [])];
     current = transaction();
     const user = userEvent.setup();
@@ -129,14 +131,42 @@ describe("TransactionDetailPage: a split's tags", () => {
     expect(screen.getByText('Kids')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /edit splits/i }));
+    for (const [split, amount] of [[1, '30'], [2, '10']] as const) {
+      await user.click(screen.getByRole('button', { name: `Change split ${split}` }));
+      expect(screen.getByRole('button', { name: /save splits/i })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Remove split 1' })).toBeDisabled();
+      const box = screen.getByLabelText(/^Amount/);
+      await user.clear(box);
+      await user.type(box, amount);
+      await user.click(screen.getByRole('button', { name: `Update split ${split}` }));
+    }
     await user.click(screen.getByRole('button', { name: /save splits/i }));
     await waitFor(() => expect(splitTransaction).toHaveBeenCalledTimes(1));
-    const [uuid, splits] = splitTransaction.mock.calls[0]![0] as [string, { amount: number; tag_ids?: number[] }[]];
-    expect(uuid).toBe(PARENT_UUID);
-    expect(splits.map((s) => [s.amount, s.tag_ids])).toEqual([[-25, [1, 2]], [-15, []]]);
+    expect(splitTransaction).toHaveBeenCalledWith([
+      PARENT_UUID,
+      [{ uuid: splitChildren[0]!.uuid, amount: -30 }, { uuid: splitChildren[1]!.uuid, amount: -10 }],
+    ]);
   });
 
-  it('shows each split with its category, and sends one a person chose back when the splits are re-edited', async () => {
+  // Over the editor, which is a dialog itself.
+  it('asks before removing a split that paid a bill, naming the bill, and saves once confirmed', async () => {
+    splitChildren = [{ ...child(11, -25, []), paid_bill: { name: 'Internet', due_date: '2026-06-01' } }, child(12, -10, []), child(13, -5, [])];
+    current = transaction();
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: /edit splits/i }));
+    await user.click(screen.getByRole('button', { name: 'Remove split 1' }));
+    await user.type(screen.getByLabelText(/^Amount/), '25');
+    await user.click(screen.getByRole('button', { name: 'Add split' }));
+    await user.click(screen.getByRole('button', { name: /save splits/i }));
+    const confirmation = await screen.findByRole('alertdialog', { name: 'Remove the payment from a bill?' });
+    expect(confirmation).toHaveTextContent(/Internet, due Jun 1, 2026, was paid by a split this removes/);
+    expect(splitTransaction).not.toHaveBeenCalled();
+    await user.click(within(confirmation).getByRole('button', { name: 'Save splits' }));
+    await waitFor(() => expect(splitTransaction).toHaveBeenCalledTimes(1));
+  });
+
+  it('shows each split with its category, in the editor only one a person chose, and sends none unchanged', async () => {
     splitChildren = [
       { ...child(11, -25, []), category_uuid: food.uuid, category_name: 'Food', category_source: 'manual' },
       { ...child(12, -15, []), category_uuid: food.uuid, category_name: 'Food', category_source: 'rule', category_rule_name: 'Shop rule' },
@@ -151,8 +181,8 @@ describe("TransactionDetailPage: a split's tags", () => {
     expect(screen.getAllByText('Category: Food')).toHaveLength(1);
     await user.click(screen.getByRole('button', { name: /save splits/i }));
     await waitFor(() => expect(splitTransaction).toHaveBeenCalledTimes(1));
-    const [, splits] = splitTransaction.mock.calls[0]![0] as [string, { category_uuid?: string | null }[]];
-    expect(splits.map((s) => s.category_uuid)).toEqual([food.uuid, null]);
+    const [, splits] = splitTransaction.mock.calls[0]![0] as [string, object[]];
+    expect(splits).toEqual([{ uuid: splitChildren[0]!.uuid, amount: -25 }, { uuid: splitChildren[1]!.uuid, amount: -15 }]);
   });
 
   it("doesn't re-split splits whose tags it doesn't have, which would lose them", async () => {
