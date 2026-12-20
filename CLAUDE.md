@@ -409,11 +409,11 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   (`attachment_is_shared`, the one definition). A deleted transaction, holding event, paycheck or
   W-2 comes off its shared attachments (`detach_shared_attachments`, a `BEFORE DELETE` trigger) and
   takes only its own, by cascade; a service that removes the files reads which rows went after the
-  delete (`deleteRecordRow`); deleting a transaction or an account leaves their files on disk.
-  Deleting the attachment itself (`DELETE /api/attachments/:uuid`) takes
-  it from everything. A re-split or an unsplit moves the splits' attachments to the parent. A new
-  owner column goes in `attachment_is_shared`, and its table, if it cascades, gets the trigger
-  (`attachmentOwners.db.test.ts`).
+  delete (`deleteRecordRow`); the files a transaction's or an account's delete leaves go in the
+  daily retention job (`purgeOrphanAttachmentFiles`). Deleting the attachment itself
+  (`DELETE /api/attachments/:uuid`) takes it from everything. A re-split or an unsplit moves the
+  splits' attachments to the parent. A new owner column goes in `attachment_is_shared`, and its
+  table, if it cascades, gets the trigger (`attachmentOwners.db.test.ts`).
 
 ### Security (financial app)
 - Parameterized queries only (Kysely / `sql` templates). Never interpolate input into
