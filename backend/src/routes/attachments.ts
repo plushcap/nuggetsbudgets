@@ -9,7 +9,6 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { promises as fsp } from 'fs';
-import { randomUUID } from 'crypto';
 import { createLogger } from '../utils/logger.js';
 import { contentDisposition } from '../utils/uploadSafety.js';
 import { ALLOWED_EXTENSIONS, ATTACHMENT_UPLOAD_LIMITS, NO_VALID_FILES, checkUploadedFiles, formText, temporaryUploadName } from '../services/attachments/uploadChecks.js';
@@ -124,7 +123,7 @@ function attachmentUploadFor(attachments: AttachmentService) {
     filename: (_req, file, cb) => {
       // Temp name until the DB row gives us the real safe_filename (temporaryUploadName keeps
       // the uploader's name from leaving the uploads directory).
-      cb(null, temporaryUploadName(file.originalname, randomUUID()));
+      cb(null, temporaryUploadName(file.originalname));
     },
   });
 

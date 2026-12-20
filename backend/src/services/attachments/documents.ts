@@ -1,6 +1,5 @@
 import path from 'path';
 import fs, { promises as fsp } from 'fs';
-import { randomUUID } from 'crypto';
 import multer from 'multer';
 import type { AttachmentResponse, DocumentBase64Body } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
@@ -70,7 +69,7 @@ export const documentUpload = multer({
       if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
       cb(null, UPLOAD_DIR);
     },
-    filename: (_req, file, cb) => cb(null, temporaryUploadName(file.originalname, randomUUID())),
+    filename: (_req, file, cb) => cb(null, temporaryUploadName(file.originalname)),
   }),
   limits: ATTACHMENT_UPLOAD_LIMITS,
   // Browsers send a file's name as UTF-8 bytes; multer's default reads them as Latin-1.
@@ -122,7 +121,7 @@ export async function attachBase64Document(tenantId: number, record: DocumentRec
   if (bytes.length > ATTACHMENT_UPLOAD_LIMITS.fileSize) throw documentRejected('The file is larger than 5 MB.', 413);
   const id = await documentRecordForUpload(tenantId, record, uuid);
   if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-  const temporary = path.join(UPLOAD_DIR, temporaryUploadName(body.file_name, randomUUID()));
+  const temporary = path.join(UPLOAD_DIR, temporaryUploadName(body.file_name));
   await fsp.writeFile(temporary, bytes, { flag: 'wx' });
   try {
     const checked = await checkUploadedFile({ path: temporary, originalname: body.file_name, size: bytes.length });

@@ -21,7 +21,8 @@ const __dirname = getDirname(import.meta.url);
  * files to their names inside the transaction and removes them if it then rolls back (a later
  * file's insert failed, or the commit); a delete removes the file once the row's delete has
  * committed. A crash in between leaves at worst a file no row names, never a row naming a
- * file that is gone.
+ * file that is gone. That file, and one a row deleted with what it hangs off (ON DELETE
+ * CASCADE) named, the daily retention job removes (purgeOrphanAttachmentFiles).
  */
 
 /** Where uploads live: `<backend>/uploads`, which a backup archives. */

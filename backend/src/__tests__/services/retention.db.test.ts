@@ -1,10 +1,18 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { randomBytes } from 'crypto';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import { randomBytes, randomUUID } from 'crypto';
+import { promises as fsp, readdirSync } from 'fs';
+import os from 'os';
+import path from 'path';
 import { Pool } from 'pg';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
+import { fixtureAccountId } from '../../test/fixtureAccount.js';
+import { getDb, withTenant } from '../../db/withTenant.js';
+import { deleteTransaction } from '../../services/transactions/index.js';
+import { temporaryUploadName } from '../../services/attachments/uploadChecks.js';
 import {
   purgeEndedSessions,
   purgeOldBackupRuns,
+  purgeOrphanAttachmentFiles,
   purgeTenant,
   purgeOldPriceSyncRuns,
   retentionPolicy,
@@ -12,15 +20,28 @@ import {
   type RetentionPolicy,
 } from '../../services/maintenance/retention.js';
 
+// withTenant, but for a ledger a test says can't be read.
+const unreadable = vi.hoisted(() => ({ tenantId: null as number | null }));
+vi.mock('../../db/withTenant.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../db/withTenant.js')>();
+  const withTenant: typeof original.withTenant = async (tenantId, ...rest) => {
+    if (tenantId === unreadable.tenantId) throw new Error('the ledger can’t be read');
+    return original.withTenant(tenantId, ...rest);
+  };
+  return { ...original, withTenant };
+});
+
 /**
  * The daily retention job deletes exactly what has outlived its use:
  * ended sessions, old sent notifications and deliveries, old sync history (keeping the
- * newest), and images nothing points at. Fixtures are backdated rows in two ledgers of
- * their own; the code under test runs on the app's pool, as the scheduler does.
+ * newest), images nothing points at, and attachment files no row names. Fixtures are
+ * backdated rows in two ledgers of their own, and files in a directory of the test's own;
+ * the code under test runs on the app's pool, as the scheduler does.
  *
  * Other files run in parallel on the same database, so nothing here reaches their rows:
  * the ledger jobs run for these two ledgers only, and the deployment-wide ones (sessions,
- * price-sync runs) with a ten-year period, on fixtures older than that.
+ * price-sync runs) with a ten-year period, on fixtures older than that. The attachment
+ * files' sweep reads every ledger's rows, and removes files only in the test's directory.
  */
 describe('Retention', () => {
   let a: TestTenant;
@@ -43,6 +64,16 @@ describe('Retention', () => {
     await a?.cleanup();
     await b?.cleanup();
   });
+
+  // Inserted through the ledger's own connection, so tenant_id comes from its default.
+  const insert = async <Row = { id: number; uuid: string }>(t: TestTenant, table: string, cols: Record<string, unknown>, returning = 'id, uuid') => {
+    const keys = Object.keys(cols);
+    const { rows } = await t.pool.query(
+      `INSERT INTO ${table} (${keys.join(', ')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING ${returning}`,
+      Object.values(cols)
+    );
+    return rows[0] as Row;
+  };
 
   const idsIn = async (table: string, ids: number[]) =>
     (await owner.query<{ id: number }>(`SELECT id FROM ${table} WHERE id = ANY($1) ORDER BY id`, [ids])).rows.map((r) => r.id);
@@ -142,16 +173,221 @@ describe('Retention', () => {
     expect(await idsIn('organization_price_sync_runs', [oldA, oldFailedA, recentA, onlyB])).toEqual([recentA, onlyB]);
   });
 
-  describe("a ledger's rows", () => {
-    // Inserted through the ledger's own connection, so tenant_id comes from its default.
-    const insert = async (t: TestTenant, table: string, cols: Record<string, unknown>) => {
-      const keys = Object.keys(cols);
-      const { rows } = await t.pool.query<{ id: number; uuid: string }>(
-        `INSERT INTO ${table} (${keys.join(', ')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id, uuid`,
-        Object.values(cols)
-      );
-      return rows[0];
+  describe('attachment files', () => {
+    let dir: string;
+    const left = async () => (await fsp.readdir(dir)).sort();
+    const backdate = (at: string) => fsp.lutimes(at, ago(2), ago(2));
+    /** A file in the uploads directory, last written two days ago (`old`) or just now. */
+    const file = async (name: string, old = true) => {
+      await fsp.writeFile(path.join(dir, name), '%PDF-1.4 fake');
+      if (old) await backdate(path.join(dir, name));
+      return name;
     };
+    /** An attachment row of ledger `t` on the row `column` names; answers the file name the database gave it. */
+    const attachment = async (t: TestTenant, column: 'merchant_id' | 'transaction_id', id: number, fileName = 'receipt.pdf') =>
+      (
+        await insert<{ safe_filename: string }>(
+          t,
+          'attachments',
+          { name: fileName, original_filename: fileName, safe_filename: '', file_extension: '', file_name: '', [column]: id },
+          'safe_filename'
+        )
+      ).safe_filename;
+    const onMerchant = async (t: TestTenant, fileName?: string) =>
+      attachment(t, 'merchant_id', (await insert(t, 'merchants', { name: `Retention files ${randomUUID()}` })).id, fileName);
+
+    // A file ledger A's row names: the sweep removes nothing while the database names none.
+    let kept: string;
+
+    beforeEach(async () => {
+      dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'nuggets-uploads-'));
+      kept = await file(await onMerchant(a));
+    });
+
+    afterEach(async () => {
+      unreadable.tenantId = null;
+      await fsp.rm(dir, { recursive: true, force: true });
+    });
+
+    it("removes the files no ledger's row names, a day after they were written, and nothing else", async () => {
+      // Named by the other ledger's row: every ledger's rows are read, not one's.
+      const namedByB = await file(await onMerchant(b, 'w2 form.pdf'));
+      await file(`${randomUUID()}_receipt.pdf`);
+      await file(temporaryUploadName('scan.pdf')); // an upload a crash left behind
+      // Written within the day: an upload's file takes its row's name before the row commits.
+      const justWritten = await file(`${randomUUID()}_receipt.pdf`, false);
+      const uploading = await file(temporaryUploadName('scan.pdf'), false);
+      // Not an attachment's: another name, a folder (the old image folders), a link.
+      const notOurs = await file('README.txt');
+      const folder = `${randomUUID()}_folder`;
+      await fsp.mkdir(path.join(dir, folder));
+      await fsp.writeFile(path.join(dir, folder, `${randomUUID()}_inside.pdf`), 'x');
+      await backdate(path.join(dir, folder));
+      // To an old file outside the directory: followed, the link would be one.
+      const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'nuggets-outside-'));
+      const target = path.join(outside, 'kept.pdf');
+      await fsp.writeFile(target, 'x');
+      await backdate(target);
+      const link = `${randomUUID()}_link.pdf`;
+      await fsp.symlink(target, path.join(dir, link));
+      await backdate(path.join(dir, link));
+
+      try {
+        expect(await purgeOrphanAttachmentFiles(dir)).toBe(2);
+        expect(await left()).toEqual([kept, namedByB, justWritten, uploading, notOurs, folder, link].sort());
+        expect(await fsp.readdir(path.join(dir, folder))).toHaveLength(1);
+        await expect(fsp.readFile(target, 'utf8')).resolves.toBe('x');
+        expect(await purgeOrphanAttachmentFiles(dir)).toBe(0);
+      } finally {
+        await fsp.rm(outside, { recursive: true, force: true });
+      }
+    });
+
+    it("removes a deleted transaction's attachment file, which the delete left (ON DELETE CASCADE)", async () => {
+      const transaction = await insert(a, 'transactions', {
+        account_id: await withTenant(a.tenantId, () => fixtureAccountId(getDb())), amount: -12.34, transaction_date: '2026-01-15', type: 'expense', description: 'Receipt',
+      });
+      const receipt = await file(await attachment(a, 'transaction_id', transaction.id));
+      expect(await purgeOrphanAttachmentFiles(dir)).toBe(0);
+
+      await withTenant(a.tenantId, () => deleteTransaction(transaction.uuid));
+      expect((await a.pool.query('SELECT 1 FROM attachments WHERE safe_filename = $1', [receipt])).rowCount).toBe(0);
+      expect(await left()).toEqual([kept, receipt].sort());
+
+      expect(await purgeOrphanAttachmentFiles(dir)).toBe(1);
+      expect(await left()).toEqual([kept]);
+    });
+
+    it('removes at most batchSize * maxBatches a run, and stops when asked to', async () => {
+      for (let i = 0; i < 4; i++) await file(`${randomUUID()}_receipt.pdf`);
+      unreadable.tenantId = b.tenantId; // stopped before a ledger is read: this would fail it
+      expect(await purgeOrphanAttachmentFiles(dir, { shouldStop: () => true })).toBe(0);
+      expect(await left()).toHaveLength(5);
+      unreadable.tenantId = null;
+      // Asked to once the first file has gone: the rest stay.
+      expect(await purgeOrphanAttachmentFiles(dir, { shouldStop: () => readdirSync(dir).length < 5 })).toBe(1);
+      expect(await left()).toHaveLength(4);
+      expect(await purgeOrphanAttachmentFiles(dir, { limits: { batchSize: 1, maxBatches: 2 } })).toBe(2);
+      expect(await left()).toHaveLength(2);
+      expect(await purgeOrphanAttachmentFiles(dir, { limits: { batchSize: 1, maxBatches: 2 } })).toBe(1);
+      expect(await left()).toEqual([kept]);
+    });
+
+    it('waits while a backup is being made, then goes on; asked to stop, it stops waiting', async () => {
+      for (let i = 0; i < 2; i++) await file(`${randomUUID()}_receipt.pdf`);
+      // A backup that starts once the first file has gone, and is made by the third look.
+      const seen: number[] = [];
+      const backupRunning = () => {
+        const files = readdirSync(dir).length;
+        if (files < 3) seen.push(files);
+        return files < 3 && seen.length < 3;
+      };
+      expect(await purgeOrphanAttachmentFiles(dir, { backupRunning })).toBe(2);
+      expect(seen).toEqual([2, 2, 2]); // nothing went while it was being made
+      expect(await left()).toEqual([kept]);
+
+      const orphan = await file(`${randomUUID()}_receipt.pdf`);
+      let looks = 0;
+      const stopping = { backupRunning: () => ++looks > 0, shouldStop: () => looks > 1 };
+      expect(await purgeOrphanAttachmentFiles(dir, stopping)).toBe(0);
+      expect(await left()).toEqual([kept, orphan].sort());
+    });
+
+    it('gives up on a backup that goes on for hours, leaving the files for the next run', async () => {
+      const orphan = await file(`${randomUUID()}_receipt.pdf`);
+      const now = Date.now();
+      let hours = 0;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + hours * 3_600_000);
+      try {
+        expect(await purgeOrphanAttachmentFiles(dir, { backupRunning: () => (hours += 3) > 0 })).toBe(0);
+      } finally {
+        clock.mockRestore();
+      }
+      expect(await left()).toEqual([kept, orphan].sort());
+    });
+
+    it('keeps a file written since the run began, however long the run takes', async () => {
+      // Its row may have committed after its ledger's rows were read.
+      const uploaded = await file(`${randomUUID()}_receipt.pdf`, false);
+      await file(`${randomUUID()}_receipt.pdf`);
+      const now = Date.now();
+      let days = 0;
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + days * 24 * 3_600_000);
+      try {
+        // Two days go by from the first ledger read on.
+        expect(await purgeOrphanAttachmentFiles(dir, { shouldStop: () => ((days = 2), false) })).toBe(1);
+      } finally {
+        clock.mockRestore();
+      }
+      expect(await left()).toEqual([kept, uploaded].sort());
+    });
+
+    it("removes nothing, and fails, when a ledger's rows can't be read", async () => {
+      await file(`${randomUUID()}_receipt.pdf`);
+      const named = await file(await onMerchant(b)); // the ledger whose names it can't know
+      const before = await left();
+      unreadable.tenantId = b.tenantId;
+      await expect(purgeOrphanAttachmentFiles(dir)).rejects.toThrow('the ledger can’t be read');
+      expect(await left()).toEqual(before);
+      expect(before).toContain(named);
+    });
+
+    it('counts only the files it removes against the bound, not the ones it leaves', async () => {
+      const fresh = [];
+      for (let i = 0; i < 5; i++) fresh.push(await file(`${randomUUID()}_receipt.pdf`, false));
+      for (let i = 0; i < 5; i++) {
+        const link = `${randomUUID()}_link.pdf`;
+        await fsp.symlink(path.join(dir, kept), path.join(dir, link));
+        fresh.push(link);
+      }
+      await file(`${randomUUID()}_receipt.pdf`);
+      expect(await purgeOrphanAttachmentFiles(dir, { limits: { batchSize: 1, maxBatches: 1 } })).toBe(1);
+      expect(await left()).toEqual([kept, ...fresh].sort());
+    });
+
+    it('removes nothing from a directory the database names none of', async () => {
+      const orphan = await file(`${randomUUID()}_receipt.pdf`);
+      await fsp.unlink(path.join(dir, kept));
+      expect(await purgeOrphanAttachmentFiles(dir)).toBe(0);
+      expect(await left()).toEqual([orphan]);
+    });
+
+    it.each(['lstat', 'unlink'] as const)('fails when %s fails on a file, after removing the rest, with an error that names no file', async (call) => {
+      const orphans: string[] = [];
+      for (let i = 0; i < 3; i++) orphans.push(await file(`${randomUUID()}_receipt.pdf`));
+      orphans.sort();
+      const real = fsp[call] as (at: string) => Promise<unknown>;
+      // The first fails; the second went meanwhile (its attachment's delete removed it), which is no failure.
+      const spy = vi.spyOn(fsp, call).mockImplementation((async (at: string) => {
+        const code = { [orphans[0]]: 'EACCES', [orphans[1]]: 'ENOENT' }[path.basename(at)];
+        if (code) throw Object.assign(new Error(`${code}: ${call} '${at}'`), { code });
+        return real(at);
+      }) as never);
+      try {
+        await expect(purgeOrphanAttachmentFiles(dir)).rejects.toMatchObject({
+          message: 'Removed 1 attachment files no row names; could not remove others (EACCES)',
+        });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await left()).toEqual([kept, orphans[0], orphans[1]].sort());
+    });
+
+    it("runs in runRetention given the directory; a directory that isn't there has none, one that can't be read fails the job", async () => {
+      await file(`${randomUUID()}_receipt.pdf`);
+      const counts = await runRetention(farBack, { tenantIds: [], organizationIds: [], attachmentUploadDir: dir });
+      expect(counts.attachment_files).toBe(1);
+      expect(await left()).toEqual([kept]);
+
+      expect(await purgeOrphanAttachmentFiles(path.join(dir, 'missing'))).toBe(0);
+      const notADirectory = await file('not-a-directory.txt');
+      await expect(
+        runRetention(farBack, { tenantIds: [], organizationIds: [], attachmentUploadDir: path.join(dir, notADirectory) })
+      ).rejects.toThrow(/attachment_files/);
+    });
+  });
+
+  describe("a ledger's rows", () => {
     const notification = (t: TestTenant, status: string | null, createdDaysAgo: number) =>
       insert(t, 'notifications', {
         user_id: t.userId,

@@ -7,15 +7,16 @@ const logger = createLogger({ service: 'MaintenanceScheduler' });
 
 const HOUR_MS = 60 * 60 * 1000;
 
-export interface MaintenanceSchedulerOptions {
+/** What the jobs that need them are given, all of it required, so none is left out unnoticed: the backup directory's names, the attachments' directory, whether a backup runs. */
+type RetentionInputs = Required<Pick<RetentionOptions, 'backupFileNames' | 'attachmentUploadDir' | 'backupRunning'>>;
+
+export interface MaintenanceSchedulerOptions extends RetentionInputs {
   /** After a start, the first run waits this long, so it doesn't compete with startup. */
   firstRunDelayMs?: number;
   /** Then one run every this long. */
   intervalMs?: number;
   /** What a run does (runRetention; a stand-in in tests). */
   run?: (policy: RetentionPolicy, options: RetentionOptions) => Promise<RetentionCounts>;
-  /** The backup directory's file names, for the backup_runs job (RetentionOptions.backupFileNames). */
-  backupFileNames?: RetentionOptions['backupFileNames'];
 }
 
 export interface MaintenanceStatus {
@@ -47,13 +48,13 @@ export class MaintenanceScheduler implements Scheduler {
   private readonly firstRunDelayMs: number;
   private readonly intervalMs: number;
   private readonly run: NonNullable<MaintenanceSchedulerOptions['run']>;
-  private readonly backupFileNames: RetentionOptions['backupFileNames'];
+  private readonly inputs: RetentionInputs;
 
-  constructor(options: MaintenanceSchedulerOptions = {}) {
+  constructor(options: MaintenanceSchedulerOptions) {
     this.firstRunDelayMs = options.firstRunDelayMs ?? 10 * 60 * 1000;
     this.intervalMs = options.intervalMs ?? 24 * HOUR_MS;
     this.run = options.run ?? runRetention;
-    this.backupFileNames = options.backupFileNames;
+    this.inputs = { backupFileNames: options.backupFileNames, attachmentUploadDir: options.attachmentUploadDir, backupRunning: options.backupRunning };
   }
 
   /** Arm the first run. Throws, arming nothing, when the retention settings are invalid. */
@@ -113,7 +114,7 @@ export class MaintenanceScheduler implements Scheduler {
   private async runOnce(): Promise<void> {
     this.lastRunStartedAt = new Date();
     try {
-      await this.run(retentionPolicy(), { shouldStop: () => this.stopping, backupFileNames: this.backupFileNames });
+      await this.run(retentionPolicy(), { ...this.inputs, shouldStop: () => this.stopping });
       this.lastRunOutcome = 'success';
     } catch (err) {
       this.lastRunOutcome = 'failed';
