@@ -1,4 +1,3 @@
-import path from 'path';
 import { promises as fsp } from 'fs';
 import { sql, type SqlBool } from 'kysely';
 import {
@@ -23,7 +22,7 @@ import { present } from '../../utils/present.js';
 import { BudgetChangeError, BudgetService, lockBudgetItemRows } from '../BudgetService.js';
 import { ControlPlaneError } from '../controlPlaneErrors.js';
 import { DomainError } from '../domainErrors.js';
-import { UPLOAD_DIR } from '../attachments/AttachmentService.js';
+import { storedFilePath } from '../attachments/AttachmentService.js';
 import { assertPeriodsOpen, assertTransactionsOpen, closedAmong, closedPeriodNamesOfTransactions } from '../budgetPeriods/closedPeriods.js';
 import { addPeriodRows } from '../budgetPeriods/periodRows.js';
 import { bulkUpdateTransactionsById } from '../transactions/update.js';
@@ -353,11 +352,10 @@ export class BudgetItemDeletionFixes {
       await sql`DELETE FROM attachments WHERE id = ANY(${remove.map((row) => row.id)}::int[])`.execute(getDb());
       return { item, files: remove.flatMap((row) => (row.safe_filename ? [row.safe_filename] : [])), deleted: remove.length, detached: detach.length };
     });
-    const root = path.resolve(UPLOAD_DIR);
-    for (const file of done.files) {
-      // safe_filename is the database's, [a-zA-Z0-9._-] only; checked to stay inside UPLOAD_DIR all the same.
-      const resolved = path.resolve(root, file);
-      if (resolved.startsWith(root + path.sep)) await fsp.unlink(resolved).catch(() => undefined);
+    for (const name of done.files) {
+      // safe_filename is the database's ([a-zA-Z0-9._-] only); kept inside the directory all the same.
+      const file = storedFilePath(name);
+      if (file) await fsp.unlink(file).catch(() => undefined);
     }
     logger.info({ userId, budgetItem: done.item.uuid, deleted: done.deleted, detached: done.detached }, 'Deleted a budget item’s attachments, to delete it');
     return { deleted: done.deleted, detached: done.detached };

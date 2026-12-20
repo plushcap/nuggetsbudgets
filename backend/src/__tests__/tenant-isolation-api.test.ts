@@ -12,6 +12,7 @@ import { SESSION_COOKIE_NAME } from '../utils/session-cookie-config.js';
 // The CSRF token is bound to the session.
 import { csrfTokenFor } from '../utils/csrfToken.js';
 import type { ApplicationLifecycleService } from '../services/ApplicationLifecycleService.js';
+import { UPLOAD_DIR } from '../services/attachments/AttachmentService.js';
 import { createTestTenant, type TestTenant } from '../test/testTenant.js';
 import { getDirname } from '../utils/esm-compat.js';
 
@@ -62,7 +63,6 @@ const connectionString = process.env.TEST_DATABASE_URL || process.env.DATABASE_U
 const describeDb = connectionString ? describe : describe.skip;
 
 const ROUTES_FILE = path.join(getDirname(import.meta.url), '__snapshots__', 'route-authorization.routes.txt');
-const UPLOAD_DIR = path.join(getDirname(import.meta.url), '..', '..', 'uploads'); // as routes/attachments.ts
 const SWEPT_LEVELS = new Set(['user', 'member', 'tenantAdmin', 'orgAdmin']);
 // GET /api/mcp opens the MCP event stream, which doesn't end.
 const NOT_SWEPT = new Set(['GET /api/mcp']);

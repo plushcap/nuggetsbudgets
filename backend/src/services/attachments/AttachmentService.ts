@@ -3,11 +3,9 @@ import fs from 'fs';
 import { promises as fsp } from 'fs';
 import { sql } from 'kysely';
 import { getDb, withTenant } from '../../db/withTenant.js';
-import { getDirname } from '../../utils/esm-compat.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { violates } from '../../utils/errors.js';
-
-const __dirname = getDirname(import.meta.url);
+import { UPLOAD_DIR } from '../../utils/uploadDir.js';
 
 /**
  * Files attached to a ledger's transactions, budget items, merchants, holding events, paychecks
@@ -25,8 +23,8 @@ const __dirname = getDirname(import.meta.url);
  * CASCADE) named, the daily retention job removes (purgeOrphanAttachmentFiles).
  */
 
-/** Where uploads live: `<backend>/uploads`, which a backup archives. */
-export const UPLOAD_DIR = path.join(__dirname, '..', '..', '..', 'uploads');
+/** Where the files are: the uploads directory, which backups include (utils/uploadDir.ts). */
+export { UPLOAD_DIR };
 
 /**
  * The file an attachment's `safe_filename` names, inside UPLOAD_DIR, or null for a name that

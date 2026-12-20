@@ -19,6 +19,7 @@ import { createCategoriesRoutes } from '../categories.js';
 import { createInstitutionsRoutes } from '../institutions.js';
 import { createAttachmentRoutes } from '../attachments.js';
 import { createTransactionsRoutes } from '../transactions.js';
+import { UPLOAD_DIR } from '../../services/attachments/AttachmentService.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 /**
@@ -29,7 +30,6 @@ describe('Category, institution and attachment answers', () => {
   let tenant: TestTenant;
   let app: Express;
   const fits = (schema: z.ZodType, body: unknown) => expect(answerProblem(schema, body)).toBeNull();
-  const uploadDir = path.join(process.cwd(), 'uploads');
   const written: string[] = [];
 
   beforeAll(async () => {
@@ -44,7 +44,7 @@ describe('Category, institution and attachment answers', () => {
   });
 
   afterAll(async () => {
-    await Promise.all(written.map((f) => fsp.unlink(path.join(uploadDir, f)).catch(() => undefined)));
+    await Promise.all(written.map((f) => fsp.unlink(path.join(UPLOAD_DIR, f)).catch(() => undefined)));
     await tenant?.cleanup();
   });
 

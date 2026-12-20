@@ -68,6 +68,7 @@ import {
   tooManyBackupKeys,
 } from './backup/errors.js';
 import { runPgTool, terminatePgTools } from '../utils/pgTools.js';
+import { UPLOAD_DIR } from '../utils/uploadDir.js';
 import { countPublicTables, rowCountMismatch } from './backup/rowCounts.js';
 import { listBackupRuns, recordBackupRun, recordVerify, type BackupRunTrigger, type BackupVerifyOutcome } from './backup/backupRuns.js';
 import { publicErrorMessage } from '../utils/apiError.js';
@@ -676,10 +677,10 @@ export class BackupService {
   private settingsKysely: Kysely<DB> | undefined;
 
   constructor(private db: Pool, options: BackupServiceOptions = {}) {
-    // Next to the app (/app/backups, /app/uploads and /app/temp in the image): the
-    // places the compose files mount.
+    // Next to the app (/app/backups and /app/temp in the image), where the compose files
+    // mount them, as the uploads directory is (utils/uploadDir.ts).
     this.backupLocation = options.backupLocation || config().BACKUP_LOCATION || path.join(__dirname, '../../backups');
-    this.uploadsDir = options.uploadsDir || config().UPLOADS_DIR || path.join(__dirname, '../../uploads');
+    this.uploadsDir = options.uploadsDir || UPLOAD_DIR;
     this.tempDir = options.tempDir || config().BACKUP_TEMP_DIR || path.join(__dirname, '../../temp');
     this.migrationsDir = options.migrationsDir || path.join(process.cwd(), 'migrations');
     this.location = options.location || getDbLocation();

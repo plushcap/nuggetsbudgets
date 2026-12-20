@@ -12,6 +12,7 @@ import { getDb, withTenant } from '../../db/withTenant.js';
 import { BudgetItemMatcher } from '../../services/BudgetItemMatcher.js';
 import { answerError } from '../../utils/apiError.js';
 import { MAX_REGEX_RULES_PER_TENANT, resetUserRegex } from '../../utils/userRegex.js';
+import { UPLOAD_DIR } from '../../services/attachments/AttachmentService.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { jpeg, latin1, png } from '../../test/imageFixtures.js';
 
@@ -26,7 +27,6 @@ describe('Input and upload hardening', () => {
   let budgetItemId: number;
   let merchant: { id: number; uuid: string };
   let accountId: number;
-  const uploadDir = path.join(process.cwd(), 'uploads');
   const writtenFiles: string[] = [];
 
   const q = (text: string, params: unknown[] = []) => tenant.pool.query(text, params);
@@ -49,7 +49,7 @@ describe('Input and upload hardening', () => {
 
   afterAll(async () => {
     await resetUserRegex();
-    await Promise.all(writtenFiles.map((f) => fsp.unlink(path.join(uploadDir, f)).catch(() => undefined)));
+    await Promise.all(writtenFiles.map((f) => fsp.unlink(path.join(UPLOAD_DIR, f)).catch(() => undefined)));
     await tenant?.cleanup();
   });
 
@@ -262,7 +262,7 @@ describe('Input and upload hardening', () => {
       const att = res.body.attachments[0];
       writtenFiles.push(att.safe_filename);
       expect(att.mime_type).toBe('image/jpeg');
-      const onDisk = await fsp.readFile(path.join(uploadDir, att.safe_filename));
+      const onDisk = await fsp.readFile(path.join(UPLOAD_DIR, att.safe_filename));
       expect(onDisk.includes(latin1('SECRET'))).toBe(false);
       expect(att.file_size).toBe(onDisk.length);
     });
