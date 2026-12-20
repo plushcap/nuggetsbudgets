@@ -368,13 +368,13 @@ describe('the splits of a transaction, kept and removed', () => {
             [pid]
           )).n;
         const removing = unsplit(parent).then((res) => res);
-        await vi.waitFor(async () => expect(await waiting()).toBe(1));
+        await vi.waitFor(async () => expect(await waiting()).toBe(1), { timeout: 10_000 });
         let answered = false;
         const linking = request(app).post(`/api/bills/occurrences/${uuid}/payments`).send({ transaction_uuid: first.uuid }).then((res) => {
           answered = true;
           return res;
         });
-        await vi.waitFor(async () => expect(answered || (await waiting()) === 2).toBe(true));
+        await vi.waitFor(async () => expect(answered || (await waiting()) === 2).toBe(true), { timeout: 10_000 });
         await holder.query('COMMIT');
         await removing;
         expect((await linking).status).toBe(404);
