@@ -14,6 +14,7 @@ import type {
 } from '@nuggets/shared';
 import { currentTenant, getDb, withSavepoint } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
+import { lockTransactionsForReference } from '../transactions/locks.js';
 import { addDays, addMonths, daysBetween, dueDateIn, monthsBetween } from './schedule.js';
 import { createLogger } from '../../utils/logger.js';
 import { containsPattern } from '../../utils/likePattern.js';
@@ -141,6 +142,25 @@ export function billStatus(
  */
 /** A due date (a bill occurrence) that isn't there: 404. */
 const occurrenceNotFound = () => new BillError('That bill payment wasn’t found.', 404);
+
+/**
+ * The due dates the transactions `ids` pay, matched or by hand, each once, with its bill: what
+ * loses a payment when they go. With them locked FOR UPDATE, none is linked or unlinked by hand
+ * after this.
+ */
+export function billsPaidBy(ids: readonly number[]): Promise<{ name: string; due_date: string }[]> {
+  return getDb()
+    .selectFrom('bill_occurrence_transactions as l')
+    .innerJoin('bill_occurrences as o', 'o.id', 'l.bill_occurrence_id')
+    .innerJoin('budget_items as b', 'b.id', 'o.budget_item_id')
+    .select(['b.name', 'o.due_date'])
+    .where('l.transaction_id', 'in', ids)
+    .where('l.matched_by', '<>', billPaymentMatch.enum.excluded)
+    .groupBy(['o.id', 'b.id'])
+    .orderBy('o.due_date')
+    .orderBy('o.id')
+    .execute();
+}
 
 /** A bill that isn't there, or has no schedule: 404. */
 const billNotFound = () => new BillError('That bill wasn’t found, or has no due date and frequency set.', 404);
@@ -562,15 +582,15 @@ export class BillService {
     return occurrence;
   }
 
+  /**
+   * The id of the transaction a payment is linked or unlinked by, locked FOR KEY SHARE: changing a
+   * link there is takes no lock on it, so one put back on a split being removed was answered as
+   * paid, then went with the split.
+   */
   private async transactionId(uuid: string): Promise<number> {
-    const row = await getDb()
-      .selectFrom('transactions')
-      .select('id')
-      .where('uuid', '=', uuid)
-      .where('tenant_id', '=', currentTenant)
-      .executeTakeFirst();
-    if (!row) throw new BillError('That transaction wasn’t found.', 404);
-    return row.id;
+    const [id] = await lockTransactionsForReference((eb) => eb('uuid', '=', uuid));
+    if (id === undefined) throw new BillError('That transaction wasn’t found.', 404);
+    return id;
   }
 
   /** Link a transaction to a due date by hand; a transaction already paying another one moves. */

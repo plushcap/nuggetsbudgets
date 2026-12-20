@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { uniqueUuids } from './primitives.js';
 import { dayText, instant, nullableInstant, responseAmount } from './responses.js';
 
 /**
@@ -41,7 +42,6 @@ export const NOT_AN_ENVELOPE = 'NOT_AN_ENVELOPE';
 export const SAME_BUDGET_ITEM = 'SAME_BUDGET_ITEM';
 
 const itemsMessage = `items must be 1 to ${MAX_BUDGET_ITEMS_PER_DELETE} budget item uuids`;
-const uniqueUuids = (list: readonly string[]) => [...new Set(list.map((uuid) => uuid.toLowerCase()))];
 
 /**
  * GET /api/budgets/item-deletion/report: `items`, a comma-separated list of the budget items'

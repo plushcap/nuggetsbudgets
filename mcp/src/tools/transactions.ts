@@ -300,26 +300,32 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
     name: 'split_transaction',
     title: 'Split a transaction across budget items',
     description:
-      'Split an existing transaction into 2+ child transactions, each with its own amount, budget item, and optional tags. Children inherit the parent’s account, merchant, date, type, and review status. The split amounts must sum to the parent’s amount exactly, to the cent, with at most 2 decimal places each. Re-splitting an already-split transaction replaces the existing children; any attachment on one moves to the parent. A side of a transfer (one with a transfer_transaction_id) is not split: the server answers 409 TRANSFER_SPLIT_REFUSED. Nor is one split (a child) split again: 409 SPLIT_OF_SPLIT_REFUSED; split its parent instead. Use this when a single charge covers multiple categories (e.g. a Target run that’s part Groceries, part Household). Each split has its own category (get_transaction lists the splits with theirs), which the money flow counts it under; the split transaction itself takes none (set_transaction_category on it answers 409 SPLIT_PARENT_CATEGORY). A transaction of a closed budget period isn’t split, and no split is filed under one (409 BUDGET_PERIOD_CLOSED): don’t retry.',
+      'Split an existing transaction into 2+ child transactions, each with its own amount, budget item, and optional tags. Children take the parent’s account, merchant, date, type, status, review status and assignee, each time. The split amounts must sum to the parent’s amount exactly, to the cent, with at most 2 decimal places each. To change a transaction that is split already, send all its splits: one sent with its uuid (split_children in get_transaction) is changed in place and keeps the description, budget item, period, category and tags you leave out, with its notes, attachments and links (a bill’s payment, a paycheck’s deposit); one without a uuid is new; a split you leave out is deleted: its notes, attachments and paycheck link move to the parent. If it paid a bill, nothing is saved (409 SPLIT_PAYS_BILL, naming the bill, which would lose the payment): tell the user, and send unlinkBills only once they agree. A side of a transfer (one with a transfer_transaction_id) is not split: the server answers 409 TRANSFER_SPLIT_REFUSED. Nor is one split (a child) split again: 409 SPLIT_OF_SPLIT_REFUSED; split its parent instead. Use this when a single charge covers multiple categories (e.g. a Target run that’s part Groceries, part Household). Each split has its own category (get_transaction lists the splits with theirs), which the money flow counts it under; the split transaction itself takes none (set_transaction_category on it answers 409 SPLIT_PARENT_CATEGORY). A transaction of a closed budget period isn’t split, and no split is filed under one (409 BUDGET_PERIOD_CLOSED): don’t retry.',
     inputSchema: {
       uuid: z.string().uuid().describe('UUID of the parent transaction to split.'),
       splits: z
         .array(
           z.object({
+            uuid: z.string().uuid().optional().describe('A split the transaction has now, to change in place. Leave it out for a new split.'),
             amount: z.coerce.number().describe('Signed amount for this child. Must use the same sign convention as the parent (e.g. negative for an expense).'),
-            description: z.string().optional().describe('Per-split description; defaults to the parent’s description if omitted.'),
-            budgetItemUuid: z.string().uuid().optional(),
-            budgetPeriodUuid: z.string().uuid().optional().describe('Pair with budgetItemUuid so the child links to the right budget_period_item.'),
-            tagUuids: z.array(z.string().uuid()).optional(),
+            description: z.string().optional().describe('Per-split description; a new split’s defaults to the parent’s description if omitted.'),
+            budgetItemUuid: z.string().uuid().nullable().optional().describe('null takes a kept split off its budget item.'),
+            budgetPeriodUuid: z.string().uuid().nullable().optional().describe('Pair with budgetItemUuid so the child links to the right budget_period_item.'),
+            tagUuids: z.array(z.string().uuid()).optional().describe('All its tags: on a kept split, a tag not listed is taken off.'),
             categoryUuid: z
               .string()
               .uuid()
+              .nullable()
               .optional()
-              .describe('A category chosen for this split by hand (list_categories): it stays, whatever the category rules say. Left out, a category rule’s or its budget item’s stands. A re-split replaces the splits: send back each split’s category whose category_source is manual (a person’s, or a one-way rule’s), or it is lost.'),
+              .describe('A category chosen for this split by hand (list_categories): it stays, whatever the category rules say. Left out of a new split, or null, a category rule’s or its budget item’s stands.'),
           })
         )
         .min(2)
         .describe('At least 2 splits. Sum of amounts must equal the parent’s amount exactly.'),
+      unlinkBills: z
+        .boolean()
+        .optional()
+        .describe('true only after a 409 SPLIT_PAYS_BILL, once the user agrees that the bill it names loses the payment.'),
     },
     destructive: true,
     level: 2,
@@ -327,11 +333,16 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
     handler: async (args, { client }) => {
       const splits = args.splits.map((s) => ({
         amount: s.amount,
-        ...definedFields(s, { description: 'description', budgetItemUuid: 'budget_item_uuid', budgetPeriodUuid: 'budget_period_uuid' }),
-        ...(s.tagUuids && s.tagUuids.length > 0 && { tag_uuids: s.tagUuids }),
-        ...definedFields(s, { categoryUuid: 'category_uuid' }),
+        ...definedFields(s, {
+          uuid: 'uuid',
+          description: 'description',
+          budgetItemUuid: 'budget_item_uuid',
+          budgetPeriodUuid: 'budget_period_uuid',
+          tagUuids: 'tag_uuids',
+          categoryUuid: 'category_uuid',
+        }),
       }));
-      return client.post(apiPath`/api/transactions/${args.uuid}/split`, { splits });
+      return client.post(apiPath`/api/transactions/${args.uuid}/split`, { splits, ...definedFields(args, { unlinkBills: 'unlink_bills' }) });
     },
   });
 

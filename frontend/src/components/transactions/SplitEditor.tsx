@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Badge, Box, Button, Dialog, Flex, IconButton, Text } from '@radix-ui/themes';
-import { Trash2 } from 'lucide-react';
+import { Pencil, Trash2 } from 'lucide-react';
+import type { TransactionTag } from '@nuggets/shared';
 import type { BudgetItem, Category } from '../../services/api';
 import { useCategoriesQuery } from '../../hooks/queries';
 import { EMPTY_LIST } from '../../utils/emptyList';
@@ -27,16 +28,35 @@ interface SplitEditorProps {
   saving: boolean;
 }
 
-/** One split in the list being made: its budget item, tags and amount, and Remove. */
+const AMOUNT_ID = 'new-split-amount';
+const changeButtonId = (index: number): string => `change-split-${index}`;
+
+/**
+ * Keep the focus on the split being changed: in the form as it opens there, then on its Change
+ * button. Each was lost with the button pressed, which is disabled by it.
+ */
+function useChangeFocus(changing: number | null): void {
+  const last = useRef(changing);
+  useEffect(() => {
+    const id = changing !== null ? AMOUNT_ID : last.current !== null ? changeButtonId(last.current) : null;
+    last.current = changing;
+    if (id !== null) document.getElementById(id)?.focus();
+  }, [changing]);
+}
+
+/** One split in the list being made: its budget item, tags and amount, Change and Remove. */
 const PendingSplitRow: React.FC<{
   index: number;
   amount: number;
   share: string;
   budgetItemName: string | null;
   categoryName: string | null;
-  tags: Tag[];
+  tags: TransactionTag[];
+  /** A split is being changed in the form: neither button does anything until that is done. */
+  disabled: boolean;
+  onChange: () => void;
   onRemove: () => void;
-}> = ({ index, amount, share, budgetItemName, categoryName, tags, onRemove }) => (
+}> = ({ index, amount, share, budgetItemName, categoryName, tags, disabled, onChange, onRemove }) => (
   <Flex asChild align="center" justify="between" gap="3" py="3" className="border-b border-[var(--hairline-soft)] last:border-b-0">
     <li>
       <Flex direction="column" gap="1" minWidth="0">
@@ -72,7 +92,18 @@ const PendingSplitRow: React.FC<{
             {share}
           </Text>
         </Flex>
-        <IconButton type="button" variant="ghost" color="gray" onClick={onRemove} aria-label={`Remove split ${index + 1}`}>
+        <IconButton
+          id={changeButtonId(index)}
+          type="button"
+          variant="ghost"
+          color="gray"
+          disabled={disabled}
+          onClick={onChange}
+          aria-label={`Change split ${index + 1}`}
+        >
+          <Pencil size={15} />
+        </IconButton>
+        <IconButton type="button" variant="ghost" color="gray" disabled={disabled} onClick={onRemove} aria-label={`Remove split ${index + 1}`}>
           <Trash2 size={15} />
         </IconButton>
       </Flex>
@@ -83,6 +114,7 @@ const PendingSplitRow: React.FC<{
 /** Why the splits can't be saved yet, in the words of what is left to do; null once they can. */
 const whatIsLeft = (editor: SplitEditorState): string | null => {
   if (editor.canSave) return null;
+  if (editor.changing !== null) return `Update split ${editor.changing + 1} or cancel its change before the splits can be saved.`;
   if (editor.remainingCents > 0) return `${ledgerMoney(centsToAmount(editor.remainingCents))} is left to assign before the splits can be saved.`;
   if (editor.remainingCents < 0) return `The splits are ${ledgerMoney(centsToAmount(-editor.remainingCents))} over the transaction. Remove one or enter less.`;
   return 'A split needs two parts or more.';
@@ -90,7 +122,7 @@ const whatIsLeft = (editor: SplitEditorState): string | null => {
 
 /**
  * The split editor (useSplitEditor): what the splits add up to and what's left, the splits so
- * far, a form for the next one, and Save splits once they add up to the transaction (the
+ * far, a form for the next one (or to change a listed one), and Save splits once they add up to the transaction (the
  * database checks the sum again at commit). Amounts are entered and shown positive; they are
  * saved with the transaction's sign.
  */
@@ -99,6 +131,7 @@ export const SplitEditor: React.FC<SplitEditorProps> = ({ editor, amount, budget
   const remaining = centsToAmount(editor.remainingCents);
   const { newSplit } = editor;
   const left = whatIsLeft(editor);
+  useChangeFocus(editor.changing);
   const { data: categories = EMPTY_LIST as Category[] } = useCategoriesQuery();
   const pathOf = (uuid: string | null | undefined): string | null => {
     const category = uuid ? categories.find((each) => each.uuid === uuid) : undefined;
@@ -133,7 +166,9 @@ export const SplitEditor: React.FC<SplitEditorProps> = ({ editor, amount, budget
                   share={`${((Math.abs(split.amount) / Math.abs(amount)) * 100).toFixed(1)}%`}
                   budgetItemName={(split.budget_item_id && budgetItems.find((bi) => bi.id === split.budget_item_id)?.name) || null}
                   categoryName={pathOf(split.category_uuid)}
-                  tags={split.tag_ids && split.tag_ids.length > 0 ? tags.filter((tag) => split.tag_ids?.includes(tag.id)) : []}
+                  tags={split.tags}
+                  disabled={editor.changing !== null}
+                  onChange={() => editor.changeSplit(index)}
                   onRemove={() => editor.removeSplit(index)}
                 />
               ))}
@@ -142,24 +177,24 @@ export const SplitEditor: React.FC<SplitEditorProps> = ({ editor, amount, budget
         </Flex>
       )}
 
-      <FormSection title="Add a split">
-        <FormField label="Amount" htmlFor="new-split-amount" required>
+      <FormSection title={editor.changing === null ? 'Add a split' : `Change split ${editor.changing + 1}`}>
+        <FormField label="Amount" htmlFor={AMOUNT_ID} required>
           {/* Entered positive; it reads `1,234.56` and `1.234,56`, and keeps text it can't read
               in the box, explained, rather than cut it (the editor holds it as text). */}
           <CurrencyInput
-            id="new-split-amount"
+            id={AMOUNT_ID}
             size="3"
             value={newSplit.amount === '' ? null : Number(newSplit.amount)}
             // Text it can't read is "NaN" (Number reads it back as NaN), so a reset to empty is a
             // change the box sees; adding the split refuses it.
-            onChange={(value, unreadable) => editor.setNewAmount(unreadable ? String(Number.NaN) : value === null ? '' : String(value))}
+            onChange={(value, unreadable) => editor.editNewSplit({ amount: unreadable ? String(Number.NaN) : value === null ? '' : String(value) })}
           />
         </FormField>
         <FormField label="Budget item" htmlFor="new-split-budget-item-picker" labelId="new-split-budget-item">
           <RadixBudgetItemSelector
             aria-labelledby="new-split-budget-item"
             value={newSplit.budgetItem}
-            onChange={editor.setNewBudgetItem}
+            onChange={(budgetItem) => editor.editNewSplit({ budgetItem })}
             budgetItems={budgetItems}
             placeholder="Select budget item..."
           />
@@ -176,15 +211,15 @@ export const SplitEditor: React.FC<SplitEditorProps> = ({ editor, amount, budget
             aria-describedby={fieldHintId('new-split-category-picker')}
             categories={categories}
             value={categories.find((each) => each.uuid === newSplit.category)?.id ?? null}
-            onChange={(id) => editor.setNewCategory(categories.find((each) => each.id === id)?.uuid ?? null)}
+            onChange={(id) => editor.editNewSplit({ category: categories.find((each) => each.id === id)?.uuid ?? null })}
             noneLabel="Automatic"
             placeholder="Automatic"
           />
         </FormField>
         <FormField label="Tags" htmlFor="new-split-tags-picker" labelId="new-split-tags" span="full">
-          <TagSelector aria-labelledby="new-split-tags" selectedTags={newSplit.tags} tags={tags} onChange={editor.setNewTags} />
+          <TagSelector aria-labelledby="new-split-tags" selectedTags={newSplit.tags} tags={tags} onChange={(chosen) => editor.editNewSplit({ tags: chosen })} />
         </FormField>
-        <Flex gridColumn="1 / -1">
+        <Flex gridColumn="1 / -1" gap="3">
           <Button
             type="button"
             variant="soft"
@@ -193,8 +228,13 @@ export const SplitEditor: React.FC<SplitEditorProps> = ({ editor, amount, budget
             onClick={editor.addSplit}
             disabled={newSplit.amount === '' || Number.isNaN(Number(newSplit.amount))}
           >
-            Add split
+            {editor.changing === null ? 'Add split' : `Update split ${editor.changing + 1}`}
           </Button>
+          {editor.changing !== null && (
+            <Button type="button" variant="ghost" color="gray" size="3" onClick={editor.stopChanging} className="self-center">
+              Cancel change
+            </Button>
+          )}
         </Flex>
       </FormSection>
 

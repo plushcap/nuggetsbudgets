@@ -206,8 +206,18 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   (`lockCategoryRowsOf`, `services/tagRules/engine.ts`): one taking them in the table's order (a
   bare delete, a cascade) deadlocked with one taking them in transaction order.
 - **A split counts, never its parent:** each split has its own category (the detail answers it
-  on each split; a re-split takes back a person's as `category_uuid`), and a split transaction
+  on each split; a split write takes a person's as `category_uuid`), and a split transaction
   takes none of its own (409 `SPLIT_PARENT_CATEGORY`).
+- **A re-split keeps the splits it names** (`services/transactions/splits.ts`): one sent with its
+  `uuid` is changed in place, so its bill and paycheck links, notes, attachments and tags stay, and
+  so do the description, budget item, period, category and tags the request leaves out; the date,
+  merchant, status, review status and assignee are the parent's again, as a new split's are. One
+  without a `uuid` is new; one left out is deleted, as an unsplit deletes them all.
+  `deleteSplits` decides what becomes of what hangs off it: attachments, notes and paycheck links
+  move to the parent, the rest goes, and while it pays a bill nothing is saved, 409
+  `SPLIT_PAYS_BILL` naming the bills, until the request says the person knows (`unlink_bills`).
+  A table that starts to point at a transaction gets a decision there
+  (`splitsKeptInPlace.db.test.ts` lists them).
 - **Four levels, nothing built in:** each top-level category has a designation (expense, income,
   other), which everything under it shares; any number may share one. The money flow
   (`MoneyFlowService`, the main Sankey) draws income left, expense right, and leaves other out.
@@ -411,8 +421,8 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   takes only its own, by cascade; a service that removes the files reads which rows went after the
   delete (`deleteRecordRow`); the files a transaction's or an account's delete leaves go in the
   daily retention job (`purgeOrphanAttachmentFiles`). Deleting the attachment itself
-  (`DELETE /api/attachments/:uuid`) takes it from everything. A re-split or an unsplit moves the
-  splits' attachments to the parent. A new owner column goes in `attachment_is_shared`, and its
+  (`DELETE /api/attachments/:uuid`) takes it from everything. A split that goes leaves
+  its attachments to the parent. A new owner column goes in `attachment_is_shared`, and its
   table, if it cascades, gets the trigger (`attachmentOwners.db.test.ts`).
 
 ### Security (financial app)

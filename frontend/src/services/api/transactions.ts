@@ -82,7 +82,7 @@ export const getTransactionsWithFilters = async (filters: Record<string, string>
  * @returns Transaction details, with its splits and their tags
  */
 export const getTransaction = async (uuid: string): Promise<TransactionWithSplits> =>
-  // Its splits come with their tags, which re-editing them sends back.
+  // Its splits come with their tags, which the split editor starts from.
   parseAnswer(transactionWithSplitsResponseSchema, await apiGet<unknown>(`/transactions/${uuid}`), 'transaction');
 
 /**
@@ -243,7 +243,9 @@ export const applyTagsToTransactions = async (transactionUuids: string[], tagUui
 export const removeTagFromTransaction = async (transactionUuid: string, tagUuid: string): Promise<void> => {
   parseAnswer(transactionTagDoneResponseSchema, await apiDelete<unknown>(`/transactions/${transactionUuid}/tags/${tagUuid}`), 'transaction tag');
 };
+/** One split of a save: with a `uuid` the one there is, changed in place, each field left out staying as it is; without one, a new split. */
 export interface SplitItem {
+  uuid?: string;
   amount: number;
   budget_item_id?: number | null;
   budget_period_id?: number | null;
@@ -259,11 +261,13 @@ export interface SplitItem {
  * 
  * @param transactionUuid - Parent transaction UUID
  * @param splits - Array of split items with amounts and budget assignments
+ * @param unlinkBills - The person knows which bills lose a payment (a 409 SPLIT_PAYS_BILL names them)
  * @returns Updated parent transaction with children
  */
 export const splitTransaction = async (
   transactionUuid: string, 
-  splits: SplitItem[]
+  splits: SplitItem[],
+  unlinkBills = false
 ): Promise<Transaction> => {
   // Log splits before sending to help debug
   logger.debug({ transactionUuid, splits, splitCount: splits.length }, 'Sending split transaction request');
@@ -277,14 +281,19 @@ export const splitTransaction = async (
     }, `Split ${index + 1} details`);
   });
 
-  return parseAnswer(transactionWithSplitsResponseSchema, await apiPost<unknown>(`/transactions/${transactionUuid}/split`, { splits }), 'transaction');
+  return parseAnswer(transactionWithSplitsResponseSchema, await apiPost<unknown>(`/transactions/${transactionUuid}/split`, { splits, ...(unlinkBills && { unlink_bills: true }) }), 'transaction');
 };
 
 /**
  * Unsplit a transaction (remove all child splits and restore parent)
  * 
  * @param transactionUuid - Parent transaction UUID
+ * @param unlinkBills - As splitTransaction's
  * @returns Updated transaction
  */
-export const unsplitTransaction = async (transactionUuid: string): Promise<TransactionDetail> =>
-  parseAnswer(transactionDetailResponseSchema, await apiDelete<unknown>(`/transactions/${transactionUuid}/unsplit`), 'transaction');
+export const unsplitTransaction = async (transactionUuid: string, unlinkBills = false): Promise<TransactionDetail> =>
+  parseAnswer(
+    transactionDetailResponseSchema,
+    await apiDelete<unknown>(`/transactions/${transactionUuid}/unsplit${unlinkBills ? '?unlink_bills=true' : ''}`),
+    'transaction',
+  );

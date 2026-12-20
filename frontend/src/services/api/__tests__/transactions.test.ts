@@ -25,7 +25,7 @@ const splitParent = (split: Record<string, unknown>) => ({
   }],
 });
 
-// The splits' tags are what re-editing them sends back, so the answer must have them.
+// The splits' tags are what the split editor starts from, so the answer must have them.
 describe('getTransaction', () => {
   afterEach(() => vi.unstubAllGlobals());
 

@@ -5,7 +5,7 @@ import {
   applyTagToTransaction, applyTagsToTransactions, removeTagFromTransaction, splitTransaction, unsplitTransaction, getTransactionTags,
   createTransfer, setTransactionCategory,
 } from '../../services/api';
-import { transactionKeys } from './keys';
+import { annotationKeys, paycheckKeys, transactionKeys } from './keys';
 import { attachmentKeys } from './attachments';
 import { invalidateTransactionData, useKeepPreviousLedgerData } from './invalidation';
 
@@ -122,24 +122,28 @@ export function useRemoveTagFromTransactionMutation() {
   return useMutation({ mutationFn: (args: Parameters<typeof removeTagFromTransaction>) => removeTagFromTransaction(...args), onSuccess: invalidate });
 }
 /**
- * Refreshes what a split or an unsplit of a transaction changes: its attachments too, which the
- * splits it had leave to it. No other transaction write moves any, and a deleted transaction's
- * would be asked for again, a 404, so they aren't in invalidateTransactionData's list.
+ * Refreshes what a split or an unsplit of a transaction changes: its attachments, its notes and the
+ * paychecks' deposits too, which a split that goes leaves to it. No other transaction write moves
+ * any, and a deleted transaction's would be asked for again, a 404, so they aren't in
+ * invalidateTransactionData's list.
  */
 function useInvalidateSplit() {
   const qc = useQueryClient();
   return (uuid: string) => {
     invalidateTransactionData(qc);
     void qc.invalidateQueries({ queryKey: attachmentKeys.byTransaction(uuid) });
+    void qc.invalidateQueries({ queryKey: annotationKeys.all });
+    void qc.invalidateQueries({ queryKey: paycheckKeys.all });
   };
 }
+
 export function useSplitTransactionMutation() {
   const invalidate = useInvalidateSplit();
   return useMutation({ mutationFn: (args: Parameters<typeof splitTransaction>) => splitTransaction(...args), onSuccess: (_answer, [uuid]) => invalidate(uuid) });
 }
 export function useUnsplitTransactionMutation() {
   const invalidate = useInvalidateSplit();
-  return useMutation({ mutationFn: (uuid: string) => unsplitTransaction(uuid), onSuccess: (_answer, uuid) => invalidate(uuid) });
+  return useMutation({ mutationFn: (args: Parameters<typeof unsplitTransaction>) => unsplitTransaction(...args), onSuccess: (_answer, [uuid]) => invalidate(uuid) });
 }
 
 /**

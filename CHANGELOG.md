@@ -106,6 +106,10 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **Change a split without removing it.** In a transaction's split editor each split has
+  **Change**, for its amount, budget item, category and tags; before, you removed it and added
+  another. `POST /api/transactions/:uuid/split` and the `split_transaction` MCP tool take each
+  split's `uuid`: one sent with it is changed in place and keeps what is left out.
 - **A monthly bill can save up in an envelope.** A bill's Frequency has **Monthly, saved in an
   envelope**, for a bill whose amount changes, such as electricity: you budget the same amount
   every month, what a low bill leaves stays in the envelope, and a high bill takes from it. It
@@ -443,8 +447,14 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   goal, say) stays on the others when one of them is deleted. Deleting the transaction, or the
   account whose opening balance or trade it was on, deleted it for all of them. One attached
   only to what is deleted still goes with it.
-- Editing a transaction's splits, or unsplitting it, moves the splits' attachments to the
-  transaction. They were deleted with the splits it replaces.
+- Editing a transaction's splits keeps the ones you don't remove, with everything on them: the
+  bill one paid stays paid, a paycheck keeps its deposit, and notes, attachments and tags stay.
+  Every split was deleted and made again, so a change of one amount lost all but the tags and
+  hand-picked categories. When a split is removed, or the transaction unsplit, its notes,
+  attachments and paycheck link move to the transaction. If it paid a bill, the page names the
+  bill, which would lose the payment, and asks first. The API refuses it (409
+  `SPLIT_PAYS_BILL`) until the request says so: `unlink_bills: true`, or `unlinkBills` in the
+  MCP tool.
 - With `UPLOADS_DIR` set, attachments (receipts, paystubs, W-2s) were still stored in
   `uploads` beside the app, while backups and restores used the directory it names: backups held
   no attachments, and those a restore put back weren't found. Attachments now follow the

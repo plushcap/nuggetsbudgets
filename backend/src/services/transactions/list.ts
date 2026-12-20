@@ -113,7 +113,7 @@ type SplitChildRow = {
   budget_period_item_id: number | null;
   budget_item_name: string | null;
   budget_item_uuid: string | null;
-  /** The split's own tags (without them, re-editing the splits sent none, and lost them). */
+  /** The split's own tags (without them, the split editor would show none). */
   tags: TagJson[];
 };
 

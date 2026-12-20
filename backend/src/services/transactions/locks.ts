@@ -19,8 +19,8 @@ const logger = createLogger({ service: 'TransactionLocks' });
  *     UPDATE (updateTransaction: a split of it made meanwhile waits, and checks its splits
  *     against the amount the edit leaves); an edit of a transfer moves both sides, and
  *     deleting one deletes both, with their splits (deleteTransaction);
- *   - a split or an unsplit locks the parent, then the splits it deletes (a split's id is
- *     always above its parent's, which it's inserted after);
+ *   - a split or an unsplit locks the parent, then the splits it has, which it changes or
+ *     deletes (a split's id is always above its parent's, which it's inserted after);
  *   - a bulk edit, a merchant merge or a rule applied, a budget item merged into another,
  *     and a budget period created or deleted lock the rows they change;
  *   - a bank sync locks every row of the account it can write, in one statement, before it

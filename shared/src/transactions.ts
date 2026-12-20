@@ -5,6 +5,7 @@ import {
   isCalendarDay,
   moneyInput,
   queryAmountFilter,
+  queryBoolean,
   queryDayFilter,
   queryIdFilter,
   queryInt,
@@ -13,6 +14,7 @@ import {
   emptyAsUndefined,
   readDecimal,
   rowIdInput,
+  uniqueUuids,
 } from './primitives.js';
 import {
   dayText,
@@ -165,9 +167,8 @@ export type TransactionSplitChild = z.infer<typeof transactionSplitChildResponse
 
 /**
  * One split as `GET /api/transactions/:uuid` lists it: with its budget item's name, its
- * type, status and date, its own tags and its category. The tags, and a category a person
- * chose, are what re-editing the splits sends back; without them it sent none, and the
- * re-split lost them.
+ * type, status and date, its own tags and its category. The split editor starts from them;
+ * without them it would show a split with none.
  */
 export const transactionSplitChildDetailResponseSchema = transactionSplitChildResponseSchema.required({
   budget_item_name: true,
@@ -582,7 +583,10 @@ const SPLIT_TAGS = "Each split's tag_ids and tag_uuids must be lists";
 const splitUuid = (field: string) => emptyAsUndefined(z.uuid({ error: `Each split's ${field} must be a uuid` }).nullable());
 
 /**
- * One split of POST /api/transactions/:uuid/split: its amount (a JSON number, whole cents:
+ * One split of POST /api/transactions/:uuid/split. With a `uuid` it is that split of the
+ * transaction, changed in place: what hangs off it (bill and paycheck links, notes, attachments)
+ * stays, and so does every field left out (null clears one; an empty tag list takes its tags
+ * off). Without one it is a new split. Its amount (a JSON number, whole cents:
  * 33.333 is refused, not rounded to a split that no longer adds up), its tags as
  * lists (a number beside tag_ids was a TypeError, and a string's characters were taken for
  * ids), and its budget item, period and category uuids, when sent, as uuids (other text failed
@@ -591,6 +595,8 @@ const splitUuid = (field: string) => emptyAsUndefined(z.uuid({ error: `Each spli
  */
 export const transactionSplitItemSchema = z.looseObject(
   {
+    /** The split this is now, kept and changed in place; none for a new one. */
+    uuid: splitUuid('uuid'),
     amount: z.number({ error: SPLIT_AMOUNT }).refine(isWholeCents, 'Each split amount must have at most 2 decimal places'),
     tag_ids: z.array(z.unknown(), { error: SPLIT_TAGS }).nullish(),
     tag_uuids: z.array(z.unknown(), { error: SPLIT_TAGS }).nullish(),
@@ -602,11 +608,36 @@ export const transactionSplitItemSchema = z.looseObject(
   { error: SPLIT_AMOUNT }
 );
 
-/** POST /api/transactions/:uuid/split body: at least two splits, which the service checks add up to the transaction. */
+/** Whether no two splits name the same one to keep. */
+const eachSplitOnce = (splits: readonly { uuid?: string | null | undefined }[]): boolean => {
+  const kept = splits.flatMap((split) => (split.uuid ? [split.uuid] : []));
+  return uniqueUuids(kept).length === kept.length;
+};
+
+/**
+ * The code of the 409 a split or an unsplit answers when a split it removes paid a bill, which
+ * would lose the payment: nothing is saved until `unlink_bills` says the person was told.
+ */
+export const SPLIT_PAYS_BILL_CODE = 'SPLIT_PAYS_BILL';
+/** The bills that 409 names, each by the due date that was paid. */
+export const splitPaysBillDetailsSchema = z.object({ bills: z.array(z.object({ name: z.string(), due_date: dayText })).min(1) });
+
+/**
+ * POST /api/transactions/:uuid/split body: at least two splits, which the service checks add up
+ * to the transaction. They are all of its splits: one it has that no `uuid` here names is deleted.
+ */
 export const transactionSplitSchema = z.looseObject({
-  splits: z.array(transactionSplitItemSchema, { error: 'At least 2 splits are required' }).min(2, 'At least 2 splits are required'),
+  splits: z
+    .array(transactionSplitItemSchema, { error: 'At least 2 splits are required' })
+    .min(2, 'At least 2 splits are required')
+    .refine(eachSplitOnce, "Each split's uuid can be listed once"),
+  /** The person knows which bills lose a payment ({@link SPLIT_PAYS_BILL_CODE}). */
+  unlink_bills: z.boolean({ error: 'unlink_bills must be true or false' }).optional(),
 });
 export type TransactionSplitInput = z.infer<typeof transactionSplitSchema>;
+
+/** DELETE /api/transactions/:uuid/unsplit: `unlink_bills`, as {@link transactionSplitSchema} has it. */
+export const transactionUnsplitQuerySchema = z.object({ unlink_bills: queryBoolean({ default: false }) });
 
 // ---------------------------------------------------------------------------
 // Delete Transactions (POST /api/data-management/preview-delete-transactions and

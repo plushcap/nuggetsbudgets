@@ -3,6 +3,7 @@ import { taggingType, transactionCategorySource, type TransactionCategoryRespons
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { categoryPaths } from '../tagRules/TagRuleService.js';
+import { lockCategoryRowsOf } from '../tagRules/engine.js';
 import { queueTransactions, runTagRuleQueue } from '../tagRules/queue.js';
 import { lockTransactionsForReference } from './locks.js';
 import { invalidCategoryReference, notFound, splitParentCategoryRefused } from './refusal.js';
@@ -75,6 +76,32 @@ export async function withCategories<T extends { id: number }>(rows: readonly T[
 }
 
 /**
+ * Writes the category a person gave each transaction of `choices` (its id to the category's; the
+ * caller has locked both), or with null takes off the one it has, a person's or a rule's: the rules
+ * look at it again before the request commits. The rows are locked first, in transaction order
+ * (lockCategoryRowsOf).
+ */
+export async function writeCategoriesByHand(choices: ReadonlyMap<number, number | null>, userId: number | null): Promise<void> {
+  const chosen = [...choices].filter(([, categoryId]) => categoryId !== null);
+  const cleared = [...choices].filter(([, categoryId]) => categoryId === null).map(([id]) => id);
+  await lockCategoryRowsOf([...choices.keys()]);
+  if (chosen.length > 0) {
+    await sql`
+      INSERT INTO transaction_categories (transaction_id, category_id, type, tag_rule_id, user_id)
+      SELECT transaction_id, category_id, ${taggingType.enum.manual}, NULL, ${userId}::int
+        FROM unnest(${chosen.map(([id]) => id)}::int[], ${chosen.map(([, categoryId]) => categoryId)}::int[]) AS chosen(transaction_id, category_id)
+       ORDER BY transaction_id
+      ON CONFLICT (tenant_id, transaction_id)
+      DO UPDATE SET category_id = EXCLUDED.category_id, type = EXCLUDED.type, tag_rule_id = NULL, user_id = EXCLUDED.user_id
+    `.execute(getDb());
+  }
+  if (cleared.length > 0) {
+    await getDb().deleteFrom('transaction_categories').where('transaction_id', 'in', cleared).execute();
+    await queueTransactions(cleared);
+  }
+}
+
+/**
  * A person gives the transaction `uuid` the category `categoryUuid` (it stays, whatever the
  * rules say), or with null takes theirs (or a rule's) off: the rules decide again before the
  * request commits, and with none that matches, its budget item's category stands. The
@@ -89,18 +116,11 @@ export async function setTransactionCategory(uuid: string, categoryUuid: string 
     if (parent?.is_split_parent) throw splitParentCategoryRefused();
     const category = await getDb().selectFrom('categories').select('id').where('uuid', '=', categoryUuid).forKeyShare().executeTakeFirst();
     if (!category) throw invalidCategoryReference();
-    await sql`
-      INSERT INTO transaction_categories (transaction_id, category_id, type, tag_rule_id, user_id)
-      VALUES (${transactionId}, ${category.id}, ${taggingType.enum.manual}, NULL, ${userId})
-      ON CONFLICT (tenant_id, transaction_id)
-      DO UPDATE SET category_id = EXCLUDED.category_id, type = EXCLUDED.type, tag_rule_id = NULL, user_id = EXCLUDED.user_id
-    `.execute(getDb());
+    await writeCategoriesByHand(new Map([[transactionId, category.id]]), userId);
     logger.info({ transactionId, categoryId: category.id }, 'Category set on transaction');
   } else {
-    await getDb().deleteFrom('transaction_categories').where('transaction_id', '=', transactionId).execute();
-    // The rules look at it again before the request commits.
-    await queueTransactions([transactionId]);
-    // Now, so the answer says what they gave (settling again before COMMIT finds nothing).
+    await writeCategoriesByHand(new Map([[transactionId, null]]), userId);
+    // The rules look at it again now, so the answer says what they gave (settling again before COMMIT finds nothing).
     await runTagRuleQueue();
     logger.info({ transactionId }, 'Category taken off transaction');
   }
