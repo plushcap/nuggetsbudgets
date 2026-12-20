@@ -20,7 +20,7 @@ import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { violates } from '../../utils/errors.js';
 import { centsToAmount, centsToNumber, invalidAmountAnswer, numericToCents, readCents } from '../../utils/money.js';
 import { createLogger } from '../../utils/logger.js';
-import { documentFileNames, listDocuments, type DocumentRecord } from '../attachments/documents.js';
+import { deleteRecordRow, listDocuments, type DocumentRecord } from '../attachments/documents.js';
 import { employerIdByUuid } from '../paychecks/employers.js';
 import { invalidAmount, invalidReference, refusingUnstorable, w2AlreadyRecorded, w2NotFound } from './W2Error.js';
 import { assertPayYearsOpen } from '../payYears/locks.js';
@@ -247,14 +247,13 @@ export const W2_DOCUMENTS: DocumentRecord = { column: 'w2_id', notFound: w2NotFo
 
 /**
  * DELETE /api/w2s/:uuid, in the caller's transaction: the W-2, with its lines and its attachments'
- * rows. Answers the attachments' stored file names, for the caller to remove once this has
- * committed (deleteWithDocuments).
+ * rows (one on something else too stays there). Answers the stored file names of those that went,
+ * for the caller to remove once this has committed (deleteWithDocuments).
  */
 export async function deleteW2(uuid: string): Promise<string[]> {
   const w2 = await lockedW2(uuid);
   await assertPayYearsOpen([{ personId: w2.person_id, taxYear: w2.tax_year }]);
-  const files = await documentFileNames(W2_DOCUMENTS, w2.id);
-  await getDb().deleteFrom('w2s').where('id', '=', w2.id).execute();
+  const files = await deleteRecordRow(W2_DOCUMENTS, w2.id);
   logger.info({ w2Id: w2.id, attachments: files.length }, 'W-2 deleted');
   return files;
 }

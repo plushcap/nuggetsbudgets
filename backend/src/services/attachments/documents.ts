@@ -132,14 +132,23 @@ export async function attachBase64Document(tenantId: number, record: DocumentRec
   }
 }
 
-/** The stored file names of record `id`'s documents, for its delete to answer (in the delete's transaction). */
-export async function documentFileNames(record: DocumentRecord, id: number): Promise<string[]> {
-  const files = await getDb().selectFrom('attachments').select('safe_filename').where(record.column, '=', id).execute();
-  return files.map((file) => file.safe_filename).filter((name) => name !== '');
+/**
+ * Delete record `id`, whose row the caller holds locked, in the caller's transaction, and answer the
+ * stored file names of the documents that went with it, to remove once it has committed. Which went
+ * is read after the delete: one on something else too stays there, file and all
+ * (detach_shared_attachments), unless that was deleted meanwhile.
+ */
+export async function deleteRecordRow(record: DocumentRecord, id: number): Promise<string[]> {
+  const documents = await getDb().selectFrom('attachments').select(['id', 'safe_filename']).where(record.column, '=', id).execute();
+  await getDb().deleteFrom(DOCUMENT_TABLES[record.column]).where('id', '=', id).execute();
+  if (documents.length === 0) return [];
+  const stayed = await getDb().selectFrom('attachments').select('id').where('id', 'in', documents.map((document) => document.id)).execute();
+  const stayedIds = new Set(stayed.map((document) => document.id));
+  return documents.filter((document) => !stayedIds.has(document.id) && document.safe_filename !== '').map((document) => document.safe_filename);
 }
 
 /**
- * A record's delete, `deleteRecord` (which answers its documents' {@link documentFileNames}), in a
+ * A record's delete, `deleteRecord` (which answers its {@link deleteRecordRow}), in a
  * short transaction of its own; then its documents' files, once it has committed.
  */
 export async function deleteWithDocuments(tenantId: number, deleteRecord: () => Promise<readonly string[]>): Promise<void> {

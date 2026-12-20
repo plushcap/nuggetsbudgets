@@ -439,6 +439,12 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Fixed
 
+- A document attached to several things at once (a transaction and a merchant, budget item or
+  goal, say) stays on the others when one of them is deleted. Deleting the transaction, or the
+  account whose opening balance or trade it was on, deleted it for all of them. One attached
+  only to what is deleted still goes with it.
+- Editing a transaction's splits, or unsplitting it, moves the splits' attachments to the
+  transaction. They were deleted with the splits it replaces.
 - With `UPLOADS_DIR` set, attachments (receipts, paystubs, W-2s) were still stored in
   `uploads` beside the app, while backups and restores used the directory it names: backups held
   no attachments, and those a restore put back weren't found. Attachments now follow the
