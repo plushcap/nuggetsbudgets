@@ -11,7 +11,7 @@ describe('MaintenanceScheduler', () => {
   const MIN = 60_000;
   const DAY = 24 * 60 * MIN;
   // What the jobs that need them get: the backup directory's names, the uploads directory, whether a backup runs.
-  const inputs = { backupFileNames: async () => [], attachmentUploadDir: '/app/uploads', backupRunning: () => false };
+  const inputs = { backupFileNames: async () => [], attachmentUploadDir: '/app/uploads', backupRunning: () => false, seal: async () => undefined };
 
   afterEach(() => {
     vi.useRealTimers();
@@ -30,7 +30,8 @@ describe('MaintenanceScheduler', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(run).toHaveBeenCalledTimes(1);
     expect(run.mock.calls[0][0]).toEqual({ sessionDays: 30, notificationDays: 90, notificationDeliveryDays: 365, syncLogDays: 180 });
-    expect(run.mock.calls[0][1]).toMatchObject(inputs);
+    const { seal: _seal, ...retentionInputs } = inputs;
+    expect(run.mock.calls[0][1]).toMatchObject(retentionInputs);
     expect(scheduler.getStatus()).toMatchObject({ lastRunOutcome: 'success', running: false });
     expect(scheduler.getStatus()).not.toHaveProperty('lastRunDeleted');
 
@@ -91,5 +92,34 @@ describe('MaintenanceScheduler', () => {
     const scheduler = new MaintenanceScheduler({ ...inputs, run: vi.fn() });
     await expect(scheduler.startScheduler()).rejects.toThrow('RETENTION_SESSION_DAYS must be a whole number from 1');
     expect(scheduler.getStatus().nextRunAt).toBeNull();
+  });
+
+  it('encrypts the stored files after retention, even when retention fails', async () => {
+    vi.useFakeTimers();
+    const order: string[] = [];
+    const run = vi.fn(async () => {
+      order.push('retention');
+      throw new Error('database away');
+    });
+    const seal = vi.fn(async (_dir: string, _options: { backupRunning: () => boolean; shouldStop: () => boolean }) => {
+      order.push('seal');
+    });
+    const scheduler = new MaintenanceScheduler({ ...inputs, run, seal });
+    await scheduler.startScheduler();
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    expect(order).toEqual(['retention', 'seal']);
+    expect(seal.mock.calls[0]?.[0]).toBe('/app/uploads');
+    expect(seal.mock.calls[0]?.[1].backupRunning()).toBe(false);
+    expect(scheduler.getStatus().lastRunOutcome).toBe('failed');
+    await scheduler.stopScheduler();
+  });
+
+  it('counts a run whose encryption fails as failed', async () => {
+    vi.useFakeTimers();
+    const scheduler = new MaintenanceScheduler({ ...inputs, run: vi.fn(async () => ({})), seal: vi.fn(async () => { throw new Error('disk full'); }) });
+    await scheduler.startScheduler();
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    expect(scheduler.getStatus().lastRunOutcome).toBe('failed');
+    await scheduler.stopScheduler();
   });
 });

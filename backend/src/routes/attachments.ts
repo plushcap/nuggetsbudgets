@@ -247,7 +247,7 @@ export function createAttachmentRoutes(): Router {
     // RFC 6266 filename*: a name outside Latin-1 made Node refuse the header, a 500.
     res.setHeader('Content-Disposition', contentDisposition(inlineType ? 'inline' : 'attachment', file.downloadName));
 
-    fs.createReadStream(file.path).pipe(res);
+    res.send(file.bytes);
   }));
 
   // Delete an attachment by uuid (RLS scopes the delete to the current tenant), and its

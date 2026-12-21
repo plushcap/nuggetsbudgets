@@ -1,18 +1,19 @@
 import path from 'path';
-import fs from 'fs';
 import { promises as fsp } from 'fs';
 import { sql } from 'kysely';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { violates } from '../../utils/errors.js';
 import { UPLOAD_DIR } from '../../utils/uploadDir.js';
+import { readStoredFile, writeStoredFile } from './fileEncryption.js';
 
 /**
  * Files attached to a ledger's transactions, budget items, merchants, holding events, paychecks
  * and W-2s.
  * The rows are tenant-scoped (RLS): every statement runs on getDb(), under the ledger. The
  * bytes live flat in the uploads directory, named by the row's database-generated
- * safe_filename (`<uuid>_<sanitized-original>`).
+ * safe_filename (`<uuid>_<sanitized-original>`), encrypted (fileEncryption.ts): they are
+ * written with writeStoredFile and read with readStoredFile, never directly.
  *
  * A file is a write outside the database, so what changes one runs its own short
  * transaction (withTenant), and changes the file by its outcome: an upload moves its
@@ -200,9 +201,10 @@ export class AttachmentService {
             .returning(ATTACHMENT_COLUMNS)
             .executeTakeFirstOrThrow());
 
-          // The temporary file takes its final, database-derived name.
+          // The file is stored, encrypted, under its final, database-derived name; the caller
+          // removes the temporary one.
           const finalPath = path.join(UPLOAD_DIR, row.safe_filename);
-          await fsp.rename(file.path, finalPath);
+          await writeStoredFile(finalPath, await fsp.readFile(file.path));
           moved.push(finalPath);
           created.push({ ...row, file_size: row.file_size == null ? null : Number(row.file_size) });
         }
@@ -215,10 +217,10 @@ export class AttachmentService {
   }
 
   /**
-   * Where the bytes of the attachment `uuid` names are, and the name to serve them with.
+   * The bytes of the attachment `uuid` names (decrypted), and the name to serve them with.
    * RLS scopes the lookup to the caller's ledger: another ledger's attachment is not found.
    */
-  async file(uuid: string): Promise<{ path: string; extension: string; downloadName: string }> {
+  async file(uuid: string): Promise<{ bytes: Buffer; extension: string; downloadName: string }> {
     const row = await getDb()
       .selectFrom('attachments')
       .select(['safe_filename', 'original_filename', 'file_extension'])
@@ -228,10 +230,16 @@ export class AttachmentService {
 
     const resolved = storedFilePath(row.safe_filename);
     if (!resolved) throw new AttachmentError(400, 'Invalid attachment path');
-    if (!fs.existsSync(resolved)) throw new AttachmentError(404, 'Attachment file missing');
+    let bytes: Buffer;
+    try {
+      bytes = await readStoredFile(resolved);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new AttachmentError(404, 'Attachment file missing');
+      throw err;
+    }
 
     return {
-      path: resolved,
+      bytes,
       extension: (row.file_extension ? `.${row.file_extension}` : path.extname(row.safe_filename)).toLowerCase(),
       downloadName: row.original_filename || row.safe_filename,
     };

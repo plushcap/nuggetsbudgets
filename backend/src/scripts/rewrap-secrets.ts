@@ -15,7 +15,8 @@
  *
  * Connects as the schema owner, like the migration runner (MIGRATION_DB_USER, else DB_USER,
  * with the db_password secret), and rewraps in one
- * transaction: all of it or none. Run again, it finds everything current and changes
+ * transaction: all of it or none. Then it re-encrypts the stored upload files (UPLOADS_DIR), each
+ * replaced whole. Run again, it finds everything current and changes
  * nothing. Exits 1 if some value opens with neither key (it is listed by table and id).
  * Prints counts and ids, never a value or a key, and the backup signers' public keys (not
  * secrets) for the key before and after.
@@ -32,6 +33,8 @@ const { keyIdOf } = await import('../utils/crypto-envelope.js');
 const { DATA_ENCRYPTION_SECRET_PATH } = await import('../utils/data-encryption-secret.js');
 const { secretsInEnvironment } = await import('../utils/docker-secrets.js');
 const { signerFromDataEncryptionSecret, signerId } = await import('../utils/backupFormat.js');
+const { rewrapStoredFiles } = await import('../services/attachments/fileEncryption.js');
+const { UPLOAD_DIR } = await import('../utils/uploadDir.js');
 
 function argument(name: string): string | undefined {
   const at = process.argv.indexOf(name);
@@ -97,6 +100,13 @@ try {
     process.stdout.write(`${unreadable} value(s) opened with neither key and were left as they are: re-enter them in the app.\n`);
     process.exitCode = 1;
   }
+
+  // The stored files (uploads), once the database's values are done: each file is replaced whole,
+  // so a run stopped part way is finished by running it again.
+  const files = await rewrapStoredFiles(UPLOAD_DIR, oldKey, newKey, !dryRun);
+  process.stdout.write(`Stored files: ${files.resealed} ${dryRun ? 'to rewrap' : 'rewrapped'}, ${files.current} already current` +
+    (files.unreadable.length ? `, ${files.unreadable.length} opened by neither key (${files.unreadable.join(', ')})` : '') + '\n');
+  if (files.unreadable.length > 0) process.exitCode = 1;
 } catch (err) {
   await client.query('ROLLBACK').catch(() => undefined);
   process.stderr.write(`rewrap-secrets failed, nothing was changed: ${err instanceof Error ? err.message : String(err)}\n`);

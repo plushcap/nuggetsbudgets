@@ -2,6 +2,7 @@ import { runDetached } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { retentionPolicy, runRetention, type RetentionCounts, type RetentionOptions, type RetentionPolicy } from './retention.js';
 import type { Scheduler } from '../schedulers/SchedulerRegistry.js';
+import { sealPlainStoredFiles } from '../attachments/fileEncryption.js';
 
 const logger = createLogger({ service: 'MaintenanceScheduler' });
 
@@ -17,6 +18,8 @@ export interface MaintenanceSchedulerOptions extends RetentionInputs {
   intervalMs?: number;
   /** What a run does (runRetention; a stand-in in tests). */
   run?: (policy: RetentionPolicy, options: RetentionOptions) => Promise<RetentionCounts>;
+  /** Then it encrypts the stored files that aren't yet (sealPlainStoredFiles; a stand-in in tests). */
+  seal?: (uploadDir: string, options: { backupRunning: () => boolean; shouldStop: () => boolean }) => Promise<unknown>;
 }
 
 export interface MaintenanceStatus {
@@ -30,7 +33,8 @@ export interface MaintenanceStatus {
 }
 
 /**
- * Runs the retention job (services/maintenance/retention.ts) once a day,
+ * Runs the retention job (services/maintenance/retention.ts), then encrypts the stored files that
+ * aren't yet (services/attachments/fileEncryption.ts), once a day,
  * the first time 10 minutes after the server starts, so a server that restarts often
  * still runs it. The timer is re-armed before each run, so a run that fails costs one
  * day, never the schedule, and a run still going when the next is due is skipped. Armed
@@ -48,12 +52,14 @@ export class MaintenanceScheduler implements Scheduler {
   private readonly firstRunDelayMs: number;
   private readonly intervalMs: number;
   private readonly run: NonNullable<MaintenanceSchedulerOptions['run']>;
+  private readonly seal: NonNullable<MaintenanceSchedulerOptions['seal']>;
   private readonly inputs: RetentionInputs;
 
   constructor(options: MaintenanceSchedulerOptions) {
     this.firstRunDelayMs = options.firstRunDelayMs ?? 10 * 60 * 1000;
     this.intervalMs = options.intervalMs ?? 24 * HOUR_MS;
     this.run = options.run ?? runRetention;
+    this.seal = options.seal ?? sealPlainStoredFiles;
     this.inputs = { backupFileNames: options.backupFileNames, attachmentUploadDir: options.attachmentUploadDir, backupRunning: options.backupRunning };
   }
 
@@ -113,14 +119,22 @@ export class MaintenanceScheduler implements Scheduler {
 
   private async runOnce(): Promise<void> {
     this.lastRunStartedAt = new Date();
+    let outcome: 'success' | 'failed' = 'success';
     try {
       await this.run(retentionPolicy(), { ...this.inputs, shouldStop: () => this.stopping });
-      this.lastRunOutcome = 'success';
     } catch (err) {
-      this.lastRunOutcome = 'failed';
+      outcome = 'failed';
       logger.error({ err }, 'Retention run failed');
-    } finally {
-      this.lastRunFinishedAt = new Date();
     }
+    // Whatever retention did: one doesn't wait on the other.
+    const { attachmentUploadDir, backupRunning } = this.inputs;
+    try {
+      if (attachmentUploadDir) await this.seal(attachmentUploadDir, { backupRunning: backupRunning ?? (() => false), shouldStop: () => this.stopping });
+    } catch (err) {
+      outcome = 'failed';
+      logger.error({ err }, 'Encrypting the stored files failed');
+    }
+    this.lastRunOutcome = outcome;
+    this.lastRunFinishedAt = new Date();
   }
 }

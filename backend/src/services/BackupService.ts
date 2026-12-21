@@ -43,6 +43,7 @@ import {
   decryptBundle,
   detectBackupFormat,
   encryptToRecipients,
+  listUploads,
   extractBundle,
   copyAndHashBundle,
   hashFile,
@@ -69,6 +70,7 @@ import {
 } from './backup/errors.js';
 import { runPgTool, terminatePgTools } from '../utils/pgTools.js';
 import { UPLOAD_DIR } from '../utils/uploadDir.js';
+import { backupUploadReader, serverUploadKey } from './attachments/fileEncryption.js';
 import { countPublicTables, rowCountMismatch } from './backup/rowCounts.js';
 import { listBackupRuns, recordBackupRun, recordVerify, type BackupRunTrigger, type BackupVerifyOutcome } from './backup/backupRuns.js';
 import { publicErrorMessage } from '../utils/apiError.js';
@@ -1149,6 +1151,8 @@ export class BackupService {
             if (files === 0) logger.warn({ uploadsDir: this.uploadsDir }, 'No upload files: the backup holds the database only');
             else logger.info({ files, bytes }, 'Backing up the upload files');
           },
+          // The files as uploaded: decrypted here, inside the backup's own encryption.
+          readUpload: backupUploadReader(await serverUploadKey(), (member) => new UploadChangedError(member)),
         }),
         recipients,
         partialPath
@@ -1397,6 +1401,32 @@ export class BackupService {
   private async createArchiveWithUploads(tempDir: string, backupId: string, dumpFile: string, manifestFile: string): Promise<string> {
     const archiveFile = path.join(tempDir, `${backupId}.zip`);
 
+    // The upload files (bulk files that stay on the filesystem: PDF documents; small images
+    // live in the DB), each as uploaded: a stored file is decrypted, inside the backup's own
+    // encryption. Counted and logged, so a backup that captured no files is visible, not a
+    // surprise at restore time.
+    const uploads: Array<{ name: string; source: string; own: Buffer | null }> = [];
+    try {
+      if (existsSync(this.uploadsDir)) {
+        const { members } = await listUploads(this.uploadsDir);
+        const read = backupUploadReader(await serverUploadKey(), (member) => new UploadChangedError(member));
+        for (const member of members) {
+          try {
+            uploads.push({ name: member.path, source: member.source, own: await read(member) });
+          } catch (error) {
+            if (!(error instanceof UploadChangedError)) throw error; // gone since it was listed
+          }
+        }
+        if (uploads.length === 0) logger.warn({ uploadsDir: this.uploadsDir }, 'Uploads directory is empty; backup will contain no upload files');
+        else logger.info({ uploadsDir: this.uploadsDir, files: uploads.length }, 'Archiving uploads directory');
+      } else {
+        logger.warn({ uploadsDir: this.uploadsDir }, 'Uploads directory does not exist; backup will contain no upload files');
+      }
+    } catch (error) {
+      logger.warn({ err: error }, 'Could not add uploads to backup');
+      uploads.length = 0;
+    }
+
     return new Promise((resolve, reject) => {
       const output = createWriteStream(archiveFile, { mode: 0o600 });
       const archive = new ZipArchive({ zlib: { level: 9 } });
@@ -1417,24 +1447,9 @@ export class BackupService {
       // Add the version manifest
       archive.file(manifestFile, { name: 'manifest.json' });
 
-      // Add uploads directory (bulk files that stay on the filesystem — e.g. PDF
-      // documents; small images now live in the DB). Count + log what's archived
-      // so a backup that silently captured zero files is visible, not a surprise
-      // at restore time.
-      try {
-        if (existsSync(this.uploadsDir)) {
-          const { files, bytes } = this.countFiles(this.uploadsDir);
-          if (files === 0) {
-            logger.warn({ uploadsDir: this.uploadsDir }, 'Uploads directory is empty; backup will contain no upload files');
-          } else {
-            logger.info({ uploadsDir: this.uploadsDir, files, bytes }, 'Archiving uploads directory');
-          }
-          archive.directory(this.uploadsDir, 'uploads');
-        } else {
-          logger.warn({ uploadsDir: this.uploadsDir }, 'Uploads directory does not exist; backup will contain no upload files');
-        }
-      } catch (error) {
-        logger.warn({ err: error }, 'Could not add uploads to backup');
+      for (const upload of uploads) {
+        if (upload.own) archive.append(upload.own, { name: upload.name });
+        else archive.file(upload.source, { name: upload.name });
       }
 
       void archive.finalize();
