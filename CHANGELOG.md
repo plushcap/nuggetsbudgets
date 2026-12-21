@@ -6,6 +6,12 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Security
 
+- **Uploaded documents are stored encrypted.** Every file uploaded (a receipt, a paystub, a W-2,
+  a statement) is sealed on disk with a key derived from the `data_encryption_key` secret, and
+  files already there are sealed by the nightly maintenance run. Backups hold every file,
+  decrypted, inside the backup's own age encryption; a restore seals them again.
+  `rewrap-secrets` re-seals the files with the new key and stops if it can't see the uploads
+  directory.
 - **Each MCP token has an access level: Off, or 1 to 4**, in place of read-only or read and
   write. Level 1 only reads; 2 adds the day-to-day work (filing, categorizing and tagging
   transactions, adding merchants, tags and paychecks); 3 changes the setup (rules, budget
@@ -106,6 +112,19 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **Documents.** A new **Documents** page in the Ledger menu lists every document uploaded, in
+  folders you can make, nest and drag documents between. New ledgers start with Receipts,
+  Paychecks, W2s, Bank Statements, Insurance, Bills, and Taxes holding Tax Returns, 1099s and
+  W2s. Upload many at once (ten years of paystubs in one go), then put each on as many
+  records as it belongs to: transactions, accounts, paychecks, W-2s, budget items, merchants,
+  goals or holding events. Each of those pages has one shared drop zone that files a new
+  upload in its kind's folder and can add a document already in the library. Deleting a record
+  takes its links and leaves the document in the library. MCP tools list, read (a PDF's text,
+  or an image), file and link documents, so an agent can match a pile of uploads to their
+  records.
+
+  **Upgrading:** each existing attachment becomes a document on the records it was on, outside
+  any folder.
 - **Change a split without removing it.** In a transaction's split editor each split has
   **Change**, for its amount, budget item, category and tags; before, you removed it and added
   another. `POST /api/transactions/:uuid/split` and the `split_transaction` MCP tool take each
