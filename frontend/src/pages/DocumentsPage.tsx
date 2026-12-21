@@ -19,7 +19,7 @@ import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useUrlParams } from '../hooks/useUrlParams';
 import { API_BASE_URL } from '../services/api';
 import { formatInstantDate, MEDIUM_DATE } from '../utils/dateUtils';
-import { DOCUMENT_DRAG_TYPE, TOP_FOLDER, fileSize, folderTree } from '../utils/documentFolders';
+import { DOCUMENT_DRAG_TYPE, TOP_FOLDER, fileSize, folderTree, type FolderPlace } from '../utils/documentFolders';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { apiErrorMessage } from '../utils/errors';
 import { logger } from '../utils/logger';
@@ -180,6 +180,19 @@ const DocumentsPage: React.FC = () => {
     }
   };
 
+  /** A folder dragged (or moved from its menu) to another place; the tree shows the new order once saved. */
+  const moveFolder = async (folderUuid: string, place: FolderPlace) => {
+    try {
+      await updateFolder.mutateAsync({
+        uuid: folderUuid,
+        body: { parent_uuid: place.parentUuid, ...(place.position === undefined ? {} : { position: place.position }) },
+      });
+    } catch (error) {
+      logger.error({ err: error, folderUuid }, 'Failed to move a document folder');
+      toast.error(apiErrorMessage(error, 'Failed to move the folder'));
+    }
+  };
+
   const removeFolder = async (folderUuid: string) => {
     const folder = foldersQuery.data?.folders.find((f) => f.uuid === folderUuid);
     if (!folder) return;
@@ -278,6 +291,7 @@ const DocumentsPage: React.FC = () => {
               onChoose={choose}
               onDropDocuments={(uuids, folderUuid) => void fileDocuments(uuids, folderUuid)}
               onDropFiles={(files, folderUuid) => void sendFiles(files, folderUuid)}
+              onMoveFolder={(folderUuid, place) => void moveFolder(folderUuid, place)}
               onNewFolder={(parentUuid) => setFolderDialog({ mode: 'new', parentUuid })}
               onRename={(folderUuid) =>
                 setFolderDialog({ mode: 'rename', folderUuid, name: foldersQuery.data?.folders.find((f) => f.uuid === folderUuid)?.name ?? '' })

@@ -105,8 +105,16 @@ export type DocumentFolderCreateInput = z.input<typeof documentFolderCreateSchem
 
 /** PATCH /api/documents/folders/:uuid: renamed, moved (parent_uuid; null is the top), or both. */
 export const documentFolderUpdateSchema = z
-  .object({ name: folderName.optional(), parent_uuid: z.uuid().nullable().optional() })
-  .refine((body) => body.name !== undefined || body.parent_uuid !== undefined, 'Send a name, a parent_uuid, or both.');
+  .object({
+    name: folderName.optional(),
+    parent_uuid: z.uuid().nullable().optional(),
+    /**
+     * Its place among the folders in its parent (the new one, when parent_uuid moves it), 0 first;
+     * past the end is last. Left out, a moved folder goes last and one that stays keeps its place.
+     */
+    position: z.number().int().min(0).max(10_000).optional(),
+  })
+  .refine((body) => body.name !== undefined || body.parent_uuid !== undefined || body.position !== undefined, 'Send a name, a parent_uuid, a position, or some of them.');
 export type DocumentFolderUpdateInput = z.input<typeof documentFolderUpdateSchema>;
 
 /** A folder as the answers carry it: `document_count` counts its own documents, not its folders'. */
@@ -119,7 +127,7 @@ export const documentFolderResponseSchema = z.object({
 });
 export type DocumentFolder = z.infer<typeof documentFolderResponseSchema>;
 
-/** GET /api/documents/folders: every folder, by name under its parent; `unfiled` counts the top's documents. */
+/** GET /api/documents/folders: every folder, in its order under its parent; `unfiled` counts the top's documents. */
 export const documentFolderListResponseSchema = z.object({
   folders: z.array(documentFolderResponseSchema),
   unfiled: z.number().int(),

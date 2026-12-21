@@ -640,6 +640,10 @@ export interface DocumentFolders {
   id: Generated<number>;
   name: string;
   parent_id: number | null;
+  /**
+   * Its place among the folders in the same parent, 0 first; ties by name.
+   */
+  sort_order: Generated<number>;
   tenant_id: Generated<number>;
   updated_at: Generated<Timestamp>;
   uuid: Generated<string>;
