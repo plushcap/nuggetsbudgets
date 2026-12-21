@@ -34,7 +34,6 @@ export * from './budgetRuleConflicts';
 export * from './merchants';
 
 // Re-export all attachment operations
-export * from './attachments';
 
 // Re-export all user operations
 export * from './users';

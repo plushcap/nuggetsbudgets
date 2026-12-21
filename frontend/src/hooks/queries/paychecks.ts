@@ -21,7 +21,6 @@ import {
   getEmployers,
   getLatestPaycheck,
   getPaycheck,
-  getPaycheckAttachments,
   getPaycheckCategories,
   getPaycheckCategoryRules,
   getPaycheckSummary,
@@ -65,15 +64,6 @@ export function usePaycheckQuery(uuid: string | undefined, options?: QueryOverri
   });
 }
 
-/** A paycheck's documents. */
-export function usePaycheckAttachmentsQuery(uuid: string | undefined, options?: QueryOverrides) {
-  return useQuery({
-    queryKey: paycheckKeys.attachments(uuid ?? ''),
-    queryFn: () => getPaycheckAttachments(uuid ?? ''),
-    enabled: !!uuid,
-    ...options,
-  });
-}
 
 /** Totals by group and category per month or year (GET /paychecks/summary). */
 export function usePaycheckSummaryQuery(params: PaycheckSummaryParams, options?: QueryOverrides) {

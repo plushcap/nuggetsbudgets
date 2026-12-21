@@ -1,12 +1,11 @@
 import React from 'react';
 import type { TransactionWithSplits } from '@nuggets/shared';
 import type { UseConfirmationReturn } from '../../hooks/useConfirmation';
-import type { Attachment } from '../../services/api';
 import KeyValueList from '../KeyValueList';
 import { Money } from '../LedgerMoneyFormat';
 import { ImportInformationCard } from './ImportInformationCard';
 import { SplitAllocationsCard } from './SplitAllocationsCard';
-import { TransactionAttachmentsCard } from './TransactionAttachmentsCard';
+import RecordDocumentsCard from '../attachments/RecordDocumentsCard';
 import { useBalanceImpact } from './useBalanceImpact';
 import type { SplitEditor } from './useSplitEditor';
 
@@ -32,8 +31,6 @@ const BalanceImpactCard: React.FC<{ transaction: TransactionWithSplits }> = ({ t
 
 interface TransactionSidebarProps {
   transaction: TransactionWithSplits;
-  /** Its attachments, which the page asks for alongside the transaction. */
-  attachments: Attachment[];
   /** The page's split editor (useSplitEditor). */
   splitEditor: SplitEditor;
   /** One of the page's writes is running. */
@@ -47,10 +44,10 @@ interface TransactionSidebarProps {
  * The page's side column (below the details and the activity on a phone): what the transaction
  * did to its account's balance, its attachments, its splits, and what its import said.
  */
-export const TransactionSidebar: React.FC<TransactionSidebarProps> = ({ transaction, attachments, splitEditor, saving, confirmAsync, locked = false }) => (
+export const TransactionSidebar: React.FC<TransactionSidebarProps> = ({ transaction, splitEditor, saving, confirmAsync, locked = false }) => (
   <>
     <BalanceImpactCard transaction={transaction} />
-    <TransactionAttachmentsCard transaction={transaction} attachments={attachments} confirmAsync={confirmAsync} />
+    <RecordDocumentsCard kind="transaction" recordUuid={transaction.uuid} confirmAsync={confirmAsync} />
     <SplitAllocationsCard transaction={transaction} editor={splitEditor} saving={saving || locked} />
     {(transaction.is_import || transaction.import_transaction_id || transaction.import_description) && (
       <ImportInformationCard transaction={transaction} />

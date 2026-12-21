@@ -3,7 +3,6 @@ import {
   createW2,
   deleteW2,
   getW2,
-  getW2Attachments,
   getW2s,
   getW2Summary,
   updateW2,
@@ -44,15 +43,6 @@ export function useW2Query(uuid: string | undefined, options?: QueryOverrides) {
   });
 }
 
-/** A W-2's documents. */
-export function useW2AttachmentsQuery(uuid: string | undefined, options?: QueryOverrides) {
-  return useQuery({
-    queryKey: w2Keys.attachments(uuid ?? ''),
-    queryFn: () => getW2Attachments(uuid ?? ''),
-    enabled: !!uuid,
-    ...options,
-  });
-}
 
 /**
  * Every W-2 write invalidates everything W-2-shaped (lists, details, documents and their counts)
@@ -89,7 +79,6 @@ export function useDeleteW2Mutation() {
     mutationFn: (uuid: string) => deleteW2(uuid),
     onSuccess: (_answer, uuid) => {
       void queryClient.invalidateQueries({ queryKey: w2Keys.detail(uuid), refetchType: 'none' });
-      void queryClient.invalidateQueries({ queryKey: w2Keys.attachments(uuid), refetchType: 'none' });
       void queryClient.invalidateQueries({ queryKey: w2Keys.lists() });
       void queryClient.invalidateQueries({ queryKey: w2Keys.summaries() });
       void queryClient.invalidateQueries({ queryKey: [...paycheckKeys.all, 'employers'] });

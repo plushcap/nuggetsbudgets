@@ -6,7 +6,6 @@
  */
 import { z } from 'zod';
 import {
-  attachmentListResponseSchema,
   employerListQuery,
   employerResponseSchema,
   paycheckCategoryMergeResponseSchema,
@@ -22,7 +21,6 @@ import {
   paycheckRestoreDefaultsResponseSchema,
   paycheckSummaryQuery,
   queryString,
-  type AttachmentListResponse,
   type EmployerCreateBody,
   type EmployerResponse,
   type EmployerUpdateBody,
@@ -110,10 +108,6 @@ export const deletePaycheck = async (uuid: string): Promise<void> => {
 export const getPaycheckSummary = async (params: PaycheckSummaryParams = {}): Promise<PaycheckReport> =>
   parseAnswer(paycheckReportSchema, await apiGet<unknown>(`/paychecks/summary${queryString(paycheckSummaryQuery, { ...params })}`), 'paycheck summary');
 
-// --- a paycheck's documents ---------------------------------------------------
-
-export const getPaycheckAttachments = async (uuid: string): Promise<AttachmentListResponse> =>
-  parseAnswer(attachmentListResponseSchema, await apiGet<unknown>(`/paychecks/${uuid}/attachments`), 'paycheck attachments');
 
 
 // --- employers ----------------------------------------------------------------

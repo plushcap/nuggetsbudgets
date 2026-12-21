@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Button, Link } from '@radix-ui/themes';
@@ -12,7 +12,6 @@ import {
   useMerchantsQuery,
   useUsersQuery,
   useTagsQuery,
-  useTransactionAttachmentsQuery,
   useDeleteTransactionMutation,
   useTransactionNeighboursQuery,
   transactionKeys,
@@ -36,7 +35,7 @@ import { SplitEditorDialog } from '../components/transactions/SplitEditor';
 import { TransactionSidebar } from '../components/transactions/TransactionSidebar';
 import { useSplitEditor } from '../components/transactions/useSplitEditor';
 import { useTransactionEditor, type TransactionEditor } from '../components/transactions/useTransactionEditor';
-import type { Attachment, BudgetItem, BudgetPeriod, MerchantLite, User } from '../services/api';
+import type { BudgetItem, BudgetPeriod, MerchantLite, User } from '../services/api';
 import type { Tag } from '../components/TagSelector';
 import { DateUtils } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
@@ -55,7 +54,6 @@ interface TransactionRecordProps {
   merchants: MerchantLite[];
   users: User[];
   tags: Tag[];
-  attachments: Attachment[];
   confirmAsync: UseConfirmationReturn['confirmAsync'];
   onBack: () => void;
   onDelete: () => void;
@@ -88,7 +86,6 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
   merchants,
   users,
   tags,
-  attachments,
   confirmAsync,
   onBack,
   onDelete,
@@ -145,7 +142,6 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
           side={
             <TransactionSidebar
               transaction={transaction}
-              attachments={attachments}
               splitEditor={splitEditor}
               saving={editor.saving}
               confirmAsync={confirmAsync}
@@ -232,11 +228,6 @@ const TransactionDetail: React.FC<{ uuid: string | undefined }> = ({ uuid }) => 
   const { data: users = [] } = useUsersQuery();
   const { data: tags = [] } = useTagsQuery();
   const { data: txTags = EMPTY_LIST } = useTransactionTagsQuery(uuid);
-  const { data: attachmentsResponse } = useTransactionAttachmentsQuery(uuid);
-  const attachments = useMemo(() => {
-    const a = Array.isArray(attachmentsResponse) ? attachmentsResponse : attachmentsResponse?.attachments;
-    return Array.isArray(a) ? a : [];
-  }, [attachmentsResponse]);
   const deleteTransactionMutation = useDeleteTransactionMutation();
 
   const editor = useTransactionEditor({ uuid, transaction, transactionTags: txTags, returnTo: backTo });
@@ -346,7 +337,6 @@ const TransactionDetail: React.FC<{ uuid: string | undefined }> = ({ uuid }) => 
         merchants={merchants}
         users={users}
         tags={tags}
-        attachments={attachments}
         confirmAsync={confirmAsync}
         onBack={() => navigate(backTo)}
         onDelete={() => void handleDelete()}

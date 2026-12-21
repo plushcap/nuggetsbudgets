@@ -18,24 +18,22 @@ import {
   type RecordDocumentKind,
   type UploadFolder,
 } from '../../services/api';
-import { attachmentKeys } from './attachments';
 import { documentKeys, paycheckKeys, w2Keys } from './keys';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
 
-/** The paycheck and W-2 queries that list a record's documents or count them: lists, details, documents. */
-const SHOWS_DOCUMENTS = new Set<unknown>(['list', 'detail', 'attachments']);
+/** The paycheck and W-2 queries that count a record's documents: lists and details. */
+const SHOWS_DOCUMENTS = new Set<unknown>(['list', 'detail']);
 const showsDocuments = (root: readonly unknown[]) => (query: { queryKey: readonly unknown[] }) =>
   query.queryKey[0] === root[0] && SHOWS_DOCUMENTS.has(query.queryKey[1]);
 
 /**
- * After a document write: the library, and every page that lists a record's documents or counts
- * them (a transaction's, a paycheck's, a W-2's). The rest of the paychecks (employers, categories,
+ * After a document write: the library with every record's documents (`documentKeys.all`), and the
+ * paycheck and W-2 pages that count them. The rest of the paychecks (employers, categories,
  * the summary) and the pay years don't show documents.
  */
 export function invalidateDocuments(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: documentKeys.all });
-  void queryClient.invalidateQueries({ queryKey: attachmentKeys.all });
   void queryClient.invalidateQueries({ predicate: showsDocuments(paycheckKeys.all) });
   void queryClient.invalidateQueries({ predicate: showsDocuments(w2Keys.all) });
 }

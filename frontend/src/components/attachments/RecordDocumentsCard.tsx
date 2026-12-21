@@ -3,38 +3,40 @@ import { Button, Flex, Select, Text } from '@radix-ui/themes';
 import { Library } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { DOCUMENT_DEFAULT_FOLDER_KEYS } from '@nuggets/shared';
-import { useDeleteDocumentMutation, useDocumentFoldersQuery, useUnlinkDocumentMutation, useUploadRecordDocumentsMutation } from '../../hooks/queries';
+import {
+  useDeleteDocumentMutation,
+  useDocumentFoldersQuery,
+  useRecordDocumentsQuery,
+  useUnlinkDocumentMutation,
+  useUploadRecordDocumentsMutation,
+} from '../../hooks/queries';
 import type { UseConfirmationReturn } from '../../hooks/useConfirmation';
 import type { Attachment, RecordDocumentKind } from '../../services/api';
 import { folderByKey, folderTree, TOP_FOLDER } from '../../utils/documentFolders';
+import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
-import DocumentsCard, { type DocumentsCardProps } from './DocumentsCard';
+import DocumentsCard from './DocumentsCard';
 import AddFromLibraryDialog from './AddFromLibraryDialog';
 
-/** What a record takes by default: the document as a PDF, or a photo or scan of it. */
-const RECORD_DOCUMENT_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png'];
+/** A document as a PDF, or a photo or scan of it. */
+const PDF_OR_PICTURE = ['.pdf', '.jpg', '.jpeg', '.png'];
+/** Receipts and statements are often spreadsheets or Word files too. */
+const ANY_DOCUMENT = [...PDF_OR_PICTURE, '.xls', '.xlsx', '.doc', '.docx'];
 
-/** What a record's page gives its documents card. */
-export interface RecordDocumentsProps {
-  attachments: readonly Attachment[];
-  confirmAsync: UseConfirmationReturn['confirmAsync'];
-  /** The list is still loading. */
-  loading?: boolean | undefined;
-  /** The list didn't load: the card says so, with a retry. */
-  loadError?: DocumentsCardProps['loadError'];
-}
+/** Each kind's card: its title, what to drop on it, and the extensions it takes (with their dot). */
+const CARDS: Record<RecordDocumentKind, { title: string; description: string; extensions: readonly string[] }> = {
+  transaction: { title: 'Attachments', description: 'Drop a receipt or photo here.', extensions: ANY_DOCUMENT },
+  account: { title: 'Documents', description: 'Drop a statement here.', extensions: ANY_DOCUMENT },
+  paycheck: { title: 'Documents', description: 'Drop the paystub here: a PDF, or a photo of it.', extensions: PDF_OR_PICTURE },
+  w2: { title: 'Documents', description: 'Drop the W-2 here: its PDF, or a photo of it.', extensions: PDF_OR_PICTURE },
+};
 
-interface RecordDocumentsCardProps extends RecordDocumentsProps {
-  /** The kind of record, which names its routes and its default folder. */
+interface RecordDocumentsCardProps {
+  /** The kind of record, which names its routes, its default folder and its card's wording. */
   kind: RecordDocumentKind;
   recordUuid: string;
-  /** The card's title: "Documents" unless the page says otherwise. */
-  title?: string;
-  /** Under the title: what to drop on the card. */
-  description: string;
-  /** The extensions it takes, with their dot: a PDF or a picture unless the page says otherwise. */
-  allowedExtensions?: readonly string[];
+  confirmAsync: UseConfirmationReturn['confirmAsync'];
 }
 
 /**
@@ -42,19 +44,13 @@ interface RecordDocumentsCardProps extends RecordDocumentsProps {
  * statements, a paycheck's stub, a W-2): dropped on the card or picked, into a folder of the
  * documents library (the record's kind's folder unless another is chosen), or picked from the
  * library; opened; taken off the record (it stays in the library); or deleted everywhere. Each
- * change is toasted.
+ * change is toasted. It reads the record's documents itself; a list that didn't load shows in the
+ * card, with a retry, not as a toast.
  */
-const RecordDocumentsCard: React.FC<RecordDocumentsCardProps> = ({
-  kind,
-  recordUuid,
-  attachments,
-  confirmAsync,
-  loading,
-  loadError,
-  title = 'Documents',
-  description,
-  allowedExtensions = RECORD_DOCUMENT_EXTENSIONS,
-}) => {
+const RecordDocumentsCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, confirmAsync }) => {
+  const { title, description, extensions } = CARDS[kind];
+  const documents = useRecordDocumentsQuery(kind, recordUuid, { meta: { suppressErrorToast: true } });
+  const attachments = documents.data?.attachments ?? EMPTY_LIST;
   const upload = useUploadRecordDocumentsMutation();
   const unlink = useUnlinkDocumentMutation();
   const remove = useDeleteDocumentMutation();
@@ -120,12 +116,12 @@ const RecordDocumentsCard: React.FC<RecordDocumentsCardProps> = ({
         title={title}
         description={description}
         attachments={attachments}
-        allowedExtensions={allowedExtensions}
+        allowedExtensions={extensions}
         onUpload={send}
         onUnlink={(attachment) => void confirmUnlink(attachment)}
         onDelete={(attachment) => void confirmDelete(attachment)}
-        loading={loading}
-        loadError={loadError}
+        loading={documents.isLoading}
+        loadError={documents.isError && !documents.data ? { onRetry: () => void documents.refetch(), retrying: documents.isFetching } : undefined}
         extraActions={
           <Button variant="soft" color="gray" size="2" onClick={() => setLibraryOpen(true)}>
             <Library size={15} aria-hidden />

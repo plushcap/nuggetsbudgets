@@ -93,7 +93,7 @@ const folderName = z
   .trim()
   .min(1, 'Name the folder.')
   .max(DOCUMENT_FOLDER_NAME_MAX, `A folder's name can be at most ${DOCUMENT_FOLDER_NAME_MAX} characters.`)
-  .refine((name) => !/[\u0000-\u001f]/.test(name), 'A folder’s name can’t hold control characters.');
+  .refine((name) => ![...name].some((char) => char.charCodeAt(0) < 0x20), 'A folder’s name can’t hold control characters.');
 
 /** POST /api/documents/folders. */
 export const documentFolderCreateSchema = z.object({

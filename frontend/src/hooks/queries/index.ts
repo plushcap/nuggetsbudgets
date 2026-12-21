@@ -20,7 +20,6 @@ export * from './networth';
 export * from './settings';
 export * from './imports';
 export * from './closeout';
-export * from './attachments';
 export * from './documents';
 export * from './settingsExtras';
 export * from './annotations';

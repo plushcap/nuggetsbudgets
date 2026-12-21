@@ -7,7 +7,6 @@
  */
 import type { z } from 'zod';
 import {
-  attachmentListResponseSchema,
   queryString,
   w2DeletedResponseSchema,
   w2ListQuery,
@@ -15,7 +14,6 @@ import {
   w2ResponseSchema,
   w2SummaryQuery,
   w2SummaryResponseSchema,
-  type AttachmentListResponse,
   type W2ListResponse,
   type W2Response,
   type W2SummaryResponse,
@@ -62,8 +60,4 @@ export const deleteW2 = async (uuid: string): Promise<void> => {
   parseAnswer(w2DeletedResponseSchema, await apiDelete<unknown>(`/w2s/${uuid}`), 'deleted W-2');
 };
 
-// --- a W-2's documents ----------------------------------------------------------
-
-export const getW2Attachments = async (uuid: string): Promise<AttachmentListResponse> =>
-  parseAnswer(attachmentListResponseSchema, await apiGet<unknown>(`/w2s/${uuid}/attachments`), 'W-2 attachments');
 

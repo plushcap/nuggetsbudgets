@@ -83,7 +83,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useTagsQuery: () => ({ data: [trip, kids] }),
     useCategoriesQuery: () => ({ data: [food] }),
     useTransactionTagsQuery: () => ({ data: empty }),
-    useTransactionAttachmentsQuery: () => ({ data: { attachments: empty } }),
+    useRecordDocumentsQuery: () => ({ data: { attachments: empty } }),
     useUploadRecordDocumentsMutation: noop,
     useUnlinkDocumentMutation: noop,
     useDeleteDocumentMutation: noop,
