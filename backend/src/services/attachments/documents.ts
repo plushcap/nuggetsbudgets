@@ -6,7 +6,7 @@ import { getDb, withTenant } from '../../db/withTenant.js';
 import { DomainError } from '../domainErrors.js';
 import { accountNotFound } from '../accounts/AccountError.js';
 import { notFound } from '../transactions/refusal.js';
-import { AttachmentService, KIND_FIELDS, OWNER_TABLES, UPLOAD_DIR, type CheckedFile, type OwnerIds } from './AttachmentService.js';
+import { AttachmentService, KIND_FIELDS, UPLOAD_DIR, recordIdOf, type CheckedFile, type OwnerIds } from './AttachmentService.js';
 import { ALLOWED_EXTENSIONS, ATTACHMENT_UPLOAD_LIMITS, checkUploadedFile, temporaryUploadName } from './uploadChecks.js';
 
 
@@ -52,14 +52,11 @@ export const ACCOUNT_DOCUMENTS: DocumentRecord = {
   logKey: 'accountId',
 };
 
-/** The table of a kind of record. */
-const tableOf = (record: DocumentRecord) => OWNER_TABLES[KIND_FIELDS[record.kind]];
-
 /** The id of the record `uuid` names, or its 404; on the caller's transaction (getDb()). */
 async function recordId(record: DocumentRecord, uuid: string): Promise<number> {
-  const row = await getDb().selectFrom(tableOf(record)).select('id').where('uuid', '=', uuid).executeTakeFirst();
-  if (!row) throw record.notFound();
-  return row.id;
+  const id = await recordIdOf(record.kind, uuid);
+  if (id === null) throw record.notFound();
+  return id;
 }
 
 /** The record an upload names in ledger `tenantId`, or its 404: what an upload checks before any of its bytes is written. */
@@ -145,12 +142,12 @@ const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
  * (413), of a kind an upload takes, and its bytes what its name says, written to a temporary file
  * that `store` gets checked; removed afterwards (`store` stores its bytes under the document's name).
  * `beforeWrite` runs once the body has been checked, before anything is written: a record's lookup,
- * whose 404 comes after a malformed body's 400.
+ * whose 404 comes after a malformed body's 400; `store` gets what it answered.
  */
-export async function withBase64Document<T>(
+export async function withBase64Document<C, T>(
   body: { file_name: string; content_base64: string },
-  beforeWrite: () => Promise<void>,
-  store: (file: CheckedFile) => Promise<T>
+  beforeWrite: () => Promise<C>,
+  store: (file: CheckedFile, context: C) => Promise<T>
 ): Promise<T> {
   const extension = path.extname(body.file_name).toLowerCase();
   if (!ALLOWED_EXTENSIONS.includes(extension)) throw documentRejected('Attach a PDF or an image (PDF, JPG or PNG), or a DOC, DOCX, XLS or XLSX file: its name ends with its kind.');
@@ -159,13 +156,13 @@ export async function withBase64Document<T>(
   const bytes = Buffer.from(text, 'base64');
   if (bytes.length === 0) throw documentRejected('The file is empty.');
   if (bytes.length > ATTACHMENT_UPLOAD_LIMITS.fileSize) throw documentRejected('The file is larger than 5 MB.', 413);
-  await beforeWrite();
+  const context = await beforeWrite();
   if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
   const temporary = path.join(UPLOAD_DIR, temporaryUploadName(body.file_name));
   await fsp.writeFile(temporary, bytes, { flag: 'wx', mode: 0o600 });
   try {
     const checked = await checkUploadedFile({ path: temporary, originalname: body.file_name, size: bytes.length });
-    return await store({ path: temporary, originalname: body.file_name, ...checked });
+    return await store({ path: temporary, originalname: body.file_name, ...checked }, context);
   } finally {
     // Its bytes are stored under the document's name; the temporary file goes either way.
     await fsp.unlink(temporary).catch(() => undefined);
@@ -177,20 +174,9 @@ export async function withBase64Document<T>(
  * names, in the folder the body names, else the record's kind's default folder.
  */
 export async function attachBase64Document(tenantId: number, record: DocumentRecord, uuid: string, body: DocumentBase64Body) {
-  let id = 0;
   return withBase64Document(
     body,
-    async () => {
-      id = await documentRecordForUpload(tenantId, record, uuid);
-    },
-    (file) => attachDocumentFiles(tenantId, record, id, [file], { name: null, notes: body.notes ?? null, folderUuid: body.folder_uuid })
+    () => documentRecordForUpload(tenantId, record, uuid),
+    (file, id) => attachDocumentFiles(tenantId, record, id, [file], { name: null, notes: body.notes ?? null, folderUuid: body.folder_uuid })
   );
-}
-
-/**
- * Delete record `id`, whose row the caller holds locked, in the caller's transaction. Its documents
- * stay in the library: only their links to it go (ON DELETE CASCADE).
- */
-export async function deleteRecordRow(record: DocumentRecord, id: number): Promise<void> {
-  await getDb().deleteFrom(tableOf(record)).where('id', '=', id).execute();
 }

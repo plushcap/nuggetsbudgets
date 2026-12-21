@@ -3,6 +3,7 @@ import { Client, Pool, escapeIdentifier, escapeLiteral } from 'pg';
 import * as crypto from 'crypto';
 import * as fs from 'fs/promises';
 import { existsSync, readdirSync, statSync, createWriteStream } from 'fs';
+import { Readable } from 'stream';
 import * as path from 'path';
 import { Kysely, PostgresDialect } from 'kysely';
 import type { DB } from '../db/schema.generated.js';
@@ -70,7 +71,7 @@ import {
 } from './backup/errors.js';
 import { runPgTool, terminatePgTools } from '../utils/pgTools.js';
 import { UPLOAD_DIR } from '../utils/uploadDir.js';
-import { backupUploadReader, serverUploadKey } from './attachments/fileEncryption.js';
+import { backupUploadReader, sealPlainStoredFiles, serverUploadKey } from './attachments/fileEncryption.js';
 import { countPublicTables, rowCountMismatch } from './backup/rowCounts.js';
 import { listBackupRuns, recordBackupRun, recordVerify, type BackupRunTrigger, type BackupVerifyOutcome } from './backup/backupRuns.js';
 import { publicErrorMessage } from '../utils/apiError.js';
@@ -1403,20 +1404,13 @@ export class BackupService {
 
     // The upload files (bulk files that stay on the filesystem: PDF documents; small images
     // live in the DB), each as uploaded: a stored file is decrypted, inside the backup's own
-    // encryption. Counted and logged, so a backup that captured no files is visible, not a
-    // surprise at restore time.
-    const uploads: Array<{ name: string; source: string; own: Buffer | null }> = [];
+    // encryption, one at a time as the archive reads it. Counted and logged, so a backup that
+    // captured no files is visible, not a surprise at restore time.
+    const uploads: Array<{ path: string; source: string }> = [];
+    const read = backupUploadReader(await serverUploadKey(), (member) => new UploadChangedError(member));
     try {
       if (existsSync(this.uploadsDir)) {
-        const { members } = await listUploads(this.uploadsDir);
-        const read = backupUploadReader(await serverUploadKey(), (member) => new UploadChangedError(member));
-        for (const member of members) {
-          try {
-            uploads.push({ name: member.path, source: member.source, own: await read(member) });
-          } catch (error) {
-            if (!(error instanceof UploadChangedError)) throw error; // gone since it was listed
-          }
-        }
+        uploads.push(...(await listUploads(this.uploadsDir)).members);
         if (uploads.length === 0) logger.warn({ uploadsDir: this.uploadsDir }, 'Uploads directory is empty; backup will contain no upload files');
         else logger.info({ uploadsDir: this.uploadsDir, files: uploads.length }, 'Archiving uploads directory');
       } else {
@@ -1448,8 +1442,17 @@ export class BackupService {
       archive.file(manifestFile, { name: 'manifest.json' });
 
       for (const upload of uploads) {
-        if (upload.own) archive.append(upload.own, { name: upload.name });
-        else archive.file(upload.source, { name: upload.name });
+        // Read when the archive reaches it: a plain file as it is, a sealed one decrypted; one
+        // deleted since it was listed (its document deleted meanwhile) is an empty entry.
+        const bytes = async function* () {
+          try {
+            yield (await read(upload)) ?? (await fs.readFile(upload.source));
+          } catch (error) {
+            if (!(error instanceof UploadChangedError) && errorCode(error) !== 'ENOENT') throw error;
+            yield Buffer.alloc(0);
+          }
+        };
+        archive.append(Readable.from(bytes()), { name: upload.path });
       }
 
       void archive.finalize();
@@ -2332,6 +2335,8 @@ export class BackupService {
     await fs.mkdir(keepDir, { recursive: true, mode: 0o700 });
     await fs.mkdir(this.uploadsDir, { recursive: true });
 
+    // Stored as every file is (sealed, with a key), before they are put in place.
+    if (existsSync(from)) await sealPlainStoredFiles(from);
     const current = await fs.readdir(this.uploadsDir);
     const movedAside: string[] = [];
     const placed: string[] = [];

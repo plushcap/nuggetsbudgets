@@ -33,22 +33,6 @@ export function folderTree(folders: readonly DocumentFolder[]): FolderNode[] {
   return nodes;
 }
 
-/** The uuids of `uuid` and every folder under it. */
-export function folderAndBelow(folders: readonly DocumentFolder[], uuid: string): Set<string> {
-  const below = new Set([uuid]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const folder of folders) {
-      if (folder.parent_uuid !== null && below.has(folder.parent_uuid) && !below.has(folder.uuid)) {
-        below.add(folder.uuid);
-        grew = true;
-      }
-    }
-  }
-  return below;
-}
-
 /** The folder a default key names ("paychecks"), if the ledger still has it. */
 export const folderByKey = (folders: readonly DocumentFolder[], key: string | null): DocumentFolder | undefined =>
   key === null ? undefined : folders.find((folder) => folder.default_key === key);

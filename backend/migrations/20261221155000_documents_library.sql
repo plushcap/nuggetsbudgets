@@ -87,6 +87,8 @@ ALTER TABLE public.attachments
 -- The unique key leads with tenant_id: an index on it alone repeats it.
 DROP INDEX public.idx_attachments_tenant_id;
 CREATE INDEX idx_attachments_folder_id ON public.attachments USING btree (tenant_id, folder_id);
+-- The library's pages, newest first.
+CREATE INDEX idx_attachments_created_at ON public.attachments USING btree (tenant_id, created_at DESC, id DESC);
 
 COMMENT ON COLUMN public.attachments.folder_id IS 'The document''s folder in the library; none is the library''s top.';
 

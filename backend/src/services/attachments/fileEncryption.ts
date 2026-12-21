@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { promises as fsp } from 'fs';
 import { AAD, DOMAIN, deriveKey, envelopeKeyId, keyIdOf, open, seal } from '../../utils/crypto-envelope.js';
 import { readDataEncryptionSecret } from '../../utils/data-encryption-secret.js';
+import { errorCode } from '../../utils/errors.js';
 import { createLogger } from '../../utils/logger.js';
 import { EncryptionKeyUnavailableError } from '../EncryptionService.js';
 import { isAttachmentFileName, isTemporaryUploadName } from './uploadChecks.js';
@@ -122,31 +123,54 @@ export async function writeStoredFile(file: string, plaintext: Buffer, key?: Upl
   }
 }
 
-/** What {@link sealStoredFile} found. */
-export type SealOutcome = 'sealed' | 'already' | 'gone';
-
-/**
- * Seal the stored file at `file` in place, if it is plain: written sealed under a temporary name in
- * its directory, then renamed over it, so a reader sees either whole file. A file deleted meanwhile
- * may come back as a file no row names, which the retention job removes (attachment_files).
- */
-export async function sealStoredFile(file: string, key: UploadKey): Promise<SealOutcome> {
-  let bytes: Buffer;
+/** The whole of the stored file at `file`, or null when it is gone. */
+async function readOrGone(file: string): Promise<Buffer | null> {
   try {
-    bytes = await fsp.readFile(file);
+    return await fsp.readFile(file);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 'gone';
+    if (errorCode(err) === 'ENOENT') return null;
     throw err;
   }
-  if (isSealed(bytes)) return 'already';
+}
+
+/** Replace `file` with `bytes`: written under a temporary name in its directory, then renamed over it, so a reader sees either whole file. */
+async function replaceFile(file: string, bytes: Buffer): Promise<void> {
   const temporary = path.join(path.dirname(file), `temp_${randomUUID()}_sealing`);
-  await fsp.writeFile(temporary, sealFile(key, path.basename(file), bytes), { flag: 'wx', mode: 0o600 });
+  await fsp.writeFile(temporary, bytes, { flag: 'wx', mode: 0o600 });
   try {
     await fsp.rename(temporary, file);
   } catch (err) {
     await fsp.unlink(temporary).catch(() => undefined);
     throw err;
   }
+}
+
+/** The names of the attachments' stored files in `uploadDir` (not an upload still under its temporary name); none when it isn't there. */
+async function storedFileNames(uploadDir: string): Promise<string[]> {
+  try {
+    return (await fsp.readdir(uploadDir)).filter((name) => isAttachmentFileName(name) && !isTemporaryUploadName(name));
+  } catch (err) {
+    if (errorCode(err) === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+/** What {@link sealStoredFile} found. */
+export type SealOutcome = 'sealed' | 'already' | 'gone';
+
+/**
+ * Seal the stored file at `file` in place, if it is plain ({@link replaceFile}); a sealed one is
+ * told by its first bytes, without reading it all. A file deleted meanwhile may come back as a file
+ * no row names, which the retention job removes (attachment_files).
+ */
+export async function sealStoredFile(file: string, key: UploadKey): Promise<SealOutcome> {
+  const first = await head(file);
+  if (first === null) return 'gone';
+  if (isSealed(first)) return 'already';
+  const bytes = await readOrGone(file);
+  if (bytes === null) return 'gone';
+  if (isSealed(bytes)) return 'already';
+  await replaceFile(file, sealFile(key, path.basename(file), bytes));
   return 'sealed';
 }
 
@@ -155,14 +179,9 @@ export async function sealStoredFile(file: string, key: UploadKey): Promise<Seal
  * opens it or it is plain, 'gone' when it isn't there; `write` false only says what it would do.
  * Throws SealedFileUnreadableError when neither key opens it.
  */
-export async function resealStoredFile(file: string, from: UploadKey, to: UploadKey, write = true): Promise<SealOutcome | 'resealed'> {
-  let bytes: Buffer;
-  try {
-    bytes = await fsp.readFile(file);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 'gone';
-    throw err;
-  }
+async function resealStoredFile(file: string, from: UploadKey, to: UploadKey, write: boolean): Promise<SealOutcome | 'resealed'> {
+  const bytes = await readOrGone(file);
+  if (bytes === null) return 'gone';
   if (!isSealed(bytes)) return 'already';
   const name = path.basename(file);
   try {
@@ -172,15 +191,7 @@ export async function resealStoredFile(file: string, from: UploadKey, to: Upload
     // not under the new key: the old one, below
   }
   const plaintext = openFile(from, name, bytes);
-  if (!write) return 'resealed';
-  const temporary = path.join(path.dirname(file), `temp_${randomUUID()}_sealing`);
-  await fsp.writeFile(temporary, sealFile(to, name, plaintext), { flag: 'wx', mode: 0o600 });
-  try {
-    await fsp.rename(temporary, file);
-  } catch (err) {
-    await fsp.unlink(temporary).catch(() => undefined);
-    throw err;
-  }
+  if (write) await replaceFile(file, sealFile(to, name, plaintext));
   return 'resealed';
 }
 
@@ -200,14 +211,7 @@ export async function rewrapStoredFiles(uploadDir: string, oldSecret: string, ne
   const from = uploadKeyFrom(oldSecret);
   const to = uploadKeyFrom(newSecret);
   const result: StoredFileRewrap = { resealed: 0, current: 0, unreadable: [] };
-  let names: string[];
-  try {
-    names = (await fsp.readdir(uploadDir)).filter((name) => isAttachmentFileName(name) && !isTemporaryUploadName(name));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return result;
-    throw err;
-  }
-  for (const name of names) {
+  for (const name of await storedFileNames(uploadDir)) {
     try {
       const outcome = await resealStoredFile(path.join(uploadDir, name), from, to, write);
       if (outcome === 'resealed') result.resealed++;
@@ -226,7 +230,7 @@ async function head(file: string): Promise<Buffer | null> {
   try {
     handle = await fsp.open(file, 'r');
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (errorCode(err) === 'ENOENT') return null;
     throw err;
   }
   try {
@@ -251,13 +255,8 @@ export function backupUploadReader(key: UploadKey | null, gone: (memberPath: str
     const first = await head(member.source);
     if (first === null) throw gone(member.path);
     if (!isSealed(first)) return null;
-    let bytes: Buffer;
-    try {
-      bytes = await fsp.readFile(member.source);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw gone(member.path);
-      throw err;
-    }
+    const bytes = await readOrGone(member.source);
+    if (bytes === null) throw gone(member.path);
     if (!key) {
       logger.error({ file: storedFileRef(path.basename(member.source)) }, 'An encrypted upload was backed up encrypted: this server has no data_encryption_key to decrypt it');
       return bytes;
@@ -292,14 +291,7 @@ export async function sealPlainStoredFiles(
   const counts: SealRunCounts = { sealed: 0, already: 0 };
   const key = options.key === undefined ? await serverUploadKey() : options.key;
   if (!key) return counts;
-  let names: string[];
-  try {
-    names = (await fsp.readdir(uploadDir)).filter((name) => isAttachmentFileName(name) && !isTemporaryUploadName(name));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return counts;
-    throw err;
-  }
-  for (const name of names) {
+  for (const name of await storedFileNames(uploadDir)) {
     if (options.shouldStop?.() || options.backupRunning?.()) break;
     const file = path.join(uploadDir, name);
     const stats = await fsp.lstat(file).catch(() => null);

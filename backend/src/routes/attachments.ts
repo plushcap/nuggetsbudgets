@@ -4,7 +4,7 @@
 // against its extension); AttachmentService stores and serves the rows and their files,
 // under the ledger's RLS.
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { tenantHandler, tenantNetworkHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
+import { tenantNetworkHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
@@ -237,8 +237,8 @@ export function createAttachmentRoutes(): Router {
   // /uploads/<safe_filename> static path: the lookup runs under RLS, so an attachment
   // belonging to another tenant is simply not found (404). Non-inline types are forced to
   // download, and nosniff blocks the browser from reinterpreting the bytes as HTML/JS.
-  router.get('/file/:uuid', tenantHandler(async (req: AuthenticatedRequest, res) => {
-    const file = await attachments.file(String(req.params.uuid));
+  router.get('/file/:uuid', tenantNetworkHandler(async (req: AuthenticatedRequest, res, tenantId) => {
+    const file = await attachments.file(tenantId, String(req.params.uuid));
     const inlineType = INLINE_CONTENT_TYPES[file.extension];
 
     res.setHeader('X-Content-Type-Options', 'nosniff');

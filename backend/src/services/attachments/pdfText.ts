@@ -31,9 +31,12 @@ const { parentPort, workerData } = require('node:worker_threads');
 /** The text of the PDF `bytes`, and its pages; null when it can't be read (damaged, encrypted, too slow). */
 export async function pdfText(bytes: Buffer): Promise<{ text: string; pages: number } | null> {
   const unpdf = import.meta.resolve('unpdf');
+  // A copy of its own (a Buffer can share a pool with others), handed over rather than cloned.
+  const own = new Uint8Array(bytes);
   const worker = new Worker(WORKER_SOURCE, {
     eval: true,
-    workerData: { unpdf, bytes: new Uint8Array(bytes) },
+    workerData: { unpdf, bytes: own },
+    transferList: [own.buffer],
     resourceLimits: { maxOldGenerationSizeMb: 256 },
   });
   try {

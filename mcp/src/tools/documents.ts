@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { DOCUMENT_MOVE_MAX, DOCUMENT_RECORD_KINDS, documentListQuery, queryString } from '@nuggets/shared';
+import {
+  DOCUMENT_MOVE_MAX,
+  DOCUMENT_RECORD_KINDS,
+  type DocumentContentResponse,
+  documentListQuery,
+  queryString,
+} from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput } from '../schemas.js';
 import { ToolImageResult, defineTools } from './helpers.js';
@@ -22,17 +28,6 @@ const DOCUMENT_ANSWER =
 
 const KINDS =
   'kind is the kind of record: transaction, account, paycheck, w2, budget_item, merchant, goal or holding_event; record_uuid is its uuid (from list_transactions, list_paychecks, list_w2s and the like).';
-
-interface ContentAnswer {
-  uuid: string;
-  name: string;
-  mime_type: string | null;
-  readable: boolean;
-  text?: string;
-  pages?: number;
-  truncated?: boolean;
-  content_base64?: string;
-}
 
 export const DOCUMENT_TOOLS = defineTools({ untrustedFields: DOCUMENT_UNTRUSTED_FIELDS }, (tool) => {
   tool({
@@ -97,7 +92,7 @@ export const DOCUMENT_TOOLS = defineTools({ untrustedFields: DOCUMENT_UNTRUSTED_
     readOnly: true,
     routes: ['GET /api/documents/:uuid/content'],
     handler: async ({ uuid: id }, { client }) => {
-      const answer = await client.get<ContentAnswer>(apiPath`/api/documents/${id}/content`);
+      const answer = await client.get<DocumentContentResponse>(apiPath`/api/documents/${id}/content`);
       const { content_base64: data, ...meta } = answer;
       if (data !== undefined && answer.mime_type !== null) return new ToolImageResult(meta, data, answer.mime_type);
       return meta;

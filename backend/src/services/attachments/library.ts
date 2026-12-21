@@ -1,6 +1,4 @@
-import path from 'path';
-import { CompiledQuery, sql, type Kysely, type Transaction } from 'kysely';
-import type { DB } from '../../db/schema.generated.js';
+import { sql, type RawBuilder } from 'kysely';
 import {
   DOCUMENT_FOLDER_DEFAULTS,
   DOCUMENT_FOLDER_MAX_DEPTH,
@@ -12,6 +10,7 @@ import {
   type DocumentListResponse,
   type DocumentRecordKind,
   type DocumentResponse,
+  uniqueUuids,
 } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { refuseIfBusy } from '../../utils/apiError.js';
@@ -19,9 +18,8 @@ import { violates } from '../../utils/errors.js';
 import { containsPattern } from '../../utils/likePattern.js';
 import { createLogger } from '../../utils/logger.js';
 import { DomainError } from '../domainErrors.js';
-import { AttachmentService, KIND_FIELDS, OWNER_TABLES, storedFilePath, type CheckedFile, type OwnerField } from './AttachmentService.js';
+import { AttachmentService, KIND_FIELDS, OWNER_TABLES, recordIdOf, type CheckedFile, type OwnerField } from './AttachmentService.js';
 import { attachmentAnswer, withBase64Document } from './documents.js';
-import { readStoredFile } from './fileEncryption.js';
 import { pdfText } from './pdfText.js';
 
 const logger = createLogger({ service: 'DocumentLibrary' });
@@ -85,18 +83,6 @@ export const documentFolderSeedParameter = (): string =>
       }),
     ])
   );
-
-/**
- * Seeds ledger `tenantId`'s default folders in `db`, a control-plane transaction making the
- * ledger, with the ledger set while they go in (as the paycheck categories' seed:
- * paychecks/defaults.ts). Both ways a ledger is made call it.
- */
-export async function seedDocumentFolderDefaults(db: Transaction<DB> | Kysely<DB>, tenantId: number): Promise<void> {
-  const before = await sql<{ setting: string | null }>`SELECT current_setting('app.current_tenant_id', true) AS setting`.execute(db);
-  await sql`SELECT set_config('app.current_tenant_id', ${String(tenantId)}, true)`.execute(db);
-  await db.executeQuery(CompiledQuery.raw(DOCUMENT_FOLDERS_SEED_SQL, [documentFolderSeedParameter()]));
-  await sql`SELECT set_config('app.current_tenant_id', ${before.rows[0]?.setting ?? ''}, true)`.execute(db);
-}
 
 /** GET /api/documents/folders: every folder, with its documents' count, and the top's. */
 export async function listFolders(): Promise<DocumentFolderListResponse> {
@@ -180,13 +166,23 @@ async function namedOnce<T>(name: string, write: () => Promise<T>): Promise<T> {
   }
 }
 
-const folderAnswer = async (id: number): Promise<DocumentFolder> => {
-  const folders = await listFolders();
-  const row = await getDb().selectFrom('document_folders').select('uuid').where('id', '=', id).executeTakeFirstOrThrow();
-  const folder = folders.folders.find((f) => f.uuid === row.uuid);
+/** One folder, as {@link listFolders} answers it. */
+async function folderAnswer(id: number): Promise<DocumentFolder> {
+  const folder = await getDb()
+    .selectFrom('document_folders as f')
+    .leftJoin('document_folders as p', 'p.id', 'f.parent_id')
+    .select([
+      'f.uuid',
+      'p.uuid as parent_uuid',
+      'f.name',
+      'f.default_key',
+      (eb) => eb.selectFrom('attachments as a').whereRef('a.folder_id', '=', 'f.id').select(sql<number>`count(*)::int`.as('n')).as('document_count'),
+    ])
+    .where('f.id', '=', id)
+    .executeTakeFirst();
   if (!folder) throw folderNotFound();
-  return folder;
-};
+  return { ...folder, document_count: folder.document_count ?? 0 };
+}
 
 /** POST /api/documents/folders: a folder, at the top or in another. */
 export async function createFolder(input: { name: string; parent_uuid?: string | null | undefined }): Promise<DocumentFolder> {
@@ -241,12 +237,6 @@ export async function deleteFolder(uuid: string): Promise<{ uuid: string; moved_
 // Documents
 // ---------------------------------------------------------------------------
 
-/** The id of the record of `kind` that `uuid` names, or null; on the caller's transaction. */
-export async function recordIdOf(kind: DocumentRecordKind, uuid: string): Promise<number | null> {
-  const row = await getDb().selectFrom(OWNER_TABLES[KIND_FIELDS[kind]]).select('id').where('uuid', '=', uuid).executeTakeFirst();
-  return row?.id ?? null;
-}
-
 const recordNotFound = (kind: DocumentRecordKind) =>
   new DocumentLibraryError(404, 'RECORD_NOT_FOUND', `That ${kind.replace('_', ' ')} isn’t there any more. Reload the page and try again.`);
 
@@ -277,65 +267,54 @@ async function filteredDocuments(query: DocumentListQuery) {
   return q;
 }
 
-/** The records each of `ids` is on, with each record's name: one query per kind of record. */
+/** How the pages name a record of each kind: its name, else a few of its fields (`r` is the record, joined by its link). */
+const LINK_LABELS: Readonly<Record<DocumentRecordKind, { joins?: RawBuilder<unknown>; label: RawBuilder<unknown> }>> = {
+  transaction: { label: sql`concat_ws(' · ', r.transaction_date::text, coalesce(nullif(r.description, ''), 'Transaction'), r.amount::text)` },
+  account: { label: sql`r.name` },
+  paycheck: {
+    joins: sql`JOIN employers e ON e.id = r.employer_id LEFT JOIN household_people hp ON hp.id = r.person_id`,
+    label: sql`concat_ws(' · ', r.pay_date::text, e.name, hp.name)`,
+  },
+  w2: {
+    joins: sql`JOIN employers e ON e.id = r.employer_id LEFT JOIN household_people hp ON hp.id = r.person_id`,
+    label: sql`concat_ws(' · ', 'W-2 ' || r.tax_year::text, e.name, hp.name)`,
+  },
+  budget_item: { label: sql`r.name` },
+  merchant: { label: sql`r.name` },
+  goal: { label: sql`r.name` },
+  holding_event: { label: sql`concat_ws(' · ', r.event_date::text, r.event_type)` },
+};
+
+interface LinkRow {
+  attachment_id: number;
+  kind: DocumentRecordKind;
+  record_id: number;
+  record_uuid: string;
+  label: string | null;
+}
+
+/** The links of each of `ids`, with each record's name: one query, a branch per kind of record, in the order they were made. */
+async function linkRows(ids: readonly number[]): Promise<LinkRow[]> {
+  if (ids.length === 0) return [];
+  const branches = (Object.keys(LINK_LABELS) as DocumentRecordKind[]).map((kind) => {
+    const field = KIND_FIELDS[kind];
+    const { joins, label } = LINK_LABELS[kind];
+    return sql`SELECT l.id, l.attachment_id, ${kind}::text AS kind, r.id AS record_id, r.uuid AS record_uuid, ${label} AS label
+                 FROM attachment_links l JOIN ${sql.table(OWNER_TABLES[field])} r ON r.id = ${sql.ref(`l.${field}`)} ${joins ?? sql``}
+                WHERE l.attachment_id = ANY(${[...ids]}::int[])`;
+  });
+  const { rows } = await sql<LinkRow>`SELECT attachment_id, kind, record_id, record_uuid, label FROM (${sql.join(branches, sql` UNION ALL `)}) links ORDER BY id`.execute(getDb());
+  return rows;
+}
+
+/** The records each of `ids` is on, as the answers name them. */
 async function linksOf(ids: readonly number[]): Promise<Map<number, DocumentLink[]>> {
   const links = new Map<number, DocumentLink[]>();
-  if (ids.length === 0) return links;
-  const add = (rows: readonly { attachment_id: number; record_uuid: string; label: string | null }[], kind: DocumentRecordKind) => {
-    for (const row of rows) {
-      const list = links.get(row.attachment_id) ?? [];
-      list.push({ kind, record_uuid: row.record_uuid, label: row.label ?? '' });
-      links.set(row.attachment_id, list);
-    }
-  };
-  const db = getDb();
-  const idList = [...ids];
-  // One at a time: they share the request's connection.
-  const transactions = await sql<{ attachment_id: number; record_uuid: string; label: string }>`
-      SELECT l.attachment_id, t.uuid AS record_uuid,
-             concat_ws(' · ', t.transaction_date::text, coalesce(nullif(t.description, ''), 'Transaction'), t.amount::text) AS label
-        FROM attachment_links l JOIN transactions t ON t.id = l.transaction_id
-       WHERE l.attachment_id = ANY(${idList}::int[]) ORDER BY l.id`.execute(db);
-  const accounts = await sql<{ attachment_id: number; record_uuid: string; label: string }>`
-      SELECT l.attachment_id, x.uuid AS record_uuid, x.name AS label
-        FROM attachment_links l JOIN accounts x ON x.id = l.account_id
-       WHERE l.attachment_id = ANY(${idList}::int[]) ORDER BY l.id`.execute(db);
-  const paychecks = await sql<{ attachment_id: number; record_uuid: string; label: string }>`
-      SELECT l.attachment_id, p.uuid AS record_uuid, concat_ws(' · ', p.pay_date::text, e.name, hp.name) AS label
-        FROM attachment_links l JOIN paychecks p ON p.id = l.paycheck_id
-        JOIN employers e ON e.id = p.employer_id
-        LEFT JOIN household_people hp ON hp.id = p.person_id
-       WHERE l.attachment_id = ANY(${idList}::int[]) ORDER BY l.id`.execute(db);
-  const w2s = await sql<{ attachment_id: number; record_uuid: string; label: string }>`
-      SELECT l.attachment_id, w.uuid AS record_uuid, concat_ws(' · ', 'W-2 ' || w.tax_year::text, e.name, hp.name) AS label
-        FROM attachment_links l JOIN w2s w ON w.id = l.w2_id
-        JOIN employers e ON e.id = w.employer_id
-        LEFT JOIN household_people hp ON hp.id = w.person_id
-       WHERE l.attachment_id = ANY(${idList}::int[]) ORDER BY l.id`.execute(db);
-  const budgetItems = await sql<{ attachment_id: number; record_uuid: string; label: string }>`
-      SELECT l.attachment_id, x.uuid AS record_uuid, x.name AS label
-        FROM attachment_links l JOIN budget_items x ON x.id = l.budget_item_id
-       WHERE l.attachment_id = ANY(${idList}::int[]) ORDER BY l.id`.execute(db);
-  const merchants = await sql<{ attachment_id: number; record_uuid: string; label: string }>`
-      SELECT l.attachment_id, x.uuid AS record_uuid, x.name AS label
-        FROM attachment_links l JOIN merchants x ON x.id = l.merchant_id
-       WHERE l.attachment_id = ANY(${idList}::int[]) ORDER BY l.id`.execute(db);
-  const goals = await sql<{ attachment_id: number; record_uuid: string; label: string }>`
-      SELECT l.attachment_id, x.uuid AS record_uuid, x.name AS label
-        FROM attachment_links l JOIN goals x ON x.id = l.goal_id
-       WHERE l.attachment_id = ANY(${idList}::int[]) ORDER BY l.id`.execute(db);
-  const holdingEvents = await sql<{ attachment_id: number; record_uuid: string; label: string }>`
-      SELECT l.attachment_id, h.uuid AS record_uuid, concat_ws(' · ', h.event_date::text, h.event_type) AS label
-        FROM attachment_links l JOIN holding_events h ON h.id = l.holding_event_id
-       WHERE l.attachment_id = ANY(${idList}::int[]) ORDER BY l.id`.execute(db);
-  add(transactions.rows, 'transaction');
-  add(accounts.rows, 'account');
-  add(paychecks.rows, 'paycheck');
-  add(w2s.rows, 'w2');
-  add(budgetItems.rows, 'budget_item');
-  add(merchants.rows, 'merchant');
-  add(goals.rows, 'goal');
-  add(holdingEvents.rows, 'holding_event');
+  for (const row of await linkRows(ids)) {
+    const list = links.get(row.attachment_id) ?? [];
+    list.push({ kind: row.kind, record_uuid: row.record_uuid, label: row.label ?? '' });
+    links.set(row.attachment_id, list);
+  }
   return links;
 }
 
@@ -364,8 +343,9 @@ async function documentsByIds(ids: readonly number[]): Promise<DocumentResponse[
 
 /** GET /api/documents: a page of the documents the query asks for, newest first. */
 export async function listDocuments(query: DocumentListQuery): Promise<DocumentListResponse> {
-  const count = await (await filteredDocuments(query)).select(sql<number>`count(*)::int`.as('total')).executeTakeFirst();
-  const page = await (await filteredDocuments(query))
+  const documents = await filteredDocuments(query);
+  const count = await documents.select(sql<number>`count(*)::int`.as('total')).executeTakeFirst();
+  const page = await documents
     .select('a.id')
     .orderBy('a.created_at', 'desc')
     .orderBy('a.id', 'desc')
@@ -386,14 +366,6 @@ export async function getDocument(uuid: string): Promise<DocumentResponse> {
   const [document] = await documentsByIds([await documentIdOf(uuid)]);
   if (!document) throw documentNotFound();
   return document;
-}
-
-/** The documents `uuids` names (in the order given), for an upload's answer. */
-export async function documentsByUuids(uuids: readonly string[]): Promise<DocumentResponse[]> {
-  if (uuids.length === 0) return [];
-  const rows = await getDb().selectFrom('attachments').select(['id', 'uuid']).where('uuid', 'in', [...uuids]).execute();
-  const byUuid = new Map(rows.map((row) => [row.uuid, row.id]));
-  return documentsByIds(uuids.flatMap((uuid) => byUuid.get(uuid) ?? []));
 }
 
 /** PATCH /api/documents/:uuid: its name, notes or folder. */
@@ -434,7 +406,11 @@ export async function addLibraryFiles(
   fields: { name: string | null; notes: string | null; folderUuid: string | null | undefined }
 ): Promise<DocumentResponse[]> {
   const created = await attachments.create(tenantId, files, {}, { ...fields, folderUuid: fields.folderUuid ?? null, billDate: null });
-  return withTenant(tenantId, () => documentsByUuids(created.map((row) => row.uuid)));
+  // New, so on no record yet.
+  return created.map((row) => {
+    const { uuid, name, original_filename, file_extension, file_size, mime_type, date_uploaded, notes, created_at } = attachmentAnswer(row);
+    return { uuid, name, original_filename, file_extension, file_size, mime_type, date_uploaded, notes, created_at, folder_uuid: row.folder_uuid, links: [] };
+  });
 }
 
 /** POST /api/documents/base64: one document sent as base64 (an agent's), added to the library as {@link addLibraryFiles}. */
@@ -457,7 +433,7 @@ export async function deleteDocument(tenantId: number, uuid: string): Promise<vo
 /** POST /api/documents/move: the documents named into a folder (or the top). One not there is 404, nothing moved. */
 export async function moveDocuments(input: { document_uuids: readonly string[]; folder_uuid: string | null }): Promise<{ moved: number }> {
   const folderId = await folderIdOf(input.folder_uuid);
-  const uuids = [...new Set(input.document_uuids.map((u) => u.toLowerCase()))];
+  const uuids = uniqueUuids(input.document_uuids);
   const rows = await getDb().selectFrom('attachments').select('id').where('uuid', 'in', uuids).orderBy('id').forUpdate().execute();
   if (rows.length !== uuids.length) throw documentNotFound();
   await getDb().updateTable('attachments').set({ folder_id: folderId }).where('id', 'in', rows.map((row) => row.id)).execute();
@@ -493,13 +469,8 @@ export async function linkDocument(uuid: string, input: { kind: DocumentRecordKi
  */
 export async function unlinkDocument(uuid: string, recordUuid: string): Promise<DocumentResponse> {
   const id = await documentIdOf(uuid);
-  const link = (await linksOf([id])).get(id)?.find((candidate) => candidate.record_uuid === recordUuid.toLowerCase());
-  if (link) {
-    const recordId = await recordIdOf(link.kind, link.record_uuid);
-    if (recordId !== null) {
-      await getDb().deleteFrom('attachment_links').where('attachment_id', '=', id).where(KIND_FIELDS[link.kind], '=', recordId).execute();
-    }
-  }
+  const link = (await linkRows([id])).find((candidate) => candidate.record_uuid === recordUuid.toLowerCase());
+  if (link) await getDb().deleteFrom('attachment_links').where('attachment_id', '=', id).where(KIND_FIELDS[link.kind], '=', link.record_id).execute();
   return getDocument(uuid);
 }
 
@@ -516,23 +487,13 @@ const IMAGE_TYPES = new Set(['image/png', 'image/jpeg']);
  * page (at most MAX_TEXT_CHARS); a picture's bytes, base64; anything else (an Office file, a PDF
  * with no text in it, a scan) unreadable.
  */
-export async function documentContent(uuid: string): Promise<DocumentContentResponse> {
-  const row = await getDb().selectFrom('attachments').select(['uuid', 'name', 'mime_type', 'safe_filename', 'file_extension']).where('uuid', '=', uuid).executeTakeFirst();
-  if (!row) throw documentNotFound();
-  const file = row.safe_filename ? storedFilePath(row.safe_filename) : null;
-  if (!file) throw documentNotFound();
-  let bytes: Buffer;
-  try {
-    bytes = await readStoredFile(file);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new DocumentLibraryError(404, 'DOCUMENT_FILE_MISSING', 'The document’s file is missing.');
-    throw err;
-  }
-  const base = { uuid: row.uuid, name: row.name, mime_type: row.mime_type };
-  const extension = (row.file_extension ? `.${row.file_extension}` : path.extname(row.safe_filename)).toLowerCase();
-  if (row.mime_type !== null && IMAGE_TYPES.has(row.mime_type)) return { ...base, readable: true, content_base64: bytes.toString('base64') };
-  if (extension === '.pdf') {
-    const read = await pdfText(bytes);
+export async function documentContent(tenantId: number, uuid: string): Promise<DocumentContentResponse> {
+  // The row in a short transaction; the file read and parsed (up to the parser's time limit) after it.
+  const file = await attachments.file(tenantId, uuid);
+  const base = { uuid: file.uuid, name: file.name, mime_type: file.mime_type };
+  if (file.mime_type !== null && IMAGE_TYPES.has(file.mime_type)) return { ...base, readable: true, content_base64: file.bytes.toString('base64') };
+  if (file.extension === '.pdf') {
+    const read = await pdfText(file.bytes);
     if (read === null || read.text.trim() === '') return { ...base, readable: false };
     const truncated = read.text.length > MAX_TEXT_CHARS;
     return { ...base, readable: true, text: truncated ? read.text.slice(0, MAX_TEXT_CHARS) : read.text, pages: read.pages, truncated };

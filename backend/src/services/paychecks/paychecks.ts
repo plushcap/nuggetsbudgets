@@ -34,7 +34,7 @@ import { categoryRef, categoryRefColumns, categoryRefJoins, resolveCategories, t
 import { employerIdByUuid } from './employers.js';
 import { rememberRules } from './rules.js';
 import { assertPayYearsOpen, payDateYear } from '../payYears/locks.js';
-import { deleteRecordRow, type DocumentRecord } from '../attachments/documents.js';
+import type { DocumentRecord } from '../attachments/documents.js';
 import {
   PaycheckError,
   duplicatePaycheck,
@@ -517,7 +517,7 @@ export const PAYCHECK_DOCUMENTS: DocumentRecord = { kind: 'paycheck', notFound: 
 export async function deletePaycheck(uuid: string): Promise<void> {
   const paycheck = await lockedPaycheck(uuid);
   await assertPayYearsOpen([yearOf(paycheck)]);
-  await deleteRecordRow(PAYCHECK_DOCUMENTS, paycheck.id);
+  await getDb().deleteFrom('paychecks').where('id', '=', paycheck.id).execute();
   logger.info({ paycheckId: paycheck.id }, 'Paycheck deleted');
 }
 

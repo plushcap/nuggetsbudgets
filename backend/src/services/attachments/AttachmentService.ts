@@ -3,7 +3,7 @@ import { promises as fsp } from 'fs';
 import { sql } from 'kysely';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
-import { violates } from '../../utils/errors.js';
+import { errorCode, violates } from '../../utils/errors.js';
 import { UPLOAD_DIR } from '../../utils/uploadDir.js';
 import { readStoredFile, writeStoredFile } from './fileEncryption.js';
 import { DOCUMENT_DEFAULT_FOLDER_KEYS, type DocumentRecordKind } from '@nuggets/shared';
@@ -158,23 +158,41 @@ async function ownersStillThere<T>(entityIds: OwnerIds, write: () => Promise<T>)
   }
 }
 
+/** The id of the record of `kind` that `uuid` names, or null; on the caller's transaction (getDb(), under RLS). */
+export async function recordIdOf(kind: DocumentRecordKind, uuid: string): Promise<number | null> {
+  const row = await getDb().selectFrom(OWNER_TABLES[KIND_FIELDS[kind]]).select('id').where('uuid', '=', uuid).executeTakeFirst();
+  return row?.id ?? null;
+}
+
 /**
  * The folder an upload's documents go in, on the caller's transaction: the one `folderUuid` names
  * (404 when it isn't this ledger's), none for null, and when it is left out the default folder of
  * the first kind of record they go on (DOCUMENT_DEFAULT_FOLDER_KEYS), if the ledger still has it.
  */
-export async function uploadFolderId(folderUuid: string | null | undefined, entityIds: OwnerIds): Promise<number | null> {
+export async function uploadFolder(folderUuid: string | null | undefined, entityIds: OwnerIds): Promise<{ id: number; uuid: string } | null> {
   if (folderUuid === null) return null;
+  const folders = getDb().selectFrom('document_folders').select(['id', 'uuid']);
   if (folderUuid !== undefined) {
-    const folder = await getDb().selectFrom('document_folders').select('id').where('uuid', '=', folderUuid).executeTakeFirst();
+    const folder = await folders.where('uuid', '=', folderUuid).executeTakeFirst();
     if (!folder) throw new AttachmentError(404, 'Folder not found');
-    return folder.id;
+    return folder;
   }
   const first = (Object.keys(entityIds) as OwnerField[])[0];
   const key = first === undefined ? null : DOCUMENT_DEFAULT_FOLDER_KEYS[FIELD_KINDS[first]];
   if (key === null) return null;
-  const folder = await getDb().selectFrom('document_folders').select('id').where('default_key', '=', key).executeTakeFirst();
-  return folder?.id ?? null;
+  return (await folders.where('default_key', '=', key).executeTakeFirst()) ?? null;
+}
+
+/** An attachment's stored file, as {@link AttachmentService.storedFile} finds it. */
+export interface StoredFile {
+  uuid: string;
+  name: string;
+  mime_type: string | null;
+  /** Its path inside UPLOAD_DIR. */
+  path: string;
+  /** Its extension, lower case with the dot: how it is served. */
+  extension: string;
+  downloadName: string;
 }
 
 export class AttachmentService {
@@ -218,9 +236,7 @@ export class AttachmentService {
     try {
       return await withTenant(tenantId, async () => {
         await this.assertEntitiesExist(entityIds);
-        const folderId = await uploadFolderId(fields.folderUuid, entityIds);
-        const folderUuidOf = folderId === null ? null
-          : (await getDb().selectFrom('document_folders').select('uuid').where('id', '=', folderId).executeTakeFirstOrThrow()).uuid;
+        const folder = await uploadFolder(fields.folderUuid, entityIds);
         const links = (Object.keys(entityIds) as OwnerField[]).map((field) => ({ [field]: entityIds[field] }));
         const created = [];
         for (const file of files) {
@@ -230,7 +246,7 @@ export class AttachmentService {
           const row = await getDb()
             .insertInto('attachments')
             .values({
-              folder_id: folderId,
+              folder_id: folder?.id ?? null,
               name: fields.name ?? file.originalname,
               original_filename: file.originalname,
               safe_filename: '',
@@ -256,7 +272,7 @@ export class AttachmentService {
           await writeStoredFile(finalPath, await fsp.readFile(file.path));
           moved.push(finalPath);
           const { folder_id: _folderId, ...answer } = row;
-          created.push({ ...answer, folder_uuid: folderUuidOf, file_size: row.file_size == null ? null : Number(row.file_size) });
+          created.push({ ...answer, folder_uuid: folder?.uuid ?? null, file_size: row.file_size == null ? null : Number(row.file_size) });
         }
         return created;
       });
@@ -267,32 +283,40 @@ export class AttachmentService {
   }
 
   /**
-   * The bytes of the attachment `uuid` names (decrypted), and the name to serve them with.
-   * RLS scopes the lookup to the caller's ledger: another ledger's attachment is not found.
+   * The stored file of the attachment `uuid` names, on the caller's transaction: RLS scopes the
+   * lookup to the caller's ledger, so another ledger's attachment is not found.
    */
-  async file(uuid: string): Promise<{ bytes: Buffer; extension: string; downloadName: string }> {
+  async storedFile(uuid: string): Promise<StoredFile> {
     const row = await getDb()
       .selectFrom('attachments')
-      .select(['safe_filename', 'original_filename', 'file_extension'])
+      .select(['uuid', 'name', 'mime_type', 'safe_filename', 'original_filename', 'file_extension'])
       .where('uuid', '=', uuid)
       .executeTakeFirst();
     if (!row || !row.safe_filename) throw attachmentNotFound();
-
     const resolved = storedFilePath(row.safe_filename);
     if (!resolved) throw new AttachmentError(400, 'Invalid attachment path');
-    let bytes: Buffer;
-    try {
-      bytes = await readStoredFile(resolved);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new AttachmentError(404, 'Attachment file missing');
-      throw err;
-    }
-
     return {
-      bytes,
+      uuid: row.uuid,
+      name: row.name,
+      mime_type: row.mime_type,
+      path: resolved,
       extension: (row.file_extension ? `.${row.file_extension}` : path.extname(row.safe_filename)).toLowerCase(),
       downloadName: row.original_filename || row.safe_filename,
     };
+  }
+
+  /**
+   * The attachment `uuid` names in ledger `tenantId` and its bytes (decrypted): the row found in a
+   * short transaction of its own, the file read after it has ended.
+   */
+  async file(tenantId: number, uuid: string): Promise<StoredFile & { bytes: Buffer }> {
+    const stored = await withTenant(tenantId, () => this.storedFile(uuid));
+    try {
+      return { ...stored, bytes: await readStoredFile(stored.path) };
+    } catch (err) {
+      if (errorCode(err) === 'ENOENT') throw new AttachmentError(404, 'Attachment file missing');
+      throw err;
+    }
   }
 
   /**

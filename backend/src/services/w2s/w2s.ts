@@ -20,7 +20,7 @@ import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { violates } from '../../utils/errors.js';
 import { centsToAmount, centsToNumber, invalidAmountAnswer, numericToCents, readCents } from '../../utils/money.js';
 import { createLogger } from '../../utils/logger.js';
-import { deleteRecordRow, listDocuments, type DocumentRecord } from '../attachments/documents.js';
+import { listDocuments, type DocumentRecord } from '../attachments/documents.js';
 import { employerIdByUuid } from '../paychecks/employers.js';
 import { invalidAmount, invalidReference, refusingUnstorable, w2AlreadyRecorded, w2NotFound } from './W2Error.js';
 import { assertPayYearsOpen } from '../payYears/locks.js';
@@ -252,7 +252,7 @@ export const W2_DOCUMENTS: DocumentRecord = { kind: 'w2', notFound: w2NotFound, 
 export async function deleteW2(uuid: string): Promise<void> {
   const w2 = await lockedW2(uuid);
   await assertPayYearsOpen([{ personId: w2.person_id, taxYear: w2.tax_year }]);
-  await deleteRecordRow(W2_DOCUMENTS, w2.id);
+  await getDb().deleteFrom('w2s').where('id', '=', w2.id).execute();
   logger.info({ w2Id: w2.id }, 'W-2 deleted');
 }
 

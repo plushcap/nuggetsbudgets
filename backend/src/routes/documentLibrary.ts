@@ -155,9 +155,10 @@ export function createDocumentLibraryRoutes(): Router {
 
   // What an agent can read of it: a PDF's text, a picture's bytes. Reading a PDF runs in a
   // worker with a time limit (services/attachments/pdfText.ts).
-  router.get('/:uuid/content', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+  // The row is read in a short transaction of its own, the file after it (tenantNetworkHandler).
+  router.get('/:uuid/content', tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
     res.setHeader('Cache-Control', 'private, no-store');
-    res.json(await documentContent(uuidParam(req)));
+    res.json(await documentContent(tenantId, uuidParam(req)));
   }));
 
   router.post('/:uuid/links', validateBody(documentLinkSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
