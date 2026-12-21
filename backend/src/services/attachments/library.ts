@@ -449,15 +449,17 @@ export async function linkDocument(uuid: string, input: { kind: DocumentRecordKi
   const recordId = await recordIdOf(input.kind, input.record_uuid);
   if (recordId === null) throw recordNotFound(input.kind);
   const field = KIND_FIELDS[input.kind];
-  const there = await getDb().selectFrom('attachment_links').select('id').where('attachment_id', '=', id).where(field, '=', recordId).executeTakeFirst();
-  if (!there) {
-    try {
-      await getDb().insertInto('attachment_links').values({ attachment_id: id, [field]: recordId }).execute();
-    } catch (err) {
-      // Deleted meanwhile (its delete committed while this waited for the key check).
-      if (violates(err, 'foreignKey')) throw recordNotFound(input.kind);
-      throw err;
-    }
+  try {
+    // On it already (or put there by a request running alongside) is no change: the kind's unique index.
+    await getDb()
+      .insertInto('attachment_links')
+      .values({ attachment_id: id, [field]: recordId })
+      .onConflict((conflict) => conflict.columns(['tenant_id', field, 'attachment_id']).where(field, 'is not', null).doNothing())
+      .execute();
+  } catch (err) {
+    // Deleted meanwhile (its delete committed while this waited for the key check).
+    if (violates(err, 'foreignKey')) throw recordNotFound(input.kind);
+    throw err;
   }
   return getDocument(uuid);
 }

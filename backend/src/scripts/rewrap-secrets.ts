@@ -70,6 +70,7 @@ if (refused.length > 0) {
 
 const pool = createMigrationPool();
 const client = await pool.connect();
+let committed = false;
 try {
   const oldKey = readKey(oldPath, 'old');
   const newKey = readKey(newPath, 'new');
@@ -89,6 +90,7 @@ try {
   await client.query('BEGIN');
   const results = await rewrapSecrets(client, oldKey, newKey);
   await client.query(dryRun ? 'ROLLBACK' : 'COMMIT');
+  committed = !dryRun;
 
   let unreadable = 0;
   for (const r of results) {
@@ -109,7 +111,12 @@ try {
   if (files.unreadable.length > 0) process.exitCode = 1;
 } catch (err) {
   await client.query('ROLLBACK').catch(() => undefined);
-  process.stderr.write(`rewrap-secrets failed, nothing was changed: ${err instanceof Error ? err.message : String(err)}\n`);
+  const reason = err instanceof Error ? err.message : String(err);
+  process.stderr.write(
+    committed
+      ? `rewrap-secrets failed on the stored files: ${reason}\nThe database's values are rewrapped to the new key already. Fix the cause and run it again with the same keys to finish the files; serve with the new key.\n`
+      : `rewrap-secrets failed, nothing was changed: ${reason}\n`
+  );
   process.exitCode = 1;
 } finally {
   client.release();

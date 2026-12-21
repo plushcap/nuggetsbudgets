@@ -146,6 +146,10 @@ describe('the documents library', () => {
 
     const off = await request(app).delete(`/api/documents/${docs[0]!.uuid}/links/${paycheck.uuid}`).expect(200);
     expect(off.body.links).toEqual([]);
+
+    // Two at once (an agent retrying): both answer the one link.
+    const both = await Promise.all([0, 1].map(() => request(app).post(`/api/documents/${docs[1]!.uuid}/links`).send({ kind: 'paycheck', record_uuid: paycheck.uuid })));
+    expect(both.map((answer) => [answer.status, answer.body.links.length])).toEqual([[200, 1], [200, 1]]);
   });
 
   it('refuses another ledger’s record, folder or document', async () => {

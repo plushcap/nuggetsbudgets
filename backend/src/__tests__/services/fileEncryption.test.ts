@@ -173,6 +173,10 @@ describe('rewrapping the stored files to a new data key', () => {
     // Run again, everything is current.
     expect(await rewrapStoredFiles(dir, OLD_SECRET, NEW_SECRET, true)).toEqual({ resealed: 0, current: 3, unreadable: [foreign.slice(0, 36)] });
   });
+
+  it('refuses a rotation that cannot see the uploads directory, rather than report nothing to do', async () => {
+    await expect(rewrapStoredFiles(path.join(dir, 'not-mounted'), OLD_SECRET, NEW_SECRET, true)).rejects.toThrow(/not here/);
+  });
 });
 
 describe('backing up the stored files', () => {

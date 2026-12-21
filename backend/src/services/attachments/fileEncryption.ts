@@ -1,6 +1,6 @@
 import path from 'path';
 import { randomUUID } from 'crypto';
-import { promises as fsp } from 'fs';
+import { constants as fsConstants, promises as fsp } from 'fs';
 import { AAD, DOMAIN, deriveKey, envelopeKeyId, keyIdOf, open, seal } from '../../utils/crypto-envelope.js';
 import { readDataEncryptionSecret } from '../../utils/data-encryption-secret.js';
 import { errorCode } from '../../utils/errors.js';
@@ -118,6 +118,10 @@ export async function writeStoredFile(file: string, plaintext: Buffer, key?: Upl
   await fsp.writeFile(temporary, bytes, { flag: 'wx', mode: 0o600 });
   try {
     await fsp.link(temporary, file); // fails if `file` exists, as 'wx' would
+  } catch (err) {
+    // A volume without hard links (SMB, some FUSE mounts): copied instead, still never over a file.
+    if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(errorCode(err) ?? '')) throw err;
+    await fsp.copyFile(temporary, file, fsConstants.COPYFILE_EXCL);
   } finally {
     await fsp.unlink(temporary).catch(() => undefined);
   }
@@ -210,6 +214,8 @@ export interface StoredFileRewrap {
 export async function rewrapStoredFiles(uploadDir: string, oldSecret: string, newSecret: string, write: boolean): Promise<StoredFileRewrap> {
   const from = uploadKeyFrom(oldSecret);
   const to = uploadKeyFrom(newSecret);
+  // A rotation that can't see the uploads would leave every file sealed with the old key.
+  if (!(await fsp.stat(uploadDir).catch(() => null))?.isDirectory()) throw new Error(`The uploads directory ${uploadDir} is not here`);
   const result: StoredFileRewrap = { resealed: 0, current: 0, unreadable: [] };
   for (const name of await storedFileNames(uploadDir)) {
     try {
