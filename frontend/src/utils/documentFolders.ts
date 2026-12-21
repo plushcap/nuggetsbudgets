@@ -107,7 +107,11 @@ export function folderDropPlace(
   zone: FolderDropZone
 ): FolderPlace | null {
   if (branchOf(nodes, dragged).has(target)) return null;
-  if (zone === 'into') return ifMoved(nodes, dragged, { parentUuid: target });
+  // Into its own parent: to the end there (a place, since the server leaves one that stays put).
+  if (zone === 'into') {
+    const parent = nodes.find((node) => node.folder.uuid === dragged)?.folder.parent_uuid;
+    return ifMoved(nodes, dragged, parent === target ? { parentUuid: target, position: foldersIn(nodes, target).length - 1 } : { parentUuid: target });
+  }
   const parentUuid =
     nodes.find((node) => node.folder.uuid === target)?.folder.parent_uuid ??
     null;

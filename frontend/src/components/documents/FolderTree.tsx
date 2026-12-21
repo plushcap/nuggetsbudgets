@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Badge, Box, Button, DropdownMenu, Flex, IconButton, Text } from '@radix-ui/themes';
-import { Folder, FolderOpen, Inbox, Library, MoreHorizontal } from 'lucide-react';
+import { Folder, FolderOpen, GripVertical, Inbox, Library, MoreHorizontal } from 'lucide-react';
 import type { DocumentFolderListResponse } from '@nuggets/shared';
 import {
   DOCUMENT_DRAG_TYPE,
@@ -141,6 +141,12 @@ const FolderTree: React.FC<FolderTreeProps> = ({ data, chosen, onChoose, onDropD
       {...(folderUuid !== null && key === folderUuid ? dragProps(folderUuid) : {})}
     >
       <li>
+        {folderUuid !== null && key === folderUuid && (
+          // A grip to drag by: Firefox starts no drag on the row's button, so the grip, not a button, carries it there.
+          <Text as="span" color="gray" className="cursor-grab" aria-hidden>
+            <GripVertical size={14} />
+          </Text>
+        )}
         <Box pl={INDENT[Math.min(depth, INDENT.length - 1)] ?? '0'} flexGrow="1" minWidth="0">
           <Button
             {...(chosen === key ? { variant: 'soft' as const } : { variant: 'ghost' as const, color: 'gray' as const })}

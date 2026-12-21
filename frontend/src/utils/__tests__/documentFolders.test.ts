@@ -39,6 +39,8 @@ describe('where a dragged folder goes', () => {
 
   it('goes into a folder, last', () => {
     expect(folderDropPlace(nodes, 'r', 't', 'into')).toEqual({ parentUuid: 't' });
+    // Into its own parent: to the end there, by its place.
+    expect(folderDropPlace(nodes, 'w', 't', 'into')).toEqual({ parentUuid: 't', position: 1 });
   });
 
   it('can’t go onto itself or into a folder under it', () => {
