@@ -124,6 +124,16 @@ async function folderByUuid(uuid: string): Promise<FolderRow> {
   return folder;
 }
 
+/** A write filing documents in a folder found a moment ago: deleted meanwhile (its delete committed while this waited for the key check) is 404 too. */
+async function intoFolder<T>(write: Promise<T>): Promise<T> {
+  try {
+    return await write;
+  } catch (err) {
+    if (violates(err, 'foreignKey')) throw folderNotFound();
+    throw err;
+  }
+}
+
 /** The folder `uuid` names, or the top for null/undefined; a missing one is 404. */
 async function folderIdOf(uuid: string | null | undefined): Promise<number | null> {
   return uuid == null ? null : (await folderByUuid(uuid)).id;
@@ -378,7 +388,7 @@ export async function updateDocument(
   if (input.name !== undefined) changes.name = input.name;
   if (input.notes !== undefined) changes.notes = input.notes;
   if (input.folder_uuid !== undefined) changes.folder_id = await folderIdOf(input.folder_uuid);
-  await getDb().updateTable('attachments').set(changes).where('id', '=', id).execute();
+  await intoFolder(getDb().updateTable('attachments').set(changes).where('id', '=', id).execute());
   return getDocument(uuid);
 }
 
@@ -436,7 +446,7 @@ export async function moveDocuments(input: { document_uuids: readonly string[]; 
   const uuids = uniqueUuids(input.document_uuids);
   const rows = await getDb().selectFrom('attachments').select('id').where('uuid', 'in', uuids).orderBy('id').forUpdate().execute();
   if (rows.length !== uuids.length) throw documentNotFound();
-  await getDb().updateTable('attachments').set({ folder_id: folderId }).where('id', 'in', rows.map((row) => row.id)).execute();
+  await intoFolder(getDb().updateTable('attachments').set({ folder_id: folderId }).where('id', 'in', rows.map((row) => row.id)).execute());
   return { moved: rows.length };
 }
 

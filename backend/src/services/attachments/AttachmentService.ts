@@ -143,7 +143,7 @@ const ATTACHMENT_COLUMNS = [
 ] as const;
 
 /**
- * Run `write`, an insert of links to the rows `entityIds` names, checked a moment before:
+ * Run `write`, an insert of a document in its folder or of links to the rows `entityIds` names, checked a moment before:
  * one deleted meanwhile (a budget item delete holds its row FOR UPDATE, and the key check waits
  * for it) makes the database refuse the insert, and that is the row not being there: the 404
  * "Referenced … not found" the check answers; never a 500.
@@ -152,6 +152,7 @@ async function ownersStillThere<T>(entityIds: OwnerIds, write: () => Promise<T>)
   try {
     return await write();
   } catch (err) {
+    if (violates(err, 'foreignKey', 'attachments_folder_id_fkey')) throw new AttachmentError(404, 'Folder not found');
     const gone = (Object.keys(entityIds) as OwnerField[]).find((field) => violates(err, 'foreignKey', [`attachment_links_${field}_fkey`]));
     if (gone === undefined) throw err;
     throw new AttachmentError(404, `Referenced ${gone.replace(/_id$/, '')} not found`);
@@ -243,7 +244,7 @@ export class AttachmentService {
           // Inserted with empty safe_filename/file_extension/file_name so the
           // generate_safe_filename BEFORE-INSERT trigger derives them from the
           // uuid + original filename. tenant_id defaults to the RLS GUC.
-          const row = await getDb()
+          const row = await ownersStillThere(entityIds, () => getDb()
             .insertInto('attachments')
             .values({
               folder_id: folder?.id ?? null,
@@ -259,7 +260,7 @@ export class AttachmentService {
               attachment_type: 'document',
             })
             .returning(ATTACHMENT_COLUMNS)
-            .executeTakeFirstOrThrow();
+            .executeTakeFirstOrThrow());
           if (links.length > 0) {
             await ownersStillThere(entityIds, () =>
               getDb().insertInto('attachment_links').values(links.map((link) => ({ ...link, attachment_id: row.id }))).execute()

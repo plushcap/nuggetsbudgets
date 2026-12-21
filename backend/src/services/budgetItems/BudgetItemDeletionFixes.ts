@@ -327,7 +327,7 @@ export class BudgetItemDeletionFixes {
     await sql`
       INSERT INTO attachment_links (attachment_id, budget_item_id)
       SELECT x.id, ${into.id}::int FROM unnest(${rows.map((row) => row.attachment_id)}::int[]) AS x(id)
-       WHERE NOT EXISTS (SELECT 1 FROM attachment_links k WHERE k.attachment_id = x.id AND k.budget_item_id = ${into.id}::int)`.execute(getDb());
+      ON CONFLICT (tenant_id, budget_item_id, attachment_id) WHERE budget_item_id IS NOT NULL DO NOTHING`.execute(getDb());
     logger.info({ userId, budgetItem: item.uuid, into: into.uuid, moved: rows.length }, 'Moved a budget item’s attachments to another, to delete it');
     return { moved: rows.length };
   }

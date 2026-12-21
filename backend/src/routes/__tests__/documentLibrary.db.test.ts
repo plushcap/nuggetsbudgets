@@ -9,6 +9,8 @@ import { createPaychecksRoutes } from '../paychecks.js';
 import { createAccountsRoutes } from '../accounts.js';
 import type { TenantRequest } from '../../middleware/tenant.js';
 import { UPLOAD_DIR } from '../../services/attachments/AttachmentService.js';
+import { moveDocumentLinks } from '../../services/attachments/links.js';
+import { withTenant } from '../../db/withTenant.js';
 import { answerError } from '../../utils/apiError.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
@@ -191,5 +193,44 @@ describe('the documents library', () => {
     await request(app).delete(`/api/documents/${document!.uuid}`).expect(200);
     expect((await request(app).get(`/api/documents/${document!.uuid}`)).status).toBe(404);
     expect((await tenant.pool.query('SELECT 1 FROM attachment_links WHERE paycheck_id = $1 AND attachment_id IN (SELECT id FROM attachments WHERE uuid = $2)', [paycheck.id, document!.uuid])).rowCount).toBe(0);
+  });
+
+  /** Runs `during` while another connection holds `hold` uncommitted, then commits it: a request racing that write. */
+  const racing = async <T>(hold: string, params: unknown[], during: () => Promise<T>): Promise<T> => {
+    const client = await tenant.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(hold, params);
+      const pending = during();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await client.query('COMMIT');
+      return await pending;
+    } finally {
+      client.release();
+    }
+  };
+
+  it('moves a merged record’s documents onto one that is getting the same document meanwhile', async () => {
+    const [document] = await upload(['race-merge.pdf']);
+    const ids = async (sqlText: string) => (await tenant.pool.query<{ id: number }>(sqlText)).rows[0]!.id;
+    const from = await ids(`INSERT INTO merchants (name) VALUES ('Made-up Source') RETURNING id`);
+    const to = await ids(`INSERT INTO merchants (name) VALUES ('Made-up Target') RETURNING id`);
+    const documentId = await ids(`SELECT id FROM attachments WHERE uuid = '${document!.uuid}'`);
+    await tenant.pool.query('INSERT INTO attachment_links (attachment_id, merchant_id) VALUES ($1, $2)', [documentId, from]);
+    await racing('INSERT INTO attachment_links (attachment_id, merchant_id) VALUES ($1, $2)', [documentId, to], () =>
+      withTenant(tenant.tenantId, () => moveDocumentLinks('merchant_id', [from], to))
+    );
+    const links = await tenant.pool.query('SELECT merchant_id FROM attachment_links WHERE attachment_id = $1', [documentId]);
+    expect(links.rows).toEqual([{ merchant_id: to }]);
+  });
+
+  it('answers 404, not a failure, for documents filed into a folder deleted meanwhile', async () => {
+    const [document] = await upload(['race-folder.pdf']);
+    const folder = (await request(app).post('/api/documents/folders').send({ name: 'Made-up race folder' }).expect(201)).body as DocumentFolder;
+    const moved = await racing('DELETE FROM document_folders WHERE uuid = $1', [folder.uuid], () =>
+      // .then sends it now (supertest waits for one otherwise).
+      request(app).post('/api/documents/move').send({ document_uuids: [document!.uuid], folder_uuid: folder.uuid }).then((answer) => answer)
+    );
+    expect(moved.status).toBe(404);
   });
 });
