@@ -4,7 +4,7 @@ import { testTenantContext } from './tenantContext.js';
 import { shareSchemaChangeLockInTransaction, withSchemaChangeLockShared } from './schemaLock.js';
 import { initializeSecrets } from '../utils/docker-secrets.js';
 import { servingRolePassword } from '../db/servingRole.js';
-import { PAYCHECK_DEFAULTS_SEED_SQL, paycheckDefaultsSeedParameter } from '../services/paychecks/defaults.js';
+import { TENANT_DEFAULT_SEEDS } from '../services/tenantDefaults.js';
 import { violates } from '../utils/errors.js';
 
 /**
@@ -165,9 +165,9 @@ export async function createTestTenant(label: string): Promise<TestTenant> {
         )
       ).rows[0].id;
       await client.query('INSERT INTO tenant_users (tenant_id, user_id) VALUES ($1, $2)', [tenantId, userId]);
-      // Its default paycheck categories, as a new ledger gets them.
+      // Its defaults (paycheck categories, document folders), as a new ledger gets them.
       await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [String(tenantId)]);
-      await client.query(PAYCHECK_DEFAULTS_SEED_SQL, [paycheckDefaultsSeedParameter()]);
+      for (const [statement, parameter] of TENANT_DEFAULT_SEEDS) await client.query(statement, [parameter()]);
       await client.query(`SELECT set_config('app.current_tenant_id', '', true)`);
       await client.query('COMMIT');
     } catch (err) {

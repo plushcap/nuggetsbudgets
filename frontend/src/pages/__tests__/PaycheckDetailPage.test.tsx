@@ -59,6 +59,7 @@ const doc = {
 let api: ReturnType<typeof mockApi>;
 const show = (routes: Record<string, ApiRoute> = {}) => {
   api = mockApi({
+    'GET /documents/folders': { folders: [], unfiled: 0, total: 0 },
     'GET /settings/general': [],
     'GET /paychecks/:uuid': record,
     'GET /paychecks/:uuid/attachments': { attachments: [doc] },

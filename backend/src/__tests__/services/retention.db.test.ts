@@ -5,9 +5,6 @@ import os from 'os';
 import path from 'path';
 import { Pool } from 'pg';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
-import { fixtureAccountId } from '../../test/fixtureAccount.js';
-import { getDb, withTenant } from '../../db/withTenant.js';
-import { deleteTransaction } from '../../services/transactions/index.js';
 import { temporaryUploadName } from '../../services/attachments/uploadChecks.js';
 import {
   purgeEndedSessions,
@@ -183,25 +180,23 @@ describe('Retention', () => {
       if (old) await backdate(path.join(dir, name));
       return name;
     };
-    /** An attachment row of ledger `t` on the row `column` names; answers the file name the database gave it. */
-    const attachment = async (t: TestTenant, column: 'merchant_id' | 'transaction_id', id: number, fileName = 'receipt.pdf') =>
+    /** A document of ledger `t`; answers the file name the database gave it. */
+    const document = async (t: TestTenant, fileName = 'receipt.pdf') =>
       (
         await insert<{ safe_filename: string }>(
           t,
           'attachments',
-          { name: fileName, original_filename: fileName, safe_filename: '', file_extension: '', file_name: '', [column]: id },
+          { name: fileName, original_filename: fileName, safe_filename: '', file_extension: '', file_name: '' },
           'safe_filename'
         )
       ).safe_filename;
-    const onMerchant = async (t: TestTenant, fileName?: string) =>
-      attachment(t, 'merchant_id', (await insert(t, 'merchants', { name: `Retention files ${randomUUID()}` })).id, fileName);
 
     // A file ledger A's row names: the sweep removes nothing while the database names none.
     let kept: string;
 
     beforeEach(async () => {
       dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'nuggets-uploads-'));
-      kept = await file(await onMerchant(a));
+      kept = await file(await document(a));
     });
 
     afterEach(async () => {
@@ -211,7 +206,7 @@ describe('Retention', () => {
 
     it("removes the files no ledger's row names, a day after they were written, and nothing else", async () => {
       // Named by the other ledger's row: every ledger's rows are read, not one's.
-      const namedByB = await file(await onMerchant(b, 'w2 form.pdf'));
+      const namedByB = await file(await document(b, 'w2 form.pdf'));
       await file(`${randomUUID()}_receipt.pdf`);
       await file(temporaryUploadName('scan.pdf')); // an upload a crash left behind
       // Written within the day: an upload's file takes its row's name before the row commits.
@@ -243,15 +238,11 @@ describe('Retention', () => {
       }
     });
 
-    it("removes a deleted transaction's attachment file, which the delete left (ON DELETE CASCADE)", async () => {
-      const transaction = await insert(a, 'transactions', {
-        account_id: await withTenant(a.tenantId, () => fixtureAccountId(getDb())), amount: -12.34, transaction_date: '2026-01-15', type: 'expense', description: 'Receipt',
-      });
-      const receipt = await file(await attachment(a, 'transaction_id', transaction.id));
+    it("removes a document's file that its row's delete left", async () => {
+      const receipt = await file(await document(a));
       expect(await purgeOrphanAttachmentFiles(dir)).toBe(0);
 
-      await withTenant(a.tenantId, () => deleteTransaction(transaction.uuid));
-      expect((await a.pool.query('SELECT 1 FROM attachments WHERE safe_filename = $1', [receipt])).rowCount).toBe(0);
+      await a.pool.query('DELETE FROM attachments WHERE safe_filename = $1', [receipt]);
       expect(await left()).toEqual([kept, receipt].sort());
 
       expect(await purgeOrphanAttachmentFiles(dir)).toBe(1);
@@ -324,7 +315,7 @@ describe('Retention', () => {
 
     it("removes nothing, and fails, when a ledger's rows can't be read", async () => {
       await file(`${randomUUID()}_receipt.pdf`);
-      const named = await file(await onMerchant(b)); // the ledger whose names it can't know
+      const named = await file(await document(b)); // the ledger whose names it can't know
       const before = await left();
       unreadable.tenantId = b.tenantId;
       await expect(purgeOrphanAttachmentFiles(dir)).rejects.toThrow('the ledger can’t be read');

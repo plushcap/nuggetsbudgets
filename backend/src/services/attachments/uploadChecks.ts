@@ -91,6 +91,9 @@ const TEMPORARY_PREFIX = 'temp_';
 export const temporaryUploadName = (originalname: string): string =>
   `${TEMPORARY_PREFIX}${randomUUID()}_${path.basename(String(originalname)).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100)}`;
 
+/** Whether `name` is an upload's temporary name ({@link temporaryUploadName}), or a stored file's while it is written. */
+export const isTemporaryUploadName = (name: string): boolean => name.startsWith(TEMPORARY_PREFIX);
+
 /**
  * A name the attachment code gives a file in the uploads directory: a stored file's
  * safe_filename (the row's uuid, '_', its name made safe: generate_safe_filename) or an

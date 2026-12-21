@@ -232,36 +232,43 @@ export interface Annotations {
   uuid: Generated<string>;
 }
 
+export interface AttachmentLinks {
+  account_id: number | null;
+  attachment_id: number;
+  budget_item_id: number | null;
+  created_at: Generated<Timestamp>;
+  goal_id: number | null;
+  holding_event_id: number | null;
+  id: Generated<number>;
+  merchant_id: number | null;
+  paycheck_id: number | null;
+  tenant_id: Generated<number>;
+  transaction_id: number | null;
+  uuid: Generated<string>;
+  w2_id: number | null;
+}
+
 export interface Attachments {
   attachment_type: Generated<string | null>;
   bill_date: string | null;
-  budget_item_id: number | null;
   created_at: Generated<Timestamp>;
   date_uploaded: Generated<Timestamp | null>;
   file_extension: string;
   file_name: string;
   file_size: Int8 | null;
-  goal_id: number | null;
-  holding_event_id: number | null;
+  /**
+   * The document's folder in the library; none is the library's top.
+   */
+  folder_id: number | null;
   id: Generated<number>;
-  merchant_id: number | null;
   mime_type: string | null;
   name: string;
   notes: string | null;
   original_filename: string;
-  /**
-   * The paycheck a document (its paystub) is attached to; deleted with it, unless it is on something else too.
-   */
-  paycheck_id: number | null;
   safe_filename: string;
   tenant_id: Generated<number>;
-  transaction_id: number | null;
   updated_at: Generated<Timestamp | null>;
   uuid: Generated<string>;
-  /**
-   * The W-2 a document (the form, or its W-2c) is attached to; deleted with it, unless it is on something else too.
-   */
-  w2_id: number | null;
 }
 
 export interface BackupRecipients {
@@ -620,6 +627,20 @@ export interface DividendRecords {
   security_id: number;
   tenant_id: Generated<number>;
   total_amount: Numeric;
+  updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+}
+
+export interface DocumentFolders {
+  created_at: Generated<Timestamp>;
+  /**
+   * A default folder's key (DOCUMENT_FOLDER_DEFAULTS): where a record's documents go when an upload names no folder. Stays with the folder when it is renamed or moved.
+   */
+  default_key: string | null;
+  id: Generated<number>;
+  name: string;
+  parent_id: number | null;
+  tenant_id: Generated<number>;
   updated_at: Generated<Timestamp>;
   uuid: Generated<string>;
 }
@@ -2328,6 +2349,7 @@ export interface DB {
   account_institutions: AccountInstitutions;
   accounts: Accounts;
   annotations: Annotations;
+  attachment_links: AttachmentLinks;
   attachments: Attachments;
   backup_recipients: BackupRecipients;
   backup_runs: BackupRuns;
@@ -2347,6 +2369,7 @@ export interface DB {
   deployment: Deployment;
   deployment_users: DeploymentUsers;
   dividend_records: DividendRecords;
+  document_folders: DocumentFolders;
   employers: Employers;
   fund_compositions: FundCompositions;
   fund_underlying_holdings: FundUnderlyingHoldings;

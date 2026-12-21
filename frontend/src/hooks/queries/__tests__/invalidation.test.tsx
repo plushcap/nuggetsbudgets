@@ -3,14 +3,13 @@ import type { ReactNode } from 'react';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useRemoveTagFromTransactionMutation, useSplitTransactionMutation, useUnsplitTransactionMutation } from '../transactions';
-import { attachmentKeys } from '../attachments';
 import { useAdjustBalanceMutation } from '../accounts';
 import { useCreateManagedBudgetPeriodMutation, useDeleteBudgetItemMutation, useDeleteBudgetPeriodMutation } from '../budgets';
 import { useDeleteMerchantMutation } from '../referenceData';
 import { invalidateTransactionData } from '../invalidation';
 import { authKeys } from '../auth';
 import { billKeys } from '../bills';
-import { annotationKeys, budgetKeys, goalKeys, merchantKeys, netWorthKeys, paycheckKeys, reportKeys, settingsKeys, tagKeys, transactionKeys } from '../keys';
+import { annotationKeys, budgetKeys, documentKeys, goalKeys, merchantKeys, netWorthKeys, paycheckKeys, reportKeys, settingsKeys, tagKeys, transactionKeys } from '../keys';
 import { adjustAccountBalance, createManagedBudgetPeriod, deleteBudgetItem, deleteBudgetPeriod, deleteMerchant, removeTagFromTransaction, splitTransaction, unsplitTransaction } from '../../../services/api';
 
 vi.mock('../../../services/api', async (importOriginal) => {
@@ -80,7 +79,7 @@ describe('invalidateTransactionData', () => {
     ];
     for (const { hook, args } of writes) {
       const client = seeded();
-      for (const uuid of ['t1', 't2']) client.setQueryData(attachmentKeys.byTransaction(uuid), { attachments: [] });
+      for (const uuid of ['t1', 't2']) client.setQueryData(documentKeys.record('transaction', uuid), { attachments: [] });
       const moved = [annotationKeys.bySubject('transaction', 't1'), annotationKeys.counts(), paycheckKeys.detail('p1')];
       for (const key of moved) client.setQueryData(key, { seeded: true });
       const wrapper = ({ children }: { children: ReactNode }) => (
@@ -90,8 +89,8 @@ describe('invalidateTransactionData', () => {
 
       await result.current.mutateAsync(args as never);
 
-      expect(invalidated(client, attachmentKeys.byTransaction('t1'))).toBe(true);
-      expect(invalidated(client, attachmentKeys.byTransaction('t2'))).toBe(false);
+      expect(invalidated(client, documentKeys.record('transaction', 't1'))).toBe(true);
+      expect(invalidated(client, documentKeys.record('transaction', 't2'))).toBe(false);
       for (const key of [...derived, ...moved]) expect(invalidated(client, key), JSON.stringify(key)).toBe(true);
     }
   });

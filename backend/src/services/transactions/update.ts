@@ -487,9 +487,8 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
 
 /**
  * DELETE /api/transactions/:uuid: delete a transaction, with its splits (by cascade)
- * and the other side of a transfer. One split on its own isn't deleted. An attachment goes with
- * them unless it is on something else too, where it stays (detach_shared_attachments). The
- * daily retention job removes the files of those that went (purgeOrphanAttachmentFiles).
+ * and the other side of a transfer. One split on its own isn't deleted. Their documents stay in
+ * the library; only their links to them go (attachment_links, ON DELETE CASCADE).
  */
 export async function deleteTransaction(uuid: string): Promise<void> {
   const transactionId = await transactionIdByUuid(uuid);

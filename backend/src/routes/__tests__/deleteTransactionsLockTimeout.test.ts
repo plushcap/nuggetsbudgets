@@ -105,24 +105,28 @@ describe('delete-transactions when a lock wait times out', () => {
 
   it('answers 409 DELETION_CONFLICT, with nothing deleted, when what goes with a transaction stays locked', async () => {
     const receipted = await add('2022-04-10', -40);
-    const attachment = (
-      await tenant.pool.query<{ id: number }>(
-        `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, transaction_id)
-         VALUES ('Receipt', 'r.pdf', 'r.pdf', 'pdf', 'r.pdf', $1) RETURNING id`,
+    const link = (
+      await tenant.pool.query<{ id: number; attachment_id: number }>(
+        `WITH a AS (
+           INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name)
+           VALUES ('Receipt', 'r.pdf', 'r.pdf', 'pdf', 'r.pdf') RETURNING id
+         )
+         INSERT INTO attachment_links (attachment_id, transaction_id) SELECT id, $1 FROM a RETURNING id, attachment_id`,
         [receipted]
       )
-    ).rows[0].id;
+    ).rows[0];
     const range = { dateFrom: '2022-04-01', dateTo: '2022-04-30', excludeBudgetPeriod: false };
     const previewed = await preview(range);
     expect(previewed.count).toBe(1);
 
-    // The deletion takes the receipt with it (ON DELETE CASCADE), and waits for the lock on it:
-    // after it has deleted the transaction, which the timeout rolls back.
-    const res = await whileHeld('SELECT 1 FROM attachments WHERE id = $1 FOR UPDATE', [attachment], () => remove(range, previewed));
+    // The deletion takes the receipt's link with it (ON DELETE CASCADE), and waits for the lock on
+    // it: after it has deleted the transaction, which the timeout rolls back.
+    const res = await whileHeld('SELECT 1 FROM attachment_links WHERE id = $1 FOR UPDATE', [link.id], () => remove(range, previewed));
 
     expect(res.status, JSON.stringify(res.body)).toBe(409);
     expect(res.body.code).toBe('DELETION_CONFLICT');
     expect(await exists(receipted)).toBe(true);
-    expect((await tenant.pool.query('SELECT 1 FROM attachments WHERE id = $1', [attachment])).rowCount).toBe(1);
+    expect((await tenant.pool.query('SELECT 1 FROM attachment_links WHERE id = $1', [link.id])).rowCount).toBe(1);
+    expect((await tenant.pool.query('SELECT 1 FROM attachments WHERE id = $1', [link.attachment_id])).rowCount).toBe(1);
   });
 });

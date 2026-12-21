@@ -4,9 +4,8 @@ import { Badge, Button, Table, Text } from '@radix-ui/themes';
 import { Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { W2_BOX13_FLAGS, type W2LineResponse, type W2Response } from '@nuggets/shared';
-import { useDeleteW2Mutation, useW2AttachmentsQuery, useW2Query } from '../hooks/queries';
+import { useDeleteW2Mutation, useW2Query } from '../hooks/queries';
 import { useConfirmation } from '../hooks/useConfirmation';
-import { EMPTY_LIST } from '../utils/emptyList';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
 import { logger } from '../utils/logger';
 import { W2_BOX13_NAMES, W2_OTHER_BOXES, W2_WAGE_AND_TAX_BOXES, box12CodeLabel, boxLabel, w2Name } from '../utils/w2s';
@@ -21,7 +20,7 @@ import KeyValueList, { type KeyValueItem } from '../components/KeyValueList';
 import SectionCard from '../components/SectionCard';
 import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/TableCard';
 import ConfirmationDialog from '../components/ConfirmationDialog';
-import W2DocumentsCard from '../components/w2s/W2DocumentsCard';
+import RecordDocumentsCard from '../components/attachments/RecordDocumentsCard';
 import { PayYearLockNotice, PayYearRefusalNotice, usePayYearLock } from '../components/payYears/PayYearLock';
 import { eyebrowText } from '../components/Eyebrow';
 import { Money } from '../components/LedgerMoneyFormat';
@@ -134,10 +133,6 @@ const W2DetailPage: React.FC = () => {
   const navigate = useNavigate();
   // The page says itself when the W-2 didn't load or isn't there: no toast as well.
   const w2Query = useW2Query(uuid, { meta: { suppressErrorToast: true } });
-  // A failed load shows in the documents card (with a retry), not as a toast.
-  const attachmentsQuery = useW2AttachmentsQuery(uuid, {
-    meta: { suppressErrorToast: true },
-  });
   const deleteMutation = useDeleteW2Mutation();
   const { confirmAsync, dialogProps } = useConfirmation();
   const w2 = w2Query.data;
@@ -172,12 +167,12 @@ const W2DetailPage: React.FC = () => {
     );
   }
 
-  const documents = attachmentsQuery.data?.attachments.length ?? w2.attachment_count;
+  const documents = w2.attachment_count;
   const requestDelete = async () => {
     const confirmed = await confirmAsync({
       title: 'Delete W-2',
       message: `Delete ${w2.person.name}’s ${w2Name(w2)} from ${w2.employer.name}, with its boxes and lines?${
-        documents > 0 ? ` Its ${documents === 1 ? 'document goes' : `${documents} documents go`} too.` : ''
+        documents > 0 ? ` ${documents === 1 ? 'Its document stays' : `Its ${documents} documents stay`} in Documents.` : ''
       } This can’t be undone.`,
       confirmText: 'Delete',
       variant: 'danger',
@@ -271,20 +266,7 @@ const W2DetailPage: React.FC = () => {
                   </Text>
                 </SectionCard>
               )}
-              <W2DocumentsCard
-                w2Uuid={w2.uuid}
-                attachments={attachmentsQuery.data?.attachments ?? EMPTY_LIST}
-                confirmAsync={confirmAsync}
-                loading={attachmentsQuery.isLoading}
-                loadError={
-                  attachmentsQuery.isError && !attachmentsQuery.data
-                    ? {
-                        onRetry: () => void attachmentsQuery.refetch(),
-                        retrying: attachmentsQuery.isFetching,
-                      }
-                    : undefined
-                }
-              />
+              <RecordDocumentsCard kind="w2" recordUuid={w2.uuid} confirmAsync={confirmAsync} />
             </>
           }
         >

@@ -24,7 +24,6 @@ export {
   transactionNeighbours,
   getTransactionDetail,
   transactionDetailOrRefuse,
-  listTransactionAttachments,
   type ListQuery,
 } from './list.js';
 export { createTransaction, bulkCreateTransactions } from './create.js';

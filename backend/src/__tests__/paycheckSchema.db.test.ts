@@ -93,6 +93,7 @@ describeDb('the paycheck categories in the database', () => {
         await client.query('BEGIN');
         await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [String(id)]);
         await client.query('DELETE FROM paycheck_categories WHERE tenant_id = $1', [id]);
+        await client.query('DELETE FROM document_folders WHERE tenant_id = $1', [id]);
         await client.query('DELETE FROM tenant_users WHERE tenant_id = $1', [id]);
         await client.query('DELETE FROM tenants WHERE id = $1', [id]);
         await client.query('COMMIT');

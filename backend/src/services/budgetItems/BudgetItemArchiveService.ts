@@ -219,7 +219,7 @@ export class BudgetItemArchiveService {
         (SELECT to_char(MAX(transaction_date), 'YYYY-MM-DD') FROM transactions WHERE budget_item_id = ${item.id}) AS last_date,
         (SELECT COUNT(*) FROM budget_item_matching_rules WHERE budget_item_id = ${item.id}) AS rules,
         (SELECT COUNT(DISTINCT budget_period_item_id) FROM budget_period_transactions WHERE budget_item_id = ${item.id}) AS budget_periods,
-        (SELECT COUNT(*) FROM attachments WHERE budget_item_id = ${item.id}) AS attachments
+        (SELECT COUNT(*) FROM attachment_links WHERE budget_item_id = ${item.id}) AS attachments
     `.execute(getDb());
     const counts = oneRow(countRows, 'the usage counts');
     const transactions = Number(counts.transactions);

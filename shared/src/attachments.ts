@@ -3,8 +3,8 @@ import { instant, nullableDayText, nullableInstant, responseCount } from './resp
 
 /**
  * An attachment as the API answers it: the fields every attachment answer has,
- * and those only an upload's carries (the row's id, its stored file name and the record it is
- * on), optional here. file_size is a bigint, which pg sends as text, read as a number.
+ * and those only an upload's carries (the row's id and its stored file name), optional here. It is
+ * a document of the library (documents.ts), which can be on other records too. file_size is a bigint, which pg sends as text, read as a number.
  */
 export const attachmentResponseSchema = z.object({
   uuid: z.uuid(),
@@ -19,13 +19,11 @@ export const attachmentResponseSchema = z.object({
   notes: z.string().nullable(),
   attachment_type: z.string().nullable(),
   created_at: instant,
+  /** The document's folder in the library (none: the library's top). */
+  folder_uuid: z.uuid().nullable().optional(),
   // An upload's answer: the rest of the row.
   id: z.number().int().optional(),
   file_name: z.string().optional(),
-  transaction_id: z.number().int().nullable().optional(),
-  budget_item_id: z.number().int().nullable().optional(),
-  merchant_id: z.number().int().nullable().optional(),
-  holding_event_id: z.number().int().nullable().optional(),
 });
 export type AttachmentResponse = z.infer<typeof attachmentResponseSchema>;
 
@@ -39,10 +37,6 @@ export const attachmentUploadResponseSchema = z.object({
     attachmentResponseSchema.required({
       id: true,
       file_name: true,
-      transaction_id: true,
-      budget_item_id: true,
-      merchant_id: true,
-      holding_event_id: true,
     })
   ),
 });
@@ -64,8 +58,10 @@ export const documentBase64Schema = z.object({
     .transform((text) => (text === '' ? null : text))
     .nullable()
     .optional(),
+  /** The folder it goes in; left out, the record's kind's default folder. */
+  folder_uuid: z.uuid().nullable().optional(),
 });
 export type DocumentBase64Body = z.infer<typeof documentBase64Schema>;
 
-/** DELETE /api/attachments/:uuid. */
+/** DELETE /api/attachments/:uuid and /api/documents/:uuid: the document deleted, from every record. */
 export const attachmentDeletedResponseSchema = z.object({ message: z.string(), uuid: z.uuid() });

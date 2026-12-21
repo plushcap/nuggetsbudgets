@@ -9,7 +9,7 @@
  *   Account CRUD / import settings / image ........ accountKeys.all
  *   Transaction CRUD / split / tag / merge / rule . invalidateTransactionData (invalidation.ts):
  *                                                   transactions, balances, spend and derived totals
- *                                                   (a split or unsplit: + the transaction's attachments)
+ *                                                   (a split or unsplit: + the transaction's documents)
  *   Budget amount / transfer / period ............. budgetKeys.all
  *   Budget item (bill/expense/income) CRUD ........ budgetKeys.all + categoryKeys.all (budget item counts)
  *   Goal CRUD / account link ...................... goalKeys.all + accountKeys.all (a goal isn't in the budget)
@@ -216,7 +216,6 @@ export const paycheckKeys = {
   lists: () => [...paycheckKeys.all, 'list'] as const,
   list: (params: Record<string, unknown>) => [...paycheckKeys.lists(), params] as const,
   detail: (uuid: string) => [...paycheckKeys.all, 'detail', uuid] as const,
-  attachments: (uuid: string) => [...paycheckKeys.all, 'attachments', uuid] as const,
   latest: (person: string, employer: string) => [...paycheckKeys.all, 'latest', person, employer] as const,
   summary: (params: Record<string, unknown>) => [...paycheckKeys.all, 'summary', params] as const,
   employers: (includeArchived: boolean) => [...paycheckKeys.all, 'employers', { includeArchived }] as const,
@@ -236,7 +235,6 @@ export const w2Keys = {
   summaries: () => [...w2Keys.all, 'summary'] as const,
   summary: (params: Record<string, unknown>) => [...w2Keys.summaries(), params] as const,
   detail: (uuid: string) => [...w2Keys.all, 'detail', uuid] as const,
-  attachments: (uuid: string) => [...w2Keys.all, 'attachments', uuid] as const,
 };
 
 /**
@@ -251,4 +249,16 @@ export const payYearKeys = {
   lists: () => [...payYearKeys.all, 'list'] as const,
   list: (params: Record<string, unknown>) => [...payYearKeys.lists(), params] as const,
   detail: (personUuid: string, year: number) => [...payYearKeys.all, 'detail', personUuid, year] as const,
+};
+
+/**
+ * The documents library: its folders, its lists, and each record's documents. A document write
+ * invalidates `documentKeys.all` and every record list of documents (invalidateDocuments).
+ */
+export const documentKeys = {
+  all: ['documents'] as const,
+  folders: () => [...documentKeys.all, 'folders'] as const,
+  lists: () => [...documentKeys.all, 'list'] as const,
+  list: (params: Record<string, unknown>) => [...documentKeys.lists(), params] as const,
+  record: (kind: string, uuid: string) => [...documentKeys.all, 'record', kind, uuid] as const,
 };

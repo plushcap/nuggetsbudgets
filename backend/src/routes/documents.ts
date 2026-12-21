@@ -7,6 +7,7 @@ import { refuseNulFields } from '../middleware/nulText.js';
 import { largeJsonBody } from '../middleware/largeJsonBody.js';
 import { getCurrentTenantId } from '../context/requestContext.js';
 import { tenantHandler, tenantNetworkHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
+import { uploadFolderCheck } from './documentLibrary.js';
 import type { createLogger } from '../utils/logger.js';
 import { DomainError } from '../services/domainErrors.js';
 import { NO_VALID_FILES, checkUploadedFiles, formText } from '../services/attachments/uploadChecks.js';
@@ -26,7 +27,9 @@ const uuidParam = (req: Request): string => String(req.params.uuid);
  * behind the ledger's guards (a member's) and `ids()`:
  *
  *   GET  /:uuid/attachments          its documents, newest first
- *   POST /:uuid/attachments          added as a form (files in `attachments`, with `name` and `notes`)
+ *   POST /:uuid/attachments          added as a form (files in `attachments`, with `name` and `notes`),
+ *                                    in the folder `?folder=` names (`none`: the top), else the
+ *                                    record's kind's default folder
  *   POST /:uuid/attachments/base64   one added as base64 (an agent's tool)
  *
  * The routes' log lines go on `logger`, the router's own.
@@ -34,6 +37,7 @@ const uuidParam = (req: Request): string => String(req.params.uuid);
 export function addDocumentRoutes(router: Router, record: DocumentRecord, logger: ReturnType<typeof createLogger>): void {
   /** The record an upload names, found before multer writes a byte of it (after the mount's guards and requireWellFormedIds). */
   const uploadRecord = new WeakMap<Request, number>();
+  const folder = uploadFolderCheck();
 
   async function recordForUpload(req: Request, _res: Response, next: NextFunction): Promise<void> {
     const tenantId = getCurrentTenantId();
@@ -59,6 +63,7 @@ export function addDocumentRoutes(router: Router, record: DocumentRecord, logger
     '/:uuid/attachments',
     requireWellFormedIds,
     recordForUpload,
+    ...folder.middleware,
     documentUpload.array('attachments'),
     refuseNulFields,
     tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
@@ -71,7 +76,11 @@ export function addDocumentRoutes(router: Router, record: DocumentRecord, logger
           return;
         }
         const checked = await checkUploadedFiles(files);
-        const created = await attachDocumentFiles(tenantId, record, id, checked, { name: formText(req.body.name), notes: formText(req.body.notes) });
+        const created = await attachDocumentFiles(tenantId, record, id, checked, {
+          name: formText(req.body.name),
+          notes: formText(req.body.notes),
+          folderUuid: folder.folderFor(req),
+        });
         logger.info({ userId: req.user.userId, [record.logKey]: id, count: created.length }, `${record.noun} documents uploaded`);
         res.status(201).json({ attachments: created });
       } finally {

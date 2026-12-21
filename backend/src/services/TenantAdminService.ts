@@ -4,7 +4,7 @@ import type { DB } from '../db/schema.generated.js';
 import { globalDb, withTenant, getDb } from '../db/withTenant.js';
 import { ControlPlaneError } from './controlPlaneErrors.js';
 import { assertMayAddTenant } from '../db/servingRole.js';
-import { seedPaycheckCategoryDefaults } from './paychecks/defaults.js';
+import { seedTenantDefaults } from './tenantDefaults.js';
 import { toMemberDto } from './memberMapper.js';
 import { applyUserAccountFlags, type FlagsActor, type UserAccountFlags } from './userFlagsService.js';
 import type { TenantDetail, MemberCandidateDto, MemberDto } from '@nuggets/shared';
@@ -342,7 +342,7 @@ export async function createTenant(
       .values({ organization_id: orgId, name })
       .returning(['id', 'uuid'])
       .executeTakeFirstOrThrow();
-    await seedPaycheckCategoryDefaults(trx, tenant.id);
+    await seedTenantDefaults(trx, tenant.id);
     await trx
       .insertInto('tenant_users')
       .values({ user_id: actorUserId, tenant_id: tenant.id, is_admin: true, created_by: actorUserId })

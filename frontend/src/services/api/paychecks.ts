@@ -6,7 +6,6 @@
  */
 import { z } from 'zod';
 import {
-  attachmentListResponseSchema,
   employerListQuery,
   employerResponseSchema,
   paycheckCategoryMergeResponseSchema,
@@ -22,7 +21,6 @@ import {
   paycheckRestoreDefaultsResponseSchema,
   paycheckSummaryQuery,
   queryString,
-  type AttachmentListResponse,
   type EmployerCreateBody,
   type EmployerResponse,
   type EmployerUpdateBody,
@@ -43,7 +41,7 @@ import {
   type paycheckCreateSchema,
   type paycheckUpdateSchema,
 } from '@nuggets/shared';
-import { apiDelete, apiGet, apiPost, apiPostFormData, apiPut } from './base';
+import { apiDelete, apiGet, apiPost, apiPut } from './base';
 import { parseAnswer } from './parseAnswer';
 import { errorStatus } from '../../utils/errors';
 
@@ -110,21 +108,7 @@ export const deletePaycheck = async (uuid: string): Promise<void> => {
 export const getPaycheckSummary = async (params: PaycheckSummaryParams = {}): Promise<PaycheckReport> =>
   parseAnswer(paycheckReportSchema, await apiGet<unknown>(`/paychecks/summary${queryString(paycheckSummaryQuery, { ...params })}`), 'paycheck summary');
 
-// --- a paycheck's documents ---------------------------------------------------
 
-export const getPaycheckAttachments = async (uuid: string): Promise<AttachmentListResponse> =>
-  parseAnswer(attachmentListResponseSchema, await apiGet<unknown>(`/paychecks/${uuid}/attachments`), 'paycheck attachments');
-
-/**
- * Upload documents to a paycheck (multipart, the files as `attachments`, as the transaction
- * upload takes them). Only that it worked is read: the rows it answers carry the paycheck's own
- * key, which the shared attachment schema doesn't name, and the list is fetched again after it.
- */
-export const uploadPaycheckAttachments = async (uuid: string, files: readonly File[]): Promise<void> => {
-  const formData = new FormData();
-  files.forEach((file) => formData.append('attachments', file));
-  await apiPostFormData<unknown>(`/paychecks/${uuid}/attachments`, formData);
-};
 
 // --- employers ----------------------------------------------------------------
 

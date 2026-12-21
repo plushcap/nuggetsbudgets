@@ -1,77 +1,162 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
+import { Button, Flex, Select, Text } from '@radix-ui/themes';
+import { Library } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { DOCUMENT_DEFAULT_FOLDER_KEYS } from '@nuggets/shared';
+import {
+  useDeleteDocumentMutation,
+  useDocumentFoldersQuery,
+  useRecordDocumentsQuery,
+  useUnlinkDocumentMutation,
+  useUploadRecordDocumentsMutation,
+} from '../../hooks/queries';
 import type { UseConfirmationReturn } from '../../hooks/useConfirmation';
-import type { Attachment } from '../../services/api';
+import type { Attachment, RecordDocumentKind } from '../../services/api';
+import { folderByKey, folderTree, TOP_FOLDER } from '../../utils/documentFolders';
+import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
-import DocumentsCard, { type DocumentsCardProps } from './DocumentsCard';
+import DocumentsCard from './DocumentsCard';
+import AddFromLibraryDialog from './AddFromLibraryDialog';
 
-/** What a paycheck or a W-2 takes: the document as a PDF, or a photo or scan of it. */
-const RECORD_DOCUMENT_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png'];
+/** A document as a PDF, or a photo or scan of it. */
+const PDF_OR_PICTURE = ['.pdf', '.jpg', '.jpeg', '.png'];
+/** Receipts and statements are often spreadsheets or Word files too. */
+const ANY_DOCUMENT = [...PDF_OR_PICTURE, '.xls', '.xlsx', '.doc', '.docx'];
 
-/** What a record's page gives its documents card. */
-export interface RecordDocumentsProps {
-  attachments: readonly Attachment[];
+/** Each kind's card: its title, what to drop on it, and the extensions it takes (with their dot). */
+const CARDS: Record<RecordDocumentKind, { title: string; description: string; extensions: readonly string[] }> = {
+  transaction: { title: 'Attachments', description: 'Drop a receipt or photo here.', extensions: ANY_DOCUMENT },
+  account: { title: 'Documents', description: 'Drop a statement here.', extensions: ANY_DOCUMENT },
+  paycheck: { title: 'Documents', description: 'Drop the paystub here: a PDF, or a photo of it.', extensions: PDF_OR_PICTURE },
+  w2: { title: 'Documents', description: 'Drop the W-2 here: its PDF, or a photo of it.', extensions: PDF_OR_PICTURE },
+};
+
+interface RecordDocumentsCardProps {
+  /** The kind of record, which names its routes, its default folder and its card's wording. */
+  kind: RecordDocumentKind;
+  recordUuid: string;
   confirmAsync: UseConfirmationReturn['confirmAsync'];
-  /** The list is still loading. */
-  loading?: boolean | undefined;
-  /** The list didn't load: the card says so, with a retry. */
-  loadError?: DocumentsCardProps['loadError'];
 }
 
-interface RecordDocumentsCardProps extends RecordDocumentsProps {
-  /** Under the title: what to drop on the card. */
-  description: string;
-  /** The record's kind in the log lines ("paycheck", "W-2"), and the fields that name it there. */
-  noun: string;
-  logFields: Record<string, string>;
-  /** Uploads the files to the record's own attachments route. */
-  upload: (files: File[]) => Promise<unknown>;
-  /** Deletes one of them through the attachment routes every attachment shares. */
-  remove: (attachmentUuid: string) => Promise<unknown>;
-}
+/**
+ * The one card a record's page has for its documents (a transaction's receipts, an account's
+ * statements, a paycheck's stub, a W-2): dropped on the card or picked, into a folder of the
+ * documents library (the record's kind's folder unless another is chosen), or picked from the
+ * library; opened; taken off the record (it stays in the library); or deleted everywhere. Each
+ * change is toasted. It reads the record's documents itself; a list that didn't load shows in the
+ * card, with a retry, not as a toast.
+ */
+const RecordDocumentsCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, confirmAsync }) => {
+  const { title, description, extensions } = CARDS[kind];
+  const documents = useRecordDocumentsQuery(kind, recordUuid, { meta: { suppressErrorToast: true } });
+  const attachments = documents.data?.attachments ?? EMPTY_LIST;
+  const upload = useUploadRecordDocumentsMutation();
+  const unlink = useUnlinkDocumentMutation();
+  const remove = useDeleteDocumentMutation();
+  const foldersQuery = useDocumentFoldersQuery({ meta: { suppressErrorToast: true } });
+  const tree = useMemo(() => folderTree(foldersQuery.data?.folders ?? []), [foldersQuery.data]);
+  const defaultFolder = folderByKey(foldersQuery.data?.folders ?? [], DOCUMENT_DEFAULT_FOLDER_KEYS[kind]);
+  // Undefined until someone picks one: the server's default (the kind's folder) until then.
+  const [picked, setPicked] = useState<string | undefined>(undefined);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const shown = picked ?? defaultFolder?.uuid ?? TOP_FOLDER;
 
-/** A record's documents (a paycheck's stub, a W-2): uploaded, opened and deleted, each change toasted. */
-const RecordDocumentsCard: React.FC<RecordDocumentsCardProps> = ({ attachments, confirmAsync, loading, loadError, description, noun, logFields, upload, remove }) => {
   const send = async (files: File[]) => {
     try {
-      await upload(files);
+      await upload.mutateAsync({ kind, uuid: recordUuid, files, folder: picked === undefined ? undefined : picked === TOP_FOLDER ? null : picked });
       toast.success(files.length === 1 ? '1 file uploaded' : `${files.length} files uploaded`);
     } catch (error) {
-      logger.error({ err: error, ...logFields }, `Failed to upload ${noun} documents`);
+      logger.error({ err: error, kind, recordUuid }, 'Failed to upload documents');
       toast.error(apiErrorMessage(error, 'Failed to upload the documents'));
+    }
+  };
+
+  const nameOf = (attachment: Attachment) => attachment.name || attachment.original_filename;
+
+  const confirmUnlink = async (attachment: Attachment) => {
+    const confirmed = await confirmAsync({
+      title: 'Remove from this record',
+      message: `Remove “${nameOf(attachment)}” from this record? It stays in Documents, and on anything else it is on.`,
+      confirmText: 'Remove',
+      cancelText: 'Cancel',
+    });
+    if (!confirmed) return;
+    try {
+      await unlink.mutateAsync({ uuid: attachment.uuid, recordUuid });
+      toast.success('Removed from this record');
+    } catch (error) {
+      logger.error({ err: error, attachmentUuid: attachment.uuid }, 'Failed to remove a document from its record');
+      toast.error(apiErrorMessage(error, 'Failed to remove the document'));
     }
   };
 
   const confirmDelete = async (attachment: Attachment) => {
     const confirmed = await confirmAsync({
       title: 'Delete document',
-      message: `Delete “${attachment.name || attachment.original_filename}”? This can't be undone.`,
+      message: `Delete “${nameOf(attachment)}” from Documents, and from every record it is on? This can't be undone.`,
       variant: 'danger',
       confirmText: 'Delete',
       cancelText: 'Cancel',
     });
     if (!confirmed) return;
     try {
-      await remove(attachment.uuid);
+      await remove.mutateAsync(attachment.uuid);
       toast.success('Document deleted');
     } catch (error) {
-      logger.error({ err: error, attachmentUuid: attachment.uuid }, `Failed to delete ${noun} document`);
+      logger.error({ err: error, attachmentUuid: attachment.uuid }, 'Failed to delete a document');
       toast.error(apiErrorMessage(error, 'Failed to delete the document'));
     }
   };
 
+  const folderId = `documents-folder-${kind}-${recordUuid}`;
   return (
-    <DocumentsCard
-      title="Documents"
-      description={description}
-      attachments={attachments}
-      allowedExtensions={RECORD_DOCUMENT_EXTENSIONS}
-      onUpload={send}
-      onDelete={(attachment) => void confirmDelete(attachment)}
-      loading={loading}
-      loadError={loadError}
-    />
+    <>
+      <DocumentsCard
+        title={title}
+        description={description}
+        attachments={attachments}
+        allowedExtensions={extensions}
+        onUpload={send}
+        onUnlink={(attachment) => void confirmUnlink(attachment)}
+        onDelete={(attachment) => void confirmDelete(attachment)}
+        loading={documents.isLoading}
+        loadError={documents.isError && !documents.data ? { onRetry: () => void documents.refetch(), retrying: documents.isFetching } : undefined}
+        extraActions={
+          <Button variant="soft" color="gray" size="2" onClick={() => setLibraryOpen(true)}>
+            <Library size={15} aria-hidden />
+            From Documents
+          </Button>
+        }
+        toolbar={
+          foldersQuery.data ? (
+            <Flex align="center" gap="2" pb="2">
+              <Text as="label" htmlFor={folderId} size="1" color="gray" className="whitespace-nowrap">
+                Uploads go to
+              </Text>
+              <Select.Root size="1" value={shown} onValueChange={setPicked}>
+                <Select.Trigger id={folderId} variant="ghost" />
+                <Select.Content>
+                  <Select.Item value={TOP_FOLDER}>Documents (no folder)</Select.Item>
+                  {tree.map((node) => (
+                    <Select.Item key={node.folder.uuid} value={node.folder.uuid}>
+                      {node.path}
+                    </Select.Item>
+                  ))}
+                </Select.Content>
+              </Select.Root>
+            </Flex>
+          ) : undefined
+        }
+      />
+      <AddFromLibraryDialog
+        open={libraryOpen}
+        onOpenChange={setLibraryOpen}
+        kind={kind}
+        recordUuid={recordUuid}
+        linked={new Set(attachments.map((attachment) => attachment.uuid))}
+      />
+    </>
   );
 };
 

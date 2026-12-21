@@ -3,6 +3,7 @@ import { Client, Pool, escapeIdentifier, escapeLiteral } from 'pg';
 import * as crypto from 'crypto';
 import * as fs from 'fs/promises';
 import { existsSync, readdirSync, statSync, createWriteStream } from 'fs';
+import { Readable } from 'stream';
 import * as path from 'path';
 import { Kysely, PostgresDialect } from 'kysely';
 import type { DB } from '../db/schema.generated.js';
@@ -43,6 +44,7 @@ import {
   decryptBundle,
   detectBackupFormat,
   encryptToRecipients,
+  listUploads,
   extractBundle,
   copyAndHashBundle,
   hashFile,
@@ -69,6 +71,7 @@ import {
 } from './backup/errors.js';
 import { runPgTool, terminatePgTools } from '../utils/pgTools.js';
 import { UPLOAD_DIR } from '../utils/uploadDir.js';
+import { backupUploadReader, sealPlainStoredFiles, serverUploadKey } from './attachments/fileEncryption.js';
 import { countPublicTables, rowCountMismatch } from './backup/rowCounts.js';
 import { listBackupRuns, recordBackupRun, recordVerify, type BackupRunTrigger, type BackupVerifyOutcome } from './backup/backupRuns.js';
 import { publicErrorMessage } from '../utils/apiError.js';
@@ -1149,6 +1152,8 @@ export class BackupService {
             if (files === 0) logger.warn({ uploadsDir: this.uploadsDir }, 'No upload files: the backup holds the database only');
             else logger.info({ files, bytes }, 'Backing up the upload files');
           },
+          // The files as uploaded: decrypted here, inside the backup's own encryption.
+          readUpload: backupUploadReader(await serverUploadKey(), (member) => new UploadChangedError(member)),
         }),
         recipients,
         partialPath
@@ -1397,6 +1402,25 @@ export class BackupService {
   private async createArchiveWithUploads(tempDir: string, backupId: string, dumpFile: string, manifestFile: string): Promise<string> {
     const archiveFile = path.join(tempDir, `${backupId}.zip`);
 
+    // The upload files (bulk files that stay on the filesystem: PDF documents; small images
+    // live in the DB), each as uploaded: a stored file is decrypted, inside the backup's own
+    // encryption, one at a time as the archive reads it. Counted and logged, so a backup that
+    // captured no files is visible, not a surprise at restore time.
+    const uploads: Array<{ path: string; source: string }> = [];
+    const read = backupUploadReader(await serverUploadKey(), (member) => new UploadChangedError(member));
+    try {
+      if (existsSync(this.uploadsDir)) {
+        uploads.push(...(await listUploads(this.uploadsDir)).members);
+        if (uploads.length === 0) logger.warn({ uploadsDir: this.uploadsDir }, 'Uploads directory is empty; backup will contain no upload files');
+        else logger.info({ uploadsDir: this.uploadsDir, files: uploads.length }, 'Archiving uploads directory');
+      } else {
+        logger.warn({ uploadsDir: this.uploadsDir }, 'Uploads directory does not exist; backup will contain no upload files');
+      }
+    } catch (error) {
+      logger.warn({ err: error }, 'Could not add uploads to backup');
+      uploads.length = 0;
+    }
+
     return new Promise((resolve, reject) => {
       const output = createWriteStream(archiveFile, { mode: 0o600 });
       const archive = new ZipArchive({ zlib: { level: 9 } });
@@ -1417,24 +1441,18 @@ export class BackupService {
       // Add the version manifest
       archive.file(manifestFile, { name: 'manifest.json' });
 
-      // Add uploads directory (bulk files that stay on the filesystem — e.g. PDF
-      // documents; small images now live in the DB). Count + log what's archived
-      // so a backup that silently captured zero files is visible, not a surprise
-      // at restore time.
-      try {
-        if (existsSync(this.uploadsDir)) {
-          const { files, bytes } = this.countFiles(this.uploadsDir);
-          if (files === 0) {
-            logger.warn({ uploadsDir: this.uploadsDir }, 'Uploads directory is empty; backup will contain no upload files');
-          } else {
-            logger.info({ uploadsDir: this.uploadsDir, files, bytes }, 'Archiving uploads directory');
+      for (const upload of uploads) {
+        // Read when the archive reaches it: a plain file as it is, a sealed one decrypted; one
+        // deleted since it was listed (its document deleted meanwhile) is an empty entry.
+        const bytes = async function* () {
+          try {
+            yield (await read(upload)) ?? (await fs.readFile(upload.source));
+          } catch (error) {
+            if (!(error instanceof UploadChangedError) && errorCode(error) !== 'ENOENT') throw error;
+            yield Buffer.alloc(0);
           }
-          archive.directory(this.uploadsDir, 'uploads');
-        } else {
-          logger.warn({ uploadsDir: this.uploadsDir }, 'Uploads directory does not exist; backup will contain no upload files');
-        }
-      } catch (error) {
-        logger.warn({ err: error }, 'Could not add uploads to backup');
+        };
+        archive.append(Readable.from(bytes()), { name: upload.path });
       }
 
       void archive.finalize();
@@ -2317,6 +2335,8 @@ export class BackupService {
     await fs.mkdir(keepDir, { recursive: true, mode: 0o700 });
     await fs.mkdir(this.uploadsDir, { recursive: true });
 
+    // Stored as every file is (sealed, with a key), before they are put in place.
+    if (existsSync(from)) await sealPlainStoredFiles(from);
     const current = await fs.readdir(this.uploadsDir);
     const movedAside: string[] = [];
     const placed: string[] = [];

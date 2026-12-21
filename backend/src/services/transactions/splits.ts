@@ -1,3 +1,4 @@
+import { moveDocumentLinks } from '../attachments/links.js';
 import { sql, type Selectable } from 'kysely';
 import type { Transactions } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
@@ -79,7 +80,7 @@ async function deleteSplits(parentId: number, ids: readonly number[], unlinkBill
     if (bills.length > 0) throw splitPaysBill(bills);
   }
   await lockingTransactions(async () => {
-    await db.updateTable('attachments').set({ transaction_id: parentId }).where('transaction_id', 'in', ids).execute();
+    await moveDocumentLinks('transaction_id', ids, parentId);
     await db.updateTable('annotations').set({ subject_id: parentId }).where('subject_type', '=', annotationSubjectType.enum.transaction).where('subject_id', 'in', ids).execute();
     await sql`
       UPDATE transactions p

@@ -1,14 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createW2,
-  deleteAttachment,
   deleteW2,
   getW2,
-  getW2Attachments,
   getW2s,
   getW2Summary,
   updateW2,
-  uploadW2Attachments,
   type W2CreateInput,
   type W2ListParams,
   type W2SummaryParams,
@@ -46,24 +43,15 @@ export function useW2Query(uuid: string | undefined, options?: QueryOverrides) {
   });
 }
 
-/** A W-2's documents. */
-export function useW2AttachmentsQuery(uuid: string | undefined, options?: QueryOverrides) {
-  return useQuery({
-    queryKey: w2Keys.attachments(uuid ?? ''),
-    queryFn: () => getW2Attachments(uuid ?? ''),
-    enabled: !!uuid,
-    ...options,
-  });
-}
 
 /**
  * Every W-2 write invalidates everything W-2-shaped (lists, details, documents and their counts)
  * and the employers, whose `w2_count` a W-2 added, moved or deleted changes (an employer with
- * W-2s is archived, not deleted). And the pay years, whose pay and comparison the W-2s make,
- * unless `movesPayYears` is false (a document). A write refused because its pay year was closed
+ * W-2s is archived, not deleted). And the pay years, whose pay and comparison the W-2s make (a
+ * document's write is the library's: hooks/queries/documents.ts). A write refused because its pay year was closed
  * meanwhile fetches the pay years again too, so the pages show the lock.
  */
-function useW2Write<A, R>(write: (args: A) => Promise<R>, movesPayYears = true) {
+function useW2Write<A, R>(write: (args: A) => Promise<R>) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: write,
@@ -72,7 +60,7 @@ function useW2Write<A, R>(write: (args: A) => Promise<R>, movesPayYears = true) 
       void queryClient.invalidateQueries({
         queryKey: [...paycheckKeys.all, 'employers'],
       });
-      if (movesPayYears) invalidatePayYears(queryClient);
+      invalidatePayYears(queryClient);
     },
     onError: (error) => invalidatePayYearsOnClosed(queryClient, error),
   });
@@ -91,7 +79,6 @@ export function useDeleteW2Mutation() {
     mutationFn: (uuid: string) => deleteW2(uuid),
     onSuccess: (_answer, uuid) => {
       void queryClient.invalidateQueries({ queryKey: w2Keys.detail(uuid), refetchType: 'none' });
-      void queryClient.invalidateQueries({ queryKey: w2Keys.attachments(uuid), refetchType: 'none' });
       void queryClient.invalidateQueries({ queryKey: w2Keys.lists() });
       void queryClient.invalidateQueries({ queryKey: w2Keys.summaries() });
       void queryClient.invalidateQueries({ queryKey: [...paycheckKeys.all, 'employers'] });
@@ -100,6 +87,3 @@ export function useDeleteW2Mutation() {
     onError: (error) => invalidatePayYearsOnClosed(queryClient, error),
   });
 }
-export const useUploadW2AttachmentsMutation = () => useW2Write(({ uuid, files }: { uuid: string; files: readonly File[] }) => uploadW2Attachments(uuid, files), false);
-/** Deletes a document through the attachments route every attachment shares. */
-export const useDeleteW2AttachmentMutation = () => useW2Write((attachmentUuid: string) => deleteAttachment(attachmentUuid), false);

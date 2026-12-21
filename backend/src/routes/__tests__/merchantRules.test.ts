@@ -212,8 +212,11 @@ describeDb('Merchant rules, merge and cleanup routes', () => {
         );
         const withAttachment = await merchant(c, 'Has Attachment');
         await c.pool.query(
-          `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, merchant_id)
-           VALUES ('Receipt', 'r.pdf', 'r.pdf', 'pdf', 'r.pdf', $1)`,
+          `WITH a AS (
+             INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name)
+             VALUES ('Receipt', 'r.pdf', 'r.pdf', 'pdf', 'r.pdf') RETURNING *
+           ), l AS (INSERT INTO attachment_links (attachment_id, merchant_id) SELECT id, $1 FROM a)
+           SELECT id FROM a`,
           [withAttachment.id]
         );
         const adjustments = await merchant(c, 'Balance Adjustments');

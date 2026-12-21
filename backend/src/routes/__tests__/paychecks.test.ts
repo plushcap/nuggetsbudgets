@@ -918,11 +918,17 @@ describe('paycheck routes', () => {
       const temporary = (await fsp.readdir(UPLOAD_DIR)).filter((f) => f.includes(MARK) && !written.includes(f));
       expect(temporary).toEqual([]);
 
-      // Deleting the paycheck takes its documents, files and all.
+      // Deleting the paycheck keeps its documents in the library, files and all, linked to nothing.
       await request(app).delete(`/api/paychecks/${paycheck.uuid}`).expect(200);
       for (const file of [...uploaded, ...attached]) {
-        await expect(fsp.stat(path.join(UPLOAD_DIR, file.safe_filename))).rejects.toMatchObject({ code: 'ENOENT' });
+        await expect(fsp.stat(path.join(UPLOAD_DIR, file.safe_filename))).resolves.toBeDefined();
       }
+      const kept = await tenant.pool.query(
+        `SELECT a.uuid, (SELECT count(*)::int FROM attachment_links l WHERE l.attachment_id = a.id) AS links
+           FROM attachments a WHERE a.uuid = ANY($1::uuid[]) ORDER BY a.uuid`,
+        [[...uploaded, ...attached].map((file) => file.uuid)]
+      );
+      expect(kept.rows.map((row) => row.links)).toEqual([0, 0]);
     });
 
     it('refuses a decoded file over 5 MB', async () => {

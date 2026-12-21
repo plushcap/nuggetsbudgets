@@ -58,7 +58,8 @@ const HKDF_INFO_PREFIX = 'nuggets-encryption-v2:';
  * the envelopes, `unsubscribe` the HMAC key that signs notification unsubscribe
  * links, `backupSignature` the HMAC key a server signed its own backups with before they
  * were age (derived from the data encryption secret, never from a backup key), and
- * `backupSigner` the seed of the Ed25519 key it signs age backups with (backupFormat.ts).
+ * `backupSigner` the seed of the Ed25519 key it signs age backups with (backupFormat.ts), and
+ * `upload` the key the uploaded files are stored under (services/attachments/fileEncryption.ts).
  */
 export const DOMAIN = {
   backup: 'backup',
@@ -67,6 +68,7 @@ export const DOMAIN = {
   unsubscribe: 'unsubscribe',
   backupSignature: 'backup-signature',
   backupSigner: 'backup-signer-ed25519',
+  upload: 'upload',
 } as const;
 
 export type Domain = (typeof DOMAIN)[keyof typeof DOMAIN];
@@ -147,4 +149,5 @@ export const AAD = {
   backup: Buffer.from('nuggets-backup'),
   credential: Buffer.from('nuggets-credential'),
   onedrive: Buffer.from('nuggets-onedrive'),
+  upload: Buffer.from('nuggets-upload'),
 } as const;

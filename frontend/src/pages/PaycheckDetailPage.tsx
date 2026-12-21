@@ -4,9 +4,8 @@ import { Button, Flex, Link as TextLink, Text } from '@radix-ui/themes';
 import { Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { amountCents, centsAmount, paycheckEffect, treatmentAllowed, type PaycheckGroupRef, type PaycheckLineItemResponse, type PaycheckResponse } from '@nuggets/shared';
-import { useDeletePaycheckMutation, usePaycheckAttachmentsQuery, usePaycheckQuery } from '../hooks/queries';
+import { useDeletePaycheckMutation, usePaycheckQuery } from '../hooks/queries';
 import { useConfirmation } from '../hooks/useConfirmation';
-import { EMPTY_LIST } from '../utils/emptyList';
 import { mediumDate } from '../utils/dateUtils';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
 import { logger } from '../utils/logger';
@@ -22,7 +21,7 @@ import KeyValueList, { KeyValueRow, type KeyValueItem } from '../components/KeyV
 import SectionCard from '../components/SectionCard';
 import Notice from '../components/Notice';
 import ConfirmationDialog from '../components/ConfirmationDialog';
-import PaycheckDocumentsCard from '../components/paychecks/PaycheckDocumentsCard';
+import RecordDocumentsCard from '../components/attachments/RecordDocumentsCard';
 import { PayYearLockNotice, PayYearRefusalNotice, usePayYearLock } from '../components/payYears/PayYearLock';
 import { eyebrowText } from '../components/Eyebrow';
 import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
@@ -153,8 +152,6 @@ const PaycheckDetailPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
   const navigate = useNavigate();
   const paycheckQuery = usePaycheckQuery(uuid);
-  // A failed load shows in the documents card (with a retry), not as a toast.
-  const attachmentsQuery = usePaycheckAttachmentsQuery(uuid, { meta: { suppressErrorToast: true } });
   const deleteMutation = useDeletePaycheckMutation();
   const { confirmAsync, dialogProps } = useConfirmation();
   const paycheck = paycheckQuery.data;
@@ -194,7 +191,7 @@ const PaycheckDetailPage: React.FC = () => {
   const requestDelete = async () => {
     const confirmed = await confirmAsync({
       title: 'Delete paycheck',
-      message: `Delete the ${mediumDate(paycheck.pay_date)} paycheck from ${paycheck.employer.name}, with its line items and deposit links? Its documents go too. The deposits themselves stay.`,
+      message: `Delete the ${mediumDate(paycheck.pay_date)} paycheck from ${paycheck.employer.name}, with its line items and deposit links? Its documents stay in Documents, and the deposits themselves stay.`,
       confirmText: 'Delete',
       variant: 'danger',
       icon: <Trash2 size={24} />,
@@ -267,17 +264,7 @@ const PaycheckDetailPage: React.FC = () => {
                 </SectionCard>
               )}
               <DepositsCard paycheck={paycheck} />
-              <PaycheckDocumentsCard
-                paycheckUuid={paycheck.uuid}
-                attachments={attachmentsQuery.data?.attachments ?? EMPTY_LIST}
-                confirmAsync={confirmAsync}
-                loading={attachmentsQuery.isLoading}
-                loadError={
-                  attachmentsQuery.isError && !attachmentsQuery.data
-                    ? { onRetry: () => void attachmentsQuery.refetch(), retrying: attachmentsQuery.isFetching }
-                    : undefined
-                }
-              />
+              <RecordDocumentsCard kind="paycheck" recordUuid={paycheck.uuid} confirmAsync={confirmAsync} />
             </>
           }
         >

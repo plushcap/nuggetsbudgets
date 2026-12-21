@@ -5,8 +5,7 @@ import {
   applyTagToTransaction, applyTagsToTransactions, removeTagFromTransaction, splitTransaction, unsplitTransaction, getTransactionTags,
   createTransfer, setTransactionCategory,
 } from '../../services/api';
-import { annotationKeys, paycheckKeys, transactionKeys } from './keys';
-import { attachmentKeys } from './attachments';
+import { annotationKeys, documentKeys, paycheckKeys, transactionKeys } from './keys';
 import { invalidateTransactionData, useKeepPreviousLedgerData } from './invalidation';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
@@ -131,7 +130,7 @@ function useInvalidateSplit() {
   const qc = useQueryClient();
   return (uuid: string) => {
     invalidateTransactionData(qc);
-    void qc.invalidateQueries({ queryKey: attachmentKeys.byTransaction(uuid) });
+    void qc.invalidateQueries({ queryKey: documentKeys.record('transaction', uuid) });
     void qc.invalidateQueries({ queryKey: annotationKeys.all });
     void qc.invalidateQueries({ queryKey: paycheckKeys.all });
   };

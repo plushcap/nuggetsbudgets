@@ -15,6 +15,9 @@ import { AAD, DOMAIN, deriveKey, envelopeKeyId, keyIdOf, open, seal } from '../u
  * run changes nothing), then with the old one (sealed again under the new key, as v3 with
  * its key id). A value neither opens is counted and left as it is.
  *
+ * The stored upload files are encrypted under the data key too: the script rewraps them after these
+ * (rewrapStoredFiles, services/attachments/fileEncryption.ts).
+ *
  * Not here, and not changed by a rotation: backup files (age backups are encrypted to the
  * owner's public keys; older .enc ones with the backup key K, which is itself one of the
  * values below and keeps its value; a backup made before backup keys existed was encrypted

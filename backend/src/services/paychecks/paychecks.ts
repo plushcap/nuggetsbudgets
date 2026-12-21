@@ -34,7 +34,7 @@ import { categoryRef, categoryRefColumns, categoryRefJoins, resolveCategories, t
 import { employerIdByUuid } from './employers.js';
 import { rememberRules } from './rules.js';
 import { assertPayYearsOpen, payDateYear } from '../payYears/locks.js';
-import { deleteRecordRow, type DocumentRecord } from '../attachments/documents.js';
+import type { DocumentRecord } from '../attachments/documents.js';
 import {
   PaycheckError,
   duplicatePaycheck,
@@ -508,19 +508,17 @@ export async function setPaycheckDeposits(uuid: string, body: PaycheckDepositsBo
 }
 
 /** A paycheck's documents (its paystub): services/attachments/documents.ts, routes/documents.ts. */
-export const PAYCHECK_DOCUMENTS: DocumentRecord = { column: 'paycheck_id', notFound: paycheckNotFound, noun: 'Paycheck', logKey: 'paycheckId' };
+export const PAYCHECK_DOCUMENTS: DocumentRecord = { kind: 'paycheck', notFound: paycheckNotFound, noun: 'Paycheck', logKey: 'paycheckId' };
 
 /**
- * DELETE /api/paychecks/:uuid, in the caller's transaction: the paycheck, with its line items, deposit
- * links and attachments' rows (one on something else too stays there). Answers the stored file names
- * of those that went, for the caller to remove once this has committed (deleteWithDocuments).
+ * DELETE /api/paychecks/:uuid, in the caller's transaction: the paycheck, with its line items and
+ * deposit links. Its documents stay in the library, no longer on it.
  */
-export async function deletePaycheck(uuid: string): Promise<string[]> {
+export async function deletePaycheck(uuid: string): Promise<void> {
   const paycheck = await lockedPaycheck(uuid);
   await assertPayYearsOpen([yearOf(paycheck)]);
-  const files = await deleteRecordRow(PAYCHECK_DOCUMENTS, paycheck.id);
-  logger.info({ paycheckId: paycheck.id, attachments: files.length }, 'Paycheck deleted');
-  return files;
+  await getDb().deleteFrom('paychecks').where('id', '=', paycheck.id).execute();
+  logger.info({ paycheckId: paycheck.id }, 'Paycheck deleted');
 }
 
 // ---------------------------------------------------------------------------
@@ -603,7 +601,7 @@ async function listItems(ids: readonly number[]): Promise<Array<PaycheckListItem
      GROUP BY d.paycheck_id
   `.execute(getDb());
   const attachments = await sql<{ paycheck_id: number; n: number }>`
-    SELECT paycheck_id, count(*)::int AS n FROM attachments WHERE paycheck_id = ANY(${[...ids]}::int[]) GROUP BY paycheck_id
+    SELECT paycheck_id, count(*)::int AS n FROM attachment_links WHERE paycheck_id = ANY(${[...ids]}::int[]) GROUP BY paycheck_id
   `.execute(getDb());
   const totalsOf = groupTotalsBy(totals.rows);
   const depositsOf = new Map(deposits.rows.map((d) => [d.paycheck_id, d]));

@@ -1,6 +1,4 @@
-import { CompiledQuery, sql, type Kysely, type Transaction } from 'kysely';
 import { PAYCHECK_CATEGORY_DEFAULTS } from '@nuggets/shared';
-import type { DB } from '../../db/schema.generated.js';
 
 /**
  * A new tenant's paycheck categories: the default set (PAYCHECK_CATEGORY_DEFAULTS in
@@ -30,15 +28,3 @@ SELECT groups.id, c.value->>'name', c.value->>'tax_treatment', c.value->>'counts
 
 /** The parameter PAYCHECK_DEFAULTS_SEED_SQL takes: the default set as JSON. */
 export const paycheckDefaultsSeedParameter = (): string => JSON.stringify(PAYCHECK_CATEGORY_DEFAULTS);
-
-/**
- * Seeds `tenantId`'s default paycheck categories in `trx` (a control-plane transaction creating
- * the tenant): the tenant set for this transaction while the rows go in, then whatever was set
- * before.
- */
-export async function seedPaycheckCategoryDefaults(trx: Transaction<DB> | Kysely<DB>, tenantId: number): Promise<void> {
-  const before = await sql<{ setting: string | null }>`SELECT current_setting('app.current_tenant_id', true) AS setting`.execute(trx);
-  await sql`SELECT set_config('app.current_tenant_id', ${String(tenantId)}, true)`.execute(trx);
-  await trx.executeQuery(CompiledQuery.raw(PAYCHECK_DEFAULTS_SEED_SQL, [paycheckDefaultsSeedParameter()]));
-  await sql`SELECT set_config('app.current_tenant_id', ${before.rows[0]?.setting ?? ''}, true)`.execute(trx);
-}

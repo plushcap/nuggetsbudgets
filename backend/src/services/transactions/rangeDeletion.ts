@@ -106,9 +106,8 @@ export interface DeletionTotals {
  *
  * The fingerprint (`contents`) is a digest of what the deletion removes, as the people of
  * the ledger see it: the transactions and their splits, and what goes with them, by the
- * polymorphic-reference trigger or ON DELETE CASCADE: their tags, annotations, attachments,
- * bill links and paycheck deposit links. An attachment on something else too stays there, so
- * whether it is one is part of it. Their content, not their bookkeeping: a bank sync
+ * polymorphic-reference trigger or ON DELETE CASCADE: their tags, annotations, links to
+ * documents (the documents stay in the library), bill links and paycheck deposit links. Their content, not their bookkeeping: a bank sync
  * rewrites every row the bank sends again (import_imported_at, and so updated_at), changed or
  * not, so a version column would turn every sync into a change. Each row is jsonb, which prints
  * a date as YYYY-MM-DD whatever the session's DateStyle, but a timestamptz in the session's
@@ -153,14 +152,9 @@ async function deletionNow(range: DeletionRange) {
              )::text) FROM annotations an
        WHERE an.subject_type = 'transaction' AND an.subject_id IN (SELECT id FROM removed)
       UNION ALL
-      SELECT concat_ws(':', 'f', at.id, jsonb_build_object(
-               'transaction', at.transaction_id, 'name', at.name, 'original_filename', at.original_filename,
-               'file', at.safe_filename, 'size', at.file_size, 'mime_type', at.mime_type,
-               'bill_date', at.bill_date, 'notes', at.notes, 'attachment_type', at.attachment_type,
-               'merchant', at.merchant_id, 'budget_item', at.budget_item_id,
-               'shared', attachment_is_shared(at)
-             )::text) FROM attachments at
-       WHERE at.transaction_id IN (SELECT id FROM removed)
+      SELECT concat_ws(':', 'f', l.attachment_id, l.transaction_id, at.name) FROM attachment_links l
+        JOIN attachments at ON at.id = l.attachment_id
+       WHERE l.transaction_id IN (SELECT id FROM removed)
       UNION ALL
       SELECT concat_ws(':', 'b', bt.transaction_id, bt.bill_occurrence_id, bt.matched_by) FROM bill_occurrence_transactions bt
        WHERE bt.transaction_id IN (SELECT id FROM removed)
@@ -264,7 +258,7 @@ function lockConflict(error: unknown): 'deadlock' | 'lock_timeout' | null {
  * Every write locks transactions in id order, as this does, but one outside them
  * (a script, a migration) can still deadlock with it: Postgres then fails one of the two.
  * Or a lock it needs is held past the pool's lock_timeout (DB_LOCK_TIMEOUT_MS): a long
- * write of the same rows, or of their tags, notes or attachments. Either way this
+ * write of the same rows, or of their tags, notes or documents. Either way this
  * one rolled back, with nothing deleted: 409 DELETION_CONFLICT, to try again.
  */
 export async function deleteRange(
@@ -288,15 +282,6 @@ export async function deleteRange(
          WHERE id = ANY(${[...candidates]}::int[]) OR parent_transaction_id = ANY(${[...candidates]}::int[])
          ORDER BY id FOR UPDATE
       `.execute(getDb());
-      // Then their attachments: step 4 reads one that is on something else too as staying, and it
-      // would go after all if it came off that before step 5. No other can join them: its foreign
-      // key check waits on the transaction's lock.
-      await sql`
-        SELECT at.id FROM attachments at
-         WHERE at.transaction_id IN (SELECT id FROM transactions WHERE id = ANY(${[...candidates]}::int[]) OR parent_transaction_id = ANY(${[...candidates]}::int[]))
-         ORDER BY at.id FOR UPDATE OF at
-      `.execute(getDb());
-
       // Step 4: the set again, in a statement of its own, so it reads what committed while
       // the locks waited (a date moved out of the range, a split put in a budget period)
       // and during the backup (an amount, a tag, a note: the fingerprint). Its rows

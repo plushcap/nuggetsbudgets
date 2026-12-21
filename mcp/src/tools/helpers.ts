@@ -133,6 +133,18 @@ export function markUntrusted(value: unknown, fields: ReadonlySet<string>): unkn
   );
 }
 
+/**
+ * A result with a picture (a document read by read_document): `meta` as the JSON text, marked as
+ * any result, then the picture itself as an image block, so the model sees it.
+ */
+export class ToolImageResult {
+  constructor(
+    readonly meta: unknown,
+    readonly data: string,
+    readonly mimeType: string
+  ) {}
+}
+
 function jsonContent(value: unknown) {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   return { content: [{ type: 'text' as const, text }] };
@@ -311,6 +323,11 @@ export function registerTools(server: McpServer, ctx: ToolContext, tools: readon
       }
       try {
         const result = await tool.handler(args, ctx);
+        if (result instanceof ToolImageResult) {
+          return {
+            content: [...jsonContent(markUntrusted(result.meta, tool.untrusted)).content, { type: 'image' as const, data: result.data, mimeType: result.mimeType }],
+          };
+        }
         return jsonContent(markUntrusted(result ?? { ok: true }, tool.untrusted));
       } catch (err) {
         // The API's own answers (a 404, a 403 for a token below a route's level) are the caller's to

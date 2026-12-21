@@ -386,7 +386,7 @@ export function signPayload(payload: Buffer, signer: BackupSigner): Buffer {
 }
 
 /** One file of the bundle: its path in the bundle, where it is read from, and its size. */
-interface SourceMember {
+export interface SourceMember {
   path: string;
   source: string;
   size: number;
@@ -470,6 +470,11 @@ export interface BundleInput {
   signer: BackupSigner;
   /** What the uploads directory holds: files and bytes backed up, and entries left out. */
   onUploadsListed?: (info: { files: number; bytes: number; skipped: number }) => void;
+  /**
+   * An upload's bytes to back up instead of the file's as stored (a stored file decrypted), or null
+   * for the file as it is. Throws UploadChangedError for a file gone since it was listed.
+   */
+  readUpload?: (member: SourceMember) => Promise<Buffer | null>;
 }
 
 /**
@@ -490,10 +495,13 @@ export async function* bundleChunks(input: BundleInput): AsyncGenerator<Buffer> 
 
   const listed: Array<{ path: string; size: number }> = [];
   for (const member of [dump, ...uploads]) {
-    for (const block of memberHeader(member.path, member.size, member.mtime)) yield emit(block);
-    for await (const chunk of exactBytes(member)) yield emit(chunk);
-    yield emit(padding(member.size));
-    listed.push({ path: member.path, size: member.size });
+    const own = member === dump || !input.readUpload ? null : await input.readUpload(member);
+    const size = own ? own.length : member.size;
+    for (const block of memberHeader(member.path, size, member.mtime)) yield emit(block);
+    if (own) yield emit(own);
+    else for await (const chunk of exactBytes(member)) yield emit(chunk);
+    yield emit(padding(size));
+    listed.push({ path: member.path, size });
   }
 
   const manifest: CurrentBundleManifest = { manifestVersion: MANIFEST_VERSION, ...input.manifest, members: listed };

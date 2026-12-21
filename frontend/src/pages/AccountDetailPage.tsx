@@ -71,6 +71,7 @@ import type { TransactionFilters } from '../components/SharedTransactionFilter';
 import { eyebrowText } from '../components/Eyebrow';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import InvestmentAccountView from '../components/accounts/InvestmentAccountView';
+import RecordDocumentsCard from '../components/attachments/RecordDocumentsCard';
 import { holdsInvestments } from '../utils/accountKinds';
 import { accountNumberTail } from '../utils/accountNumber';
 import { SMALL_TEXT, scaled } from '../components/templateStyles';
@@ -779,6 +780,7 @@ const AccountDetailPage: React.FC = () => {
             <>
               <KeyValueList title="Account" items={accountFacts} />
               <LinkCard to={`/accounts/edit/${account.uuid}`} title="Edit account" description="Name, type, connection, AI instructions" />
+              <RecordDocumentsCard kind="account" recordUuid={account.uuid} confirmAsync={confirmAsync} />
             </>
           }
         >

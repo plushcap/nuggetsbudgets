@@ -21,9 +21,8 @@ import {
 } from '@nuggets/shared';
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
 import { requireTenantAdmin } from '../middleware/tenant.js';
-import { tenantHandler, tenantNetworkHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
+import { tenantHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
 import { createLogger } from '../utils/logger.js';
-import { deleteWithDocuments } from '../services/attachments/documents.js';
 import {
   PAYCHECK_DOCUMENTS,
   addPaycheckLineItems,
@@ -102,9 +101,9 @@ export function createPaychecksRoutes(): Router {
     res.json(await updatePaycheck(param(req, 'uuid'), req.body, actorOf(req)));
   }));
 
-  // Its documents' files go once the delete has committed (services/attachments/documents.ts).
-  router.delete('/:uuid', tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
-    await deleteWithDocuments(tenantId, () => deletePaycheck(param(req, 'uuid')));
+  // Its documents stay in the library (services/attachments/documents.ts).
+  router.delete('/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await deletePaycheck(param(req, 'uuid'));
     res.json({ deleted: true, uuid: param(req, 'uuid') });
   }));
 

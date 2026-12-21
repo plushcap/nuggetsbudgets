@@ -150,14 +150,14 @@ describe('attachment files and their rows', () => {
 
   it("leaves none of an upload's files when a later file's row can't be saved", async () => {
     const before = await filesInUploads();
-    // The second file can't take its final name, after the first file's row went in and the file
-    // took its own. (A name longer than attachments.name holds failed the insert; it is refused
-    // before anything is written now.)
-    const rename = fsp.rename.bind(fsp);
-    let renames = 0;
-    vi.spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
-      if (++renames === 2) throw Object.assign(new Error('the second file could not be renamed'), { code: 'EIO' });
-      return rename(from, to);
+    // The second file can't be stored under its final name, after the first file's row went in and
+    // the file was stored under its own. (A name longer than attachments.name holds failed the
+    // insert; it is refused before anything is written now.)
+    const link = fsp.link.bind(fsp);
+    let links = 0;
+    vi.spyOn(fsp, 'link').mockImplementation(async (from, to) => {
+      if (++links === 2) throw Object.assign(new Error('the second file could not be stored'), { code: 'EIO' });
+      return link(from, to);
     });
     const res = await upload()
       .field('transaction_id', String(transactionId))

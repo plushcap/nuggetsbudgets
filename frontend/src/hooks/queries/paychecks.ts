@@ -14,7 +14,6 @@ import {
   createPaycheck,
   createPaycheckCategory,
   createPaycheckCategoryRule,
-  deleteAttachment,
   deleteEmployer,
   deletePaycheck,
   deletePaycheckCategory,
@@ -22,7 +21,6 @@ import {
   getEmployers,
   getLatestPaycheck,
   getPaycheck,
-  getPaycheckAttachments,
   getPaycheckCategories,
   getPaycheckCategoryRules,
   getPaycheckSummary,
@@ -34,7 +32,6 @@ import {
   updatePaycheck,
   updatePaycheckCategory,
   updatePaycheckCategoryRule,
-  uploadPaycheckAttachments,
   type PaycheckCreateInput,
   type PaycheckListParams,
   type PaycheckSummaryParams,
@@ -67,15 +64,6 @@ export function usePaycheckQuery(uuid: string | undefined, options?: QueryOverri
   });
 }
 
-/** A paycheck's documents. */
-export function usePaycheckAttachmentsQuery(uuid: string | undefined, options?: QueryOverrides) {
-  return useQuery({
-    queryKey: paycheckKeys.attachments(uuid ?? ''),
-    queryFn: () => getPaycheckAttachments(uuid ?? ''),
-    enabled: !!uuid,
-    ...options,
-  });
-}
 
 /** Totals by group and category per month or year (GET /paychecks/summary). */
 export function usePaycheckSummaryQuery(params: PaycheckSummaryParams, options?: QueryOverrides) {
@@ -139,10 +127,6 @@ export function useLatestPaycheckFetcher() {
 export const useCreatePaycheckMutation = () => usePaycheckWrite((body: PaycheckCreateInput) => createPaycheck(body));
 export const useUpdatePaycheckMutation = () => usePaycheckWrite(({ uuid, body }: { uuid: string; body: PaycheckUpdateInput }) => updatePaycheck(uuid, body));
 export const useDeletePaycheckMutation = () => usePaycheckWrite((uuid: string) => deletePaycheck(uuid));
-export const useUploadPaycheckAttachmentsMutation = () =>
-  usePaycheckWrite(({ uuid, files }: { uuid: string; files: readonly File[] }) => uploadPaycheckAttachments(uuid, files), false);
-/** Deletes a document through the attachments route every attachment shares. */
-export const useDeletePaycheckAttachmentMutation = () => usePaycheckWrite((attachmentUuid: string) => deleteAttachment(attachmentUuid), false);
 
 /**
  * An employer write: as any paycheck write, and the W-2s too, which show the employer's name and

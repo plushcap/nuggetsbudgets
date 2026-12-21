@@ -359,8 +359,18 @@ describe('Fixing what keeps a budget item from being deleted', () => {
 
   describe('its attachments', () => {
     const attach = async (itemId: number, file: string, transactionId: number | null = null) => one<{ uuid: string }>(
-      `INSERT INTO attachments (budget_item_id, transaction_id, name, original_filename, safe_filename, file_extension, file_name)
-       VALUES ($1, $2, 'Doc', 'doc.pdf', $3, 'pdf', 'doc.pdf') RETURNING uuid`, [itemId, transactionId, file]);
+      `WITH a AS (
+         INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name)
+         VALUES ('Doc', 'doc.pdf', $3, 'pdf', 'doc.pdf') RETURNING id, uuid
+       ), l AS (
+         INSERT INTO attachment_links (attachment_id, budget_item_id, transaction_id)
+         SELECT id, $1::int, NULL::int FROM a UNION ALL SELECT id, NULL, $2::int FROM a WHERE $2::int IS NOT NULL
+       )
+       SELECT uuid FROM a`, [itemId, transactionId, file]);
+    /** The records a document is on, as `budget_item_id` / `transaction_id` pairs. */
+    const linksOf = (uuid: string) => all(
+      `SELECT l.budget_item_id, l.transaction_id FROM attachment_links l JOIN attachments a ON a.id = l.attachment_id
+        WHERE a.uuid = $1 ORDER BY l.id`, [uuid]);
 
     it('moves them to any other budget item; one not on the item is a 404, nothing moved', async () => {
       const source = await item('Insurance');
@@ -370,12 +380,13 @@ describe('Fixing what keeps a budget item from being deleted', () => {
       const stranger = await attach(target.id, `fix-move-${seq}-c.pdf`);
       const refused = await fix(source, 'move-attachments', { into_uuid: target.uuid, attachment_uuids: [a.uuid, stranger.uuid] });
       expect([refused.status, refused.body.code]).toEqual([404, 'ATTACHMENT_NOT_ON_ITEM']);
-      expect(await one('SELECT budget_item_id FROM attachments WHERE uuid = $1', [a.uuid])).toEqual({ budget_item_id: source.id });
+      expect(await linksOf(a.uuid)).toEqual([{ budget_item_id: source.id, transaction_id: null }]);
       const res = await fix(source, 'move-attachments', { into_uuid: target.uuid, attachment_uuids: [a.uuid, b.uuid] });
       expect(res.status, JSON.stringify(res.body)).toBe(200);
       expect(answerProblem(deletionMoveAttachmentsResponseSchema, res.body)).toBeNull();
       expect(res.body).toEqual({ moved: 2 });
       expect((await reportOf(source.uuid)).items[0]?.blockers.attachments).toEqual([]);
+      expect(await linksOf(a.uuid)).toEqual([{ budget_item_id: target.id, transaction_id: null }]);
     });
 
     it('deletes the ones named, and their files; one also on a transaction is only taken off the item', async () => {
@@ -392,7 +403,7 @@ describe('Fixing what keeps a budget item from being deleted', () => {
       expect(res.body).toEqual({ deleted: 1, detached: 1 });
       expect(await one('SELECT count(*)::int AS n FROM attachments WHERE uuid = $1', [only.uuid])).toEqual({ n: 0 });
       expect(fs.existsSync(path.join(UPLOAD_DIR, file))).toBe(false);
-      expect(await one('SELECT budget_item_id, transaction_id FROM attachments WHERE uuid = $1', [shared.uuid])).toEqual({ budget_item_id: null, transaction_id: txn.id });
+      expect(await linksOf(shared.uuid)).toEqual([{ budget_item_id: null, transaction_id: txn.id }]);
       const again = await fix(source, 'delete-attachments', { attachment_uuids: [only.uuid] });
       expect([again.status, again.body.code]).toEqual([404, 'ATTACHMENT_NOT_ON_ITEM']);
     });
@@ -506,8 +517,11 @@ describe('Fixing what keeps a budget item from being deleted', () => {
     await event(source.id, m0.id, 90);
     await spend(source.id, m0.id, -10);
     const sides = await move(source.id, outside.id, m0.id, 5);
-    await one(`INSERT INTO attachments (budget_item_id, name, original_filename, safe_filename, file_extension, file_name)
-               VALUES ($1, 'Doc', 'doc.pdf', $2, 'pdf', 'doc.pdf') RETURNING uuid`, [source.id, `fix-all-${seq}.pdf`]);
+    await one(`WITH a AS (
+                 INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name)
+                 VALUES ('Doc', 'doc.pdf', $2, 'pdf', 'doc.pdf') RETURNING id, uuid
+               ), l AS (INSERT INTO attachment_links (attachment_id, budget_item_id) SELECT id, $1 FROM a)
+               SELECT uuid FROM a`, [source.id, `fix-all-${seq}.pdf`]);
     const before = await reportOf(source.uuid);
     expect(before.can_delete).toBe(false);
     const entry = before.items[0];

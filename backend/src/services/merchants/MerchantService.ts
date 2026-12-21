@@ -1,3 +1,4 @@
+import { moveDocumentLinks } from '../attachments/links.js';
 import { sql, type RawBuilder, type SqlBool } from 'kysely';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
@@ -233,7 +234,7 @@ export async function lockMerchants(locks: ReadonlyArray<{ id: number; forDelete
  * replacement both call it; before v3.0.0, a migration merged duplicate names the same way.
  */
 async function moveMerchantRecords(fromId: number, toId: number): Promise<void> {
-  await getDb().updateTable('attachments').set({ merchant_id: toId }).where('merchant_id', '=', fromId).execute();
+  await moveDocumentLinks('merchant_id', [fromId], toId);
 
   // One usage row per budget item and merchant: where `toId` has the budget item too, its
   // row takes the other's count and latest use, and the other's row goes.
@@ -467,7 +468,7 @@ export class MerchantService {
           (SELECT COUNT(*) FROM budget_items WHERE merchant_id = ${merchantId}) as budget_items_count,
           (SELECT COUNT(*) FROM transactions WHERE merchant_id = ${merchantId}) as transactions_count,
           (SELECT COUNT(*) FROM recurring WHERE merchant_id = ${merchantId}) as recurring_count,
-          (SELECT COUNT(*) FROM attachments WHERE merchant_id = ${merchantId}) as attachments_count
+          (SELECT COUNT(*) FROM attachment_links WHERE merchant_id = ${merchantId}) as attachments_count
       `.execute(getDb())
     ).rows, 'the usage counts');
     const usage: MerchantUsage = {
@@ -620,7 +621,7 @@ export class MerchantService {
  */
 const UNUSED_MERCHANT = sql<SqlBool>`
   NOT EXISTS (SELECT 1 FROM transactions t WHERE t.merchant_id = m.id)
-  AND NOT EXISTS (SELECT 1 FROM attachments at WHERE at.merchant_id = m.id)
+  AND NOT EXISTS (SELECT 1 FROM attachment_links at WHERE at.merchant_id = m.id)
   AND NOT EXISTS (SELECT 1 FROM budget_items bi WHERE bi.merchant_id = m.id)
   AND NOT EXISTS (SELECT 1 FROM recurring r WHERE r.merchant_id = m.id)
   AND NOT EXISTS (SELECT 1 FROM budget_item_matching_rules bir WHERE bir.merchant_id = m.id)

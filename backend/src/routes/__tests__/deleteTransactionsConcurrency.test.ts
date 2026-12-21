@@ -225,8 +225,11 @@ describe('delete-transactions with concurrent writes', () => {
       tenant.pool.query(`INSERT INTO annotations (subject_type, subject_id, kind, body) VALUES ('transaction', $1, 'note', 'Left during the backup')`, [parent])],
     ['a receipt attached', '2024-05', ({ parent }) =>
       tenant.pool.query(
-        `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, transaction_id)
-         VALUES ('Receipt', 'r.pdf', 'r.pdf', 'pdf', 'r.pdf', $1)`,
+        `WITH a AS (
+           INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name)
+           VALUES ('Receipt', 'r.pdf', 'r.pdf', 'pdf', 'r.pdf') RETURNING id
+         )
+         INSERT INTO attachment_links (attachment_id, transaction_id) SELECT id, $1 FROM a RETURNING id, attachment_id`,
         [parent]
       )],
   ];

@@ -3,7 +3,7 @@ import { globalDb } from '../db/withTenant.js';
 import type { DB } from '../db/schema.generated.js';
 import { ControlPlaneError } from './controlPlaneErrors.js';
 import { assertMayAddTenant } from '../db/servingRole.js';
-import { seedPaycheckCategoryDefaults } from './paychecks/defaults.js';
+import { seedTenantDefaults } from './tenantDefaults.js';
 import { errorCode, errorConstraint, violates } from '../utils/errors.js';
 
 /**
@@ -66,7 +66,7 @@ export async function bootstrapFirstAdmin(
       .values({ organization_id: org.id, name: 'My Ledger' })
       .returning('id')
       .executeTakeFirstOrThrow();
-    await seedPaycheckCategoryDefaults(trx, tenant.id);
+    await seedTenantDefaults(trx, tenant.id);
   }
 
   await trx

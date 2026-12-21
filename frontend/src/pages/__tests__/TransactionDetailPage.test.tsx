@@ -63,13 +63,17 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useUsersQuery: () => ({ data: emptyArr }),
     useTagsQuery: () => ({ data: emptyArr }),
     useTransactionTagsQuery: () => ({ data: txTagsData }),
-    useTransactionAttachmentsQuery: () => ({ data: { attachments: attachmentsData } }),
+    useRecordDocumentsQuery: () => ({ data: { attachments: attachmentsData } }),
     useAccountTransactionsQuery: (accountUuid: string | undefined, params: unknown) => {
       registerAsked(accountUuid, params);
       return accountUuid ? registerAnswer : { data: undefined, isLoading: false };
     },
-    useUploadAttachmentsMutation: () => ({ mutateAsync: uploadAttachments, isPending: false }),
-    useDeleteAttachmentMutation: noop,
+    useUploadRecordDocumentsMutation: () => ({ mutateAsync: uploadAttachments, isPending: false }),
+    useUnlinkDocumentMutation: noop,
+    useDeleteDocumentMutation: noop,
+    useLinkDocumentMutation: noop,
+    useDocumentFoldersQuery: () => ({ data: undefined }),
+    useDocumentsQuery: () => ({ data: undefined, isLoading: false }),
     useUpdateTransactionMutation: () => ({ mutateAsync: updateTransaction, isPending: false }),
     useDeleteTransactionMutation: () => ({ mutateAsync: deleteTransaction, isPending: false }),
     useSplitTransactionMutation: noop,
@@ -803,10 +807,9 @@ describe('TransactionDetailPage attachments', () => {
     const bad = new File(['MZ'], 'virus.exe', { type: 'application/octet-stream' });
     fireEvent.change(input, { target: { files: [ok, bad] } });
     await waitFor(() => expect(uploadAttachments).toHaveBeenCalledTimes(1));
-    const formData = uploadAttachments.mock.calls[0][0].formData as FormData;
-    expect(formData.getAll('attachments').map((f) => (f as File).name)).toEqual(['receipt.pdf']);
-    // The transaction comes before the files, which the server refuses otherwise.
-    expect([...formData.keys()]).toEqual(['transaction_id', 'attachments']);
+    // To the transaction's own route, in its kind's folder (the server's default).
+    expect(uploadAttachments.mock.calls[0][0]).toMatchObject({ kind: 'transaction', uuid: 'tx-1', folder: undefined });
+    expect((uploadAttachments.mock.calls[0][0].files as File[]).map((f) => f.name)).toEqual(['receipt.pdf']);
     expect(toast.error).toHaveBeenCalledWith('File type .exe not allowed');
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('1 file uploaded'));
   });
@@ -820,8 +823,7 @@ describe('TransactionDetailPage attachments', () => {
     const photo = new File(['JPG'], 'photo.jpg', { type: 'image/jpeg' });
     fireEvent.drop(card, { dataTransfer: { types: ['Files'], files: [photo] } });
     await waitFor(() => expect(uploadAttachments).toHaveBeenCalledTimes(1));
-    const formData = uploadAttachments.mock.calls[0][0].formData as FormData;
-    expect(formData.getAll('attachments').map((f) => (f as File).name)).toEqual(['photo.jpg']);
+    expect((uploadAttachments.mock.calls[0][0].files as File[]).map((f) => f.name)).toEqual(['photo.jpg']);
   });
 });
 
