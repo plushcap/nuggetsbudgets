@@ -317,11 +317,17 @@ export class BudgetItemDeletionFixes {
     const item = await fixItem(uuid);
     const into = await fixItem(intoUuid);
     if (item.id === into.id) throw sameItem();
-    const { rows } = await sql<{ uuid: string }>`
-      UPDATE attachments SET budget_item_id = ${into.id}::int
-       WHERE tenant_id = ${currentTenant} AND budget_item_id = ${item.id}::int AND uuid = ANY(${[...attachmentUuids]}::uuid[])
-       RETURNING uuid`.execute(getDb());
-    if (rows.length !== attachmentUuids.length) throw notOnItem(item);
+    const { rows } = await sql<{ attachment_id: number }>`
+      DELETE FROM attachment_links
+       WHERE tenant_id = ${currentTenant} AND budget_item_id = ${item.id}::int
+         AND attachment_id IN (SELECT id FROM attachments WHERE uuid = ANY(${[...attachmentUuids]}::uuid[]))
+       RETURNING attachment_id`.execute(getDb());
+    if (rows.length !== new Set(attachmentUuids).size) throw notOnItem(item);
+    // On the target once, if it was there already.
+    await sql`
+      INSERT INTO attachment_links (attachment_id, budget_item_id)
+      SELECT x.id, ${into.id}::int FROM unnest(${rows.map((row) => row.attachment_id)}::int[]) AS x(id)
+       WHERE NOT EXISTS (SELECT 1 FROM attachment_links k WHERE k.attachment_id = x.id AND k.budget_item_id = ${into.id}::int)`.execute(getDb());
     logger.info({ userId, budgetItem: item.uuid, into: into.uuid, moved: rows.length }, 'Moved a budget item’s attachments to another, to delete it');
     return { moved: rows.length };
   }
@@ -339,14 +345,16 @@ export class BudgetItemDeletionFixes {
       'no attachments were deleted');
       const item = await fixItem(uuid);
       const { rows } = await sql<{ id: number; safe_filename: string | null; also_linked: boolean }>`
-        SELECT a.id, a.safe_filename, attachment_is_shared(a) AS also_linked
+        SELECT a.id, a.safe_filename,
+               EXISTS (SELECT 1 FROM attachment_links o WHERE o.attachment_id = a.id AND o.budget_item_id IS DISTINCT FROM ${item.id}::int) AS also_linked
           FROM attachments a
-         WHERE a.tenant_id = ${currentTenant} AND a.budget_item_id = ${item.id}::int AND a.uuid = ANY(${[...attachmentUuids]}::uuid[])
+         WHERE a.tenant_id = ${currentTenant} AND a.uuid = ANY(${[...attachmentUuids]}::uuid[])
+           AND EXISTS (SELECT 1 FROM attachment_links l WHERE l.attachment_id = a.id AND l.budget_item_id = ${item.id}::int)
          ORDER BY a.id FOR UPDATE`.execute(getDb());
-      if (rows.length !== attachmentUuids.length) throw notOnItem(item);
+      if (rows.length !== new Set(attachmentUuids).size) throw notOnItem(item);
       const detach = rows.filter((row) => row.also_linked).map((row) => row.id);
       const remove = rows.filter((row) => !row.also_linked);
-      await sql`UPDATE attachments SET budget_item_id = NULL WHERE id = ANY(${detach}::int[])`.execute(getDb());
+      await sql`DELETE FROM attachment_links WHERE budget_item_id = ${item.id}::int AND attachment_id = ANY(${detach}::int[])`.execute(getDb());
       await sql`DELETE FROM attachments WHERE id = ANY(${remove.map((row) => row.id)}::int[])`.execute(getDb());
       return { item, files: remove.flatMap((row) => (row.safe_filename ? [row.safe_filename] : [])), deleted: remove.length, detached: detach.length };
     });

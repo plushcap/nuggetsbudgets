@@ -118,6 +118,7 @@ describeDb('Tenant isolation through the API', () => {
   const w2File = `isolation-w2-${stamp}.pdf`;
   const seed = {} as Record<
     | 'category'
+    | 'folder'
     | 'institution'
     | 'account'
     | 'brokerage'
@@ -357,10 +358,14 @@ describeDb('Tenant isolation through the API', () => {
     mkdirSync(UPLOAD_DIR, { recursive: true });
     writeFileSync(path.join(UPLOAD_DIR, attachmentFile), `%PDF-1.4 ${marker}`);
     seed.attachment = await one(
-      `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, transaction_id)
-       VALUES ($1, $1, $2, 'pdf', $2, $3)`,
-      [m('attachment'), attachmentFile, seed.transaction.id]
+      `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name)
+       VALUES ($1, $1, $2, 'pdf', $2)`,
+      [m('attachment'), attachmentFile]
     );
+    await a.pool.query('INSERT INTO attachment_links (attachment_id, transaction_id) VALUES ($1, $2)', [seed.attachment.id, seed.transaction.id]);
+    // A folder of A's library, with the transaction's document in it.
+    seed.folder = await one('INSERT INTO document_folders (name) VALUES ($1)', [m('folder')]);
+    await a.pool.query('UPDATE attachments SET folder_id = $1 WHERE id = $2', [seed.folder.id, seed.attachment.id]);
     // A ledger image, as storeImage writes one (profile pictures are user_profile_images rows).
     seed.image = await one(
       `INSERT INTO stored_images (tenant_id, mime_type, byte_size, data)
@@ -418,10 +423,11 @@ describeDb('Tenant isolation through the API', () => {
     await one(`INSERT INTO tag_rule_references (tag_rule_id, merchant_id) VALUES ($1, $2)`, [seed.tagRule.id, seed.merchant.id]);
     writeFileSync(path.join(UPLOAD_DIR, paycheckFile), `%PDF-1.4 ${marker}`);
     seed.paycheckAttachment = await one(
-      `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, paycheck_id)
-       VALUES ($1, $1, $2, 'pdf', $2, $3)`,
-      [m('paycheck-attachment'), paycheckFile, seed.paycheck.id]
+      `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name)
+       VALUES ($1, $1, $2, 'pdf', $2)`,
+      [m('paycheck-attachment'), paycheckFile]
     );
+    await a.pool.query('INSERT INTO attachment_links (attachment_id, paycheck_id) VALUES ($1, $2)', [seed.paycheckAttachment.id, seed.paycheck.id]);
 
     // A's W-2 from its employer, with a box 14 line, and its document.
     seed.w2 = await one(
@@ -431,10 +437,11 @@ describeDb('Tenant isolation through the API', () => {
     await one(`INSERT INTO w2_lines (w2_id, position, box, label, amount) VALUES ($1, 0, 'box_14', $2, 1)`, [seed.w2.id, m('w2-line')]);
     writeFileSync(path.join(UPLOAD_DIR, w2File), `%PDF-1.4 ${marker}`);
     seed.w2Attachment = await one(
-      `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, w2_id)
-       VALUES ($1, $1, $2, 'pdf', $2, $3)`,
-      [m('w2-attachment'), w2File, seed.w2.id]
+      `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name)
+       VALUES ($1, $1, $2, 'pdf', $2)`,
+      [m('w2-attachment'), w2File]
     );
+    await a.pool.query('INSERT INTO attachment_links (attachment_id, w2_id) VALUES ($1, $2)', [seed.w2Attachment.id, seed.w2.id]);
 
     // B's own transaction.
     const bAccount = await b.pool.query<Ref>(
@@ -496,6 +503,7 @@ describeDb('Tenant isolation through the API', () => {
       tagId: seed.tag.id,
       tagUuid: seed.tag.uuid,
       transactionUuid: seed.transaction.uuid,
+      recordUuid: seed.transaction.uuid,
       // A pay year: the year of A's paycheck and W-2.
       year: 2024,
     };
@@ -503,6 +511,8 @@ describeDb('Tenant isolation through the API', () => {
       accounts: seed.account.uuid,
       annotations: seed.annotation.uuid,
       attachments: seed.attachment.uuid,
+      documents: seed.attachment.uuid,
+      folders: seed.folder.uuid,
       bills: seed.bill.uuid,
       'budget-items': seed.budgetItem.uuid,
       'budget-periods': seed.period.uuid,
@@ -656,6 +666,9 @@ describeDb('Tenant isolation through the API', () => {
       [`/api/images/${seed.image.uuid}`, 'PNG'],
       [`/api/attachments/file/${seed.attachment.uuid}`, marker],
       [`/api/transactions/${seed.transaction.uuid}/attachments`, marker],
+      ['/api/documents', seed.attachment.uuid],
+      [`/api/documents/${seed.attachment.uuid}`, seed.transaction.uuid],
+      ['/api/documents/folders', marker],
       ['/api/bills', seed.bill.uuid],
       ['/api/budgets/events', AMOUNTS.budgetEvent],
       ['/api/investments/holdings', seed.security.uuid],

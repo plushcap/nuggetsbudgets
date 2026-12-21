@@ -1,9 +1,8 @@
 import { Router, type Request, type Response } from 'express';
 import { w2CreateSchema, w2ListQuery, w2SummaryQuery, w2UpdateSchema } from '@nuggets/shared';
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
-import { tenantHandler, tenantNetworkHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
+import { tenantHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
 import { createLogger } from '../utils/logger.js';
-import { deleteWithDocuments } from '../services/attachments/documents.js';
 import { W2_DOCUMENTS, createW2, deleteW2, getW2, listW2s, updateW2, w2Summary, type W2Actor } from '../services/w2s/w2s.js';
 import { addDocumentRoutes } from './documents.js';
 
@@ -46,9 +45,9 @@ export function createW2Routes(): Router {
     res.json(await updateW2(param(req, 'uuid'), req.body, actorOf(req)));
   }));
 
-  // Its documents' files go once the delete has committed (services/attachments/documents.ts).
-  router.delete('/:uuid', tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
-    await deleteWithDocuments(tenantId, () => deleteW2(param(req, 'uuid')));
+  // Its documents stay in the library (services/attachments/documents.ts).
+  router.delete('/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    await deleteW2(param(req, 'uuid'));
     res.json({ deleted: true, uuid: param(req, 'uuid') });
   }));
 

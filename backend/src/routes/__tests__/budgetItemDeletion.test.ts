@@ -379,8 +379,11 @@ describe('Deleting budget items with history', () => {
     await event(busy.id, m3.id, 15, 'starting_balance');
     await move(busy.id, outside.id, m0.id, 20);
     await one(
-      `INSERT INTO attachments (budget_item_id, name, original_filename, safe_filename, file_extension, file_name, file_size, mime_type)
-       VALUES ($1, 'Receipt', 'receipt.pdf', $2, 'pdf', 'receipt.pdf', 1234, 'application/pdf') RETURNING uuid`,
+      `WITH a AS (
+         INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, file_size, mime_type)
+         VALUES ('Receipt', 'receipt.pdf', $2, 'pdf', 'receipt.pdf', 1234, 'application/pdf') RETURNING id, uuid
+       ), l AS (INSERT INTO attachment_links (attachment_id, budget_item_id) SELECT id, $1 FROM a)
+       SELECT uuid FROM a`,
       [busy.id, `deletion-test-${seq}.pdf`]);
     const read = await reportOf(busy.uuid);
     expect(read.can_delete).toBe(false);
@@ -609,8 +612,11 @@ describe('Deleting budget items with history', () => {
       const doomed = await item('Scans');
       const into = await item('Archive box');
       const { uuid } = await one<{ uuid: string }>(
-        `INSERT INTO attachments (budget_item_id, name, original_filename, safe_filename, file_extension, file_name)
-         VALUES ($1, 'Scan', 'scan.pdf', $2, 'pdf', 'scan.pdf') RETURNING uuid`, [doomed.id, `race-${seq}.pdf`]);
+        `WITH a AS (
+           INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name)
+           VALUES ('Scan', 'scan.pdf', $2, 'pdf', 'scan.pdf') RETURNING id, uuid
+         ), l AS (INSERT INTO attachment_links (attachment_id, budget_item_id) SELECT id, $1 FROM a)
+         SELECT uuid FROM a`, [doomed.id, `race-${seq}.pdf`]);
       const [moved, removed] = await Promise.all([
         request(app).post(`/api/budgets/items/${doomed.uuid}/deletion-fixes/move-attachments`).send({ into_uuid: into.uuid, attachment_uuids: [uuid] }),
         remove(doomed.uuid),

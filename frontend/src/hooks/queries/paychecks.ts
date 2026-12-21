@@ -14,7 +14,6 @@ import {
   createPaycheck,
   createPaycheckCategory,
   createPaycheckCategoryRule,
-  deleteAttachment,
   deleteEmployer,
   deletePaycheck,
   deletePaycheckCategory,
@@ -34,7 +33,6 @@ import {
   updatePaycheck,
   updatePaycheckCategory,
   updatePaycheckCategoryRule,
-  uploadPaycheckAttachments,
   type PaycheckCreateInput,
   type PaycheckListParams,
   type PaycheckSummaryParams,
@@ -139,10 +137,6 @@ export function useLatestPaycheckFetcher() {
 export const useCreatePaycheckMutation = () => usePaycheckWrite((body: PaycheckCreateInput) => createPaycheck(body));
 export const useUpdatePaycheckMutation = () => usePaycheckWrite(({ uuid, body }: { uuid: string; body: PaycheckUpdateInput }) => updatePaycheck(uuid, body));
 export const useDeletePaycheckMutation = () => usePaycheckWrite((uuid: string) => deletePaycheck(uuid));
-export const useUploadPaycheckAttachmentsMutation = () =>
-  usePaycheckWrite(({ uuid, files }: { uuid: string; files: readonly File[] }) => uploadPaycheckAttachments(uuid, files), false);
-/** Deletes a document through the attachments route every attachment shares. */
-export const useDeletePaycheckAttachmentMutation = () => usePaycheckWrite((attachmentUuid: string) => deleteAttachment(attachmentUuid), false);
 
 /**
  * An employer write: as any paycheck write, and the W-2s too, which show the employer's name and

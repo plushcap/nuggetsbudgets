@@ -32,6 +32,16 @@
 1    GET    /api/categories
 3    POST   /api/categories
 3    PUT    /api/categories/:uuid
+1    GET    /api/documents
+1    GET    /api/documents/:uuid
+2    PATCH  /api/documents/:uuid
+1    GET    /api/documents/:uuid/content
+2    POST   /api/documents/:uuid/links
+2    DELETE /api/documents/:uuid/links/:recordUuid
+2    POST   /api/documents/base64
+1    GET    /api/documents/folders
+2    POST   /api/documents/folders
+2    POST   /api/documents/move
 1    GET    /api/employers
 2    POST   /api/employers
 2    PUT    /api/employers/:uuid

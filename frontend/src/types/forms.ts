@@ -1273,3 +1273,8 @@ export const createDefaultW2Form = (taxYear: string, values: Partial<Pick<W2Form
   state_local: [],
   notes: '',
 });
+
+/** A documents folder's name, new or renamed (`documentFolderCreateSchema`'s name). */
+export interface DocumentFolderNameFormData {
+  name: string;
+}

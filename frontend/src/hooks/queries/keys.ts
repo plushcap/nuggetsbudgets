@@ -252,3 +252,15 @@ export const payYearKeys = {
   list: (params: Record<string, unknown>) => [...payYearKeys.lists(), params] as const,
   detail: (personUuid: string, year: number) => [...payYearKeys.all, 'detail', personUuid, year] as const,
 };
+
+/**
+ * The documents library: its folders, its lists, and each record's documents. A document write
+ * invalidates `documentKeys.all` and every record list of documents (invalidateDocuments).
+ */
+export const documentKeys = {
+  all: ['documents'] as const,
+  folders: () => [...documentKeys.all, 'folders'] as const,
+  lists: () => [...documentKeys.all, 'list'] as const,
+  list: (params: Record<string, unknown>) => [...documentKeys.lists(), params] as const,
+  record: (kind: string, uuid: string) => [...documentKeys.all, 'record', kind, uuid] as const,
+};

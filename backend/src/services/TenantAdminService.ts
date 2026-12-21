@@ -5,6 +5,7 @@ import { globalDb, withTenant, getDb } from '../db/withTenant.js';
 import { ControlPlaneError } from './controlPlaneErrors.js';
 import { assertMayAddTenant } from '../db/servingRole.js';
 import { seedPaycheckCategoryDefaults } from './paychecks/defaults.js';
+import { seedDocumentFolderDefaults } from './attachments/library.js';
 import { toMemberDto } from './memberMapper.js';
 import { applyUserAccountFlags, type FlagsActor, type UserAccountFlags } from './userFlagsService.js';
 import type { TenantDetail, MemberCandidateDto, MemberDto } from '@nuggets/shared';
@@ -343,6 +344,7 @@ export async function createTenant(
       .returning(['id', 'uuid'])
       .executeTakeFirstOrThrow();
     await seedPaycheckCategoryDefaults(trx, tenant.id);
+    await seedDocumentFolderDefaults(trx, tenant.id);
     await trx
       .insertInto('tenant_users')
       .values({ user_id: actorUserId, tenant_id: tenant.id, is_admin: true, created_by: actorUserId })

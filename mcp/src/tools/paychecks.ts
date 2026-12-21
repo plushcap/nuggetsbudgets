@@ -469,7 +469,7 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
   tool({
     name: 'delete_paycheck',
     title: 'Delete a paycheck',
-    description: 'Delete a paycheck by its uuid, with its lines, deposit links and attached documents. Its deposits (transactions) stay. ' + PAY_YEAR_CLOSED,
+    description: 'Delete a paycheck by its uuid, with its lines and deposit links. Its deposits (transactions) stay, and its documents stay in the documents library, off it. ' + PAY_YEAR_CLOSED,
     inputSchema: { uuid },
     destructive: true,
     level: 4,
@@ -481,7 +481,7 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
     name: 'attach_paycheck_document',
     title: 'Attach a paycheck document',
     description:
-      'Attach a document (the paystub) to a paycheck: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). Works in a closed pay year too. Answers the attachment.',
+      'Attach a document (the paystub) to a paycheck: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). It goes in the Paychecks folder of the documents library. Works in a closed pay year too. Answers the attachment. A stub already in the library (list_documents) is linked with link_document instead.',
     inputSchema: {
       uuid,
       file_name: z.string().min(1).max(255),

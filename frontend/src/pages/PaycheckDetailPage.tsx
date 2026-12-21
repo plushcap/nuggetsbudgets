@@ -194,7 +194,7 @@ const PaycheckDetailPage: React.FC = () => {
   const requestDelete = async () => {
     const confirmed = await confirmAsync({
       title: 'Delete paycheck',
-      message: `Delete the ${mediumDate(paycheck.pay_date)} paycheck from ${paycheck.employer.name}, with its line items and deposit links? Its documents go too. The deposits themselves stay.`,
+      message: `Delete the ${mediumDate(paycheck.pay_date)} paycheck from ${paycheck.employer.name}, with its line items and deposit links? Its documents stay in Documents, and the deposits themselves stay.`,
       confirmText: 'Delete',
       variant: 'danger',
       icon: <Trash2 size={24} />,

@@ -241,7 +241,7 @@ describe('W-2 routes', () => {
       expect(missing.body.code).toBe('W2_NOT_FOUND');
     });
 
-    it('is deleted with its lines and its documents, files and all', async () => {
+    it('is deleted with its lines, leaving its documents in the library, linked to nothing', async () => {
       const w2 = await create(form(2020));
       const pdf = Buffer.from('%PDF-1.4 a W-2');
       const attached = parsed(
@@ -252,8 +252,9 @@ describe('W-2 routes', () => {
       const id = (await tenant.pool.query('SELECT id FROM w2s WHERE uuid = $1', [w2.uuid])).rows[0].id as number;
       expect(parsed(w2DeletedResponseSchema, await request(app).delete(`/api/w2s/${w2.uuid}`).expect(200))).toEqual({ deleted: true, uuid: w2.uuid });
       expect((await tenant.pool.query('SELECT count(*)::int AS n FROM w2_lines WHERE w2_id = $1', [id])).rows[0].n).toBe(0);
-      expect((await tenant.pool.query('SELECT count(*)::int AS n FROM attachments WHERE w2_id = $1', [id])).rows[0].n).toBe(0);
-      for (const file of attached) await expect(fsp.stat(path.join(UPLOAD_DIR, file.safe_filename))).rejects.toMatchObject({ code: 'ENOENT' });
+      expect((await tenant.pool.query('SELECT count(*)::int AS n FROM attachment_links WHERE w2_id = $1', [id])).rows[0].n).toBe(0);
+      expect((await tenant.pool.query('SELECT count(*)::int AS n FROM attachments WHERE uuid = ANY($1::uuid[])', [attached.map((a) => a.uuid)])).rows[0].n).toBe(attached.length);
+      for (const file of attached) await expect(fsp.stat(path.join(UPLOAD_DIR, file.safe_filename))).resolves.toBeDefined();
       expect((await request(app).get(`/api/w2s/${w2.uuid}`)).status).toBe(404);
       expect((await request(app).delete(`/api/w2s/${w2.uuid}`)).body.code).toBe('W2_NOT_FOUND');
     });
@@ -452,7 +453,7 @@ describe('W-2 routes', () => {
         expect((await request(app).post(`/api/w2s/${target}/attachments`).attach('attachments', pdf, named('w2.pdf'))).status).toBe(404);
         expect((await request(app).get(`/api/w2s/${target}/attachments`)).status).toBe(404);
       }
-      expect((await other.pool.query('SELECT count(*)::int AS n FROM attachments WHERE w2_id = $1', [theirs.id])).rows[0].n).toBe(0);
+      expect((await other.pool.query('SELECT count(*)::int AS n FROM attachment_links WHERE w2_id = $1', [theirs.id])).rows[0].n).toBe(0);
       expect((await request(app).post('/api/w2s/not-a-uuid/attachments').attach('attachments', pdf, named('w2.pdf'))).status).toBe(404);
       const temporary = (await fsp.readdir(UPLOAD_DIR)).filter((f) => f.includes(MARK) && !written.includes(f));
       expect(temporary).toEqual([]);

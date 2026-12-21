@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Box, Button, Flex, IconButton, Text } from '@radix-ui/themes';
-import { Eye, Trash2 } from 'lucide-react';
+import { Eye, Trash2, Unlink } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { API_BASE_URL, type Attachment } from '../../services/api';
 import { formatInstantDate, MEDIUM_DATE } from '../../utils/dateUtils';
@@ -9,13 +9,11 @@ import FilePickerButton from '../forms/FilePickerButton';
 import LinkCard from '../LinkCard';
 import Notice from '../Notice';
 import { cx } from '../templateStyles';
+import { fileSize } from '../../utils/documentFolders';
 
 /** The largest file the attachment routes take (ATTACHMENT_UPLOAD_LIMITS). */
 export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
-/** A file's size in KB, or in MB from 1 MB up. */
-const fileSize = (bytes: number): string =>
-  bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
 
 export interface DocumentsCardProps {
   /** The card's title ("Attachments", "Documents"). */
@@ -30,6 +28,12 @@ export interface DocumentsCardProps {
   onUpload: (files: File[]) => Promise<void>;
   /** Asks to delete one (the caller confirms it). */
   onDelete: (attachment: Attachment) => void;
+  /** Asks to take one off the record, leaving it in the library (the caller confirms it). */
+  onUnlink?: ((attachment: Attachment) => void) | undefined;
+  /** Above the list: where an upload goes (a folder picker). */
+  toolbar?: React.ReactNode;
+  /** Beside the Upload button ("Add from library"). */
+  extraActions?: React.ReactNode;
   /** The list is still loading: it says so, not "No files yet". */
   loading?: boolean | undefined;
   /** The list didn't load: the card says so, with a retry, never "No files yet". */
@@ -41,7 +45,19 @@ export interface DocumentsCardProps {
  * uploaded (picked, or dropped on the card), opened and deleted. A file of another type, or
  * larger than the routes take, is refused here with a toast, and the others go.
  */
-const DocumentsCard: React.FC<DocumentsCardProps> = ({ title, description, attachments, allowedExtensions, onUpload, onDelete, loading = false, loadError }) => {
+const DocumentsCard: React.FC<DocumentsCardProps> = ({
+  title,
+  description,
+  attachments,
+  allowedExtensions,
+  onUpload,
+  onDelete,
+  onUnlink,
+  toolbar,
+  extraActions,
+  loading = false,
+  loadError,
+}) => {
   const [uploading, setUploading] = useState(false);
 
   const upload = async (files: readonly File[]) => {
@@ -100,20 +116,24 @@ const DocumentsCard: React.FC<DocumentsCardProps> = ({ title, description, attac
           loadError ? 'Unavailable' : loading ? 'Loading…' : attachments.length === 0 ? 'No files yet' : attachments.length === 1 ? '1 file' : `${attachments.length} files`
         }
         actions={
-          <FilePickerButton
-            accept={allowedExtensions.join(',')}
-            multiple
-            onFiles={(files) => void upload(files)}
-            disabled={uploading}
-            loading={uploading}
-            variant="soft"
-            color="gray"
-            size="2"
-          >
-            Upload
-          </FilePickerButton>
+          <Flex gap="2" wrap="wrap" justify="end">
+            {extraActions}
+            <FilePickerButton
+              accept={allowedExtensions.join(',')}
+              multiple
+              onFiles={(files) => void upload(files)}
+              disabled={uploading}
+              loading={uploading}
+              variant="soft"
+              color="gray"
+              size="2"
+            >
+              Upload
+            </FilePickerButton>
+          </Flex>
         }
       >
+        {toolbar}
         {loadError && (
           <Notice
             tone="danger"
@@ -156,7 +176,12 @@ const DocumentsCard: React.FC<DocumentsCardProps> = ({ title, description, attac
                         >
                           <Eye size={15} />
                         </IconButton>
-                        <IconButton variant="ghost" color="gray" onClick={() => onDelete(attachment)} aria-label={`Delete ${name}`}>
+                        {onUnlink && (
+                          <IconButton variant="ghost" color="gray" onClick={() => onUnlink(attachment)} aria-label={`Remove ${name} from this record`} title="Remove from this record">
+                            <Unlink size={15} />
+                          </IconButton>
+                        )}
+                        <IconButton variant="ghost" color="gray" onClick={() => onDelete(attachment)} aria-label={`Delete ${name}`} title="Delete">
                           <Trash2 size={15} />
                         </IconButton>
                       </Flex>

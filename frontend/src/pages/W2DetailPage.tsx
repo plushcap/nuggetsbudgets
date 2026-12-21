@@ -177,7 +177,7 @@ const W2DetailPage: React.FC = () => {
     const confirmed = await confirmAsync({
       title: 'Delete W-2',
       message: `Delete ${w2.person.name}’s ${w2Name(w2)} from ${w2.employer.name}, with its boxes and lines?${
-        documents > 0 ? ` Its ${documents === 1 ? 'document goes' : `${documents} documents go`} too.` : ''
+        documents > 0 ? ` ${documents === 1 ? 'Its document stays' : `Its ${documents} documents stay`} in Documents.` : ''
       } This can’t be undone.`,
       confirmText: 'Delete',
       variant: 'danger',

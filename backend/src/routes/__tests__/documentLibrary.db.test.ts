@@ -1,0 +1,191 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import request from 'supertest';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
+import path from 'path';
+import { promises as fsp } from 'fs';
+import type { DocumentFolder, DocumentResponse } from '@nuggets/shared';
+import { createDocumentLibraryRoutes } from '../documentLibrary.js';
+import { createPaychecksRoutes } from '../paychecks.js';
+import { createAccountsRoutes } from '../accounts.js';
+import type { TenantRequest } from '../../middleware/tenant.js';
+import { UPLOAD_DIR } from '../../services/attachments/AttachmentService.js';
+import { answerError } from '../../utils/apiError.js';
+import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
+
+/** A one-page PDF whose page says `text` (made up), with a correct cross-reference table. */
+function pdfSaying(text: string): Buffer {
+  const stream = `BT /F1 12 Tf 72 712 Td (${text}) Tj ET`;
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let body = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objects.forEach((object, i) => {
+    offsets.push(body.length);
+    body += `${i + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xref = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(body, 'latin1');
+}
+
+/**
+ * The documents library (/api/documents): the default folders a ledger starts with, folders made,
+ * renamed, moved and deleted, documents uploaded in bulk into a folder, listed, filed, linked to
+ * records and off them, read, and deleted; and a record's upload going into its kind's folder.
+ */
+describe('the documents library', () => {
+  let app: Express;
+  let tenant: TestTenant;
+  let other: TestTenant;
+  let paycheck: { id: number; uuid: string };
+  const added: string[] = [];
+
+  const folders = async () => (await request(app).get('/api/documents/folders').expect(200)).body as { folders: DocumentFolder[]; unfiled: number; total: number };
+  const folderKeyed = async (key: string) => {
+    const folder = (await folders()).folders.find((f) => f.default_key === key);
+    if (!folder) throw new Error(`No ${key} folder`);
+    return folder;
+  };
+  const upload = async (names: string[], query = '') => {
+    let req = request(app).post(`/api/documents/upload${query}`);
+    for (const name of names) req = req.attach('attachments', pdfSaying(`Made-up paystub ${name}`), name);
+    const res = await req;
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const documents = res.body.documents as DocumentResponse[];
+    const rows = await tenant.pool.query<{ safe_filename: string }>('SELECT safe_filename FROM attachments WHERE uuid = ANY($1::uuid[])', [documents.map((d) => d.uuid)]);
+    added.push(...rows.rows.map((row) => row.safe_filename));
+    return documents;
+  };
+
+  beforeAll(async () => {
+    tenant = await createTestTenant('Documents library');
+    other = await createTestTenant('Documents library, another ledger');
+    app = express();
+    app.use(express.json());
+    app.use(tenant.context());
+    app.use((req: Request, _res: Response, next: NextFunction) => {
+      (req as TenantRequest).tenant = { id: tenant.tenantId, isAdmin: false };
+      next();
+    });
+    app.use('/api/documents', createDocumentLibraryRoutes());
+    app.use('/api/paychecks', createPaychecksRoutes());
+    app.use('/api/accounts', createAccountsRoutes());
+    app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => answerError(err, res));
+    await fsp.mkdir(UPLOAD_DIR, { recursive: true });
+    const person = (await tenant.pool.query<{ id: number }>(`INSERT INTO household_people (name, birth_date, relationship) VALUES ('Robin', '1984-02-02', 'self') RETURNING id`)).rows[0]!;
+    const employer = (await tenant.pool.query<{ id: number }>(`INSERT INTO employers (name) VALUES ('Made-up Co') RETURNING id`)).rows[0]!;
+    paycheck = (
+      await tenant.pool.query<{ id: number; uuid: string }>(
+        `INSERT INTO paychecks (person_id, employer_id, pay_date, gross_pay, net_pay) VALUES ($1, $2, '2016-01-15', 0, 0) RETURNING id, uuid`,
+        [person.id, employer.id]
+      )
+    ).rows[0]!;
+  });
+
+  afterAll(async () => {
+    await Promise.all(added.map((name) => fsp.unlink(path.join(UPLOAD_DIR, name)).catch(() => undefined)));
+    await tenant?.cleanup();
+    await other?.cleanup();
+  });
+
+  it('starts a ledger with the default folders, the tax ones under Taxes', async () => {
+    const list = await folders();
+    const byKey = new Map(list.folders.map((f) => [f.default_key, f]));
+    expect([...byKey.keys()].sort()).toEqual(['1099s', 'bank_statements', 'bills', 'insurance', 'paychecks', 'receipts', 'tax_returns', 'taxes', 'w2s'].sort());
+    const taxes = byKey.get('taxes')!;
+    for (const key of ['w2s', '1099s', 'tax_returns']) expect(byKey.get(key)!.parent_uuid, key).toBe(taxes.uuid);
+    expect(byKey.get('receipts')!.parent_uuid).toBeNull();
+  });
+
+  it('makes, renames, moves and deletes folders, never into themselves or deeper than five', async () => {
+    const made = await request(app).post('/api/documents/folders').send({ name: 'Old paystubs' }).expect(201);
+    const inner = await request(app).post('/api/documents/folders').send({ name: '2016', parent_uuid: made.body.uuid }).expect(201);
+    expect((await request(app).post('/api/documents/folders').send({ name: '2016', parent_uuid: made.body.uuid })).body.code).toBe('FOLDER_NAME_TAKEN');
+    const cycle = await request(app).patch(`/api/documents/folders/${made.body.uuid}`).send({ parent_uuid: inner.body.uuid });
+    expect([cycle.status, cycle.body.code]).toEqual([400, 'FOLDER_CYCLE']);
+
+    let parent = inner.body.uuid as string;
+    for (const name of ['a', 'b', 'c']) parent = (await request(app).post('/api/documents/folders').send({ name, parent_uuid: parent }).expect(201)).body.uuid;
+    expect((await request(app).post('/api/documents/folders').send({ name: 'd', parent_uuid: parent })).body.code).toBe('FOLDER_TOO_DEEP');
+
+    const renamed = await request(app).patch(`/api/documents/folders/${made.body.uuid}`).send({ name: 'Paystubs before 2020' }).expect(200);
+    expect(renamed.body.name).toBe('Paystubs before 2020');
+
+    // Deleting one moves what is in it up to its parent.
+    const [document] = await upload(['in-2016.pdf'], `?folder=${inner.body.uuid}`);
+    const deleted = await request(app).delete(`/api/documents/folders/${inner.body.uuid}`).expect(200);
+    expect(deleted.body).toMatchObject({ moved_documents: 1, moved_folders: 1 });
+    expect((await request(app).get(`/api/documents/${document!.uuid}`).expect(200)).body.folder_uuid).toBe(made.body.uuid);
+  });
+
+  it('uploads many at once into a folder, lists, files, links and unlinks them', async () => {
+    const paychecks = await folderKeyed('paychecks');
+    const docs = await upload(['2016-01-15.pdf', '2016-01-29.pdf', '2016-02-12.pdf']);
+    expect(docs.map((d) => d.folder_uuid)).toEqual([null, null, null]);
+
+    const unlinked = await request(app).get('/api/documents').query({ linked: 'false', search: '2016-0' }).expect(200);
+    expect(unlinked.body.total).toBe(3);
+
+    await request(app).post('/api/documents/move').send({ document_uuids: docs.map((d) => d.uuid), folder_uuid: paychecks.uuid }).expect(200);
+    const inFolder = await request(app).get('/api/documents').query({ folder: paychecks.uuid }).expect(200);
+    expect((inFolder.body.documents as DocumentResponse[]).map((d) => d.uuid).sort()).toEqual(docs.map((d) => d.uuid).sort());
+
+    const linked = await request(app).post(`/api/documents/${docs[0]!.uuid}/links`).send({ kind: 'paycheck', record_uuid: paycheck.uuid }).expect(200);
+    expect(linked.body.links).toEqual([{ kind: 'paycheck', record_uuid: paycheck.uuid, label: '2016-01-15 · Made-up Co · Robin' }]);
+    // Again changes nothing.
+    expect((await request(app).post(`/api/documents/${docs[0]!.uuid}/links`).send({ kind: 'paycheck', record_uuid: paycheck.uuid }).expect(200)).body.links).toHaveLength(1);
+    const onPaycheck = await request(app).get('/api/documents').query({ kind: 'paycheck', record: paycheck.uuid }).expect(200);
+    expect((onPaycheck.body.documents as DocumentResponse[]).map((d) => d.uuid)).toEqual([docs[0]!.uuid]);
+    expect((await request(app).get(`/api/paychecks/${paycheck.uuid}/attachments`).expect(200)).body.attachments).toHaveLength(1);
+
+    const off = await request(app).delete(`/api/documents/${docs[0]!.uuid}/links/${paycheck.uuid}`).expect(200);
+    expect(off.body.links).toEqual([]);
+  });
+
+  it('refuses another ledger’s record, folder or document', async () => {
+    const theirs = (
+      await other.pool.query<{ uuid: string }>(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Theirs', 'checking', 'cash', 'Asset') RETURNING uuid`)
+    ).rows[0]!;
+    const theirFolder = (await other.pool.query<{ uuid: string }>(`SELECT uuid FROM document_folders WHERE default_key = 'receipts'`)).rows[0]!;
+    const [mine] = await upload(['mine.pdf']);
+    const link = await request(app).post(`/api/documents/${mine!.uuid}/links`).send({ kind: 'account', record_uuid: theirs.uuid });
+    expect([link.status, link.body.code]).toEqual([404, 'RECORD_NOT_FOUND']);
+    const move = await request(app).post('/api/documents/move').send({ document_uuids: [mine!.uuid], folder_uuid: theirFolder.uuid });
+    expect([move.status, move.body.code]).toEqual([404, 'FOLDER_NOT_FOUND']);
+    const into = await request(app).post(`/api/documents/upload?folder=${theirFolder.uuid}`).attach('attachments', pdfSaying('x'), 'x.pdf');
+    expect(into.status).toBe(404);
+  });
+
+  it('puts a record’s upload in its kind’s folder unless it names another', async () => {
+    const paychecks = await folderKeyed('paychecks');
+    const insurance = await folderKeyed('insurance');
+    const byDefault = await request(app).post(`/api/paychecks/${paycheck.uuid}/attachments`).attach('attachments', pdfSaying('stub'), 'stub.pdf').expect(201);
+    const named = await request(app)
+      .post(`/api/paychecks/${paycheck.uuid}/attachments?folder=${insurance.uuid}`)
+      .attach('attachments', pdfSaying('benefits'), 'benefits.pdf')
+      .expect(201);
+    const top = await request(app).post(`/api/paychecks/${paycheck.uuid}/attachments?folder=none`).attach('attachments', pdfSaying('top'), 'top.pdf').expect(201);
+    added.push(...[byDefault, named, top].map((res) => res.body.attachments[0].safe_filename as string));
+    expect(byDefault.body.attachments[0].folder_uuid).toBe(paychecks.uuid);
+    expect(named.body.attachments[0].folder_uuid).toBe(insurance.uuid);
+    expect(top.body.attachments[0].folder_uuid).toBeNull();
+  });
+
+  it('reads a PDF’s text, and deletes a document with its links', async () => {
+    const [document] = await upload(['readable.pdf']);
+    const content = await request(app).get(`/api/documents/${document!.uuid}/content`).expect(200);
+    expect(content.body).toMatchObject({ readable: true, pages: 1, truncated: false });
+    expect(content.body.text).toContain('Made-up paystub readable.pdf');
+
+    await request(app).post(`/api/documents/${document!.uuid}/links`).send({ kind: 'paycheck', record_uuid: paycheck.uuid }).expect(200);
+    await request(app).delete(`/api/documents/${document!.uuid}`).expect(200);
+    expect((await request(app).get(`/api/documents/${document!.uuid}`)).status).toBe(404);
+    expect((await tenant.pool.query('SELECT 1 FROM attachment_links WHERE paycheck_id = $1 AND attachment_id IN (SELECT id FROM attachments WHERE uuid = $2)', [paycheck.id, document!.uuid])).rowCount).toBe(0);
+  });
+});

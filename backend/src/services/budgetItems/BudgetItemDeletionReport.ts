@@ -305,11 +305,11 @@ export async function deletionFacts(
   }
 
   const { rows: attachments } = await sql<AttachmentRow>`
-    SELECT a.uuid, a.name, a.original_filename, a.file_size, a.mime_type, a.date_uploaded, a.budget_item_id,
-           attachment_is_shared(a) AS also_linked
-      FROM attachments a
-     WHERE a.budget_item_id = ANY(${ids}::int[]) AND a.tenant_id = ${currentTenant}
-     ORDER BY a.id
+    SELECT a.uuid, a.name, a.original_filename, a.file_size, a.mime_type, a.date_uploaded, l.budget_item_id,
+           EXISTS (SELECT 1 FROM attachment_links o WHERE o.attachment_id = a.id AND o.id <> l.id) AS also_linked
+      FROM attachment_links l JOIN attachments a ON a.id = l.attachment_id
+     WHERE l.budget_item_id = ANY(${ids}::int[]) AND l.tenant_id = ${currentTenant}
+     ORDER BY a.id, l.budget_item_id
   `.execute(db);
 
   // What goes with them.

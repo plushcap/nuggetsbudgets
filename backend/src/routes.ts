@@ -42,6 +42,7 @@ import { createAdminRoutes } from './routes/admin.js';
 import { createNetWorthRoutes } from './routes/net-worth.js';
 import { createTestDataRoutes } from './routes/test-data.js';
 import { createAttachmentRoutes } from './routes/attachments.js';
+import { createDocumentLibraryRoutes } from './routes/documentLibrary.js';
 import { createBackupRoutes } from './routes/backup.js';
 import { createAdminDatabaseRoutes } from './routes/adminDatabase.js';
 import { createDeploymentSettingsRoutes } from './routes/deploymentSettings.js';
@@ -189,6 +190,8 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
     app.use('/api/admin/test-data', authenticateToken, requireDeploymentAdmin, resolveTenant, requireTenantMember, ids(createTestDataRoutes()));
   }
   app.use('/api/attachments', authenticateToken, resolveTenant, requireTenantMember, ids(createAttachmentRoutes()));
+  // The documents library: every attachment, its folders and the records it is on. Any member's.
+  app.use('/api/documents', authenticateToken, resolveTenant, requireTenantMember, ids(createDocumentLibraryRoutes()));
   // Backup routes are admin-only: restore/download/delete are destructive or
   // exfiltrate the whole database, beyond the shared-read model.
   app.use('/api/backup', authenticateToken, requireDeploymentAdmin, ids(createBackupRoutes(deps)));

@@ -18,6 +18,7 @@ import { SETTINGS_TOOLS } from './settings.js';
 import { RETIREMENT_TOOLS } from './retirement.js';
 import { PAYCHECK_TOOLS } from './paychecks.js';
 import { W2_TOOLS } from './w2s.js';
+import { DOCUMENT_TOOLS } from './documents.js';
 import { PAY_YEAR_TOOLS } from './payYears.js';
 import { TOKEN_ACCESS_TOOLS } from './tokenAccess.js';
 
@@ -41,6 +42,7 @@ export const TOOL_AREAS: readonly { readonly area: string; readonly tools: reado
   { area: 'Retirement', tools: RETIREMENT_TOOLS },
   { area: 'Paychecks', tools: PAYCHECK_TOOLS },
   { area: 'W-2s', tools: W2_TOOLS },
+  { area: 'Documents', tools: DOCUMENT_TOOLS },
   { area: 'Pay years', tools: PAY_YEAR_TOOLS },
   { area: 'MCP access', tools: TOKEN_ACCESS_TOOLS },
 ]);

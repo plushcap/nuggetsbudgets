@@ -82,8 +82,11 @@ describe('delete-transactions against tags and notes written at the same time', 
   const receiptOn = async (transactionId: number) =>
     (
       await tenant.pool.query<{ id: number }>(
-        `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, transaction_id)
-         VALUES ('Receipt', 'r.pdf', 'r.pdf', 'pdf', 'r.pdf', $1) RETURNING id`,
+        `WITH a AS (
+           INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name)
+           VALUES ('Receipt', 'r.pdf', 'r.pdf', 'pdf', 'r.pdf') RETURNING id
+         )
+         INSERT INTO attachment_links (attachment_id, transaction_id) SELECT id, $1 FROM a RETURNING id, attachment_id`,
         [transactionId]
       )
     ).rows[0].id;
@@ -171,7 +174,7 @@ describe('delete-transactions against tags and notes written at the same time', 
     let deleting: ReturnType<typeof startDelete> | undefined;
     let writing: Promise<unknown> | undefined;
     try {
-      await gate.client.query('SELECT 1 FROM attachments WHERE id = $1 FOR UPDATE', [receipt]);
+      await gate.client.query('SELECT 1 FROM attachment_links WHERE id = $1 FOR UPDATE', [receipt]);
       deleting = startDelete(range, previewed);
       const deletePid = await waiterOf(gate.pid);
       writing = write(x, context).catch((err: unknown) => err);

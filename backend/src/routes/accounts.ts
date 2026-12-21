@@ -41,6 +41,9 @@ import {
 import { refuseNulFields } from '../middleware/nulText.js';
 import { getAccountAllocation, getAccountRetirementPlan } from '../services/investments/AccountAllocationService.js';
 
+import { addDocumentRoutes } from './documents.js';
+import { ACCOUNT_DOCUMENTS } from '../services/attachments/documents.js';
+
 const logger = createLogger({ service: 'AccountsRoute' });
 
 /**
@@ -199,6 +202,9 @@ export function createAccountsRoutes(): Router {
     await disconnectAccountFromBank(String(req.params.uuid));
     res.json({ success: true });
   }));
+
+  // Its documents: listed, uploaded (into its kind's folder by default), added as base64.
+  addDocumentRoutes(router, ACCOUNT_DOCUMENTS, logger);
 
   return router;
 }

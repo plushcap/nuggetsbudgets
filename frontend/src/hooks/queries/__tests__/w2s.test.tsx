@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useCreateW2Mutation, useDeleteW2Mutation, useUploadW2AttachmentsMutation } from '../w2s';
+import { useCreateW2Mutation, useDeleteW2Mutation } from '../w2s';
+import { useUploadRecordDocumentsMutation } from '../documents';
 import { useUpdateEmployerMutation } from '../paychecks';
 import { paycheckKeys, w2Keys } from '../keys';
-import { createW2, deleteW2, updateEmployer, uploadW2Attachments } from '../../../services/api';
+import { createW2, deleteW2, updateEmployer, uploadRecordDocuments } from '../../../services/api';
 
 /**
  * The W-2 writes invalidate everything W-2-shaped and the employers, whose `w2_count` they change
@@ -15,7 +16,7 @@ import { createW2, deleteW2, updateEmployer, uploadW2Attachments } from '../../.
 
 vi.mock('../../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../services/api')>();
-  return { ...actual, createW2: vi.fn(), deleteW2: vi.fn(), uploadW2Attachments: vi.fn(), updateEmployer: vi.fn() };
+  return { ...actual, createW2: vi.fn(), deleteW2: vi.fn(), uploadRecordDocuments: vi.fn(), updateEmployer: vi.fn() };
 });
 
 const setup = () => {
@@ -38,7 +39,6 @@ describe('W-2 writes', () => {
   it.each<[string, () => Write, unknown, () => void]>([
     ['a W-2 added', () => useCreateW2Mutation(), {}, () => vi.mocked(createW2).mockResolvedValue({} as never)],
     ['a W-2 deleted', () => useDeleteW2Mutation(), 'w1', () => vi.mocked(deleteW2).mockResolvedValue(undefined)],
-    ['a document uploaded', () => useUploadW2AttachmentsMutation(), { uuid: 'w1', files: [] }, () => vi.mocked(uploadW2Attachments).mockResolvedValue(undefined)],
   ])('invalidates the W-2s and the employers after %s, and leaves the rest of the paychecks alone', async (_what, hook, args, answer) => {
     answer();
     const { client, wrapper } = setup();
@@ -49,6 +49,18 @@ describe('W-2 writes', () => {
     // The W-2s tab's chart adds up every W-2: a deleted one leaves it.
     expect(stale(client, w2Keys.summary({}))).toBe(true);
     expect(stale(client, w2Keys.detail('w1'))).toBe(true);
+    expect(stale(client, paycheckKeys.categories())).toBe(false);
+  });
+
+  it('invalidates the W-2s that show documents after a document is uploaded, and leaves the employers and summary alone', async () => {
+    vi.mocked(uploadRecordDocuments).mockResolvedValue(undefined as never);
+    const { client, wrapper } = setup();
+    const { result } = renderHook(() => useUploadRecordDocumentsMutation(), { wrapper });
+    await result.current.mutateAsync({ kind: 'w2', uuid: 'w1', files: [], folder: undefined });
+    await waitFor(() => expect(stale(client, w2Keys.detail('w1'))).toBe(true));
+    expect(stale(client, w2Keys.list({ page: 1 }))).toBe(true);
+    expect(stale(client, w2Keys.summary({}))).toBe(false);
+    expect(stale(client, paycheckKeys.employers(true))).toBe(false);
     expect(stale(client, paycheckKeys.categories())).toBe(false);
   });
 

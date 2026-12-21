@@ -69,6 +69,9 @@ export * from './paychecks';
 // Re-export all W-2 operations (W-2s and their documents)
 export * from './w2s';
 
+// Re-export the documents library (folders, documents, a record's documents)
+export * from './documents';
+
 // Re-export all pay year operations (each person's tax year: its comparison, closing and reopening)
 export * from './payYears';
 

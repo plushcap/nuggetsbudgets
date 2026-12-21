@@ -25,7 +25,7 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 /** What becomes of each when its split is deleted (deleteSplits). */
 const HANGS_OFF_A_SPLIT: Record<string, string> = {
   annotations: 'moves to the transaction',
-  attachments: 'moves to the transaction',
+  attachment_links: 'moves to the transaction',
   paycheck_deposits: 'moves to the transaction',
   bill_occurrence_transactions: 'goes, once the person knows which bill loses a payment',
   taggings: 'goes',
@@ -158,7 +158,11 @@ describe('the splits of a transaction, kept and removed', () => {
       await deposit(paycheck, first);
       await annotate(first, 'Ask about the modem fee');
       await request(app).put(`/api/transactions/${first.uuid}`).send({ notes: 'Account 12' }).expect(200);
-      const file = await one(`INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, transaction_id) VALUES ('a.pdf', 'a.pdf', '', '', '', $1) RETURNING id`, [first.id]);
+      const file = await one(
+        `WITH a AS (INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name) VALUES ('a.pdf', 'a.pdf', '', '', '') RETURNING id)
+         INSERT INTO attachment_links (attachment_id, transaction_id) SELECT id, $1 FROM a RETURNING attachment_id AS id`,
+        [first.id]
+      );
 
       const again = await split(parent, [{ uuid: second.uuid.toUpperCase(), amount: -59 }, { uuid: first.uuid, amount: -61 }]);
 
@@ -172,7 +176,7 @@ describe('the splits of a transaction, kept and removed', () => {
       expect(await notesOn(first)).toEqual(['Ask about the modem fee']);
       expect(await notesOn(parent)).toEqual([]);
       expect(await notesField(first)).toBe('Account 12');
-      expect(await one('SELECT transaction_id AS id FROM attachments WHERE id = $1', [file.id])).toEqual({ id: first.id });
+      expect(await one('SELECT transaction_id AS id FROM attachment_links WHERE attachment_id = $1', [file.id])).toEqual({ id: first.id });
     });
 
     it('changes the fields the request has, null clearing one, and leaves the rest', async () => {

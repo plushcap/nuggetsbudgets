@@ -3,8 +3,9 @@ import type { ReactNode } from 'react';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useClosePayYearMutation, usePayYearQuery, useReopenPayYearMutation } from '../payYears';
-import { useCreatePaycheckMutation, useUploadPaycheckAttachmentsMutation } from '../paychecks';
-import { useUpdateW2Mutation, useUploadW2AttachmentsMutation } from '../w2s';
+import { useCreatePaycheckMutation } from '../paychecks';
+import { useUpdateW2Mutation } from '../w2s';
+import { useUploadRecordDocumentsMutation } from '../documents';
 import {
   useCreateHouseholdPersonMutation,
   useDeleteSocialSecurityStatementMutation,
@@ -21,9 +22,8 @@ import {
   reopenPayYear,
   updateHouseholdPerson,
   updateW2,
-  uploadPaycheckAttachments,
+  uploadRecordDocuments,
   uploadSocialSecurityStatement,
-  uploadW2Attachments,
 } from '../../../services/api';
 
 /**
@@ -42,9 +42,8 @@ vi.mock('../../../services/api', async (importOriginal) => {
     reopenPayYear: vi.fn(),
     getPayYear: vi.fn(),
     createPaycheck: vi.fn(),
-    uploadPaycheckAttachments: vi.fn(),
+    uploadRecordDocuments: vi.fn(),
     updateW2: vi.fn(),
-    uploadW2Attachments: vi.fn(),
     createHouseholdPerson: vi.fn(),
     updateHouseholdPerson: vi.fn(),
     uploadSocialSecurityStatement: vi.fn(),
@@ -96,10 +95,10 @@ describe('The paycheck and W-2 writes', () => {
 
   it('fetch the pay years again after a paycheck is saved, not after a document is added', async () => {
     vi.mocked(createPaycheck).mockResolvedValue({} as never);
-    vi.mocked(uploadPaycheckAttachments).mockResolvedValue(undefined);
+    vi.mocked(uploadRecordDocuments).mockResolvedValue(undefined);
     const { client, wrapper } = setup();
-    const { result: upload } = renderHook(() => useUploadPaycheckAttachmentsMutation(), { wrapper });
-    await upload.current.mutateAsync({ uuid: 'p1', files: [] });
+    const { result: upload } = renderHook(() => useUploadRecordDocumentsMutation(), { wrapper });
+    await upload.current.mutateAsync({ kind: 'paycheck', uuid: 'p1', files: [], folder: undefined });
     await waitFor(() => expect(stale(client, paycheckKeys.list({ page: 1 }))).toBe(true));
     expect(stale(client, payYearKeys.list({}))).toBe(false);
 
@@ -110,10 +109,10 @@ describe('The paycheck and W-2 writes', () => {
 
   it('fetch the pay years again after a W-2 is saved, not after a document is added', async () => {
     vi.mocked(updateW2).mockResolvedValue({} as never);
-    vi.mocked(uploadW2Attachments).mockResolvedValue(undefined);
+    vi.mocked(uploadRecordDocuments).mockResolvedValue(undefined);
     const { client, wrapper } = setup();
-    const { result: upload } = renderHook(() => useUploadW2AttachmentsMutation(), { wrapper });
-    await upload.current.mutateAsync({ uuid: 'w1', files: [] });
+    const { result: upload } = renderHook(() => useUploadRecordDocumentsMutation(), { wrapper });
+    await upload.current.mutateAsync({ kind: 'w2', uuid: 'w1', files: [], folder: undefined });
     await waitFor(() => expect(stale(client, w2Keys.list({ page: 1 }))).toBe(true));
     expect(stale(client, payYearKeys.list({}))).toBe(false);
 

@@ -309,10 +309,13 @@ describe('Ledger invariants in the schema', () => {
       expect((await pgError(pool.query('DELETE FROM budget_period_items WHERE id = $1', [pi.id]))).code).toBe(RESTRICT);
 
       const shop = await one('INSERT INTO merchants (name) VALUES ($1)', [`Receipt shop ${stamp}`]);
+      const receipt = await one(
+        `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name)
+         VALUES ('r', 'r.pdf', 'r.pdf', 'pdf', 'r.pdf')`
+      );
       await pool.query(
-        `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, merchant_id, budget_item_id)
-         VALUES ('r', 'r.pdf', 'r.pdf', 'pdf', 'r.pdf', $1, $2)`,
-        [shop.id, item.id]
+        'INSERT INTO attachment_links (attachment_id, merchant_id, budget_item_id) VALUES ($1, $2, NULL), ($1, NULL, $3)',
+        [receipt.id, shop.id, item.id]
       );
       expect((await pgError(pool.query('DELETE FROM merchants WHERE id = $1', [shop.id]))).code).toBe(RESTRICT);
       // The merchant route says so, rather than failing.

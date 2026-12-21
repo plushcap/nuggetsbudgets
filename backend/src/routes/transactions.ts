@@ -29,7 +29,6 @@ import {
   createTransaction,
   deleteTransaction,
   transactionDetailOrRefuse,
-  listTransactionAttachments,
   listTransactions,
   listTransactionsPage,
   removeTransactionTag,
@@ -49,6 +48,9 @@ import { setTransactionCategory } from '../services/transactions/categories.js';
  * to the route wrapper, which answers them. The handler runs in the request's tenant
  * transaction, which an answer of 400 or more, or an error, rolls back.
  */
+
+import { addDocumentRoutes } from './documents.js';
+import { TRANSACTION_DOCUMENTS } from '../services/attachments/documents.js';
 
 const logger = createLogger({ service: 'TransactionsRoute' });
 
@@ -149,11 +151,6 @@ export function createTransactionsRoutes(): Router {
     res.json({ message: 'Transaction deleted successfully' });
   }));
 
-  // Get attachments for a transaction
-  router.get('/:uuid/attachments', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    res.json({ attachments: await listTransactionAttachments(String(req.params.uuid)) });
-  }));
-
   // Split a transaction into multiple budget allocations (or re-split one). The body is
   // checked by transactionSplitSchema: two splits or more, each amount whole cents.
   router.post('/:uuid/split', validateBody(transactionSplitSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
@@ -172,6 +169,9 @@ export function createTransactionsRoutes(): Router {
     const { unlink_bills: unlinkBills } = parsedQuery(req, transactionUnsplitQuerySchema);
     res.json(await unsplitTransaction(String(req.params.uuid), { unlinkBills }));
   }));
+
+  // Its documents: listed, uploaded (into its kind's folder by default), added as base64.
+  addDocumentRoutes(router, TRANSACTION_DOCUMENTS, logger);
 
   return router;
 }

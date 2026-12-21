@@ -2,8 +2,8 @@
  * W-2s (/api/w2s): each employer's statement of a household person's pay and withholding for a
  * tax year, as its boxes and lines, and its documents. Every answer is parsed with its
  * `@nuggets/shared` schema (w2s.ts there), so amounts are numbers and a drift from the contract
- * shows in development and the tests. A document is opened and deleted through the attachment
- * routes every attachment shares (`deleteAttachment`).
+ * shows in development and the tests. A document is uploaded, opened and deleted through the
+ * documents library's calls (documents.ts).
  */
 import type { z } from 'zod';
 import {
@@ -22,7 +22,7 @@ import {
   type w2CreateSchema,
   type w2UpdateSchema,
 } from '@nuggets/shared';
-import { apiDelete, apiGet, apiPost, apiPostFormData, apiPut } from './base';
+import { apiDelete, apiGet, apiPost, apiPut } from './base';
 import { parseAnswer } from './parseAnswer';
 
 /** What POST /api/w2s takes, as sent: a box left out is 0, a checkbox unchecked. */
@@ -67,12 +67,3 @@ export const deleteW2 = async (uuid: string): Promise<void> => {
 export const getW2Attachments = async (uuid: string): Promise<AttachmentListResponse> =>
   parseAnswer(attachmentListResponseSchema, await apiGet<unknown>(`/w2s/${uuid}/attachments`), 'W-2 attachments');
 
-/**
- * Upload documents to a W-2 (multipart, the files as `attachments`, as a paycheck's upload takes
- * them). Only that it worked is read: the list is fetched again after it.
- */
-export const uploadW2Attachments = async (uuid: string, files: readonly File[]): Promise<void> => {
-  const formData = new FormData();
-  files.forEach((file) => formData.append('attachments', file));
-  await apiPostFormData<unknown>(`/w2s/${uuid}/attachments`, formData);
-};

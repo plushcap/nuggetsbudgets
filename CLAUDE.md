@@ -415,15 +415,17 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   a Postgres 18 builtin; all environments run `postgres:18`. Existing rows were backfilled
   from v4 to v7, so the whole table sorts in creation order by `uuid`.
 - Soft-delete with flags (`hide_account`, `close_account`); avoid hard `DELETE`.
-- **An attachment goes with its last owner.** It can be on several things at once
-  (`attachment_is_shared`, the one definition). A deleted transaction, holding event, paycheck or
-  W-2 comes off its shared attachments (`detach_shared_attachments`, a `BEFORE DELETE` trigger) and
-  takes only its own, by cascade; a service that removes the files reads which rows went after the
-  delete (`deleteRecordRow`); the files a transaction's or an account's delete leaves go in the
-  daily retention job (`purgeOrphanAttachmentFiles`). Deleting the attachment itself
-  (`DELETE /api/attachments/:uuid`) takes it from everything. A split that goes leaves
-  its attachments to the parent. A new owner column goes in `attachment_is_shared`, and its
-  table, if it cascades, gets the trigger (`attachmentOwners.db.test.ts`).
+- **A document outlives its records.** Every uploaded file is a document of the ledger's library
+  (`attachments`, the Documents page), in a folder (`document_folders`) or none, and on any number
+  of records through `attachment_links` (one record column per row). Deleting a record takes its
+  links, never the document (cascade for a transaction, holding event, paycheck, W-2 or account; a
+  budget item, merchant or goal is refused while one is on it); a split that goes, or a merchant
+  merged away, moves its links to what stays (`moveDocumentLinks`). Only deleting the document
+  (`DELETE /api/documents/:uuid` or `/api/attachments/:uuid`) removes its file; files no row names
+  go in the daily retention job (`purgeOrphanAttachmentFiles`). A file is stored sealed
+  (`services/attachments/fileEncryption.ts`), read through `readStoredFile`, and goes into a
+  backup decrypted, inside the age file. A new record kind gets a column in `attachment_links`
+  and its CHECK, `KIND_FIELDS` and `DOCUMENT_RECORD_KINDS` (`attachmentOwners.db.test.ts`).
 
 ### Security (financial app)
 - Parameterized queries only (Kysely / `sql` templates). Never interpolate input into

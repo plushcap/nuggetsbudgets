@@ -1,6 +1,6 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
-  getAttachmentsByTransaction, uploadAttachments, deleteAttachment,
+  getAttachmentsByTransaction,
 } from '../../services/api';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
@@ -17,28 +17,5 @@ export function useTransactionAttachmentsQuery(transactionUuid: string | undefin
     queryFn: () => getAttachmentsByTransaction(transactionUuid as string),
     enabled: !!transactionUuid,
     ...options,
-  });
-}
-
-/** Upload attachments (multipart). Invalidates the transaction's attachments. */
-export function useUploadAttachmentsMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ formData }: { transactionUuid: string; formData: FormData }) => uploadAttachments(formData),
-    meta: { errorMessage: 'Failed to upload attachments' },
-    onSuccess: (_d, { transactionUuid }) => {
-      void qc.invalidateQueries({ queryKey: attachmentKeys.byTransaction(transactionUuid) });
-    },
-  });
-}
-
-/** Delete an attachment. Invalidates the transaction's attachments. */
-export function useDeleteAttachmentMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ attachmentUuid }: { transactionUuid: string; attachmentUuid: string }) => deleteAttachment(attachmentUuid),
-    onSuccess: (_d, { transactionUuid }) => {
-      void qc.invalidateQueries({ queryKey: attachmentKeys.byTransaction(transactionUuid) });
-    },
   });
 }

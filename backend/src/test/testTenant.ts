@@ -5,6 +5,7 @@ import { shareSchemaChangeLockInTransaction, withSchemaChangeLockShared } from '
 import { initializeSecrets } from '../utils/docker-secrets.js';
 import { servingRolePassword } from '../db/servingRole.js';
 import { PAYCHECK_DEFAULTS_SEED_SQL, paycheckDefaultsSeedParameter } from '../services/paychecks/defaults.js';
+import { DOCUMENT_FOLDERS_SEED_SQL, documentFolderSeedParameter } from '../services/attachments/library.js';
 import { violates } from '../utils/errors.js';
 
 /**
@@ -168,6 +169,8 @@ export async function createTestTenant(label: string): Promise<TestTenant> {
       // Its default paycheck categories, as a new ledger gets them.
       await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [String(tenantId)]);
       await client.query(PAYCHECK_DEFAULTS_SEED_SQL, [paycheckDefaultsSeedParameter()]);
+      // And its default document folders.
+      await client.query(DOCUMENT_FOLDERS_SEED_SQL, [documentFolderSeedParameter()]);
       await client.query(`SELECT set_config('app.current_tenant_id', '', true)`);
       await client.query('COMMIT');
     } catch (err) {

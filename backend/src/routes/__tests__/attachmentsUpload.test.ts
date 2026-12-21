@@ -10,8 +10,8 @@ import { UPLOAD_DIR } from '../../services/attachments/AttachmentService.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 // Attachment upload/delete integration test (requires Postgres test DB).
-// Exercises the finished upload/delete pipeline and the holding_event FK arm
-// (attachments.holding_event_id).
+// Exercises the finished upload/delete pipeline and the holding_event arm of a document's links
+// (attachment_links.holding_event_id).
 describe('Attachments upload API', () => {
   let app: Express;
   let pool: Pool;
@@ -60,7 +60,8 @@ describe('Attachments upload API', () => {
 
     expect(res.body.attachments).toHaveLength(1);
     const att = res.body.attachments[0];
-    expect(att.holding_event_id).toBe(holdingEventId);
+    const link = await pool.query('SELECT a.uuid FROM attachment_links l JOIN attachments a ON a.id = l.attachment_id WHERE l.holding_event_id = $1', [holdingEventId]);
+    expect(link.rows.map((r) => r.uuid)).toContain(att.uuid);
     expect(att.name).toBe('Trade confirmation');
     expect(att.file_extension).toBe('pdf');
     expect(att.safe_filename).toContain(att.uuid);
@@ -172,9 +173,9 @@ describe('Attachments upload API', () => {
     await request(app).delete('/api/attachments/00000000-0000-0000-0000-000000000000').expect(404);
   });
 
-  it('cascades: deleting the holding event removes its attachments (FK ON DELETE CASCADE)', async () => {
+  it('keeps the document when its holding event is deleted, taking only the link', async () => {
     // A fee event is a standalone holding_event with no dependent tax_lot, so it
-    // can be hard-deleted to observe the attachment cascade in isolation.
+    // can be hard-deleted to observe the link's cascade in isolation.
     await request(app).post('/api/investments/events/fee').send({ account_uuid: accountUuid, fee_type: 'advisory', amount: 1, event_date: '2025-02-01' }).expect(201);
     const fee = await pool.query(`SELECT id FROM holding_events WHERE account_id = $1 AND event_type = 'fee' ORDER BY id DESC LIMIT 1`, [accountId]);
     const feeEventId = fee.rows[0].id;
@@ -189,7 +190,10 @@ describe('Attachments upload API', () => {
 
     await pool.query('DELETE FROM holding_events WHERE id = $1', [feeEventId]);
 
-    const row = await pool.query('SELECT uuid FROM attachments WHERE uuid = $1', [att.uuid]);
-    expect(row.rowCount).toBe(0);
+    const row = await pool.query(
+      'SELECT (SELECT count(*)::int FROM attachment_links l WHERE l.attachment_id = a.id) AS links FROM attachments a WHERE a.uuid = $1',
+      [att.uuid]
+    );
+    expect(row.rows).toEqual([{ links: 0 }]);
   });
 });

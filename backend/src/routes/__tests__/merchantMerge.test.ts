@@ -37,8 +37,11 @@ describe('Merging and replacing merchants', () => {
     const snacks = await one<{ id: number }>(`INSERT INTO budget_items (name) VALUES ('Snacks') RETURNING id`);
 
     const attachment = await one<{ id: number }>(
-      `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, merchant_id)
-       VALUES ('Receipt', 'r.pdf', 'r.pdf', 'pdf', 'r.pdf', $1) RETURNING id`, [source.id]);
+      `WITH a AS (
+         INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name)
+         VALUES ('Receipt', 'r.pdf', 'r.pdf', 'pdf', 'r.pdf') RETURNING *
+       ), l AS (INSERT INTO attachment_links (attachment_id, merchant_id) SELECT id, $1 FROM a)
+       SELECT id FROM a`, [source.id]);
     const rule = await one<{ id: number }>(
       `INSERT INTO budget_item_matching_rules (budget_item_id, merchant_id, method, matching_text)
        VALUES ($1, $2, 'contains', 'CORNER') RETURNING id`, [groceries.id, source.id]);
@@ -53,7 +56,7 @@ describe('Merging and replacing merchants', () => {
     await request(app).post(`/api/merchants/${source.uuid}/merge`).send({ targetMerchantUuid: target.uuid }).expect(200);
 
     expect(await all(`SELECT id FROM merchants WHERE id = $1`, [source.id])).toEqual([]);
-    expect(await one(`SELECT merchant_id FROM attachments WHERE id = $1`, [attachment.id])).toEqual({ merchant_id: target.id });
+    expect(await one(`SELECT merchant_id FROM attachment_links WHERE attachment_id = $1`, [attachment.id])).toEqual({ merchant_id: target.id });
     expect(await one(`SELECT merchant_id FROM budget_item_matching_rules WHERE id = $1`, [rule.id])).toEqual({ merchant_id: target.id });
     const usage = await all<{ budget_item_id: number; usage_count: number; last_used_date: Date }>(
       `SELECT budget_item_id, usage_count, last_used_date FROM budget_item_usage_history WHERE merchant_id IN ($1, $2) ORDER BY budget_item_id`,
@@ -78,8 +81,11 @@ describe('Merging and replacing merchants', () => {
       `INSERT INTO transactions (account_id, merchant_id, amount, type, transaction_date, description) VALUES ($1, $2, -5.00, 'expense', '2026-10-01', 'Rebalance')`,
       [account.id, doomed.id]);
     const attachment = await one<{ id: number }>(
-      `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, merchant_id)
-       VALUES ('Statement', 's.pdf', 's.pdf', 'pdf', 's.pdf', $1) RETURNING id`, [doomed.id]);
+      `WITH a AS (
+         INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name)
+         VALUES ('Statement', 's.pdf', 's.pdf', 'pdf', 's.pdf') RETURNING *
+       ), l AS (INSERT INTO attachment_links (attachment_id, merchant_id) SELECT id, $1 FROM a)
+       SELECT id FROM a`, [doomed.id]);
     await tenant.pool.query(
       `INSERT INTO budget_item_matching_rules (budget_item_id, merchant_id, method, matching_text) VALUES ($1, $2, 'contains', 'ADJ')`,
       [fees.id, doomed.id]);
@@ -91,7 +97,7 @@ describe('Merging and replacing merchants', () => {
     await request(app).delete(`/api/merchants/${doomed.uuid}`).send({ replacementMerchantId: replacement.uuid }).expect(204);
 
     expect(await one(`SELECT count(*)::int AS n FROM transactions WHERE merchant_id = $1`, [replacement.id])).toEqual({ n: 1 });
-    expect(await one(`SELECT merchant_id FROM attachments WHERE id = $1`, [attachment.id])).toEqual({ merchant_id: replacement.id });
+    expect(await one(`SELECT merchant_id FROM attachment_links WHERE attachment_id = $1`, [attachment.id])).toEqual({ merchant_id: replacement.id });
     expect(await all(`SELECT budget_item_id, usage_count FROM budget_item_usage_history WHERE budget_item_id = $1`, [fees.id]))
       .toEqual([{ budget_item_id: fees.id, usage_count: 3 }]);
     expect(await all(`SELECT id FROM budget_item_matching_rules WHERE budget_item_id = $1`, [fees.id])).toEqual([]);
@@ -105,12 +111,15 @@ describe('Merging and replacing merchants', () => {
     const doomed = await one<{ id: number; uuid: string }>(`INSERT INTO merchants (name) VALUES ('Unused') RETURNING id, uuid`);
     const replacement = await one<{ id: number; uuid: string }>(`INSERT INTO merchants (name) VALUES ('Used') RETURNING id, uuid`);
     const attachment = await one<{ id: number }>(
-      `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, merchant_id)
-       VALUES ('Contract', 'c.pdf', 'c.pdf', 'pdf', 'c.pdf', $1) RETURNING id`, [doomed.id]);
+      `WITH a AS (
+         INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name)
+         VALUES ('Contract', 'c.pdf', 'c.pdf', 'pdf', 'c.pdf') RETURNING *
+       ), l AS (INSERT INTO attachment_links (attachment_id, merchant_id) SELECT id, $1 FROM a)
+       SELECT id FROM a`, [doomed.id]);
 
     await request(app).delete(`/api/merchants/${doomed.uuid}`).send({ replacementMerchantId: replacement.uuid }).expect(204);
 
-    expect(await one(`SELECT merchant_id FROM attachments WHERE id = $1`, [attachment.id])).toEqual({ merchant_id: replacement.id });
+    expect(await one(`SELECT merchant_id FROM attachment_links WHERE attachment_id = $1`, [attachment.id])).toEqual({ merchant_id: replacement.id });
   });
 
   // The uuids were compared as text, but the database reads them in any case: the same

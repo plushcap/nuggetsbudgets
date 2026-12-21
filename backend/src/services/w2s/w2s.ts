@@ -243,19 +243,17 @@ export function updateW2(uuid: string, body: W2UpdateBody, actor: W2Actor): Prom
 }
 
 /** A W-2's documents (the form, or its W-2c): services/attachments/documents.ts, routes/documents.ts. */
-export const W2_DOCUMENTS: DocumentRecord = { column: 'w2_id', notFound: w2NotFound, noun: 'W-2', logKey: 'w2Id' };
+export const W2_DOCUMENTS: DocumentRecord = { kind: 'w2', notFound: w2NotFound, noun: 'W-2', logKey: 'w2Id' };
 
 /**
- * DELETE /api/w2s/:uuid, in the caller's transaction: the W-2, with its lines and its attachments'
- * rows (one on something else too stays there). Answers the stored file names of those that went,
- * for the caller to remove once this has committed (deleteWithDocuments).
+ * DELETE /api/w2s/:uuid, in the caller's transaction: the W-2, with its lines. Its documents stay in
+ * the library, no longer on it.
  */
-export async function deleteW2(uuid: string): Promise<string[]> {
+export async function deleteW2(uuid: string): Promise<void> {
   const w2 = await lockedW2(uuid);
   await assertPayYearsOpen([{ personId: w2.person_id, taxYear: w2.tax_year }]);
-  const files = await deleteRecordRow(W2_DOCUMENTS, w2.id);
-  logger.info({ w2Id: w2.id, attachments: files.length }, 'W-2 deleted');
-  return files;
+  await deleteRecordRow(W2_DOCUMENTS, w2.id);
+  logger.info({ w2Id: w2.id }, 'W-2 deleted');
 }
 
 // ---------------------------------------------------------------------------
@@ -300,7 +298,7 @@ async function listItems(ids: readonly number[]): Promise<Array<W2ListItem & { i
     ])
     .select((eb) => [
       eb.selectFrom('w2_lines as l').whereRef('l.w2_id', '=', 'w.id').select(sql<number>`count(*)::int`.as('n')).as('line_count'),
-      eb.selectFrom('attachments as a').whereRef('a.w2_id', '=', 'w.id').select(sql<number>`count(*)::int`.as('n')).as('attachment_count'),
+      eb.selectFrom('attachment_links as a').whereRef('a.w2_id', '=', 'w.id').select(sql<number>`count(*)::int`.as('n')).as('attachment_count'),
     ])
     .where('w.id', 'in', [...ids])
     .execute();

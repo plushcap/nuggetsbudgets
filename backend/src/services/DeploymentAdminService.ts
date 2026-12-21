@@ -4,6 +4,7 @@ import type { DB } from '../db/schema.generated.js';
 import { ControlPlaneError } from './controlPlaneErrors.js';
 import { assertMayAddTenant } from '../db/servingRole.js';
 import { seedPaycheckCategoryDefaults } from './paychecks/defaults.js';
+import { seedDocumentFolderDefaults } from './attachments/library.js';
 import { errorCode, errorConstraint, violates } from '../utils/errors.js';
 
 /**
@@ -67,6 +68,7 @@ export async function bootstrapFirstAdmin(
       .returning('id')
       .executeTakeFirstOrThrow();
     await seedPaycheckCategoryDefaults(trx, tenant.id);
+    await seedDocumentFolderDefaults(trx, tenant.id);
   }
 
   await trx

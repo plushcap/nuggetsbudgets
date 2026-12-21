@@ -495,18 +495,3 @@ export async function getTransactionDetail(uuid: string): Promise<TransactionDet
   return { ...row, split_children, closed_period_name: closedPeriodName, ...categories.get(transactionId) };
 }
 
-/** A transaction's attachments, newest first; a 404 refusal when there is no such transaction. */
-export async function listTransactionAttachments(uuid: string) {
-  const transactionId = await transactionIdByUuid(uuid);
-  if (!transactionId) throw notFound('Transaction not found');
-  return getDb()
-    .selectFrom('attachments')
-    .select([
-      'uuid', 'name', 'original_filename', 'safe_filename', 'file_extension',
-      'file_size', 'mime_type', 'date_uploaded', 'bill_date', 'notes',
-      'attachment_type', 'created_at'
-    ])
-    .where('transaction_id', '=', transactionId)
-    .orderBy('created_at', 'desc')
-    .execute();
-}

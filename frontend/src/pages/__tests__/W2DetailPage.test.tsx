@@ -15,7 +15,7 @@ import W2DetailPage from '../W2DetailPage';
 /**
  * One W-2: its boxes as printed, box 12's codes by what they report, box 14's and boxes 15-20's
  * lines, the facts (box b, box 13, a W-2c), its documents (upload, open, delete), and its delete,
- * which asks first and takes its documents with it.
+ * which asks first and leaves its documents in the library.
  */
 
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() }, toast: { success: vi.fn(), error: vi.fn() } }));
@@ -58,6 +58,7 @@ const record = w2({
 let api: ReturnType<typeof mockApi>;
 const show = (routes: Record<string, ApiRoute> = {}) => {
   api = mockApi({
+    'GET /documents/folders': { folders: [], unfiled: 0, total: 0 },
     'GET /settings/general': [],
     'GET /w2s/:uuid': record,
     'GET /w2s/:uuid/attachments': { attachments: [doc] },
@@ -114,7 +115,7 @@ describe('A W-2', () => {
     expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', `/paychecks/w2s/${record.uuid}/edit`);
   });
 
-  it('deletes it after asking, saying its documents go too, and goes back to the list without reading it again', async () => {
+  it('deletes it after asking, saying its documents stay, and goes back to the list without reading it again', async () => {
     const user = userEvent.setup();
     let deleted = false;
     show({
@@ -129,7 +130,7 @@ describe('A W-2', () => {
     await screen.findByText('w2-2025.pdf');
     await user.click(await screen.findByRole('button', { name: 'Delete' }));
     const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveTextContent('Delete Robin’s 2025 W-2 from Acme Corp, with its boxes and lines? Its document goes too.');
+    expect(dialog).toHaveTextContent('Delete Robin’s 2025 W-2 from Acme Corp, with its boxes and lines? Its document stays in Documents.');
     // Nothing is deleted until it is confirmed.
     expect(api.calls('DELETE /w2s/:uuid')).toHaveLength(0);
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }));

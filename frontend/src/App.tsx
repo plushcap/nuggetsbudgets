@@ -51,6 +51,7 @@ const PaycheckDetailPage = lazy(() => import('./pages/PaycheckDetailPage'));
 const AddPaycheckPage = lazy(() => import('./pages/AddPaycheckPage'));
 const EditPaycheckPage = lazy(() => import('./pages/EditPaycheckPage'));
 const W2sPage = lazy(() => import('./pages/W2sPage'));
+const DocumentsPage = lazy(() => import('./pages/DocumentsPage'));
 const W2DetailPage = lazy(() => import('./pages/W2DetailPage'));
 const AddW2Page = lazy(() => import('./pages/AddW2Page'));
 const EditW2Page = lazy(() => import('./pages/EditW2Page'));
@@ -163,6 +164,7 @@ function App() {
                 <Route path="/paychecks/w2s/new" element={<AddW2Page />} />
                 <Route path="/paychecks/w2s/:uuid" element={<W2DetailPage />} />
                 <Route path="/paychecks/w2s/:uuid/edit" element={<EditW2Page />} />
+                <Route path="/documents" element={<DocumentsPage />} />
                 <Route path="/paychecks/pay-years" element={<PayYearsPage />} />
                 <Route path="/paychecks/pay-years/:personUuid/:year" element={<PayYearPage />} />
                 <Route path="/tasks" element={<TasksPage />} />

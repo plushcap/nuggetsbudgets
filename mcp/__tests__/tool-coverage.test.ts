@@ -68,6 +68,9 @@ const TAG_RULE2 = U(33);
 const EXPENSE_CATEGORY = U(34);
 const PAYCHECK_RULE = U(35);
 const W2 = U(36);
+const DOCUMENT = U(40);
+const DOCUMENT2 = U(41);
+const FOLDER = U(42);
 
 /** A tag rule's conditions with a leaf of each kind a transactions rule takes, two groups deep. */
 const TRANSACTION_CONDITIONS = {
@@ -2094,6 +2097,72 @@ const CASES: Record<string, ToolCase[]> = {
       args: { uuid: W2, file_name: 'w2-2025.pdf', content_base64: 'JVBERi0xLjQK', notes: 'From the portal' },
       calls: [send('POST', `/api/w2s/${W2}/attachments/base64`, { file_name: 'w2-2025.pdf', content_base64: 'JVBERi0xLjQK', notes: 'From the portal' })],
       rejects: [{ content_base64: '' }, { file_name: '' }],
+    },
+  ],
+  // ---------------------------------------------------------------- documents
+  list_document_folders: [{ args: {}, calls: [get('/api/documents/folders')] }],
+  list_documents: [
+    { args: {}, calls: [get('/api/documents')] },
+    {
+      label: 'a folder’s, by name, not yet linked, a page',
+      args: { folderUuid: FOLDER, search: 'stub', linked: false, page: 2, limit: 100 },
+      calls: [get('/api/documents', { folder: FOLDER, search: 'stub', linked: 'false', page: '2', limit: '100' })],
+      rejects: [{ limit: 201 }, { folderUuid: 'top' }],
+    },
+    { label: 'the top’s', args: { folderUuid: 'none' }, calls: [get('/api/documents', { folder: 'none' })] },
+    {
+      label: 'one record’s',
+      args: { kind: 'paycheck', recordUuid: PAYCHECK },
+      calls: [get('/api/documents', { kind: 'paycheck', record: PAYCHECK })],
+      rejects: [{ kind: 'invoice' }],
+    },
+  ],
+  get_document: [{ args: { uuid: DOCUMENT }, calls: [get(`/api/documents/${DOCUMENT}`)] }],
+  read_document: [{ args: { uuid: DOCUMENT }, calls: [get(`/api/documents/${DOCUMENT}/content`)] }],
+  link_document: [
+    {
+      args: { uuid: DOCUMENT, kind: 'paycheck', record_uuid: PAYCHECK },
+      calls: [send('POST', `/api/documents/${DOCUMENT}/links`, { kind: 'paycheck', record_uuid: PAYCHECK })],
+      rejects: [{ kind: 'invoice' }],
+    },
+  ],
+  unlink_document: [
+    {
+      args: { uuid: DOCUMENT, record_uuid: TXN },
+      calls: [send('DELETE', `/api/documents/${DOCUMENT}/links/${TXN}`)],
+    },
+  ],
+  file_documents: [
+    {
+      args: { document_uuids: [DOCUMENT, DOCUMENT2], folder_uuid: FOLDER },
+      calls: [send('POST', '/api/documents/move', { document_uuids: [DOCUMENT, DOCUMENT2], folder_uuid: FOLDER })],
+      rejects: [{ document_uuids: [] }],
+    },
+    {
+      label: 'to the top',
+      args: { document_uuids: [DOCUMENT], folder_uuid: null },
+      calls: [send('POST', '/api/documents/move', { document_uuids: [DOCUMENT], folder_uuid: null })],
+    },
+  ],
+  update_document: [
+    {
+      args: { uuid: DOCUMENT, name: 'Paystub 2016-01-15', notes: null, folder_uuid: FOLDER },
+      calls: [send('PATCH', `/api/documents/${DOCUMENT}`, { name: 'Paystub 2016-01-15', notes: null, folder_uuid: FOLDER })],
+      rejects: [{ name: '' }],
+    },
+  ],
+  add_document: [
+    {
+      args: { file_name: 'stub-2016-01-15.pdf', content_base64: 'JVBERi0xLjQK', folder_uuid: FOLDER },
+      calls: [send('POST', '/api/documents/base64', { file_name: 'stub-2016-01-15.pdf', content_base64: 'JVBERi0xLjQK', folder_uuid: FOLDER })],
+      rejects: [{ content_base64: '' }, { file_name: '' }],
+    },
+  ],
+  create_document_folder: [
+    {
+      args: { name: 'Pay stubs 2016', parent_uuid: FOLDER },
+      calls: [send('POST', '/api/documents/folders', { name: 'Pay stubs 2016', parent_uuid: FOLDER })],
+      rejects: [{ name: '' }],
     },
   ],
   // ---------------------------------------------------------------- pay years
