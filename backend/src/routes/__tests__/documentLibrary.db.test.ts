@@ -126,6 +126,42 @@ describe('the documents library', () => {
     expect((await request(app).get(`/api/documents/${document!.uuid}`).expect(200)).body.folder_uuid).toBe(made.body.uuid);
   });
 
+  it('keeps folders in the order people put them: dragged to a place, into another, or out of a deleted one', async () => {
+    const make = async (name: string, parent_uuid?: string) =>
+      (await request(app).post('/api/documents/folders').send({ name, parent_uuid }).expect(201)).body as DocumentFolder;
+    const order = async (parent: string) => (await folders()).folders.filter((f) => f.parent_uuid === parent).map((f) => f.name);
+    const box = await make('Made-up box');
+    // New ones go last, whatever their names.
+    for (const name of ['Cherry', 'Apple', 'Banana']) await make(name, box.uuid);
+    expect(await order(box.uuid)).toEqual(['Cherry', 'Apple', 'Banana']);
+    const byName = async (name: string) => (await folders()).folders.find((f) => f.parent_uuid === box.uuid && f.name === name)!;
+
+    // Dragged to a place among its siblings; past the end is last.
+    await request(app).patch(`/api/documents/folders/${(await byName('Banana')).uuid}`).send({ position: 0 }).expect(200);
+    expect(await order(box.uuid)).toEqual(['Banana', 'Cherry', 'Apple']);
+    await request(app).patch(`/api/documents/folders/${(await byName('Banana')).uuid}`).send({ position: 99 }).expect(200);
+    expect(await order(box.uuid)).toEqual(['Cherry', 'Apple', 'Banana']);
+
+    // Dropped into another folder: last there, unless it says where.
+    const other = await make('Made-up shelf');
+    await make('Zebra', other.uuid);
+    await make('Yak', other.uuid);
+    await request(app).patch(`/api/documents/folders/${(await byName('Cherry')).uuid}`).send({ parent_uuid: other.uuid }).expect(200);
+    expect(await order(other.uuid)).toEqual(['Zebra', 'Yak', 'Cherry']);
+    await request(app).patch(`/api/documents/folders/${(await byName('Apple')).uuid}`).send({ parent_uuid: other.uuid, position: 1 }).expect(200);
+    expect(await order(other.uuid)).toEqual(['Zebra', 'Apple', 'Yak', 'Cherry']);
+
+    // A renamed folder keeps its place.
+    const yak = (await folders()).folders.find((f) => f.name === 'Yak')!;
+    await request(app).patch(`/api/documents/folders/${yak.uuid}`).send({ name: 'Aardvark' }).expect(200);
+    expect(await order(other.uuid)).toEqual(['Zebra', 'Apple', 'Aardvark', 'Cherry']);
+
+    // A deleted folder's folders go after those already in its parent, in their order.
+    await request(app).delete(`/api/documents/folders/${other.uuid}`).expect(200);
+    expect((await folders()).folders.filter((f) => f.parent_uuid === null).map((f) => f.name).slice(-4)).toEqual(['Zebra', 'Apple', 'Aardvark', 'Cherry']);
+    expect((await request(app).patch(`/api/documents/folders/${box.uuid}`).send({ position: -1 })).status).toBe(400);
+  });
+
   it('uploads many at once into a folder, lists, files, links and unlinks them', async () => {
     const paychecks = await folderKeyed('paychecks');
     const docs = await upload(['2016-01-15.pdf', '2016-01-29.pdf', '2016-02-12.pdf']);

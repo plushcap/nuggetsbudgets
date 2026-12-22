@@ -125,6 +125,11 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
   **Upgrading:** each existing attachment becomes a document on the records it was on, outside
   any folder.
+- **Arrange the document folders.** Drag a folder by its row on the Documents page: drop it on
+  another folder's top or bottom edge to put it above or below, on its middle to put it inside,
+  or on **Not in a folder** to bring it to the top level. Each folder's menu also has **Move up**,
+  **Move down** and **Move to the top level**. Folders keep the order you give them; a new one goes
+  last.
 - **Change a split without removing it.** In a transaction's split editor each split has
   **Change**, for its amount, budget item, category and tags; before, you removed it and added
   another. `POST /api/transactions/:uuid/split` and the `split_transaction` MCP tool take each

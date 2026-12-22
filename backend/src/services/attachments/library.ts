@@ -96,6 +96,7 @@ export async function listFolders(): Promise<DocumentFolderListResponse> {
       'f.default_key',
       (eb) => eb.selectFrom('attachments as a').whereRef('a.folder_id', '=', 'f.id').select(sql<number>`count(*)::int`.as('n')).as('document_count'),
     ])
+    .orderBy('f.sort_order')
     .orderBy('f.name')
     .orderBy('f.id')
     .execute();
@@ -194,19 +195,56 @@ async function folderAnswer(id: number): Promise<DocumentFolder> {
   return { ...folder, document_count: folder.document_count ?? 0 };
 }
 
+/** The folders in `parentId` (the top for null), in their order. */
+async function folderIdsIn(parentId: number | null): Promise<number[]> {
+  const rows = await getDb()
+    .selectFrom('document_folders')
+    .select('id')
+    .where((eb) => (parentId === null ? eb('parent_id', 'is', null) : eb('parent_id', '=', parentId)))
+    .orderBy('sort_order')
+    .orderBy('name')
+    .orderBy('id')
+    .execute();
+  return rows.map((row) => row.id);
+}
+
+/** The place after the last folder in `parentId`. */
+const nextPlaceIn = (parentId: number | null) =>
+  sql<number>`(SELECT COALESCE(MAX(sort_order) + 1, 0) FROM document_folders WHERE parent_id IS NOT DISTINCT FROM ${parentId}::int)`;
+
+/** The folders `ids` numbered 0, 1, 2, … in that order (only those whose place changes are written). */
+async function numberInOrder(ids: readonly number[]): Promise<void> {
+  if (ids.length === 0) return;
+  await sql`
+    UPDATE document_folders f SET sort_order = (o.place - 1)::int
+      FROM unnest(${[...ids]}::int[]) WITH ORDINALITY AS o(id, place)
+     WHERE f.id = o.id AND f.sort_order <> (o.place - 1)::int`.execute(getDb());
+}
+
 /** POST /api/documents/folders: a folder, at the top or in another. */
 export async function createFolder(input: { name: string; parent_uuid?: string | null | undefined }): Promise<DocumentFolder> {
   await lockFolderTree();
   const parentId = await folderIdOf(input.parent_uuid);
   if (parentId !== null && (await ancestry(parentId)).length >= DOCUMENT_FOLDER_MAX_DEPTH) throw tooDeep();
   const row = await namedOnce(input.name, () =>
-    getDb().insertInto('document_folders').values({ name: input.name, parent_id: parentId }).returning('id').executeTakeFirstOrThrow()
+    getDb()
+      .insertInto('document_folders')
+      .values({ name: input.name, parent_id: parentId, sort_order: nextPlaceIn(parentId) })
+      .returning('id')
+      .executeTakeFirstOrThrow()
   );
   return folderAnswer(row.id);
 }
 
-/** PATCH /api/documents/folders/:uuid: renamed, or moved (never into itself or a folder under it). */
-export async function updateFolder(uuid: string, input: { name?: string | undefined; parent_uuid?: string | null | undefined }): Promise<DocumentFolder> {
+/**
+ * PATCH /api/documents/folders/:uuid: renamed, moved (never into itself or a folder under it), or put
+ * at another place among the folders beside it: `position` (0 first; past the end is last), else
+ * last when it moves to another parent.
+ */
+export async function updateFolder(
+  uuid: string,
+  input: { name?: string | undefined; parent_uuid?: string | null | undefined; position?: number | undefined }
+): Promise<DocumentFolder> {
   await lockFolderTree();
   const folder = await folderByUuid(uuid);
   let parentId = folder.parent_id;
@@ -222,6 +260,11 @@ export async function updateFolder(uuid: string, input: { name?: string | undefi
   }
   const name = input.name ?? folder.name;
   await namedOnce(name, () => getDb().updateTable('document_folders').set({ name, parent_id: parentId }).where('id', '=', folder.id).execute());
+  if (parentId !== folder.parent_id || input.position !== undefined) {
+    const others = (await folderIdsIn(parentId)).filter((id) => id !== folder.id);
+    others.splice(Math.min(input.position ?? others.length, others.length), 0, folder.id);
+    await numberInOrder(others);
+  }
   return folderAnswer(folder.id);
 }
 
@@ -234,9 +277,19 @@ export async function deleteFolder(uuid: string): Promise<{ uuid: string; moved_
   await lockFolderTree();
   const folder = await folderByUuid(uuid);
   const documents = await getDb().updateTable('attachments').set({ folder_id: folder.parent_id }).where('folder_id', '=', folder.id).executeTakeFirst();
-  const children = await getDb().selectFrom('document_folders').select(['id', 'name']).where('parent_id', '=', folder.id).execute();
+  const children = await getDb()
+    .selectFrom('document_folders')
+    .select(['id', 'name'])
+    .where('parent_id', '=', folder.id)
+    .orderBy('sort_order')
+    .orderBy('name')
+    .orderBy('id')
+    .execute();
   for (const child of children) {
-    await namedOnce(child.name, () => getDb().updateTable('document_folders').set({ parent_id: folder.parent_id }).where('id', '=', child.id).execute());
+    // After the folders already there, in the order they had.
+    await namedOnce(child.name, () =>
+      getDb().updateTable('document_folders').set({ parent_id: folder.parent_id, sort_order: nextPlaceIn(folder.parent_id) }).where('id', '=', child.id).execute()
+    );
   }
   await getDb().deleteFrom('document_folders').where('id', '=', folder.id).execute();
   logger.info({ folderId: folder.id, documents: Number(documents.numUpdatedRows), folders: children.length }, 'Document folder deleted');
