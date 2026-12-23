@@ -41,6 +41,8 @@ data
 .design-sync
 docs
 **/*.md
+# The skill the MCP server serves is part of the app.
+!mcp/skills/**
 **/.vscode
 **/.idea
 **/*.swp

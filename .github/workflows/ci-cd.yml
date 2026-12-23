@@ -5,21 +5,26 @@ on:
     branches: [ main, develop ]
     # Draft PRs don't run CI; the suite runs when a PR is marked ready for review.
     types: [ opened, synchronize, reopened, ready_for_review ]
-    # Documentation-only changes skip the suite.
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
+    # Documentation-only changes skip the suite. The agents' skill is Markdown that ships with
+    # the app, so it isn't one: the last pattern that matches a file decides.
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!docs/**'
+      - 'mcp/skills/**'
   # Merging a PR to main runs nothing here — the PR already validated the change and
   # the release/tag workflows build the prod images. Develop pushes stay covered.
   push:
     branches: [ develop ]
     # A release tag pushed by hand (vX.Y.Z, as docker-build-deploy.yml builds): only the
     # e2e job runs, so a release made from a commit no PR's CI ran is still checked.
-    # GitHub doesn't apply paths-ignore to a tag push.
+    # GitHub doesn't apply paths to a tag push.
     tags: [ 'v*' ]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!docs/**'
+      - 'mcp/skills/**'
   # cut-release.yml creates its tag with the run's GITHUB_TOKEN, which starts no push event,
   # so it starts this workflow on the tag itself, as it does the release build. On a tag
   # that runs the e2e job. By hand on develop it runs every job, as a push there does; on

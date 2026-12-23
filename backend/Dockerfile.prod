@@ -5,7 +5,7 @@
 # Layout inside the final image (the same paths as before the workspace, so volumes, the
 # entrypoint and `docker exec` commands are unchanged):
 #   /app           — backend (WORKDIR, dist, init.sql, migrations, upgrade, uploads volume, logs, etc.)
-#   /mcp           — the MCP package (package.json + dist)
+#   /mcp           — the MCP package (package.json + dist + skills)
 #   /shared        — @nuggets/shared (package.json + dist)
 #   /node_modules  — the workspace's production dependencies, hoisted, as the workspace
 #                    root's node_modules is. Node looks for a package in node_modules
@@ -57,6 +57,7 @@ COPY shared/tsconfig.json shared/
 COPY shared/src shared/src
 COPY mcp/tsconfig.json mcp/tsconfig.build.json mcp/
 COPY mcp/src mcp/src
+COPY mcp/skills mcp/skills
 COPY backend/. backend/
 
 # shared, then mcp, then the backend (the root package.json's build:server).
@@ -127,6 +128,8 @@ COPY --from=builder --chown=nuggets:nuggets /build/shared/dist /shared/dist
 COPY --from=prod-deps --chown=nuggets:nuggets /deps/shared/node_modules /shared/node_modules
 COPY --from=builder --chown=nuggets:nuggets /build/mcp/package.json /mcp/package.json
 COPY --from=builder --chown=nuggets:nuggets /build/mcp/dist /mcp/dist
+# The agents' skill, which dist/skill.js reads from beside dist.
+COPY --from=builder --chown=nuggets:nuggets /build/mcp/skills /mcp/skills
 COPY --from=prod-deps --chown=nuggets:nuggets /deps/mcp/node_modules /mcp/node_modules
 
 # --- Backend at /app ---

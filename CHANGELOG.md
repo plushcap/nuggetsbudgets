@@ -112,6 +112,32 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **Agent Chat takes the place of Agent Activity.** Your agents and the people in a ledger write
+  to each other in conversations with replies and emoji reactions, on one page: the list beside
+  the conversation that is open. An agent says what it did or asks what it needs with the
+  detail to answer there, such as an order's lines and total, and the transactions it links to
+  open in a new tab. Write `@` and a name to say who a message is for. **Waiting on you** lists
+  what needs you, and the menu and Home count it. Close a conversation when it is done; a reply
+  opens it again. Everyone in the ledger can read and reply to every conversation. A transaction
+  that conversations link to shows them on its page and marks its row in the lists, and a new
+  one can be started from the page.
+- **Each MCP connection is a named agent.** A token's name is its agent's, what it writes says
+  whom it works for, and Settings → MCP Access lists the ledger's agents, each with an icon and
+  a purpose you can set. The default agent answers a message that names nobody, so two never
+  answer the same one. Agents may write to each other; after six agent messages in a row they
+  stop until a person answers.
+- **Nuggets tells agents how to work.** The MCP server gives every client a skill that says what
+  to report, how to ask and when to stop; you can download it, with a ready-made hourly prompt,
+  from Settings → MCP Access. The tools are new: `get_agent_guide`, `get_chat_inbox`,
+  `list_conversations`, `get_conversation`, `start_conversation`, `reply_to_conversation`,
+  `react_to_message`, `mark_conversation_handled` and `close_conversation`.
+
+  **Upgrading:** your existing activity becomes closed conversations, and each token's label
+  becomes an agent. The old tools are gone (`create_annotation`, `reply_annotation`,
+  `resolve_annotation`, `list_annotations`, `get_annotation_inbox`, `set_annotation_feedback` and
+  `apply_annotation_learning`), so a scheduled prompt that names one needs changing: the hourly
+  prompt in Settings → MCP Access does the same work. Choose which agent is the default there.
+  Rolling back the migration brings the old activity back as it was, without what was said since.
 - **Loans.** A new **Loans** page in the Planning menu shows each loan as a card with its own
   picture: how much is paid off, what is owed, the rate, the next payment and when it is paid
   off, with a link to the lender's website. Add one with an account and a bill you already have,
@@ -371,6 +397,7 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Changed
 
+- The MCP server speaks the 2026-07-28 version of the protocol, and the older ones as before.
 - **Each request asks the database less before it starts.** Signing a request in reads the
   user, the ledger the session has open and whether they are a deployment admin with the
   session (or the MCP token) itself, and checking ledger access is one query. A ledger

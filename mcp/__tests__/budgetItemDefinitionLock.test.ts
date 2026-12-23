@@ -14,7 +14,7 @@ describe('update_budget_item and an item with history', () => {
     const tool = registeredTools(makeFetchStub().fetchImpl).get('update_budget_item')!;
     expect(tool.config.description).toContain('BUDGET_ITEM_DEFINITION_LOCKED');
     expect(tool.config.description).toMatch(/Don’t retry/);
-    const fields = tool.config.inputSchema as Record<string, { description?: string }>;
+    const fields = tool.config.inputSchema.shape as Record<string, { description?: string }>;
     for (const field of ['expense_type', 'type', 'rollover']) {
       expect(fields[field]?.description, field).toContain('BUDGET_ITEM_DEFINITION_LOCKED');
     }

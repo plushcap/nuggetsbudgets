@@ -50,10 +50,10 @@ export const PhoneTopBar: React.FC<{ showPeriod: boolean }> = ({ showPeriod }) =
  */
 export const PhoneNav: React.FC<{
   pathname: string;
-  activityCount: number;
+  chatCount: number;
   /** The Settings link's `aria-current`. */
   settingsCurrent: 'page' | true | undefined;
-}> = ({ pathname, activityCount, settingsCurrent }) => {
+}> = ({ pathname, chatCount, settingsCurrent }) => {
   const [open, setOpen] = useState(false);
   const sheetId = useId();
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -106,7 +106,7 @@ export const PhoneNav: React.FC<{
           <nav aria-label="Main">
             <ul className="shell-sheet-grid">
               {NAV_ITEMS.map((item) => {
-                const unread = unreadFor(item, activityCount);
+                const unread = unreadFor(item, chatCount);
                 return (
                   <li key={item.href}>
                     <Link

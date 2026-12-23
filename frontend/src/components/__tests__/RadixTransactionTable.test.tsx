@@ -283,7 +283,7 @@ describe('RadixTransactionTable row actions', () => {
     await waitFor(() => expect(updateTransaction).toHaveBeenCalledWith('t-1', { assigned_to: 7 }));
   });
 
-  it("links a row to its transaction and to its open notes, when the page knows of any", () => {
+  it("links a row to its transaction and to the open conversations about it, when the page knows of any", () => {
     renderWithProviders(
       <Theme>
         <RadixTransactionTable
@@ -291,7 +291,7 @@ describe('RadixTransactionTable row actions', () => {
           users={users}
           budgetPeriods={budgetPeriods}
           budgetItems={[]}
-          openNotes={new Map([['t-2', { count: 2, fromAgent: true }]])}
+          openChats={new Map([['t-2', { count: 2, fromAgent: true, conversationUuid: 'c-1' }]])}
         />
       </Theme>,
       { route: '/tags/abc?page=2' },
@@ -299,10 +299,10 @@ describe('RadixTransactionTable row actions', () => {
     const [, first, second] = screen.getAllByRole('row');
     const back = encodeURIComponent('/tags/abc?page=2');
     expect(within(first).getByRole('link', { name: 'Corner store' })).toHaveAttribute('href', `/transactions/t-1?returnTo=${back}`);
-    expect(within(first).queryByRole('link', { name: /open .*note/ })).not.toBeInTheDocument();
-    expect(within(second).getByRole('link', { name: '2 open agent notes on Corner store, 10/20/2026' })).toHaveAttribute(
+    expect(within(first).queryByRole('link', { name: /open conversation/ })).not.toBeInTheDocument();
+    expect(within(second).getByRole('link', { name: '2 open conversations with an agent about Corner store, 10/20/2026' })).toHaveAttribute(
       'href',
-      `/transactions/t-2?returnTo=${back}`,
+      '/agent-chat?chat=c-1',
     );
   });
 

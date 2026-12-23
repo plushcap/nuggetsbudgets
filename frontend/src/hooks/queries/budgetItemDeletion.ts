@@ -10,7 +10,7 @@ import {
   unfileDeletionTransactions,
 } from '../../services/api';
 import { billKeys } from './bills';
-import { annotationKeys, budgetKeys, categoryKeys, dashboardKeys, merchantKeys, reportKeys, tagKeys, transactionKeys } from './keys';
+import { chatKeys, budgetKeys, categoryKeys, dashboardKeys, merchantKeys, reportKeys, tagKeys, transactionKeys } from './keys';
 import { invalidateRetirementModels, invalidateTransactionData, useKeepPreviousLedgerData } from './invalidation';
 
 /**
@@ -140,7 +140,7 @@ const namesAny = (queryKey: QueryKey, uuids: readonly string[]) => {
 const AFTER_DELETE = [
   budgetKeys.all,
   categoryKeys.all,
-  annotationKeys.all,
+  chatKeys.all,
   billKeys.all,
   tagKeys.all,
   merchantKeys.all,

@@ -178,12 +178,17 @@ export const tenantKeys = {
   memberCandidates: () => [...tenantKeys.all, 'memberCandidates'] as const,
 };
 
-export const annotationKeys = {
-  all: ['annotations'] as const,
-  bySubject: (subjectType: string, subjectUuid: string) =>
-    [...annotationKeys.all, subjectType, subjectUuid] as const,
-  threads: (params: Record<string, unknown>) => [...annotationKeys.all, 'threads', params] as const,
-  counts: () => [...annotationKeys.all, 'counts'] as const,
+/** Agent Chat, and the ledger's agents. */
+export const chatKeys = {
+  all: ['chat'] as const,
+  lists: () => [...chatKeys.all, 'list'] as const,
+  list: (params: object) => [...chatKeys.lists(), params] as const,
+  detail: (uuid: string) => [...chatKeys.all, 'conversation', uuid] as const,
+  counts: () => [...chatKeys.all, 'counts'] as const,
+  directory: () => [...chatKeys.all, 'people'] as const,
+  allLinked: () => [...chatKeys.all, 'linked'] as const,
+  linked: (type: string) => [...chatKeys.allLinked(), type] as const,
+  agents: () => [...chatKeys.all, 'agents'] as const,
 };
 
 export const organizationKeys = {

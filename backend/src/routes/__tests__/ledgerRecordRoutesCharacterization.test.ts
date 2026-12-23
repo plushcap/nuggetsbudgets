@@ -23,7 +23,7 @@ import { withTenant } from '../../db/withTenant.js';
 
 /**
  * What the ledger-record routes answer, whole (status and body), through the real app:
- * categories, institutions, annotations, attachments, the data-deletion preview and delete,
+ * categories, institutions, attachments, the data-deletion preview and delete,
  * and net worth. Written before each route's database work moved into a service,
  * so the move is checked against what the routes answered before it.
  *
@@ -140,112 +140,6 @@ describeDb('Ledger record routes: whole answers', () => {
       await tenant.pool.query('UPDATE accounts SET institution_id = NULL WHERE institution_id = $1', [created.body.id]);
       answers.deleted = answer(await call('delete', `/api/institutions/${created.body.uuid}`));
       answers.deleteMissing = answer(await call('delete', `/api/institutions/${created.body.uuid}`));
-      expect(answers).toMatchSnapshot();
-    });
-  });
-
-  describe('annotations', () => {
-    let reviewed: Ref;
-    let open: Ref;
-
-    beforeAll(async () => {
-      const item = await one<Ref>(`INSERT INTO budget_items (name) VALUES ('Groceries') RETURNING id, uuid`);
-      reviewed = await one<Ref>(
-        `INSERT INTO transactions (account_id, amount, transaction_date, type, description, review_status, budget_item_id)
-         VALUES ($1, -12.50, '2026-03-02', 'expense', 'Market', 'reviewed', $2) RETURNING id, uuid`,
-        [accountId, item.id]
-      );
-      open = await one<Ref>(
-        `INSERT INTO transactions (account_id, amount, transaction_date, type, description)
-         VALUES ($1, -4.00, '2026-03-03', 'expense', 'Coffee') RETURNING id, uuid`,
-        [accountId]
-      );
-    });
-
-    it('creates threads and replies, lists them, counts them and answers the inbox', async () => {
-      const answers: Record<string, unknown> = {};
-      const root = await call('post', '/api/annotations', {
-        subject_type: 'transaction', subject_uuid: reviewed.uuid, kind: 'question', body: 'Is this groceries?',
-        author_kind: 'agent', agent_name: 'bot', notify: true, severity: 'action_required', meta: { confidence: 0.6 },
-      });
-      answers.root = answer(root);
-      const second = await call('post', '/api/annotations', { subject_type: 'transaction', subject_uuid: open.uuid, kind: 'note', body: 'Coffee again' });
-      answers.second = answer(second);
-      answers.reply = answer(await call('post', '/api/annotations', { parent_uuid: root.body.uuid, kind: 'answer', body: 'Yes' }));
-      answers.replyMissingParent = answer(await call('post', '/api/annotations', { parent_uuid: '00000000-0000-7000-8000-000000000000', kind: 'answer', body: 'x' }));
-      answers.unsupportedSubject = answer(await call('post', '/api/annotations', { subject_type: 'planet', subject_uuid: open.uuid, kind: 'note', body: 'x' }));
-      answers.noSubjectUuid = answer(await call('post', '/api/annotations', { subject_type: 'transaction', kind: 'note', body: 'x' }));
-      answers.subjectMissing = answer(await call('post', '/api/annotations', { subject_type: 'transaction', subject_uuid: '00000000-0000-7000-8000-000000000000', kind: 'note', body: 'x' }));
-      answers.invalidBody = answer(await call('post', '/api/annotations', { subject_type: 'transaction', subject_uuid: open.uuid, kind: 'nonsense', body: 'x' }));
-
-      answers.timeline = answer(await call('get', `/api/annotations?subject_type=transaction&subject_uuid=${reviewed.uuid}`));
-      answers.timelineUnsupported = answer(await call('get', `/api/annotations?subject_type=planet&subject_uuid=${reviewed.uuid}`));
-      answers.timelineNoType = answer(await call('get', `/api/annotations?subject_uuid=${reviewed.uuid}`));
-      answers.timelineNoUuid = answer(await call('get', '/api/annotations?subject_type=transaction'));
-      answers.timelineMissing = answer(await call('get', '/api/annotations?subject_type=transaction&subject_uuid=00000000-0000-7000-8000-000000000000'));
-
-      answers.counts = answer(await call('get', '/api/annotations/counts'));
-      answers.threads = answer(await call('get', '/api/annotations/threads'));
-      answers.threadsNotify = answer(await call('get', '/api/annotations/threads?notify=true&status=answered&limit=1'));
-      answers.threadsAll = answer(await call('get', '/api/annotations/threads?status=all&limit=-5'));
-      answers.threadsNone = answer(await call('get', '/api/annotations/threads?status=resolved'));
-
-      const inbox = await call('get', '/api/annotations/inbox?limit=10');
-      answers.inbox = answer(inbox);
-      answers.inboxAfter = answer(
-        await call('get', `/api/annotations/inbox?since=${encodeURIComponent(inbox.body.next_since)}&since_uuid=${inbox.body.next_since_uuid}`)
-      );
-      answers.inboxOldCursor = answer(await call('get', '/api/annotations/inbox?since=2026-01-01'));
-      answers.inboxBadSince = answer(await call('get', '/api/annotations/inbox?since=today'));
-      answers.inboxBadSinceUuid = answer(await call('get', '/api/annotations/inbox?since=2026-01-01T00:00:00Z&since_uuid=nope'));
-      expect(answers).toMatchSnapshot();
-    });
-
-    // A uuid that isn't one failed casting in the lookup (a 500); a status or flag that isn't
-    // one was read as no filter. Each is 400 VALIDATION_ERROR now.
-    it('refuses a query or body value that is not one with 400', async () => {
-      const refused = async (res: request.Response, field: string) => {
-        expect({ status: res.status, code: res.body.code, fields: res.body.details?.map((d: { field: string }) => d.field) }).toEqual({
-          status: 400,
-          code: 'VALIDATION_ERROR',
-          fields: [field],
-        });
-      };
-      await refused(await call('get', '/api/annotations?subject_type=transaction&subject_uuid=not-a-uuid'), 'subject_uuid');
-      await refused(await call('get', '/api/annotations/threads?status=bogus'), 'status');
-      await refused(await call('get', '/api/annotations/threads?notify=yes'), 'notify');
-      await refused(await call('get', '/api/annotations/inbox?since=2026-01-01&since=2026-02-01'), 'since');
-      await refused(await call('post', '/api/annotations', { parent_uuid: 'not-a-uuid', kind: 'answer', body: 'x' }), 'parent_uuid');
-      await refused(await call('post', '/api/annotations', { subject_type: 'transaction', subject_uuid: 'nope', kind: 'note', body: 'x' }), 'subject_uuid');
-      await refused(await call('post', '/api/annotations/manual-resolve', { uuid: 'nope' }), 'uuid');
-    });
-
-    it('edits and resolves threads, with each refusal', async () => {
-      const answers: Record<string, unknown> = {};
-      const agentDecision = await call('post', '/api/annotations', {
-        subject_type: 'transaction', subject_uuid: open.uuid, kind: 'decision', body: 'Left as is', author_kind: 'agent',
-      });
-      const human = await call('post', '/api/annotations', { subject_type: 'transaction', subject_uuid: open.uuid, kind: 'note', body: 'Hmm' });
-      const humanReply = await call('post', '/api/annotations', { parent_uuid: human.body.uuid, kind: 'note', body: 'Reply' });
-
-      answers.editAppendOnly = answer(await call('patch', `/api/annotations/${agentDecision.body.uuid}`, { body: 'Changed' }));
-      answers.editBody = answer(await call('patch', `/api/annotations/${human.body.uuid}`, { body: 'Hmm, coffee', pinned: true }));
-      answers.feedback = answer(await call('patch', `/api/annotations/${agentDecision.body.uuid}`, { feedback: 'incorrect', feedback_reason: 'wrong' }));
-      answers.applied = answer(
-        await call('patch', `/api/annotations/${agentDecision.body.uuid}`, { learning_status: 'applied', applied_ref: { pr: 1 } })
-      );
-      answers.resolve = answer(await call('patch', `/api/annotations/${human.body.uuid}`, { status: 'resolved' }));
-      answers.reopen = answer(await call('patch', `/api/annotations/${human.body.uuid}`, { status: 'open', notify: true, severity: 'info' }));
-      answers.replyThreadFields = answer(await call('patch', `/api/annotations/${humanReply.body.uuid}`, { status: 'resolved' }));
-      answers.editMissing = answer(await call('patch', '/api/annotations/00000000-0000-7000-8000-000000000000', { pinned: true }));
-
-      answers.resolveOneMissing = answer(await call('post', '/api/annotations/manual-resolve', { uuid: '00000000-0000-7000-8000-000000000000' }));
-      answers.resolveOne = answer(await call('post', '/api/annotations/manual-resolve', { uuid: human.body.uuid }));
-      answers.resolveReviewed = answer(await call('post', '/api/annotations/manual-resolve', { scope: 'reviewed' }));
-      answers.resolveAll = answer(await call('post', '/api/annotations/manual-resolve', { scope: 'all' }));
-      answers.resolveAgain = answer(await call('post', '/api/annotations/manual-resolve', { scope: 'all' }));
-      answers.resolveNeither = answer(await call('post', '/api/annotations/manual-resolve', {}));
-      answers.timeline = answer(await call('get', `/api/annotations?subject_type=transaction&subject_uuid=${open.uuid}`));
       expect(answers).toMatchSnapshot();
     });
   });

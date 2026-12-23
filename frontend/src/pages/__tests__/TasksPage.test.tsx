@@ -40,7 +40,7 @@ const routes = () => ({
   'GET /tenants/current/users': [userFixture({ id: 7, first_name: 'Ada' }), userFixture({ id: 8, first_name: 'Ben' })],
   'GET /accounts': accountsResponse([checking]),
   'GET /settings/general': [generalSetting()],
-  'GET /annotations/threads': { threads: [] },
+  'GET /conversations/linked': { linked: [] },
   'GET /transactions/paginated': ({ query }: ApiRequest) =>
     query.get('limit') === '1'
       ? transactionsPage(rows.slice(0, 1), { page: 1, limit: 1, total: 9 })

@@ -4,6 +4,7 @@ import { AlertTriangle, MoreHorizontal, PauseCircle } from 'lucide-react';
 import { Box, Button, Dialog, DropdownMenu, Flex, IconButton, RadioGroup, SegmentedControl, Select, Table, Text, TextField } from '@radix-ui/themes';
 import SettingsPageHeader from '../components/SettingsPageHeader';
 import { useAuth } from '../contexts/AuthContext';
+import AgentsCard from '../components/chat/AgentsCard';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import ReauthDialog from '../components/ReauthDialog';
 import CopyableCode from '../components/CopyableCode';
@@ -42,6 +43,7 @@ import {
 import { logger } from '../utils/logger';
 import { MEDIUM_DATE, formatInstantDate, shortInstant } from '../utils/dateUtils';
 import {
+  AGENT_NAME_MAX,
   MCP_ACCESS_LEVELS,
   MCP_DEFAULT_ACCESS_LEVEL,
   MCP_TOOL_LEVELS,
@@ -244,7 +246,7 @@ const McpAccessPage: React.FC = () => {
   const [moving, setMoving] = useState<McpTool | null>(null);
   const [moveLevel, setMoveLevel] = useState<McpToolLevel>(1);
   const [createOpen, setCreateOpen] = useState(false);
-  const [newLabel, setNewLabel] = useState('my-ai-agent');
+  const [newLabel, setNewLabel] = useState('');
   const [newTenantUuid, setNewTenantUuid] = useState<string>('');
   const [newLevel, setNewLevel] = useState<McpTokenLevel>(MCP_DEFAULT_ACCESS_LEVEL);
   // The level whose tools "What each level allows" lists.
@@ -263,12 +265,16 @@ const McpAccessPage: React.FC = () => {
         toast.error('Choose a ledger for the token');
         return;
       }
-      const label = newLabel.trim() || 'mcp';
+      const label = newLabel.trim();
+      if (!label) {
+        toast.error('Give the agent a name');
+        return;
+      }
       const request = { label, tenantUuid: newTenantUuid, level: newLevel, expiresIn: newLifetime };
       const result = await withReauth(() => mintTokenMutation.mutateAsync(request));
       setMintResult(result);
       setCreateOpen(false);
-      setNewLabel('my-ai-agent');
+      setNewLabel('');
       setNewLevel(MCP_DEFAULT_ACCESS_LEVEL);
       setNewLifetime(DEFAULT_LIFETIME);
       toast.success('Token created — copy it now, it won’t be shown again.');
@@ -493,7 +499,7 @@ const McpAccessPage: React.FC = () => {
           <TableCard label="Tokens" minWidth="0" empty={empty}>
             <Table.Header>
               <Table.Row>
-                <Table.ColumnHeaderCell className="@sm:w-[40%] @3xl:w-[30%]">Label</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell className="@sm:w-[40%] @3xl:w-[30%]">Agent</Table.ColumnHeaderCell>
                 <Table.ColumnHeaderCell className="@max-3xl:hidden">Ledger</Table.ColumnHeaderCell>
                 <Table.ColumnHeaderCell className="@max-xl:hidden whitespace-nowrap">Access level</Table.ColumnHeaderCell>
                 <Table.ColumnHeaderCell className="@max-sm:hidden whitespace-nowrap">Last used</Table.ColumnHeaderCell>
@@ -582,6 +588,8 @@ const McpAccessPage: React.FC = () => {
             </Table.Body>
           </TableCard>
         </Box>
+
+        <AgentsCard enabled={activeTenant !== null} />
 
         <SectionCard
           title="What each level allows"
@@ -685,19 +693,20 @@ const McpAccessPage: React.FC = () => {
               <Flex direction="column" gap="1">
                 <Dialog.Title mb="0">New MCP token</Dialog.Title>
                 <Dialog.Description size="2" color="gray">
-                  Give the token a recognisable label so you know what to revoke later.
+                  The token is a named agent’s: everything it writes in Agent Chat is under that name, on your behalf.
                 </Dialog.Description>
               </Flex>
 
               <FormSection columns={1}>
-                <FormField label="Label" htmlFor="mcp-token-label">
+                <FormField label="Agent name" htmlFor="mcp-token-label" hint="Another token for the same agent takes the same name.">
                   <TextField.Root
                     id="mcp-token-label"
                     size="3"
-                    placeholder="e.g. desktop-agent, home-laptop"
+                    placeholder="e.g. Receipts, Budget helper"
+                    aria-describedby={fieldHintId('mcp-token-label')}
                     value={newLabel}
                     onChange={(e) => setNewLabel(e.target.value)}
-                    maxLength={100}
+                    maxLength={AGENT_NAME_MAX}
                   />
                 </FormField>
 

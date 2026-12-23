@@ -23,7 +23,7 @@ export * from './imports';
 export * from './closeout';
 export * from './documents';
 export * from './settingsExtras';
-export * from './annotations';
+export * from './conversations';
 export * from './push';
 export * from './bills';
 export * from './detailSummaries';

@@ -12,7 +12,7 @@ describe("the tools' amounts are in the tenant's currency", () => {
   /** Every text a tool shows a model: its title, description, and its arguments' descriptions. */
   const textsOf = (name: string): string[] => {
     const tool = tools.get(name)!;
-    const args = Object.values(tool.config.inputSchema).map((arg) => JSON.stringify(z.toJSONSchema(arg as z.ZodType, { io: 'input', unrepresentable: 'any' })));
+    const args = Object.values(tool.config.inputSchema.shape).map((arg) => JSON.stringify(z.toJSONSchema(arg as z.ZodType, { io: 'input', unrepresentable: 'any' })));
     return [tool.config.title ?? '', tool.config.description ?? '', ...args];
   };
 

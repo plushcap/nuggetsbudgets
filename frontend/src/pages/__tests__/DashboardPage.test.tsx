@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
-import { annotationCountsResponseSchema, billMonthViewResponseSchema, currentNetWorthAnswerSchema, goalListResponseSchema, zeroBalanceAuditResponseSchema } from '@nuggets/shared';
+import { billMonthViewResponseSchema, conversationCountsSchema, currentNetWorthAnswerSchema, goalListResponseSchema, zeroBalanceAuditResponseSchema } from '@nuggets/shared';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi, apiError, type ApiRequest, type ApiRoute } from '../../test/apiServer';
 import { account, accountsResponse, budgetPeriod, budgetPeriodItem, closeOutStatus, generalSetting, transaction, transactionsPage, uuidFor } from '../../test/fixtures';
@@ -128,7 +128,7 @@ const routes = (overrides: Record<string, ApiRoute> = {}): Record<string, ApiRou
     accounts: [],
     summary: { total_accounts: 3, balanced_count: 1, needs_adjustment_count: 2, total_adjustment_amount: 14.2 },
   }),
-  'GET /annotations/counts': annotationCountsResponseSchema.parse({ open: 4, notify: 1 }),
+  'GET /conversations/counts': conversationCountsSchema.parse({ open: 4, waiting: 1 }),
   'GET /budget-periods/closed-review-count': { count: 0 },
   'GET /accounts': accountsResponse([
     account({ id: 1, name: 'Everyday' }),
@@ -275,11 +275,11 @@ describe('DashboardPage', () => {
     expect(closeOut).toHaveTextContent('1 / 3');
     expect(closeOut).toHaveAttribute('href', '/close-out?period=2026-11');
 
-    // The figure is the menu's badge: the open threads marked as needing attention.
-    const agent = await row(/Agent activity/);
-    expect(agent).toHaveTextContent('Needs attention · 4 open');
+    // The figure is the menu's badge: the conversations that wait on the person.
+    const agent = await row(/Agent Chat/);
+    expect(agent).toHaveTextContent('A conversation is waiting on you');
     expect(agent).toHaveTextContent(/1$/);
-    expect(agent).toHaveAttribute('href', '/activity');
+    expect(agent).toHaveAttribute('href', '/agent-chat?view=waiting');
 
     const connections = await row(/^Bank connections/);
     expect(connections).toHaveTextContent('1 failing · 0 delayed');
@@ -303,12 +303,11 @@ describe('DashboardPage', () => {
     expect(attention.queryByRole('link', { name: /closed month/ })).toBeNull();
   });
 
-  it('counts the open agent threads when none is marked as needing attention', async () => {
-    show('/dashboard', { 'GET /annotations/counts': { open: 4, notify: 0 } });
+  it('says nothing of Agent Chat when no conversation waits on the person', async () => {
+    show('/dashboard', { 'GET /conversations/counts': { open: 4, waiting: 0 } });
     const attention = await card('Needs attention');
-    const agent = await attention.findByRole('link', { name: /Agent activity/ });
-    expect(agent).toHaveTextContent('Open threads waiting for an answer');
-    expect(agent).toHaveTextContent(/4$/);
+    await attention.findByRole('link', { name: /Tasks assigned to you/ });
+    expect(attention.queryByRole('link', { name: /Agent Chat/ })).toBeNull();
   });
 
   it('says nothing needs attention when nothing does', async () => {
@@ -317,7 +316,7 @@ describe('DashboardPage', () => {
       'GET /bills': { month: '2026-11', today: '2026-11-14', totals: { expected: 0, paid: 0, remaining: 0 }, occurrences: [], unplaced: [] },
       'GET /transactions/paginated': transactionsPage([], { limit: 6 }),
       'GET /accounts/zero-balance/:uuid': { accounts: [], summary: { total_accounts: 0, balanced_count: 0, needs_adjustment_count: 0, total_adjustment_amount: 0 } },
-      'GET /annotations/counts': { open: 0, notify: 0 },
+      'GET /conversations/counts': { open: 0, waiting: 0 },
       'GET /accounts': accountsResponse([account({ id: 1, name: 'Everyday' })]),
     });
     expect(await (await card('Needs attention')).findByText('Nothing needs attention.')).toBeInTheDocument();
@@ -333,7 +332,7 @@ describe('DashboardPage', () => {
       'GET /bills': apiError(500, 'Something went wrong', 'INTERNAL_ERROR'),
       'GET /transactions/paginated': transactionsPage([], { limit: 6 }),
       'GET /accounts/zero-balance/:uuid': { accounts: [], summary: { total_accounts: 0, balanced_count: 0, needs_adjustment_count: 0, total_adjustment_amount: 0 } },
-      'GET /annotations/counts': { open: 0, notify: 0 },
+      'GET /conversations/counts': { open: 0, waiting: 0 },
       'GET /accounts': accountsResponse([account({ id: 1, name: 'Everyday' })]),
     });
     const attention = await card('Needs attention');

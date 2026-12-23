@@ -32,11 +32,11 @@ describe('NuggetsApiClient paths', () => {
     ['a protocol-relative URL', '//attacker.example/api/accounts'],
     ['a path outside /api', '/uploads/user-profiles/x.png'],
     ['a relative path', 'api/accounts'],
-    ['a dot-dot segment', '/api/annotations/../admin/users/u/deployment-admin'],
+    ['a dot-dot segment', '/api/conversations/../admin/users/u/deployment-admin'],
     ['a dot segment', '/api/./accounts'],
-    ['a percent-encoded dot-dot', '/api/annotations/%2e%2e/admin/users/u/deployment-admin'],
-    ['a mixed-case encoded dot-dot', '/api/annotations/.%2E/admin'],
-    ['a backslash', '/api/annotations/..\\admin\\users'],
+    ['a percent-encoded dot-dot', '/api/conversations/%2e%2e/admin/users/u/deployment-admin'],
+    ['a mixed-case encoded dot-dot', '/api/conversations/.%2E/admin'],
+    ['a backslash', '/api/conversations/..\\admin\\users'],
     ['a query in the path', '/api/accounts?limit=1'],
     ['a fragment in the path', '/api/accounts#x'],
     ['an empty segment', '/api//accounts'],
@@ -64,13 +64,13 @@ describe('apiPath', () => {
   const uuid = '019a3b2c-1d2e-7f00-8a00-000000000001';
 
   it('interpolates an id as is', () => {
-    expect(apiPath`/api/annotations/${uuid}`).toBe(`/api/annotations/${uuid}`);
+    expect(apiPath`/api/conversations/${uuid}`).toBe(`/api/conversations/${uuid}`);
     expect(apiPath`/api/tags/budget-items/${uuid}/tags/${12}`).toBe(`/api/tags/budget-items/${uuid}/tags/12`);
   });
 
   it('encodes a value as one segment, so it can’t add segments or a query', () => {
-    expect(apiPath`/api/annotations/${'../admin/users/x/deployment-admin'}`).toBe(
-      '/api/annotations/..%2Fadmin%2Fusers%2Fx%2Fdeployment-admin'
+    expect(apiPath`/api/conversations/${'../admin/users/x/deployment-admin'}`).toBe(
+      '/api/conversations/..%2Fadmin%2Fusers%2Fx%2Fdeployment-admin'
     );
     expect(apiPath`/api/merchants/${'a?b=c#d'}`).toBe('/api/merchants/a%3Fb%3Dc%23d');
     expect(apiPath`/api/merchants/${'%2e%2e'}`).toBe('/api/merchants/%252e%252e');
@@ -78,14 +78,14 @@ describe('apiPath', () => {
   });
 
   it.each(['', '.', '..'])('refuses %j, which no encoding keeps a segment', (value) => {
-    expect(() => apiPath`/api/annotations/${value}`).toThrow(RefusedPathError);
+    expect(() => apiPath`/api/conversations/${value}`).toThrow(RefusedPathError);
   });
 
   it('builds paths the client sends as written', async () => {
     const stub = makeFetchStub();
     const c = new NuggetsApiClient({ baseUrl: 'http://api.local', authorization: 'Bearer t', fetchImpl: stub.fetchImpl });
-    await c.patch(apiPath`/api/annotations/${'../admin/users/x/deployment-admin'}`, { status: 'resolved' });
-    expect(new URL(stub.calls[0].url).pathname).toBe('/api/annotations/..%2Fadmin%2Fusers%2Fx%2Fdeployment-admin');
+    await c.patch(apiPath`/api/conversations/${'../admin/users/x/deployment-admin'}`, { status: 'resolved' });
+    expect(new URL(stub.calls[0].url).pathname).toBe('/api/conversations/..%2Fadmin%2Fusers%2Fx%2Fdeployment-admin');
   });
 });
 

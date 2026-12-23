@@ -52,7 +52,7 @@ beforeEach(() => {
     'GET /transactions/paginated': page,
     // What the pages read beside their lists: the household's settings, and the open notes.
     'GET /settings/general': [generalSetting()],
-    'GET /annotations/threads': { threads: [] },
+    'GET /conversations/linked': { linked: [] },
   });
 });
 afterEach(() => {

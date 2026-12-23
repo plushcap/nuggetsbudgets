@@ -35,7 +35,7 @@ export const NAV_SECTIONS: { key: NavSectionKey; label: string }[] = [
 export const NAV_ITEMS: NavItem[] = [
   { name: 'Home', href: '/dashboard', section: 'overview' },
   { name: 'Tasks', href: '/tasks', section: 'overview', ownSearch: true },
-  { name: 'Agent Activity', href: '/activity', section: 'overview' },
+  { name: 'Agent Chat', href: '/agent-chat', section: 'overview', ownSearch: true },
   { name: 'Budgets', href: '/budgets', section: 'planning', also: ['/budget-items'], period: true },
   { name: 'Goals', href: '/goals', section: 'planning' },
   { name: 'Loans', href: '/loans', section: 'planning' },
@@ -63,7 +63,7 @@ export const NAV_GROUPS: { key: NavSectionKey; label: string; items: NavItem[] }
 /**
  * The thumb-reachable destinations in the phone's bottom tab bar, in order; "More" follows them.
  * The design's "Activity" tab is the ledger's activity, the Transactions page (its `tab` name);
- * Agent Activity is in "More".
+ * Agent Chat is in "More".
  */
 export const BOTTOM_TAB_HREFS = ['/dashboard', '/budgets', '/transactions', '/tasks'];
 

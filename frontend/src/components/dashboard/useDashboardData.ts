@@ -3,7 +3,7 @@ import type { ZeroBalanceAudit } from '@nuggets/shared';
 import { useAuth } from '../../contexts/AuthContext';
 import {
   useAccountsQuery,
-  useAnnotationCountsQuery,
+  useConversationCountsQuery,
   useBillMonthQuery,
   useBudgetPeriodItemsQuery,
   useCurrentNetWorthQuery,
@@ -73,10 +73,8 @@ export interface DashboardData {
   closedPeriodReview: Loaded<number>;
   /** The accounts that must end the period at zero (Close-Out's audit); null without a period. */
   zeroBalance: Loaded<ZeroBalanceAudit['summary'] | null>;
-  /** Open agent threads. */
-  openThreads: Loaded<number>;
-  /** Those of them marked as needing attention: the ones the menu's badge counts. */
-  flaggedThreads: Loaded<number>;
+  /** The conversations in Agent Chat that wait on the person signed in: what the menu's badge counts. */
+  waitingChats: Loaded<number>;
   connections: Loaded<ConnectionHealth>;
   recent: Loaded<Transaction[]>;
   goals: Loaded<Goal[]>;
@@ -91,7 +89,7 @@ const QUIET = { meta: { suppressErrorToast: true } } as const;
  * Everything Home shows, from the queries the other pages already use: the period's items (the
  * Budget page's), the month's bills (the Bills page's), today's net worth and its daily history
  * (the Accounts page's and the net worth report's), the review counts (Tasks), Close-Out's
- * zero-balance audit, the agent threads' count (the menu's badge), the goals and the accounts.
+ * zero-balance audit, the conversations waiting (the menu's badge), the goals and the accounts.
  */
 export function useDashboardData(period: BudgetPeriod | undefined, periodsLoaded: boolean): DashboardData {
   const { user } = useAuth();
@@ -114,7 +112,7 @@ export function useDashboardData(period: BudgetPeriod | undefined, periodsLoaded
   const zeroBalanceQuery = useZeroBalanceAccountsQuery(period?.uuid, QUIET);
   // A closed month's zero-balance accounts are the ones saved at its close, as its Close-out shows them.
   const closedStatusQuery = useCloseOutStatusQuery(period?.closed_at ? period.uuid : undefined, QUIET);
-  const countsQuery = useAnnotationCountsQuery();
+  const countsQuery = useConversationCountsQuery();
   const accountsQuery = useAccountsQuery(false, QUIET);
   const recentQuery = usePaginatedTransactionsQuery(1, RECENT_COUNT, undefined, QUIET);
   const goalsQuery = useGoalsQuery(QUIET);
@@ -163,8 +161,7 @@ export function useDashboardData(period: BudgetPeriod | undefined, periodsLoaded
         : closedStatusQuery.data?.closed && closedStatusQuery.data.statement
           ? { state: 'ready', value: savedZeroBalance(closedStatusQuery.data.statement).summary }
           : loaded(zeroBalanceQuery.isError, zeroBalanceQuery.data?.summary),
-    openThreads: loaded(countsQuery.isError, countsQuery.data?.open),
-    flaggedThreads: loaded(countsQuery.isError, countsQuery.data?.notify),
+    waitingChats: loaded(countsQuery.isError, countsQuery.data?.waiting),
     connections,
     recent: loaded(recentQuery.isError, recentQuery.data?.transactions),
     goals,

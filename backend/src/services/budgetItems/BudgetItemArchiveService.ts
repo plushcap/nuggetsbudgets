@@ -1,3 +1,4 @@
+import { moveConversationLinks } from '../conversations/chatRecords.js';
 import { sql } from 'kysely';
 import type { BudgetItemUsage } from '@nuggets/shared';
 import { loanOfBill, moveLoanToBill, refuseOwedLoanBill } from '../loans/loanBills.js';
@@ -584,6 +585,8 @@ export class BudgetItemArchiveService {
     await this.markArchived(item);
     // The tag rules naming it name the item its history moved to.
     await repointTagRules('budget_item', item.id, into.id);
+    // So do the links in Agent Chat.
+    await moveConversationLinks('budget_item_id', [item.id], into.id);
     const result = { transactions: Number(moved.numUpdatedRows), rules: Number(rules?.numUpdatedRows ?? 0) };
     logger.info({ userId, budgetItem: uuid, into: intoUuid, ...result }, 'Merged a budget item into another and archived it');
     return result;

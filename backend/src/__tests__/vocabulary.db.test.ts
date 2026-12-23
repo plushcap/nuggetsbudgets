@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Pool } from 'pg';
-import { CONTROL_PLANE_VOCABULARIES, RETIREMENT_VOCABULARIES, TAG_RULE_VOCABULARIES, TENANT_VOCABULARIES, W2_VOCABULARIES } from '@nuggets/shared';
+import { CHAT_VOCABULARIES, CONTROL_PLANE_VOCABULARIES, RETIREMENT_VOCABULARIES, TAG_RULE_VOCABULARIES, TENANT_VOCABULARIES, W2_VOCABULARIES } from '@nuggets/shared';
 import { TENANT_SETTING_KEYS } from '../services/tenantSettings.js';
 
 /**
@@ -27,6 +27,7 @@ const VOCABULARIES: Readonly<Record<string, readonly string[]>> = {
   ...RETIREMENT_VOCABULARIES,
   ...TAG_RULE_VOCABULARIES,
   ...W2_VOCABULARIES,
+  ...CHAT_VOCABULARIES,
   ...CONTROL_PLANE_VOCABULARIES,
   ...BACKEND_LISTS,
 };
@@ -77,6 +78,8 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'w2_lines.w2_lines_box_12_fields_check': 'the columns a box 12 line has, and no others',
   'w2_lines.w2_lines_box_14_fields_check': 'the columns a box 14 line has, and no others',
   'w2_lines.w2_lines_state_local_fields_check': 'the columns a line of boxes 15-20 has, and no others',
+  'conversation_messages.conversation_messages_author_check': 'the columns each kind of author has, and no others',
+  'conversation_message_links.conversation_message_links_record_check': 'the column each kind of record is in, and no others',
 };
 
 /** Add a list to a column's lists: a column can be checked twice, and every check must match. */

@@ -14,7 +14,7 @@ import express, { type Express } from 'express';
 import type { PoolClient } from 'pg';
 import { createTransactionsRoutes } from '../transactions.js';
 import { createTagsRoutes } from '../tags.js';
-import { createAnnotationsRoutes } from '../annotations.js';
+import { createConversationRoutes } from '../conversations.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 /**
@@ -37,7 +37,7 @@ describe('a tag or note write that waits too long for its transaction', () => {
     app.use(tenant.context());
     app.use('/api/transactions', createTransactionsRoutes());
     app.use('/api/tags', createTagsRoutes());
-    app.use('/api/annotations', createAnnotationsRoutes());
+    app.use('/api/conversations', createConversationRoutes());
     const accountId = (
       await tenant.pool.query<{ id: number }>(
         `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Lock timeout checking', 'checking', 'cash', 'Asset') RETURNING id`
@@ -74,16 +74,16 @@ describe('a tag or note write that waits too long for its transaction', () => {
 
   const tagCount = async () =>
     (await tenant.pool.query(`SELECT 1 FROM taggings WHERE taggable_type = 'transaction' AND taggable_id = $1`, [transaction.id])).rowCount;
-  const noteCount = async () =>
-    (await tenant.pool.query(`SELECT 1 FROM annotations WHERE subject_type = 'transaction' AND subject_id = $1`, [transaction.id])).rowCount;
+  const linkCount = async () =>
+    (await tenant.pool.query(`SELECT 1 FROM conversation_message_links WHERE transaction_id = $1`, [transaction.id])).rowCount;
 
   const writes = () => [
     { name: 'POST /api/transactions/:uuid/tags/:tagUuid', send: () => request(app).post(`/api/transactions/${transaction.uuid}/tags/${tag.uuid}`), count: tagCount },
     { name: 'POST /api/tags/transaction/:uuid', send: () => request(app).post(`/api/tags/transaction/${transaction.uuid}`).send({ tag_id: tag.id }), count: tagCount },
     {
-      name: 'POST /api/annotations',
-      send: () => request(app).post('/api/annotations').send({ subject_type: 'transaction', subject_uuid: transaction.uuid, kind: 'question', body: 'Waits for it' }),
-      count: noteCount,
+      name: 'POST /api/conversations',
+      send: () => request(app).post('/api/conversations').send({ body: 'Waits for it', links: [{ type: 'transaction', uuid: transaction.uuid }] }),
+      count: linkCount,
     },
   ];
 
@@ -105,16 +105,11 @@ describe('a tag or note write that waits too long for its transaction', () => {
     }
   }, 30_000);
 
-  // A budget item's tag and a note on another subject lock that subject the same way.
+  // A budget item's tag and a message's link to another record lock it the same way.
   it('answers 409 RECORD_BUSY for a budget item or an account held the same way, saving nothing', async () => {
     const item = (await tenant.pool.query<{ id: number; uuid: string }>(`INSERT INTO budget_items (name, expense_type) VALUES ('Lock timeout item', 'Expense') RETURNING id, uuid`)).rows[0];
     const account = (
-      await tenant.pool.query<{ id: number }>(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Lock timeout savings', 'savings', 'cash', 'Asset') RETURNING id`)
-    ).rows[0];
-    const thread = (
-      await tenant.pool.query<{ uuid: string }>(`INSERT INTO annotations (subject_type, subject_id, kind, body) VALUES ('account', $1, 'question', 'Which bank?') RETURNING uuid`, [
-        account.id,
-      ])
+      await tenant.pool.query<{ id: number; uuid: string }>(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Lock timeout savings', 'savings', 'cash', 'Asset') RETURNING id, uuid`)
     ).rows[0];
     const held = async <T>(table: string, id: number, fn: () => Promise<T>): Promise<T> => {
       const holder: PoolClient = await tenant.pool.connect();
@@ -128,15 +123,15 @@ describe('a tag or note write that waits too long for its transaction', () => {
       }
     };
     const itemTags = async () => (await tenant.pool.query(`SELECT 1 FROM taggings WHERE taggable_type = 'budget_item' AND taggable_id = $1`, [item.id])).rowCount;
-    const replies = async () => (await tenant.pool.query(`SELECT 1 FROM annotations WHERE subject_type = 'account' AND subject_id = $1`, [account.id])).rowCount;
+    const links = async () => (await tenant.pool.query(`SELECT 1 FROM conversation_message_links WHERE account_id = $1`, [account.id])).rowCount;
     for (const write of [
       { table: 'budget_items', id: item.id, label: 'budget item', send: () => request(app).post(`/api/tags/budget-items/${item.uuid}/tags`).send({ tag_id: tag.id }), count: itemTags },
       {
         table: 'accounts',
         id: account.id,
         label: 'account',
-        send: () => request(app).post('/api/annotations').send({ parent_uuid: thread.uuid, kind: 'answer', body: 'The credit union' }),
-        count: replies,
+        send: () => request(app).post('/api/conversations').send({ body: 'Which bank?', links: [{ type: 'account', uuid: account.uuid }] }),
+        count: links,
       },
     ]) {
       const before = await write.count();

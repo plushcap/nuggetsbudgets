@@ -9,6 +9,7 @@ import { decodeTokenUnsafe, PAT_AUDIENCE, signPersonalAccessToken } from '../uti
 import { createLogger } from '../utils/logger.js';
 import { lockUserForAccessChange, lockUserForNewCredential } from './userCredentialLock.js';
 import { AuthError } from './auth/authErrors.js';
+import { agentForNewToken } from './conversations/AgentService.js';
 
 const logger = createLogger({ service: 'PersonalAccessTokens' });
 
@@ -139,7 +140,8 @@ export interface MintingCredential {
  * the credential the request came with still stand: a lock, password change or token
  * revocation that committed after the request was authenticated is seen here, and one
  * that hasn't run yet waits for this insert and revokes the token. Returns null when
- * the request's credential no longer stands.
+ * the request's credential no longer stands. The token posts as the agent its label names, made
+ * here when it is new (409 AGENT_NAME_TAKEN for another person's agent).
  */
 export async function insertPersonalAccessToken(
   credential: MintingCredential,
@@ -160,9 +162,14 @@ export async function insertPersonalAccessToken(
         .executeTakeFirst();
       if (!pat || pat.revoked_at) return null;
     }
+    // The agent it posts as in Agent Chat, named by the label. agents is a tenant table: the
+    // token's own tenant, for the rest of this transaction.
+    await sql`select set_config('app.current_tenant_id', ${String(values.tenantId)}, true)`.execute(trx);
+    const agentId = await agentForNewToken(trx, credential.userId, values.label);
     const row = await trx
       .insertInto('personal_access_tokens')
       .values({
+        agent_id: agentId,
         user_id: credential.userId,
         tenant_id: values.tenantId,
         jti: values.jti,

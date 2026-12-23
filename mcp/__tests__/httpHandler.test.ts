@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import http from 'http';
 import express from 'express';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
+import { AGENT_SKILL } from '../src/skill.js';
 import { createMcpHttpHandler } from '../src/httpHandler.js';
 import { makeFetchStub, registeredTools } from './harness.js';
 import type { McpAccessLevel, McpToolLevel } from '@nuggets/shared';
@@ -118,7 +119,7 @@ describe('the HTTP transport', () => {
         const a = tool.annotations ?? {};
         expect(a.readOnlyHint === true || (a.readOnlyHint === false && typeof a.destructiveHint === 'boolean'), tool.name).toBe(true);
       }
-      const resolve = tools.find((t) => t.name === 'resolve_annotation')!;
+      const resolve = tools.find((t) => t.name === 'close_conversation')!;
       expect(resolve.inputSchema.properties?.uuid).toMatchObject({ type: 'string', format: 'uuid' });
       // A tag rule's condition tree is published whole, with no $ref a client would have to follow.
       const createRule = tools.find((t) => t.name === 'create_tag_rule')!;
@@ -129,6 +130,28 @@ describe('the HTTP transport', () => {
       const target = { anyOf: [{ type: 'string', format: 'uuid' }, { type: 'null' }] };
       expect(createRule.inputSchema.properties).toMatchObject({ tagUuid: target, categoryUuid: target });
       expect(createRule.inputSchema.properties?.conditions).toMatchObject({ type: 'object', properties: { field: { const: 'group' } } });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('serves a client of the 2026-07-28 protocol the same tools, and the skill', async () => {
+    api = makeFetchStub([{ uuid: '019a3b2c-1d2e-7f00-8a00-000000000001', name: 'Checking' }]);
+    const client = new Client({ name: 'nuggets-modern-test', version: '1.0.0' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
+    await client.connect(new StreamableHTTPClientTransport(new URL(base), { requestInit: { headers: { Authorization: 'Bearer pat', 'X-Test-Level': '1' } } }));
+    try {
+      expect(client.getInstructions()).toContain('get_agent_guide');
+      expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([...registeredTools(api.fetchImpl).keys()].sort());
+      expect((await client.callTool({ name: 'list_accounts', arguments: {} })).isError).toBeFalsy();
+      expect(api.calls[0]!.headers).toMatchObject({ authorization: 'Bearer pat', 'x-request-id': 'req-7' });
+      const refused = await client.callTool({ name: 'create_category', arguments: { name: 'Food', icon: 'Utensils' } });
+      expect(JSON.parse(text(refused))).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW' });
+
+      const skills = new SkillsClient(client);
+      const { skills: entries } = await skills.list();
+      expect(entries).toHaveLength(1);
+      expect(await skills.read(entries[0]!)).toMatchObject({ text: AGENT_SKILL, verified: true, frontmatter: { name: 'nuggets-agent' } });
+      expect(logger.error).not.toHaveBeenCalled();
     } finally {
       await client.close();
     }
@@ -158,7 +181,7 @@ describe('the HTTP transport', () => {
       expect(classified.isError).toBeFalsy();
       expect(api.calls[0]).toMatchObject({ method: 'PUT', url: `http://api.local/api/transactions/${uuid}`, body: { budget_item_id: 155 } });
 
-      const refused = await client.callTool({ name: 'resolve_annotation', arguments: { uuid: '../admin/users/x/deployment-admin' } });
+      const refused = await client.callTool({ name: 'close_conversation', arguments: { uuid: '../admin/users/x/deployment-admin' } });
       expect(refused.isError).toBe(true);
       expect(text(refused)).toMatch(/Input validation error/);
       expect(api.calls).toHaveLength(1);

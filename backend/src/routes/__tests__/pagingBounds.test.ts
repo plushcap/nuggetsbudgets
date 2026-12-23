@@ -60,8 +60,7 @@ describeDb('Paging parameters are bounded on every list route', () => {
   const ROUTES: { path: string; params: string[]; refuses?: boolean }[] = [
     { path: '/api/accounts/:account/balance-history', params: ['limit'] },
     { path: '/api/accounts/:account/transactions', params: ['page', 'limit'] },
-    { path: '/api/annotations/threads', params: ['limit'] },
-    { path: '/api/annotations/inbox', params: ['limit'] },
+    { path: '/api/conversations', params: ['page', 'limit'] },
     { path: '/api/budgets/events', params: ['limit'] },
     { path: '/api/import/sync-log', params: ['limit', 'offset'] },
     { path: '/api/merchants/paginated', params: ['page', 'limit'] },
@@ -106,8 +105,8 @@ describeDb('Paging parameters are bounded on every list route', () => {
     const events = await h.call(session, 'get', '/api/budgets/events?limit=-3').expect(200);
     expect(events.body.success).toBe(true);
 
-    const threads = await h.call(session, 'get', '/api/annotations/threads?limit=-5').expect(200);
-    expect(threads.body.threads).toEqual([]);
+    const chats = await h.call(session, 'get', '/api/conversations?limit=-5').expect(200);
+    expect(chats.body.conversations).toEqual([]);
 
     const securities = await h.call(session, 'get', '/api/investments/securities/paginated?limit=500&page=999999999').expect(200);
     expect(securities.body.pagination).toMatchObject({ limit: 500, page: 100000 });

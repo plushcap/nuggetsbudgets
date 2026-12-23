@@ -9,7 +9,7 @@ import express, { type Express, type RequestHandler } from 'express';
 import { createBudgetRoutes } from '../budgets.js';
 import { createTagsRoutes } from '../tags.js';
 import { createTagRulesRoutes } from '../tagRules.js';
-import { createAnnotationsRoutes } from '../annotations.js';
+import { createConversationRoutes } from '../conversations.js';
 import { createRetirementRoutes } from '../retirement.js';
 import { createBillRoutes } from '../bills.js';
 import { createAttachmentRoutes } from '../attachments.js';
@@ -73,7 +73,7 @@ describe('Writes that name a budget item being deleted', () => {
     app.use('/api/budgets', createBudgetRoutes());
     app.use('/api/tags', createTagsRoutes());
     app.use('/api/tag-rules', createTagRulesRoutes());
-    app.use('/api/annotations', createAnnotationsRoutes());
+    app.use('/api/conversations', createConversationRoutes());
     app.use('/api/retirement', createRetirementRoutes());
     app.use('/api/bills', createBillRoutes());
     app.use('/api/attachments', createAttachmentRoutes());
@@ -133,7 +133,7 @@ describe('Writes that name a budget item being deleted', () => {
     expect(answered(await whileDeleted(doomed.id, () => request(app).post(`/api/budgets/items/${doomed.uuid}/restore`).then((r) => r)))).toBe('404 NOT_FOUND');
   });
 
-  it('a tag, a report root’s tag, a tag rule, a note, a retirement spending row, a bill payment, an attachment: as for an item that isn’t there, no server error', async () => {
+  it('a tag, a report root’s tag, a tag rule, a chat message, a retirement spending row, a bill payment, an attachment: as for an item that isn’t there, no server error', async () => {
     const tag = await one<{ id: number; uuid: string }>(`INSERT INTO tags (name) VALUES ('Going tag') RETURNING id, uuid`);
     const results: Record<string, string> = {};
     let doomed = await item();
@@ -151,8 +151,8 @@ describe('Writes that name a budget item being deleted', () => {
       conditions: { field: 'group', conditions: [{ field: 'budget_item', uuids: [doomed.uuid] }] },
     }).then((r) => r)));
     doomed = await item();
-    results.note = answered(await whileDeleted(doomed.id, () => request(app).post('/api/annotations')
-      .send({ subject_type: 'budget_item', subject_uuid: doomed.uuid, kind: 'note', body: 'Going' }).then((r) => r)));
+    results.message = answered(await whileDeleted(doomed.id, () => request(app).post('/api/conversations')
+      .send({ body: 'Going', links: [{ type: 'budget_item', uuid: doomed.uuid }] }).then((r) => r)));
     const plan = await one<{ uuid: string }>(`INSERT INTO retirement_plans (name) VALUES ('Going plan') RETURNING uuid`);
     doomed = await item();
     results.spending = answered(await whileDeleted(doomed.id, () => request(app).put(`/api/retirement/plans/${plan.uuid}/spending/${doomed.uuid}`)
@@ -175,7 +175,7 @@ describe('Writes that name a budget item being deleted', () => {
       tag: '404 NOT_FOUND',
       rootTag: '404 NOT_FOUND',
       rule: '400 INVALID_REFERENCE conditions (budget item)',
-      note: '400 BAD_REQUEST',
+      message: '400 INVALID_REFERENCE links',
       spending: '404 NOT_FOUND',
       bill: '404 NOT_FOUND',
       attachment: '404 NOT_FOUND',

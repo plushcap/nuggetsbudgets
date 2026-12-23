@@ -73,7 +73,7 @@ const TransactionListCard: React.FC<TransactionListCardProps> = ({
     showCheckboxes={true}
     showAccount={true}
     showBalance={false}
-    openNotes={list.openNotes}
+    openChats={list.openChats}
     toolbar={(bulkActions) => (
       <SharedTransactionFilter
         filters={list.filters}

@@ -12,7 +12,7 @@ import {
   BudgetItemLabel,
   CategoryLabel,
   LockMark,
-  NoteChip,
+  ChatChip,
   PayeeLink,
   ReviewToggle,
   RowDate,
@@ -41,11 +41,11 @@ const TransactionCard: React.FC<TransactionRowViewProps> = ({
   onOpenActions,
   onToggleReviewed,
   hrefFor,
-  notesFor,
+  chatFor,
 }) => {
   const href = hrefFor(transaction);
   const accountName = showAccount ? lookups.accountName(transaction) : null;
-  const note = notesFor(transaction);
+  const chat = chatFor(transaction);
   const hasTags = !!transaction.tags && transaction.tags.length > 0;
   // The row the page's keyboard is on (Tasks), if this is it.
   const current = useCurrentRowProps(transaction.uuid);
@@ -120,7 +120,7 @@ const TransactionCard: React.FC<TransactionRowViewProps> = ({
       <Flex justify="between" align="center" gap="2">
         <Flex gap="6px" align="center">
           <Assignee user={lookups.assignedUser(transaction)} />
-          {note && <NoteChip transaction={transaction} note={note} to={href} />}
+          {chat && <ChatChip transaction={transaction} chat={chat} />}
           {!transaction.assigned_to && !isReviewed(transaction) && (
             <AssignChip transaction={transaction} onAssign={(opener) => onOpenActions(transaction, opener, 'assignUser')} />
           )}

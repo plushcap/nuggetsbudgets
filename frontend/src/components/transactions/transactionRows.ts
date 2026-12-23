@@ -129,8 +129,8 @@ export interface TransactionRowViewProps {
   onToggleReviewed: (transaction: Transaction) => void;
   /** Where the row's name leads: the transaction's own page, coming back here. */
   hrefFor: (transaction: Transaction) => string;
-  /** The transaction's open notes (agent or family), when the page knows them. */
-  notesFor: (transaction: Transaction) => TransactionNoteMark | null;
+  /** The open conversations that link to the transaction, when the page knows them. */
+  chatFor: (transaction: Transaction) => TransactionChatMark | null;
   /**
    * Opens the quick-actions sheet for it; `opener` (the button clicked) takes the focus back
    * when it closes. Safari doesn't focus a clicked button, so the focused element won't do.
@@ -139,10 +139,11 @@ export interface TransactionRowViewProps {
   onOpenActions: (transaction: Transaction, opener?: HTMLElement | null, menu?: 'main' | 'assignUser') => void;
 }
 
-/** A transaction's open notes, as a row marks them: how many, and whether an agent wrote one. */
-export interface TransactionNoteMark {
+/** The open conversations a transaction is linked in, as a row marks them: how many, whether an agent wrote in one, and the latest. */
+export interface TransactionChatMark {
   count: number;
   fromAgent: boolean;
+  conversationUuid: string;
 }
 
 export interface TransactionRowLookups {

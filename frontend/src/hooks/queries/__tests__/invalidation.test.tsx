@@ -9,7 +9,7 @@ import { useDeleteMerchantMutation } from '../referenceData';
 import { invalidateTransactionData } from '../invalidation';
 import { authKeys } from '../auth';
 import { billKeys } from '../bills';
-import { annotationKeys, budgetKeys, documentKeys, goalKeys, merchantKeys, netWorthKeys, paycheckKeys, reportKeys, settingsKeys, tagKeys, transactionKeys } from '../keys';
+import { budgetKeys, chatKeys, documentKeys, goalKeys, merchantKeys, netWorthKeys, paycheckKeys, reportKeys, settingsKeys, tagKeys, transactionKeys } from '../keys';
 import { adjustAccountBalance, createManagedBudgetPeriod, deleteBudgetItem, deleteBudgetPeriod, deleteMerchant, removeTagFromTransaction, splitTransaction, unsplitTransaction } from '../../../services/api';
 
 vi.mock('../../../services/api', async (importOriginal) => {
@@ -80,7 +80,7 @@ describe('invalidateTransactionData', () => {
     for (const { hook, args } of writes) {
       const client = seeded();
       for (const uuid of ['t1', 't2']) client.setQueryData(documentKeys.record('transaction', uuid), { attachments: [] });
-      const moved = [annotationKeys.bySubject('transaction', 't1'), annotationKeys.counts(), paycheckKeys.detail('p1')];
+      const moved = [chatKeys.linked('transaction'), chatKeys.counts(), paycheckKeys.detail('p1')];
       for (const key of moved) client.setQueryData(key, { seeded: true });
       const wrapper = ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={client}>{children}</QueryClientProvider>

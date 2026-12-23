@@ -2,7 +2,7 @@ import React, { useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import RequireLedger from './RequireLedger';
-import { useAnnotationCountsQuery } from '../hooks/queries/annotations';
+import { useConversationCountsQuery } from '../hooks/queries/conversations';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { usePageHeading, useRouteFocus } from '../hooks/useRouteFocus';
 import { inSettingsArea, navSectionFor } from './navigation';
@@ -45,8 +45,8 @@ const FlexLayout: React.FC<LayoutProps> = ({ children }) => {
   const { activeTenant } = useAuth();
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
   const roomy = useMediaQuery(ROOMY_HEADER_QUERY);
-  const { data: annotationCounts } = useAnnotationCountsQuery();
-  const activityCount = annotationCounts?.notify ?? 0;
+  const { data: chatCounts } = useConversationCountsQuery();
+  const chatCount = chatCounts?.waiting ?? 0;
   const mainRef = useRef<HTMLElement>(null);
   const chrome = usePageChrome();
 
@@ -77,7 +77,7 @@ const FlexLayout: React.FC<LayoutProps> = ({ children }) => {
         Skip to main content
       </a>
 
-      {isDesktop && <Sidebar pathname={pathname} activityCount={activityCount} />}
+      {isDesktop && <Sidebar pathname={pathname} chatCount={chatCount} />}
 
       <div className="shell-column">
         {isDesktop ? (
@@ -105,7 +105,7 @@ const FlexLayout: React.FC<LayoutProps> = ({ children }) => {
       </div>
 
       {/* Narrow screens: the bottom tab bar (thumb-reachable) and the "More" sheet. */}
-      {!isDesktop && <PhoneNav pathname={pathname} activityCount={activityCount} settingsCurrent={settingsCurrent} />}
+      {!isDesktop && <PhoneNav pathname={pathname} chatCount={chatCount} settingsCurrent={settingsCurrent} />}
     </div>
   );
 };

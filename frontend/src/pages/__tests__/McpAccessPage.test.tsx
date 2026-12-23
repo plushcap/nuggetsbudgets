@@ -95,6 +95,9 @@ const tool = (name: string, title: string, area: string, level: number, more: Re
   ...more,
 });
 
+// The ledger's agents, under their own test (AgentsCard.test.tsx).
+vi.mock('../../components/chat/AgentsCard', () => ({ default: () => null }));
+
 const renderPage = () => renderWithProviders(<Theme><McpAccessPage /></Theme>, { route: '/settings/mcp' });
 
 async function startCreating() {
@@ -104,6 +107,7 @@ async function startCreating() {
   // The header's button (the empty table offers the same one).
   await user.click(screen.getAllByRole('button', { name: 'Create token' })[0]);
   const dialog = await screen.findByRole('dialog', { name: 'New MCP token' });
+  await user.type(within(dialog).getByRole('textbox', { name: 'Agent name' }), 'Receipts');
   await user.click(within(dialog).getByRole('button', { name: 'Create token' }));
   return user;
 }
@@ -148,7 +152,7 @@ describe('McpAccessPage', () => {
     expect(api.mintMcpToken).toHaveBeenCalledTimes(2);
     // Defaults: level 1 (it only looks), one year, the active ledger.
     expect(api.mintMcpToken).toHaveBeenLastCalledWith({
-      label: 'my-ai-agent',
+      label: 'Receipts',
       tenantUuid: 'ledger-1',
       level: 1,
       expiresIn: '365d',
@@ -293,6 +297,11 @@ describe('McpAccessPage', () => {
     expect(within(levels).getByRole('radio', { checked: true })).toHaveAccessibleName('1');
     await user.click(within(levels).getByRole('radio', { name: '2' }));
     expect(within(dialog).getByText(/Also the day-to-day/)).toBeInTheDocument();
+    // Every connection has a name of its own.
+    await user.click(within(dialog).getByRole('button', { name: 'Create token' }));
+    expect(toast.error).toHaveBeenCalledWith('Give the agent a name');
+    expect(api.mintMcpToken).not.toHaveBeenCalled();
+    await user.type(within(dialog).getByRole('textbox', { name: 'Agent name' }), 'Receipts');
     await user.click(within(dialog).getByRole('button', { name: 'Create token' }));
     await waitFor(() => expect(api.mintMcpToken).toHaveBeenCalledWith(expect.objectContaining({ level: 2 })));
   });

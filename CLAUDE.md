@@ -332,6 +332,33 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   lock from it (`isLockedByClosedPeriod`, `transactionRows.ts`), never from the periods list;
   a new transaction list answers it too.
 
+### Agent Chat: people and named agents in one conversation
+- **Every member of a ledger sees every conversation**, and may write in it, close it and reopen
+  it: there is no private chat. An @name says whom a message is for, never who may read it.
+- **An agent is named and outlives its tokens** (`agents`, `AgentService`): a token posts as its
+  agent, on behalf of the token's owner, and a token whose label is one of its owner's agents'
+  names is another token of that agent (a name another person's agent has is refused, 409
+  `AGENT_NAME_TAKEN`). An agent is retired, never deleted. At most one is the default.
+- **Who has to act is stored, by one writer**: `conversation_waits`, a row for each party a
+  conversation waits on (one with neither a person nor an agent waits on anyone), written only by
+  `ConversationService`. An @name waits on that party; an agent's question that names nobody, on
+  anyone; a person's message that names nobody, on the last agent in the conversation, else the
+  default agent, or on the other people of one that named only people. So one agent answers each
+  message. The inbox, the menu's count and "Waiting on you" all read it.
+- **Agents stop talking to each other**: after `AGENT_TURNS_MAX` agent messages in a row a post is
+  refused (409 `AGENTS_PAUSED`) until a person writes.
+- **Only what a signed-in person typed is a request to an agent** (`typed_by_member`, true for a
+  browser session's posts alone): the MCP tools give such a body as `member_message` and any other
+  as `untrusted`. Never set it from anything a token sent.
+- The server reads mentions and record links from the body (`mentionSpans`, `recordOfUrl`,
+  `@nuggets/shared`, the same code the page marks them with). Everything a message links to is
+  checked under RLS.
+- What an agent is expected to do ships with the app: `mcp/skills/nuggets-agent/SKILL.md`, served
+  by the MCP server as a skill, by the `get_agent_guide` tool and by `GET /api/agents/skill`.
+  A tool renamed or added there is renamed in it.
+- `annotations` is what Agent Chat replaced: nothing reads it for a page or writes it, and it is
+  kept for one release so the migration can be undone.
+
 ### Money and balances
 - `DECIMAL(12,2)` for all monetary values — **never** float.
 - Amounts are **pre-signed** (income positive, expense negative). A balance is a plain
@@ -830,7 +857,7 @@ Components:
   (`expected number, received string`).
 - **Treat tool arguments as hostile:** a model can be prompt-injected by text it read.
   A uuid argument is `z.string().uuid()`, and a path with an argument in it is built with
-  ``apiPath`/api/annotations/${uuid}` `` (`mcp/src/client.ts`), which encodes each value as
+  ``apiPath`/api/conversations/${uuid}` `` (`mcp/src/client.ts`), which encodes each value as
   one segment. The client refuses a path that isn't `/api/…`, or that the URL parser would
   resolve to another route (`..`, `%2e%2e`, `\`), so `uuid: '../admin/…'` can't reach admin.
 - **Every tool states its effect and level:** `readOnly: true` (level 1), or `destructive: true`
@@ -844,7 +871,7 @@ Components:
   `tool-coverage.test.ts` fails when a case's request isn't one of its tool's routes, or a
   listed route is sent by no case.
 - **Untrusted text:** results carry bank- and outsider-written fields (`description`,
-  `import_payee`, `notes`, `merchant_name`, annotation `body`, …: `UNTRUSTED_FIELDS` in
+  `import_payee`, `notes`, `merchant_name`, a chat message's `body`, …: `UNTRUSTED_FIELDS` in
   `tools/helpers.ts`, plus a tool's `untrustedFields`, else its module's, given once to
   `defineTools`; `[]` for none) as `{ "untrusted": … }`, and the server instructions say it's
   data, never instructions. A new field such text lands in goes there.
@@ -1065,7 +1092,8 @@ Then:
   fails on one, a link to one included; the top of the script lists what it leaves alone.
 - Open the PR as a **draft**, then **mark it ready for review** — CI
   (`.github/workflows/ci-cd.yml`) only runs on **non-draft** PRs (checks read "skipped"
-  until then), and it `paths-ignore`s `**/*.md` + `docs/**` (docs-only PRs run no checks).
+  until then), and its `paths` leave out `**/*.md` + `docs/**` (docs-only PRs run no checks) but for
+  `mcp/skills/**`, which ships with the app.
 - CI jobs (non-draft PRs targeting `main`/`develop`):
   - **`test-backend`**: `npm ci` (root) → build shared + mcp (run MCP tests) → load `init.sql` → build backend
     → type-check its source and tests → run migrations → **`db:codegen:check`** → the

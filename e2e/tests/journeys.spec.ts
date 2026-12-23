@@ -10,7 +10,8 @@ import { databaseUrl, householdDay, setHouseholdZone } from '../support/deployme
  * expense item, its figures under their column headings on a wide screen; a goal, on its own pages
  * and not in the budget), a transaction that shows in the account, the transaction list and the
  * budget, that transaction edited and saved, a transfer to a second account, a loan with its account
- * and its bill, a payoff plan of it tried, saved and used, the deployment admin's users and organizations pages (their /api/admin routes), a passkey that signs in
+ * and its bill, a payoff plan of it tried, saved and used, an agent's question
+ * about the transaction, asked over MCP and answered on the Agent Chat page, the deployment admin's users and organizations pages (their /api/admin routes), a passkey that signs in
  * without an email, an older passkey replaced as the profile page says, and a deleted one taken
  * off the device. One deployment, one user, in order: each step starts where the one before it
  * left off.
@@ -27,6 +28,7 @@ const INCOME_ITEM = 'Paycheck';
 const GOAL = 'Emergency Fund';
 const MERCHANT = 'Corner Grocer';
 const LOAN = 'Cabin mortgage';
+const AGENT = 'Receipts agent';
 
 // One page for the whole file: the session (its cookies) carries from step to step.
 test.describe.configure({ mode: 'serial' });
@@ -468,6 +470,67 @@ test('a loan is made with its account and its bill, and a plan of it changes the
   const bill = page.getByRole('row', { name: new RegExp(LOAN) });
   await expect(bill).toContainText(usd(1250));
   await expect(bill.getByRole('link', { name: LOAN }).last()).toHaveAttribute('href', /\/loans\/[0-9a-f-]{36}$/);
+});
+
+// The agent is a real one: its token is made on the settings page and it calls /api/mcp.
+test('an agent asks about a transaction over MCP, and is answered on the Agent Chat page', async () => {
+  await page.goto('/settings/mcp');
+  await page.getByRole('button', { name: 'Create token' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Agent name').fill(AGENT);
+  await dialog.getByRole('radio', { name: /2/ }).first().click();
+  const minted = page.waitForResponse((response) => /mcp-token/.test(response.url()) && response.request().method() === 'POST');
+  await dialog.getByRole('button', { name: /create/i }).click();
+  const { token } = (await (await minted).json()) as { token: string };
+
+  const tool = async <T>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
+    const response = await page.request.post('/api/mcp', {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json, text/event-stream' },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+    });
+    const text = await response.text();
+    const answer = JSON.parse(text.slice(text.indexOf('{'))) as { result?: { isError?: boolean; content: Array<{ text: string }> } };
+    if (!answer.result || answer.result.isError) throw new Error(`${name}: ${text}`);
+    return JSON.parse(answer.result.content[0]!.text) as T;
+  };
+
+  await page.goto('/transactions');
+  await page.getByRole('row', { name: new RegExp(MERCHANT) }).getByRole('link').first().click();
+  await expect(page).toHaveURL(/\/transactions\/[0-9a-f-]{36}/);
+  const transaction = new URL(page.url()).pathname.split('/')[2]!;
+  await tool('start_conversation', {
+    topic: 'One charge, two items',
+    kind: 'question',
+    body: `Was this groceries, @${ADMIN.firstName} ${ADMIN.lastName}?`,
+    links: [{ type: 'transaction', uuid: transaction }],
+    cards: [{ title: 'Store receipt', items: [{ name: 'Oranges', amount: '12.50' }], totals: [{ label: 'Total', amount: '82.50' }] }],
+  });
+
+  // The transaction's page points at the conversation, which has the receipt and a link that
+  // opens the transaction in a new tab.
+  await page.reload();
+  await page.getByRole('link', { name: 'Open conversation' }).click();
+  await expect(page).toHaveURL(/\/agent-chat\?chat=/);
+  const messages = page.getByRole('log', { name: 'Messages' });
+  await expect(messages.getByRole('region', { name: 'Store receipt' })).toContainText('$82.50');
+  await expect(page.getByRole('button', { name: /^Waiting on you 1$/ })).toBeVisible();
+  const opened = page.context().waitForEvent('page');
+  await messages.getByRole('link', { name: /opens in a new tab/ }).click();
+  const tab = await opened;
+  await expect(tab).toHaveURL(new RegExp(`/transactions/${transaction}$`));
+  await tab.close();
+
+  // Answered: it waits on the agent, whose inbox has the words as a member's own.
+  await page.getByRole('combobox', { name: 'Reply' }).fill('Yes, all of it');
+  await page.getByRole('combobox', { name: 'Reply' }).press('Enter');
+  await expect(messages).toContainText('Yes, all of it');
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toContainText(`Waiting on ${AGENT}`);
+  const { inbox } = await tool<{ inbox: Array<{ messages: Array<{ member_message?: string }> }> }>('get_chat_inbox');
+  expect(inbox).toHaveLength(1);
+  expect(inbox[0]!.messages.at(-1)?.member_message).toBe('Yes, all of it');
+
+  await page.getByRole('region', { name: 'Conversation', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toContainText('Closed by');
 });
 
 // The deployment-admin routes moved under /api/admin, and no journey opened a

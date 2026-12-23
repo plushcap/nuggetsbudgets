@@ -201,7 +201,8 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   // Members of the active ledger.
   ['GET /api/tenants/current/users', 'member'], // the people who can open the active ledger (was GET /api/users)
   ['* /api/transactions/*', 'member'],
-  ['* /api/annotations/*', 'member'],
+  ['* /api/conversations/*', 'member'], // Agent Chat: every member sees every conversation
+  ['* /api/agents/*', 'member'], // whose an agent is, or a ledger admin, checked in the service
   ['* /api/transfer/*', 'member'],
   ['* /api/budgets/*', 'member'],
   ['* /api/bills/*', 'member'],
@@ -252,6 +253,9 @@ const MAY_BE_UNAVAILABLE = new Set([
   'GET /api/ready',
   'GET /api/onedrive/auth',
 ]);
+
+// GET routes only a personal access token may use: every signed-in session gets this refusal.
+const TOKEN_ONLY = new Map([['GET /api/conversations/inbox', 'AGENT_ONLY']]);
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 // Codes the auth and tenant middleware answer with when they fail or find no ledger or
@@ -566,6 +570,11 @@ describeDb('Route authorization matrix', () => {
         const res = await send(role, e.method, urlFor(e), 'valid');
         // Past the guards the handler sees a nil uuid and an empty ledger, so 400/404 are
         // possible; a refusal, a guard's own failure or a server error is not.
+        const tokenOnly = TOKEN_ONLY.get(describeEndpoint(e));
+        if (tokenOnly) {
+          if (res.status !== 403 || res.body?.code !== tokenOnly) wrong.push(outcome(e, role, res));
+          continue;
+        }
         const unavailable = res.status === 503 && MAY_BE_UNAVAILABLE.has(describeEndpoint(e));
         if (res.status === 401 || res.status === 403 || GUARD_FAILURE_CODES.has(res.body?.code) || (res.status >= 500 && !unavailable)) {
           wrong.push(outcome(e, role, res));

@@ -1,9 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import express, { type Express } from 'express';
-import { Pool, type PoolClient } from 'pg';
+import type { PoolClient } from 'pg';
 import { createTagsRoutes } from '../tags.js';
-import { createAnnotationsRoutes } from '../annotations.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 /**
@@ -38,7 +37,6 @@ describe('tags and notes on accounts, merchants and budget items against their d
     app.use(express.json());
     app.use(tenant.context());
     app.use('/api/tags', createTagsRoutes());
-    app.use('/api/annotations', createAnnotationsRoutes());
     tagId = (await tenant.pool.query<{ id: number }>(`INSERT INTO tags (name) VALUES ('Subject lock tag') RETURNING id`)).rows[0].id;
   });
 
@@ -216,31 +214,6 @@ describe('tags and notes on accounts, merchants and budget items against their d
       },
       send: (item: Row, ctx: unknown) => request(app).post(`/api/tags/budget-items/${item.uuid}/tags`).send({ tag_id: (ctx as { chosen: Row }).chosen.id }),
     },
-    {
-      name: "POST /api/annotations (a reply to an account's thread)",
-      kind: 'account' as const,
-      prepare: async (subject: Row) =>
-        (
-          await tenant.pool.query<Row>(
-            `INSERT INTO annotations (subject_type, subject_id, kind, body) VALUES ('account', $1, 'question', 'Which bank?') RETURNING id, uuid`,
-            [subject.id]
-          )
-        ).rows[0],
-      send: (_subject: Row, ctx: unknown) =>
-        request(app).post('/api/annotations').send({ parent_uuid: (ctx as Row).uuid, kind: 'answer', body: 'The credit union' }),
-    },
-    {
-      name: "PATCH /api/annotations/:uuid (a merchant's note)",
-      kind: 'merchant' as const,
-      prepare: async (subject: Row) =>
-        (
-          await tenant.pool.query<Row>(
-            `INSERT INTO annotations (subject_type, subject_id, kind, body) VALUES ('merchant', $1, 'note', 'Before') RETURNING id, uuid`,
-            [subject.id]
-          )
-        ).rows[0],
-      send: (_subject: Row, ctx: unknown) => request(app).patch(`/api/annotations/${(ctx as Row).uuid}`).send({ body: 'Edited meanwhile' }),
-    },
   ];
 
   it.each(appWrites.map((w) => [w.name, w] as const))('%s while its subject is deleted waits, then answers 404', async (_name, write) => {
@@ -258,34 +231,6 @@ describe('tags and notes on accounts, merchants and budget items against their d
     const res = await answer!;
     expect(res.status, JSON.stringify(res.body)).toBe(404);
     expect(await pointingAt(write.kind, subject.id)).toEqual({ tags: 0, notes: 0 });
-  });
-
-  // A legacy subject type check_known_or_unchanged kept has no table to lock: its note is
-  // edited as before, not answered as gone.
-  it('edits a note on a subject type it has no table for, as before', async () => {
-    const owner = new Pool({ connectionString: process.env.TEST_DATABASE_URL || process.env.DATABASE_URL, max: 1 });
-    try {
-      const client = await owner.connect();
-      let uuid: string;
-      try {
-        await client.query('BEGIN');
-        await client.query('SET LOCAL session_replication_role = replica');
-        uuid = (
-          await client.query<{ uuid: string }>(
-            `INSERT INTO annotations (tenant_id, subject_type, subject_id, kind, body) VALUES ($1, 'legacy_subject', 1, 'note', 'Old') RETURNING uuid`,
-            [tenant.tenantId]
-          )
-        ).rows[0].uuid;
-        await client.query('COMMIT');
-      } finally {
-        client.release();
-      }
-      const res = await request(app).patch(`/api/annotations/${uuid}`).send({ body: 'Edited' });
-      expect(res.status, JSON.stringify(res.body)).toBe(200);
-      expect(res.body.edited).toBe(true);
-    } finally {
-      await owner.end();
-    }
   });
 
   it("a budget item's tag put on through the route first makes its delete wait, which then deletes the tag with it", async () => {

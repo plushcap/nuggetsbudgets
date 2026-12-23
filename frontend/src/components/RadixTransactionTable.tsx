@@ -6,7 +6,7 @@ import { useTransactionQuickActions } from '../hooks/useTransactionQuickActions'
 import { useTransactionActionsSheet } from '../hooks/useTransactionActionsSheet';
 import { useTransactionTableReferenceData } from '../hooks/useTransactionTableReferenceData';
 import { useOpenTransactionEdit } from '../hooks/useOpenTransactionEdit';
-import { transactionRowLookups, type TransactionNoteMark, type TransactionRowViewProps } from './transactions/transactionRows';
+import { transactionRowLookups, type TransactionChatMark, type TransactionRowViewProps } from './transactions/transactionRows';
 import TransactionTableDesktop from './transactions/TransactionTableDesktop';
 import TransactionRowContextMenu from './transactions/TransactionRowContextMenu';
 import TransactionCard from './transactions/TransactionCard';
@@ -16,7 +16,7 @@ import TableCard from './TableCard';
 import EmptyState from './EmptyState';
 import { cx } from './templateStyles';
 
-export type { TransactionNoteMark } from './transactions/transactionRows';
+export type { TransactionChatMark } from './transactions/transactionRows';
 
 export interface RadixTransactionTableProps {
   transactions: Transaction[];
@@ -49,14 +49,14 @@ export interface RadixTransactionTableProps {
   /** Shown in place of "No transactions found" when there are none (an `EmptyState bare`). */
   emptyState?: React.ReactNode | undefined;
   /** The open notes of the transactions shown, by transaction uuid: a row with any gets a link to them. */
-  openNotes?: ReadonlyMap<string, TransactionNoteMark> | undefined;
+  openChats?: ReadonlyMap<string, TransactionChatMark> | undefined;
   /** Called to clear the selection after a bulk action; without it each selected row is toggled off. */
   onClearSelection?: (() => void) | undefined;
 }
 
 // Nothing selected (never changed: the page passes its own set to select)
 const NO_SELECTION = new Set<string>();
-const NO_NOTES: ReadonlyMap<string, TransactionNoteMark> = new Map();
+const NO_CHATS: ReadonlyMap<string, TransactionChatMark> = new Map();
 
 /**
  * Which of the two lists shows: the table from the width of its narrowest form
@@ -97,7 +97,7 @@ const RadixTransactionTable: React.FC<RadixTransactionTableProps> = ({
   footer,
   label = 'Transactions',
   emptyState,
-  openNotes = NO_NOTES,
+  openChats = NO_CHATS,
   onClearSelection,
 }) => {
   const location = useLocation();
@@ -155,7 +155,7 @@ const RadixTransactionTable: React.FC<RadixTransactionTableProps> = ({
     onOpenActions: sheet.openFor,
     onToggleReviewed: (transaction: Transaction) => void actions.toggleReviewed(transaction),
     hrefFor: (transaction: Transaction) => `/transactions/${transaction.uuid}?returnTo=${returnTo}`,
-    notesFor: (transaction: Transaction) => openNotes.get(transaction.uuid) ?? null,
+    chatFor: (transaction: Transaction) => openChats.get(transaction.uuid) ?? null,
   };
 
   const fit = FIT[showBalance ? 'balance' : 'plain'];

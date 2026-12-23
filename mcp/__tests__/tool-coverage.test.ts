@@ -12,6 +12,7 @@ import {
   type StubResponse,
 } from './harness.js';
 import { ALL_TOOLS as DEFINED_TOOLS } from '../src/tools/index.js';
+import { CHAT_CONVERSATION, CHAT_INBOX } from './chatFixture.js';
 
 /**
  * Every registered MCP tool, table-driven: the request(s) each one sends (verb,
@@ -1302,87 +1303,58 @@ const CASES: Record<string, ToolCase[]> = {
     { args: { accountUuid: ACCOUNT }, calls: [get('/api/investments/reports/underlying-exposure', { account: ACCOUNT })] },
   ],
 
-  // ------------------------------------------------------------- annotations
-  list_annotations: [
+  // -------------------------------------------------------------- Agent Chat
+  get_agent_guide: [{ args: {}, responses: [CHAT_INBOX], calls: [get('/api/conversations/inbox')] }],
+  get_chat_inbox: [{ args: {}, responses: [CHAT_INBOX], calls: [get('/api/conversations/inbox')] }],
+  list_conversations: [
     {
-      args: { subjectType: 'transaction', subjectUuid: TXN },
-      calls: [get('/api/annotations', { subject_type: 'transaction', subject_uuid: TXN })],
-      rejects: [{ subjectType: 'account' }],
+      args: { view: 'all', recordType: 'transaction', recordUuid: TXN, withUuid: PERSON, search: 'Costco', page: 2, limit: 10 },
+      responses: [{ conversations: [], total: 0 }],
+      calls: [get('/api/conversations', { view: 'all', record_type: 'transaction', record_uuid: TXN, with: PERSON, search: 'Costco', page: '2', limit: '10' })],
+      rejects: [{ view: 'mine' }, { recordType: 'tag' }, { limit: 0 }],
     },
   ],
-  create_annotation: [
+  get_conversation: [{ args: { uuid: THREAD }, responses: [CHAT_CONVERSATION], calls: [get(`/api/conversations/${THREAD}`)] }],
+  start_conversation: [
     {
-      label: 'a new thread',
       args: {
-        subjectType: 'transaction', subjectUuid: TXN, kind: 'question', body: 'Groceries or Household?', notify: true,
-        severity: 'action_required', meta: { confidence: 0.62 }, agentName: 'classifier', agentRunId: 'run-1',
+        topic: 'Costco order', body: '@Josh Kohl Household or Groceries?', kind: 'question', links: [{ type: 'transaction', uuid: TXN }], idempotencyKey: 'run-1',
+        cards: [{
+          title: 'Costco order', subtitle: '112-1', date: DATE, url: 'https://costco.example/112-1', fields: [{ label: 'Shipped to', value: 'Home' }],
+          items: [{ name: 'Paper towels', quantity: 2, amount: 21.99, note: 'Household?', transactionUuid: TXN2 }], totals: [{ label: 'Total', amount: 47.2 }],
+        }],
       },
-      calls: [send('POST', '/api/annotations', {
-        kind: 'question', body: 'Groceries or Household?', author_kind: 'agent', subject_type: 'transaction', subject_uuid: TXN,
-        notify: true, severity: 'action_required', meta: { confidence: 0.62 }, agent_name: 'classifier', agent_run_id: 'run-1',
+      responses: [CHAT_CONVERSATION],
+      calls: [send('POST', '/api/conversations', {
+        topic: 'Costco order', body: '@Josh Kohl Household or Groceries?', kind: 'question', links: [{ type: 'transaction', uuid: TXN }], idempotency_key: 'run-1',
+        cards: [{
+          title: 'Costco order', subtitle: '112-1', date: DATE, url: 'https://costco.example/112-1', fields: [{ label: 'Shipped to', value: 'Home' }],
+          items: [{ name: 'Paper towels', quantity: 2, amount: 21.99, note: 'Household?', transaction_uuid: TXN2 }], totals: [{ label: 'Total', amount: 47.2 }],
+        }],
       })],
       rejects: [{ body: '' }, { kind: 'rant' }],
     },
+  ],
+  reply_to_conversation: [
     {
-      label: 'a reply',
-      args: { parentUuid: THREAD, kind: 'answer', body: 'Groceries.' },
-      calls: [send('POST', '/api/annotations', { kind: 'answer', body: 'Groceries.', author_kind: 'agent', parent_uuid: THREAD })],
+      args: { uuid: THREAD, body: 'Done.', seenSeq: 4 },
+      responses: [CHAT_CONVERSATION],
+      calls: [send('POST', `/api/conversations/${THREAD}/messages`, { body: 'Done.', seen_seq: 4 })],
     },
   ],
-  get_annotation_inbox: [
+  react_to_message: [
     {
-      args: { since: '2026-06-28T00:00:00Z', limit: 25 },
-      calls: [get('/api/annotations/inbox', { since: '2026-06-28T00:00:00Z', limit: '25' })],
-      rejects: [{ limit: 0 }],
-    },
-    {
-      args: { since: '2026-06-28T00:00:00.123Z', sinceUuid: THREAD },
-      calls: [get('/api/annotations/inbox', { since: '2026-06-28T00:00:00.123Z', since_uuid: THREAD })],
-      rejects: [{ sinceUuid: 'not-a-uuid' }],
-    },
-    {
-      // An answer with no threads gives next_since_uuid null; passed back, it's no cursor uuid.
-      args: { since: '2026-06-28T00:00:00Z', sinceUuid: null },
-      calls: [get('/api/annotations/inbox', { since: '2026-06-28T00:00:00Z' })],
+      args: { uuid: THREAD, messageUuid: U(72), emoji: '👍', remove: true },
+      responses: [CHAT_CONVERSATION],
+      calls: [send('POST', `/api/conversations/${THREAD}/reactions`, { message_uuid: U(72), emoji: '👍', remove: true })],
     },
   ],
-  reply_annotation: [
-    {
-      args: { parentUuid: THREAD, kind: 'decision', body: 'Done.', meta: { rule: 1 }, agentName: 'classifier', agentRunId: 'run-2' },
-      calls: [send('POST', '/api/annotations', {
-        parent_uuid: THREAD, kind: 'decision', body: 'Done.', author_kind: 'agent', meta: { rule: 1 }, agent_name: 'classifier', agent_run_id: 'run-2',
-      })],
-    },
+  mark_conversation_handled: [
+    { args: { uuid: THREAD, seenSeq: 4 }, responses: [CHAT_CONVERSATION], calls: [send('POST', `/api/conversations/${THREAD}/handled`, { seen_seq: 4 })] },
   ],
-  resolve_annotation: [
-    {
-      label: 'with a closing note',
-      args: { uuid: THREAD, note: 'Done.', agentRunId: 'run-3' },
-      calls: [
-        send('POST', '/api/annotations', { parent_uuid: THREAD, kind: 'decision', body: 'Done.', author_kind: 'agent', agent_run_id: 'run-3' }),
-        send('PATCH', `/api/annotations/${THREAD}`, { status: 'resolved' }),
-      ],
-    },
-    { label: 'without one', args: { uuid: THREAD }, calls: [send('PATCH', `/api/annotations/${THREAD}`, { status: 'resolved' })] },
-  ],
-  set_annotation_feedback: [
-    {
-      args: { uuid: THREAD, feedback: 'incorrect', reason: 'Reimbursable.' },
-      calls: [send('PATCH', `/api/annotations/${THREAD}`, { feedback: 'incorrect', feedback_reason: 'Reimbursable.' })],
-      rejects: [{ feedback: 'meh' }],
-    },
-  ],
-  apply_annotation_learning: [
-    {
-      args: { uuid: THREAD, note: 'Updated the instructions.', appliedRef: { type: 'budget_item', uuid: ITEM }, agentRunId: 'run-4' },
-      calls: [
-        send('POST', '/api/annotations', {
-          parent_uuid: THREAD, kind: 'correction', body: 'Updated the instructions.', author_kind: 'agent',
-          meta: { type: 'budget_item', uuid: ITEM }, agent_run_id: 'run-4',
-        }),
-        send('PATCH', `/api/annotations/${THREAD}`, { learning_status: 'applied', applied_ref: { type: 'budget_item', uuid: ITEM } }),
-      ],
-    },
+  close_conversation: [
+    { args: { uuid: THREAD }, responses: [CHAT_CONVERSATION], calls: [send('PUT', `/api/conversations/${THREAD}/closed`, { closed: true })] },
+    { label: 'opened again', args: { uuid: THREAD, reopen: true }, responses: [CHAT_CONVERSATION], calls: [send('PUT', `/api/conversations/${THREAD}/closed`, { closed: false })] },
   ],
 
   // ----------------------------------------------------------- notifications

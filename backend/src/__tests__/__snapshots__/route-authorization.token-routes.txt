@@ -14,10 +14,6 @@
 1    GET    /api/accounts/:uuid/balance-history
 3    PUT    /api/accounts/:uuid/instructions
 3    PUT    /api/accounts/:uuid/retirement
-1    GET    /api/annotations
-2    POST   /api/annotations
-2    PATCH  /api/annotations/:uuid
-1    GET    /api/annotations/inbox
 1    GET    /api/budget-periods/management
 1    GET    /api/budgets/item-matching-rules
 3    POST   /api/budgets/item-matching-rules
@@ -32,6 +28,14 @@
 1    GET    /api/categories
 3    POST   /api/categories
 3    PUT    /api/categories/:uuid
+1    GET    /api/conversations
+2    POST   /api/conversations
+1    GET    /api/conversations/:uuid
+2    PUT    /api/conversations/:uuid/closed
+2    POST   /api/conversations/:uuid/handled
+2    POST   /api/conversations/:uuid/messages
+2    POST   /api/conversations/:uuid/reactions
+1    GET    /api/conversations/inbox
 1    GET    /api/documents
 1    GET    /api/documents/:uuid
 2    PATCH  /api/documents/:uuid

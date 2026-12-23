@@ -53,7 +53,7 @@ describe('CopyableCode', () => {
     expect(pre).toHaveAttribute('tabindex', '0');
     scrolling.unmount();
     const wrapping = show({ wrap: true });
-    expect(wrapping.container.querySelector('pre')).toHaveClass('whitespace-pre-wrap', 'break-all');
+    expect(wrapping.container.querySelector('pre')).toHaveClass('whitespace-pre-wrap', '[overflow-wrap:anywhere]');
   });
 
   it('has no card of its own when plain', () => {

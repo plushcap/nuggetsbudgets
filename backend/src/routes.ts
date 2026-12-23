@@ -15,7 +15,7 @@ import { afterGuards, rejectMalformedIds as ids } from './middleware/routeParams
 import { answerError, sendError } from './utils/apiError.js';
 import { authHandler } from './utils/routeHandler.js';
 import { createTransactionsRoutes } from './routes/transactions.js';
-import { createAnnotationsRoutes } from './routes/annotations.js';
+import { createAgentRoutes, createConversationRoutes } from './routes/conversations.js';
 import { createTransferRoutes } from './routes/transfer.js';
 import { createBudgetRoutes } from './routes/budgets.js';
 import { createBudgetItemHistoryRoutes } from './routes/budgetItemHistory.js';
@@ -146,7 +146,8 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   // =============== MODULAR ROUTES ===============
   // Mount modular routes with authentication
   app.use('/api/transactions', authenticateToken, resolveTenant, requireTenantMember, ids(createTransactionsRoutes()));
-  app.use('/api/annotations', authenticateToken, resolveTenant, requireTenantMember, ids(createAnnotationsRoutes()));
+  app.use('/api/conversations', authenticateToken, resolveTenant, requireTenantMember, ids(createConversationRoutes()));
+  app.use('/api/agents', authenticateToken, resolveTenant, requireTenantMember, ids(createAgentRoutes()));
   app.use('/api/transfer', authenticateToken, resolveTenant, requireTenantMember, ids(createTransferRoutes()));
   app.use('/api/budgets', authenticateToken, resolveTenant, requireTenantMember, ids(createBudgetRoutes()));
   app.use('/api/bills', authenticateToken, resolveTenant, requireTenantMember, ids(createBillRoutes()));

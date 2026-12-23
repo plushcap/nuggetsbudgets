@@ -1,0 +1,43 @@
+import { AGENT_TURNS_MAX, CHAT_CODES } from '@nuggets/shared';
+import { DomainError } from '../domainErrors.js';
+
+/** An Agent Chat request the services refuse: answered by the route wrapper, which rolls back what was written. */
+export class ConversationError extends DomainError {}
+
+export const conversationNotFound = (): ConversationError => new ConversationError(404, 'NOT_FOUND', 'Conversation not found');
+export const messageNotFound = (): ConversationError => new ConversationError(404, 'NOT_FOUND', 'Message not found');
+export const agentNotFound = (): ConversationError => new ConversationError(404, 'NOT_FOUND', 'Agent not found');
+
+/** A record to link that isn't in this tenant. */
+export const linkNotFound = (type: string, uuid: string): ConversationError =>
+  new ConversationError(400, 'INVALID_REFERENCE', `There is no ${type.replace('_', ' ')} with that uuid here.`, { field: 'links', record_type: type, record_uuid: uuid });
+
+/** Agents have posted their turns: a person writes next. */
+export const agentsPaused = (): ConversationError =>
+  new ConversationError(
+    409,
+    CHAT_CODES.agentsPaused,
+    `Agents have posted ${AGENT_TURNS_MAX} messages here in a row, so this conversation waits for a person. Leave it until one writes.`
+  );
+
+/** An agent closing a conversation someone else asked a person something in. */
+export const waitingOnPerson = (): ConversationError =>
+  new ConversationError(409, CHAT_CODES.waitingOnPerson, 'This conversation still waits on a person, so an agent can’t close it.');
+
+export const keyReused = (): ConversationError =>
+  new ConversationError(409, CHAT_CODES.keyReused, 'That idempotency_key was used for a message in another conversation. Use a new key.');
+
+export const agentOnly = (): ConversationError =>
+  new ConversationError(403, CHAT_CODES.agentOnly, 'Only an agent has an inbox: call this with its MCP token.');
+
+export const noAgent = (): ConversationError =>
+  new ConversationError(409, CHAT_CODES.noAgent, 'This token has no agent to post as. Make a new token in Settings → MCP Access.');
+
+export const agentNameTaken = (name: string): ConversationError =>
+  new ConversationError(409, CHAT_CODES.nameTaken, `There is already an agent called ${name} here. Choose another name.`);
+
+export const agentHasTokens = (): ConversationError =>
+  new ConversationError(409, CHAT_CODES.hasTokens, 'This agent still has a working token. Revoke its tokens first.');
+
+export const agentForbidden = (): ConversationError =>
+  new ConversationError(403, 'FORBIDDEN', 'Only the person an agent acts for, or an admin, can change it.');

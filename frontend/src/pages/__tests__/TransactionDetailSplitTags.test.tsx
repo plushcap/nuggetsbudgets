@@ -3,7 +3,8 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
-import { mockApi, type ApiRequest } from '../../test/apiServer';
+import { mockApi } from '../../test/apiServer';
+import { emptyChat } from '../../test/fixtures';
 import TransactionDetailPage from '../TransactionDetailPage';
 
 /**
@@ -115,7 +116,7 @@ describe("TransactionDetailPage: a split's tags", () => {
     splitTransaction.mockClear();
     vi.mocked(toast.error).mockClear();
     api = mockApi({
-      'GET /annotations': (req: ApiRequest) => ({ subject_type: req.query.get('subject_type'), subject_uuid: req.query.get('subject_uuid'), annotations: [] }),
+      ...emptyChat,
     });
   });
   afterEach(() => {

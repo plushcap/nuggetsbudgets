@@ -19,7 +19,7 @@ import type { McpToolLevel } from '@nuggets/shared';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
 
-const mcpKeys = {
+export const mcpKeys = {
   all: ['mcpTokens'] as const,
   toolLevels: ['mcpToolLevels'] as const,
 };

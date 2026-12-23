@@ -3,8 +3,8 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
-import { mockApi, type ApiRequest } from '../../test/apiServer';
-import { budgetItem } from '../../test/fixtures';
+import { mockApi } from '../../test/apiServer';
+import { emptyChat, budgetItem } from '../../test/fixtures';
 import TransactionDetailPage from '../TransactionDetailPage';
 
 const updateTransaction = vi.fn().mockResolvedValue({});
@@ -98,11 +98,11 @@ Object.assign(window.HTMLElement.prototype, {
 
 // The hooks above are stubbed; what still fetches is answered by the API stand-in, and a
 // request it doesn't answer fails the test (the activity's raw fetch logged
-// "Failed to parse URL /api/annotations…").
+// "Failed to parse URL /api/conversations…").
 let api: ReturnType<typeof mockApi>;
 beforeEach(() => {
   api = mockApi({
-    'GET /annotations': (req: ApiRequest) => ({ subject_type: req.query.get('subject_type'), subject_uuid: req.query.get('subject_uuid'), annotations: [] }),
+    ...emptyChat,
     // The category picker's list, in edit mode.
     'GET /categories': [],
   });
@@ -1111,7 +1111,7 @@ describe('TransactionDetailPage: tags from tag rules', () => {
       { id: 7, uuid: '0190a000-0022-7000-8000-000000000007', name: 'Groceries', color: '#22C55E', icon: null, parent_id: null, level: 0, tagging_type: 'auto', tag_rule_uuid: '0190a000-003e-7000-8000-000000000001', tag_rule_name: 'Costco runs' },
     ] as never;
     api = mockApi({
-      'GET /annotations': (req: ApiRequest) => ({ subject_type: req.query.get('subject_type'), subject_uuid: req.query.get('subject_uuid'), annotations: [] }),
+      ...emptyChat,
       'DELETE /tags/transaction/:uuid/tag/:tagId': { success: true, message: 'Tag removed' },
       'GET /categories': [],
     });

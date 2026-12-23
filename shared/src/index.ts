@@ -34,6 +34,7 @@ export * from './investmentResponses.js';
 export * from './accountAllocation.js';
 export * from './lookThrough.js';
 export * from './annotations.js';
+export * from './conversations.js';
 export * from './notifications.js';
 export * from './bills.js';
 export * from './settings.js';

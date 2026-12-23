@@ -342,13 +342,13 @@ describeDb("A person's own account through its routes", () => {
       const other = await addUser('token-other');
       const session = await login(user);
       const otherSession = await login(other);
-      const mint = async (sessionToken: string) => {
-        const res = await as(sessionToken).post('/api/auth/mcp-token').send({ tenantUuid: aUuid, label: 'own-account' });
+      const mint = async (sessionToken: string, label: string) => {
+        const res = await as(sessionToken).post('/api/auth/mcp-token').send({ tenantUuid: aUuid, label });
         expect(res.status, JSON.stringify(res.body)).toBe(201);
         return res.body as { uuid: string; token: string };
       };
-      const mine = await mint(session);
-      const theirs = await mint(otherSession);
+      const mine = await mint(session, 'own-account');
+      const theirs = await mint(otherSession, 'other-account');
 
       const refused = await as(session).delete(`/api/auth/mcp-tokens/${theirs.uuid}`);
       expect(refused.status).toBe(404);

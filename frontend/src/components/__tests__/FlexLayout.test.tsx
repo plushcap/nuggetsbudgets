@@ -40,8 +40,8 @@ vi.mock('../../contexts/AuthContext', () => ({
     membershipLoading: false,
   }),
 }));
-vi.mock('../../hooks/queries/annotations', () => ({
-  useAnnotationCountsQuery: () => ({ data: { notify: 2 } }),
+vi.mock('../../hooks/queries/conversations', () => ({
+  useConversationCountsQuery: () => ({ data: { open: 5, waiting: 2 } }),
 }));
 
 type Screen = 'phone' | 'desktop' | 'roomy' | 'widest';
@@ -161,7 +161,7 @@ describe('FlexLayout (the app shell)', () => {
       const group = (name: string) =>
         within(within(menu).getByRole('list', { name })).getAllByRole('link').map((link) => link.textContent?.trim());
       expect(within(menu).getAllByRole('list').map((list) => list.getAttribute('aria-labelledby')).length).toBe(4);
-      expect(group('Overview')).toEqual(['Home', 'Tasks', 'Agent Activity 2']);
+      expect(group('Overview')).toEqual(['Home', 'Tasks', 'Agent Chat 2']);
       expect(group('Planning')).toEqual(['Budgets', 'Goals', 'Loans', 'Bills', 'Retirement', 'Close-Out']);
       expect(group('Ledger')).toEqual(['Accounts', 'Investments Beta', 'Transactions', 'Paychecks', 'Documents', 'Tags']);
       expect(group('Insights')).toEqual(['Reports']);
@@ -188,7 +188,7 @@ describe('FlexLayout (the app shell)', () => {
 
     it('names the activity count it shows', () => {
       renderShell('/dashboard');
-      expect(screen.getByRole('link', { name: 'Agent Activity, 2 new' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Agent Chat, 2 waiting' })).toBeInTheDocument();
     });
 
     it('after following a menu link, focuses the new page’s heading and names the page', async () => {
@@ -438,7 +438,7 @@ describe('FlexLayout (the app shell)', () => {
       expect(more).toHaveAttribute('aria-expanded', 'true');
       expect(more).toHaveAttribute('aria-controls', sheet.id);
       expect(within(within(sheet).getByRole('navigation', { name: 'Main' })).getAllByRole('link').map((link) => link.textContent?.trim())).toEqual([
-        ...NAV_ITEMS.map((item) => (item.href === '/activity' ? 'Agent Activity 2' : item.beta ? `${item.name} Beta` : item.name)),
+        ...NAV_ITEMS.map((item) => (item.href === '/agent-chat' ? 'Agent Chat 2' : item.beta ? `${item.name} Beta` : item.name)),
         'Settings',
       ]);
       const current = within(sheet).getByRole('link', { name: 'Tasks' });
