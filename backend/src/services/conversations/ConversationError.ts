@@ -36,6 +36,9 @@ export const noAgent = (): ConversationError =>
 export const agentNameTaken = (name: string): ConversationError =>
   new ConversationError(409, CHAT_CODES.nameTaken, `There is already an agent called ${name} here. Choose another name.`);
 
+export const agentsBusy = (): ConversationError =>
+  new ConversationError(409, 'RECORD_BUSY', 'Another agent was being changed at the same time, so nothing was saved. Try again.');
+
 export const agentHasTokens = (): ConversationError =>
   new ConversationError(409, CHAT_CODES.hasTokens, 'This agent still has a working token. Revoke its tokens first.');
 

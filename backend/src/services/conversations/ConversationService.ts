@@ -16,7 +16,7 @@ import { present } from '../../utils/present.js';
 import { tenantPeople, listAgents, type ChatCaller } from './AgentService.js';
 import { agentOnly, agentsPaused, conversationNotFound, keyReused, messageNotFound, waitingOnPerson } from './ConversationError.js';
 import { linkColumn, linkedRecords } from './chatRecords.js';
-import { conversationDetail, conversationFields, messagesById } from './conversationRows.js';
+import { callersWait, conversationDetail, conversationFields, messagesById, waitsOn } from './conversationRows.js';
 
 /**
  * Writing in Agent Chat, and who each conversation waits on (conversation_waits), which is worked
@@ -77,13 +77,8 @@ async function waitOn(conversationId: number, target: WaitTarget, reason: ChatWa
  * what it has read (`seenSeq`); a person's, and anyone's, which they answered for all.
  */
 async function stopWaitingOn(conversationId: number, caller: ChatCaller, seenSeq?: number): Promise<void> {
-  let query = getDb().deleteFrom('conversation_waits').where('conversation_id', '=', conversationId);
-  if (caller.kind === 'agent') {
-    query = query.where('agent_id', '=', caller.agentId);
-    if (seenSeq !== undefined) query = query.where('seq', '<=', seenSeq);
-  } else {
-    query = query.where('agent_id', 'is', null).where((eb) => eb.or([eb('user_id', '=', caller.userId), eb('user_id', 'is', null)]));
-  }
+  let query = getDb().deleteFrom('conversation_waits as w').where('w.conversation_id', '=', conversationId).where(callersWait(caller));
+  if (caller.kind === 'agent' && seenSeq !== undefined) query = query.where('w.seq', '<=', seenSeq);
   await query.execute();
 }
 
@@ -133,10 +128,15 @@ async function post(conversation: LockedConversation, caller: ChatCaller, input:
   const people = await tenantPeople(caller.userId);
   const agents = await db.selectFrom('agents').select(['id', 'uuid', 'name']).where('retired_at', 'is', null).orderBy('id').execute();
   const directory = [...people.map((p) => ({ ...p, agent: false })), ...agents.map((a) => ({ ...a, agent: true }))];
-  const named = new Map(mentionSpans(input.body, directory).map(({ party }) => [party.uuid, party]));
+  const named = new Map<string, (typeof directory)[number] & { written_as: string }>();
+  for (const { start, end, party } of mentionSpans(input.body, directory)) {
+    // Named twice, by the whole name and by the first: the whole one reads as both.
+    const written = input.body.slice(start + 1, end);
+    if (written.length > (named.get(party.uuid)?.written_as.length ?? 0)) named.set(party.uuid, { ...party, written_as: written });
+  }
   const isSelf = (party: { id: number; agent: boolean }) => (caller.kind === 'agent' ? party.agent && party.id === caller.agentId : !party.agent && party.id === caller.userId);
   const mentions = [...named.values()].filter((party) => !isSelf(party));
-  const records = await linkedRecords(input.links ?? [], input.body);
+  const records = await linkedRecords(input, input.body);
   const targets: WaitTarget[] =
     mentions.length > 0
       ? mentions.map((party) => (party.agent ? { agent_id: party.id } : { user_id: party.id }))
@@ -169,11 +169,17 @@ async function post(conversation: LockedConversation, caller: ChatCaller, input:
     })
     .returning('id')
     .executeTakeFirstOrThrow();
-  for (const record of records) {
-    await db.insertInto('conversation_message_links').values({ message_id: message.id, record_type: record.type, label: record.label, [linkColumn(record.type)]: record.id }).execute();
+  if (records.length > 0) {
+    await db
+      .insertInto('conversation_message_links')
+      .values(records.map((record) => ({ message_id: message.id, record_type: record.type, label: record.label, [linkColumn(record.type)]: record.id })))
+      .execute();
   }
-  for (const party of mentions) {
-    await db.insertInto('conversation_message_mentions').values({ message_id: message.id, ...(party.agent ? { agent_id: party.id } : { user_id: party.id }) }).execute();
+  if (mentions.length > 0) {
+    await db
+      .insertInto('conversation_message_mentions')
+      .values(mentions.map((party) => ({ message_id: message.id, written_as: party.written_as, ...(party.agent ? { agent_id: party.id } : { user_id: party.id }) })))
+      .execute();
   }
 
   await stopWaitingOn(conversation.id, caller, input.seen_seq);
@@ -271,7 +277,7 @@ export async function reactToMessage(uuid: string, input: ConversationReactionIn
     // waiting for a person, who has to write.
     await sql`DELETE FROM conversation_waits w USING conversation_messages asked
        WHERE w.conversation_id = ${conversation.id} AND asked.id = w.message_id AND asked.seq <= ${message.seq} AND w.reason <> 'agents_paused'
-         AND ${caller.kind === 'agent' ? sql`w.agent_id = ${caller.agentId}` : sql`w.agent_id IS NULL AND (w.user_id = ${caller.userId} OR w.user_id IS NULL)`}`.execute(db);
+         AND ${callersWait(caller)}`.execute(db);
     if (caller.kind === 'person' && message.agent_id !== null) {
       await waitOn(conversation.id, { agent_id: message.agent_id }, chatWaitReason.enum.reaction, message.id, seq);
     }
@@ -330,27 +336,33 @@ export async function agentInbox(caller: ChatCaller): Promise<ChatInbox> {
   const db = getDb();
   const [agent] = await listAgents({ userId: caller.userId, isAdmin: false }, caller.agentId);
   const { rows: waits } = await sql<{ conversation_id: number; reason: string; created_at: Date }>`
-    SELECT w.conversation_id, w.reason, w.created_at FROM conversation_waits w
-     WHERE w.agent_id = ${caller.agentId}
-       AND NOT EXISTS (SELECT 1 FROM conversation_waits p WHERE p.conversation_id = w.conversation_id AND p.reason = 'agents_paused')
+    SELECT w.conversation_id, w.reason, w.created_at FROM conversation_waits w JOIN conversations c ON c.id = w.conversation_id
+     WHERE ${callersWait(caller)} AND ${waitsOn(caller)}
      ORDER BY w.created_at, w.id`.execute(db);
   const page = waits.slice(0, INBOX_PAGE);
-  const fields = await conversationFields(page.map((wait) => wait.conversation_id), caller);
-
-  const inbox: ChatInbox['inbox'] = [];
-  for (const wait of page) {
-    const rows = await db.selectFrom('conversation_messages').select(['id', 'agent_id']).where('conversation_id', '=', wait.conversation_id).orderBy('seq').execute();
-    // From the agent's own latest message on, so a reaction shows on what it is about.
-    const from = Math.max(rows.map((row) => row.agent_id).lastIndexOf(caller.agentId), rows.length - INBOX_MESSAGES, 0);
-    const shown = rows.filter((_, index) => index === 0 || index >= from).map((row) => row.id);
-    inbox.push({
+  const ids = page.map((wait) => wait.conversation_id);
+  const fields = await conversationFields(ids, caller);
+  const rows = ids.length === 0 ? [] : await db.selectFrom('conversation_messages').select(['id', 'conversation_id', 'agent_id']).where('conversation_id', 'in', ids).orderBy('seq').execute();
+  const shownOf = new Map(
+    ids.map((id) => {
+      const own = rows.filter((row) => row.conversation_id === id);
+      // From the agent's own latest message on, so a reaction shows on what it is about.
+      const from = Math.max(own.map((row) => row.agent_id).lastIndexOf(caller.agentId), own.length - INBOX_MESSAGES, 0);
+      const shown = own.filter((_, index) => index === 0 || index >= from).map((row) => row.id);
+      return [id, { shown, earlier: own.length - shown.length }];
+    })
+  );
+  const messages = await messagesById([...shownOf.values()].flatMap(({ shown }) => shown), caller);
+  const inbox = page.map((wait): ChatInbox['inbox'][number] => {
+    const { shown, earlier } = present(shownOf.get(wait.conversation_id), 'a conversation’s messages');
+    return {
       ...present(fields.get(wait.conversation_id), 'a conversation'),
       reason: chatWaitReason.parse(wait.reason),
       since: wait.created_at.toISOString(),
-      messages: [...(await messagesById(shown, caller)).values()],
-      earlier_messages: rows.length - shown.length,
-    });
-  }
+      messages: shown.map((id) => present(messages.get(id), 'a message')),
+      earlier_messages: earlier,
+    };
+  });
   return { agent: present(agent, 'the calling agent'), inbox, more: waits.length - page.length };
 }
 

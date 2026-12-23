@@ -48,7 +48,7 @@ export interface RadixTransactionTableProps {
   label?: string | undefined;
   /** Shown in place of "No transactions found" when there are none (an `EmptyState bare`). */
   emptyState?: React.ReactNode | undefined;
-  /** The open notes of the transactions shown, by transaction uuid: a row with any gets a link to them. */
+  /** The open conversations about the transactions shown, by transaction uuid: a row with any gets a link to the latest. */
   openChats?: ReadonlyMap<string, TransactionChatMark> | undefined;
   /** Called to clear the selection after a bulk action; without it each selected row is toggled off. */
   onClearSelection?: (() => void) | undefined;

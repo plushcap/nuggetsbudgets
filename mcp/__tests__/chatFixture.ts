@@ -22,7 +22,7 @@ export const CHAT_CONVERSATION = {
       uuid: U(104), seq: 2, kind: 'question', author: RECEIPTS, typed_by_member: false, mine: true, body: '@Josh Kohl Household or Groceries?',
       cards: [{ title: 'Costco order', items: [{ name: 'Paper towels' }] }],
       links: [{ type: 'transaction', uuid: U(6), label: 'COSTCO WHSE #1' }],
-      mentions: [JOSH], reactions: [], created_at: AT,
+      mentions: [{ ...JOSH, written_as: JOSH.name }], reactions: [], created_at: AT,
     },
   ],
 } satisfies ConversationDetail;

@@ -108,7 +108,8 @@ interface FilterChoiceProps<Value extends string> {
   label: string;
   value: Value;
   onValueChange: (value: Value) => void;
-  options: readonly { value: Value; label: string }[];
+  /** `count` stands after the label, lighter. */
+  options: readonly { value: Value; label: string; count?: number | undefined }[];
   /** `pill` (the default) for a filter beside a search box; `square` for a table's views (All, Needs review, Expenses). */
   shape?: 'pill' | 'square';
 }
@@ -127,6 +128,14 @@ export function FilterChoice<Value extends string>({ label, value, onValueChange
           onClick={() => onValueChange(option.value)}
         >
           {option.label}
+          {option.count !== undefined && (
+            <>
+              {' '}
+              <Text as="span" weight="regular" className="opacity-75">
+                {option.count}
+              </Text>
+            </>
+          )}
         </Button>
       ))}
     </Flex>

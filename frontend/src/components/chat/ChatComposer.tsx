@@ -1,10 +1,12 @@
 import React, { useId, useRef, useState } from 'react';
 import { Box, Button, Flex, Text, TextArea } from '@radix-ui/themes';
-import { CHAT_BODY_MAX, type ChatDirectory } from '@nuggets/shared';
+import toast from 'react-hot-toast';
+import { CHAT_BODY_MAX, mentionBeing, type ChatDirectory } from '@nuggets/shared';
 import { useChatDirectoryQuery } from '../../hooks/queries/conversations';
+import { apiErrorMessage } from '../../utils/errors';
 import { readStored, writeStored } from '../../utils/storage';
 import { cx } from '../templateStyles';
-import { mentionBeing, ownersAgent } from './chatDisplay';
+import { ownersAgent } from './chatDisplay';
 
 interface Named {
   uuid: string;
@@ -36,11 +38,9 @@ interface ChatComposerProps {
   /** The box's name ("Reply", "Start a conversation"). */
   label: string;
   placeholder: string;
-  /** The button's word. */
-  action: string;
   /** What its unsent words are kept under for this tab: a conversation's uuid, or "new". */
   draftKey: string;
-  /** Posts what was typed; the box empties once it resolves, and keeps the words if it rejects. */
+  /** Posts what was typed; the box empties once it resolves, and keeps the words and says why if it rejects. */
   onSend: (body: string) => Promise<unknown>;
 }
 
@@ -49,7 +49,7 @@ interface ChatComposerProps {
  * Shift+Enter starts a line. What wasn't sent stays, for this tab, when the page is left. Give it
  * its draft's key as `key`, so each conversation has a box of its own.
  */
-const ChatComposer: React.FC<ChatComposerProps> = ({ label, placeholder, action, draftKey, onSend }) => {
+const ChatComposer: React.FC<ChatComposerProps> = ({ label, placeholder, draftKey, onSend }) => {
   const storageKey = `agent-chat-draft:${draftKey}`;
   const listId = useId();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -89,8 +89,8 @@ const ChatComposer: React.FC<ChatComposerProps> = ({ label, placeholder, action,
     try {
       await onSend(body);
       setText('');
-    } catch {
-      // The page said why; the words stay.
+    } catch (error) {
+      toast.error(apiErrorMessage(error, 'The message was not sent'));
     } finally {
       setSending(false);
     }
@@ -192,7 +192,7 @@ const ChatComposer: React.FC<ChatComposerProps> = ({ label, placeholder, action,
           />
         </Box>
         <Button type="button" size="3" disabled={!text.trim()} loading={sending} onClick={() => void send()}>
-          {action}
+          Send
         </Button>
       </Flex>
     </Box>

@@ -2,7 +2,10 @@ import { z } from 'zod';
 import {
   CHAT_BODY_MAX,
   CHAT_CARDS_MAX,
+  CHAT_CARD_FIELDS_MAX,
   CHAT_CARD_ITEMS_MAX,
+  CHAT_CARD_TEXT_MAX,
+  CHAT_CARD_TOTALS_MAX,
   CHAT_LINKS_MAX,
   CHAT_MESSAGE_KINDS,
   CHAT_RECORD_TYPES,
@@ -50,25 +53,26 @@ const seenSeq = z.coerce
   .optional()
   .describe('The conversation’s last_seq when you read it. Anything newer stays in your inbox.');
 
+const cardText = z.string().min(1).max(CHAT_CARD_TEXT_MAX);
 const card = z.object({
-  title: z.string().min(1).max(300).describe('E.g. "Amazon order".'),
-  subtitle: z.string().min(1).max(300).optional().describe('E.g. the order number.'),
+  title: cardText.describe('E.g. "Amazon order".'),
+  subtitle: cardText.optional().describe('E.g. the order number.'),
   date: calendarDay.optional().describe('YYYY-MM-DD.'),
   url: z.string().optional().describe('The order’s page.'),
-  fields: z.array(z.object({ label: z.string().min(1).max(300), value: z.string().min(1).max(300) })).max(20).optional().describe('Other facts, e.g. {label:"Shipped to", value:"Home"}.'),
+  fields: z.array(z.object({ label: cardText, value: cardText })).max(CHAT_CARD_FIELDS_MAX).optional().describe('Other facts, e.g. {label:"Shipped to", value:"Home"}.'),
   items: z
     .array(
       z.object({
-        name: z.string().min(1).max(300),
+        name: cardText,
         quantity: z.coerce.number().positive().optional(),
         amount: decimalArg().optional(),
-        note: z.string().min(1).max(300).optional().describe('E.g. the budget item you suggest for it.'),
+        note: cardText.optional().describe('E.g. the budget item you suggest for it.'),
         transactionUuid: z.string().uuid().optional().describe('The transaction it is, if there is one.'),
       })
     )
     .max(CHAT_CARD_ITEMS_MAX)
     .optional(),
-  totals: z.array(z.object({ label: z.string().min(1).max(300), amount: decimalArg() })).max(10).optional().describe('Subtotal, tax, shipping, total.'),
+  totals: z.array(z.object({ label: cardText, amount: decimalArg() })).max(CHAT_CARD_TOTALS_MAX).optional().describe('Subtotal, tax, shipping, total.'),
 });
 
 const messageInput = {
@@ -89,7 +93,7 @@ type MessageArgs = z.infer<z.ZodObject<typeof messageInput>>;
 
 const messageBody = (args: MessageArgs) => ({
   body: args.body,
-  ...definedFields(args, { kind: 'kind', links: 'links' }),
+  ...definedFields(args, { kind: 'kind', links: 'links', idempotencyKey: 'idempotency_key' }),
   ...(args.cards
     ? {
         cards: args.cards.map(({ items, ...rest }) => ({
@@ -98,7 +102,6 @@ const messageBody = (args: MessageArgs) => ({
         })),
       }
     : {}),
-  ...definedFields(args, { idempotencyKey: 'idempotency_key' }),
 });
 
 export const CONVERSATION_TOOLS = defineTools({ untrustedFields: ['topic', 'label', 'cards'] }, (tool) => {
@@ -144,7 +147,7 @@ export const CONVERSATION_TOOLS = defineTools({ untrustedFields: ['topic', 'labe
     description:
       'List Agent Chat’s conversations, the latest first, with the first message of each. Look up a record here before you ask about it, so nothing is asked twice.',
     inputSchema: {
-      view: z.enum(CONVERSATION_VIEWS).optional().describe('"waiting" (on you), "open" (the default), "closed" or "all".'),
+      view: z.enum(CONVERSATION_VIEWS).optional().describe('"waiting" (on you, as your inbox), "open" (the default), "closed" or "all".'),
       recordType: z.enum(CHAT_RECORD_TYPES).optional().describe('With recordUuid: only those that link to this record.'),
       recordUuid: z.string().uuid().optional(),
       withUuid: z.string().uuid().optional().describe('Only those a person or an agent wrote in or is named in.'),
@@ -191,8 +194,8 @@ export const CONVERSATION_TOOLS = defineTools({ untrustedFields: ['topic', 'labe
     destructive: false,
     level: 2,
     routes: ['POST /api/conversations'],
-    handler: async ({ topic, ...message }, { client }) =>
-      written(await client.post<ConversationDetail>('/api/conversations', { ...(topic ? { topic } : {}), ...messageBody(message) })),
+    handler: async (args, { client }) =>
+      written(await client.post<ConversationDetail>('/api/conversations', { ...definedFields(args, { topic: 'topic' }), ...messageBody(args) })),
   });
 
   tool({
@@ -204,9 +207,9 @@ export const CONVERSATION_TOOLS = defineTools({ untrustedFields: ['topic', 'labe
     destructive: false,
     level: 2,
     routes: ['POST /api/conversations/:uuid/messages'],
-    handler: async ({ uuid, seenSeq: seen, ...message }, { client }) =>
+    handler: async (args, { client }) =>
       written(
-        await client.post<ConversationDetail>(apiPath`/api/conversations/${uuid}/messages`, { ...messageBody(message), ...(seen !== undefined ? { seen_seq: seen } : {}) })
+        await client.post<ConversationDetail>(apiPath`/api/conversations/${args.uuid}/messages`, { ...messageBody(args), ...definedFields(args, { seenSeq: 'seen_seq' }) })
       ),
   });
 
@@ -241,8 +244,8 @@ export const CONVERSATION_TOOLS = defineTools({ untrustedFields: ['topic', 'labe
     destructive: true,
     level: 2,
     routes: ['POST /api/conversations/:uuid/handled'],
-    handler: async ({ uuid, seenSeq: seen }, { client }) =>
-      written(await client.post<ConversationDetail>(apiPath`/api/conversations/${uuid}/handled`, seen !== undefined ? { seen_seq: seen } : {})),
+    handler: async (args, { client }) =>
+      written(await client.post<ConversationDetail>(apiPath`/api/conversations/${args.uuid}/handled`, definedFields(args, { seenSeq: 'seen_seq' }))),
   });
 
   tool({

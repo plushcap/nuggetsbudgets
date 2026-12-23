@@ -14,9 +14,11 @@ import { websiteUrlProblem } from './urls.js';
 /** The most characters a message has; a card's text and a topic are shorter. */
 export const CHAT_BODY_MAX = 10_000;
 export const CHAT_TOPIC_MAX = 200;
-const CARD_TEXT_MAX = 300;
+export const CHAT_CARD_TEXT_MAX = 300;
 export const CHAT_CARDS_MAX = 5;
+export const CHAT_CARD_FIELDS_MAX = 20;
 export const CHAT_CARD_ITEMS_MAX = 100;
+export const CHAT_CARD_TOTALS_MAX = 10;
 export const CHAT_LINKS_MAX = 20;
 export const AGENT_NAME_MAX = 60;
 export const AGENT_PURPOSE_MAX = 500;
@@ -68,7 +70,7 @@ const ONLY_EMOJI = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component})+$/u;
 export const isEmoji = (text: string): boolean => text.length <= 32 && ONLY_EMOJI.test(text) && HAS_EMOJI.test(text);
 const emoji = z.string({ error: 'emoji must be an emoji' }).trim().refine(isEmoji, 'emoji must be an emoji');
 
-const cardText = (name: string) => z.string().trim().min(1, `${name} can’t be empty`).max(CARD_TEXT_MAX, `${name} is up to ${CARD_TEXT_MAX} characters`);
+const cardText = (name: string) => z.string().trim().min(1, `${name} can’t be empty`).max(CHAT_CARD_TEXT_MAX, `${name} is up to ${CHAT_CARD_TEXT_MAX} characters`);
 const cardWebsite = z.string().transform((text, ctx) => {
   const result = websiteUrlProblem(text);
   if (result.url === null) {
@@ -87,7 +89,7 @@ export const chatCardSchema = z.object({
   subtitle: cardText('subtitle').optional(),
   date: calendarDay.optional(),
   url: cardWebsite.optional(),
-  fields: z.array(z.object({ label: cardText('label'), value: cardText('value') })).max(20).optional(),
+  fields: z.array(z.object({ label: cardText('label'), value: cardText('value') })).max(CHAT_CARD_FIELDS_MAX).optional(),
   items: z
     .array(
       z.object({
@@ -100,7 +102,7 @@ export const chatCardSchema = z.object({
     )
     .max(CHAT_CARD_ITEMS_MAX, `A card has up to ${CHAT_CARD_ITEMS_MAX} items`)
     .optional(),
-  totals: z.array(z.object({ label: cardText('label'), amount: decimalInput(2, 'amount must be a money amount', { precision: 12 }) })).max(10).optional(),
+  totals: z.array(z.object({ label: cardText('label'), amount: decimalInput(2, 'amount must be a money amount', { precision: 12 }) })).max(CHAT_CARD_TOTALS_MAX).optional(),
 });
 export type ChatCard = z.infer<typeof chatCardSchema>;
 
@@ -201,7 +203,8 @@ export const chatMessageSchema = z.object({
   body: z.string(),
   cards: z.array(chatCardSchema),
   links: z.array(chatLinkSchema),
-  mentions: z.array(chatPartySchema),
+  /** Whom it names, by their name now, and the words after the `@` it named them with. */
+  mentions: z.array(chatPartySchema.extend({ written_as: z.string() })),
   reactions: z.array(chatReactionSchema),
   created_at: instant,
 });
@@ -220,16 +223,15 @@ const conversationFields = {
   closed_at: nullableInstant,
   closed_by: chatPartySchema.nullable(),
   waiting: z.array(chatWaitSchema),
-  /** Whether it waits on the caller: open, and naming them or anyone. */
+  /** Whether it waits on the caller: a person, for them or anyone; an agent, for it, unless agents have had their turns. */
   waiting_on_me: z.boolean(),
 };
 
-/** A conversation in the list: its first message, how many followed, and who wrote. */
+/** A conversation in the list: its first message, and how many followed. */
 export const conversationSummarySchema = z.object({
   ...conversationFields,
   first_message: chatMessageSchema,
   reply_count: z.number().int(),
-  participants: z.array(chatPartySchema),
 });
 export type ConversationSummary = z.infer<typeof conversationSummarySchema>;
 
@@ -302,7 +304,10 @@ export interface Mentionable {
   name: string;
 }
 
-const NAME_BEFORE = /[\s([{"'“‘,;:/]/;
+/** What may stand before an `@` that names someone, besides the start: not a letter, as in an email address. */
+const BEFORE_NAME = '[\\s([{"\'“‘,;:/]';
+const NAME_BEFORE = new RegExp(BEFORE_NAME);
+const NAME_BEING = new RegExp(`(?:^|${BEFORE_NAME})@([^@\\n]{0,${AGENT_NAME_MAX}})$`);
 const NAME_AFTER = /[\p{L}\p{N}_]/u;
 
 /** Where `text` names someone with an `@`: the longest name that fits, else a first name only one of them has. */
@@ -330,34 +335,31 @@ export function mentionSpans<T extends Mentionable>(text: string, parties: reado
   return spans;
 }
 
-/** Where a record opens. */
-export function chatRecordPath(type: ChatRecordType, uuid: string): string {
-  switch (type) {
-    case 'transaction':
-      return `/transactions/${uuid}`;
-    case 'account':
-      return `/accounts/${uuid}`;
-    case 'merchant':
-      return `/settings/merchants/${uuid}/view`;
-    case 'budget_item':
-      return `/budget-items/${uuid}/view`;
-    case 'paycheck':
-      return `/paychecks/${uuid}`;
-    // A document has no page of its own: this is its file, on the API.
-    case 'document':
-      return `/api/attachments/file/${uuid}`;
-  }
+/** The name being typed after an `@` just before `caret`: where it starts, and its letters so far, in lower case. */
+export function mentionBeing(text: string, caret: number): { start: number; query: string } | null {
+  const query = NAME_BEING.exec(text.slice(0, caret))?.[1];
+  return query === undefined ? null : { start: caret - query.length - 1, query: query.toLowerCase() };
 }
 
+/** Each kind of record's pages: `before` its uuid, `view` after it for the page that shows it, and `also` the others. */
+const RECORD_PAGES: Record<ChatRecordType, { before: string; view?: string; also?: readonly string[] }> = {
+  transaction: { before: '/transactions/' },
+  account: { before: '/accounts/' },
+  merchant: { before: '/settings/merchants/', view: '/view', also: ['/edit'] },
+  budget_item: { before: '/budget-items/', view: '/view', also: ['/edit', '/rules'] },
+  paycheck: { before: '/paychecks/', also: ['/edit'] },
+  // A document has no page of its own: this is its file, on the API.
+  document: { before: '/api/attachments/file/' },
+};
+
+/** Where a record opens. */
+export const chatRecordPath = (type: ChatRecordType, uuid: string): string => `${RECORD_PAGES[type].before}${uuid}${RECORD_PAGES[type].view ?? ''}`;
+
 const UUID = '[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}';
-const PATHS: readonly [ChatRecordType, RegExp][] = [
-  ['transaction', new RegExp(`^/transactions/(${UUID})$`)],
-  ['account', new RegExp(`^/accounts/(${UUID})$`)],
-  ['merchant', new RegExp(`^/settings/merchants/(${UUID})(?:/(?:view|edit))?$`)],
-  ['budget_item', new RegExp(`^/budget-items/(${UUID})(?:/(?:view|edit|rules))?$`)],
-  ['paycheck', new RegExp(`^/paychecks/(${UUID})(?:/edit)?$`)],
-  ['document', new RegExp(`^/api/attachments/file/(${UUID})$`)],
-];
+const PATHS = CHAT_RECORD_TYPES.map((type): [ChatRecordType, RegExp] => {
+  const { before, view, also = [] } = RECORD_PAGES[type];
+  return [type, new RegExp(`^${before}(${UUID})(?:${['', ...(view ? [view] : []), ...also].join('|')})$`)];
+});
 
 /** The record a link to one of the app's pages opens, whatever host it names, or null. */
 export function recordOfUrl(link: string): { type: ChatRecordType; uuid: string } | null {
@@ -382,3 +384,10 @@ export function urlSpans(text: string): { start: number; end: number; url: strin
     return { start: match.index, end: match.index + url.length, url };
   });
 }
+
+/** What an hourly run of an agent is told (Settings → MCP Access). The skill holds the rest, and the server hands it to every client. */
+export const AGENT_HOURLY_PROMPT = `You are my Nuggets agent. Use the Nuggets tools.
+1. Call get_agent_guide and follow it.
+2. Call get_chat_inbox and handle everything in it, oldest first.
+3. If you did anything beyond that, post one summary in Agent Chat.
+If the inbox is empty and there is nothing to do, stop.`;

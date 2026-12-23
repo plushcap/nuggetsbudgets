@@ -38,7 +38,7 @@ const ask = conversation({
       cards: [{ title: 'Order 11-22', subtitle: 'Corner Shop', items: [{ name: 'Lamp', quantity: 2, amount: '-24.00', transaction_uuid: TX }], totals: [{ label: 'Total', amount: '-26.10' }] }],
       reactions: [{ emoji: '👀', by: [chatPerson('Alex Doe', '0190a000-0100-7000-8000-000000000002')], mine: false }],
     }),
-    chatMessage({ seq: 2, author: chatPerson(), mine: true, typed_by_member: true, body: '@Receipts home, please', mentions: [receipts] }),
+    chatMessage({ seq: 2, author: chatPerson(), mine: true, typed_by_member: true, body: '@Receipts home, please', mentions: [{ ...receipts, written_as: 'Receipts' }] }),
   ],
 });
 const done = conversation({ uuid: DONE, topic: 'Morning run', messages: [chatMessage({ seq: 1, kind: 'summary', body: 'Filed 12 transactions.' })] });
@@ -104,9 +104,9 @@ describe('AgentChatPage, wide', () => {
     expect(log.getByText('Question')).toBeInTheDocument();
     const order = within(log.getByRole('region', { name: 'Order 11-22' }));
     expect(order.getByText('($26.10)')).toBeInTheDocument();
-    // The address in the text, the chip and the card's line all open the transaction.
+    // The address in the text and the card's line open the transaction, which so needs no chip.
     const links = log.getAllByRole('link').filter((link) => link.getAttribute('href')?.endsWith(`/transactions/${TX}`));
-    expect(links).toHaveLength(3);
+    expect(links).toHaveLength(2);
     for (const link of links) {
       expect(link).toHaveAttribute('target', '_blank');
       expect(link).toHaveAttribute('rel', 'noopener noreferrer');

@@ -39,7 +39,7 @@ describe('Agent Chat', () => {
   const rowsOf = async <T,>(text: string, params: unknown[] = []) => (await tenant.pool.query(text, params)).rows as T[];
   const one = async <T,>(text: string, params: unknown[] = []) => (await rowsOf<T>(text, params))[0]!;
 
-  const mint = async (userId: number, label: string): Promise<AgentToken> => {
+  const mint = async (userId: number, label?: string): Promise<AgentToken> => {
     const minted = await mintPersonalAccessToken({ userId, email: 'x@example.com' }, { tenantId: tenant.tenantId, label, level: 2, expiresIn: '30d' });
     const row = await one<{ pat: number; agent: string }>(
       'SELECT p.id AS pat, a.uuid AS agent FROM personal_access_tokens p JOIN agents a ON a.id = p.agent_id WHERE p.uuid = $1',
@@ -230,6 +230,35 @@ describe('Agent Chat', () => {
     });
   });
 
+  it("an agent's waiting list is its inbox: a closed conversation it has yet to read is there, a paused one is not", async () => {
+    const mine = async () => [(await list(penny, '?view=waiting')).conversations.map((row) => row.uuid).sort(), (await inboxUuids(penny)).sort()];
+    const closed = await start(josh, '@Penny thanks, that is all');
+    await close(josh, closed);
+    expect(await mine()).toEqual([[closed.uuid], [closed.uuid]]);
+    expect((await read(penny, closed)).waiting_on_me).toBe(true);
+    const paused = await start(tenantBot, '@Penny over to you');
+    for (let turn = 1; turn < AGENT_TURNS_MAX; turn += 1) await reply(tenantBot, paused, '@Penny again');
+    expect(await mine()).toEqual([[closed.uuid], [closed.uuid]]);
+    expect((await read(penny, paused)).waiting_on_me).toBe(false);
+  });
+
+  it('keeps how a message named someone, so a rename since still marks it', async () => {
+    const asked = await start(josh, '@Ana and @Ana Kay, the flights?');
+    await tenant.pool.query("UPDATE users SET first_name = 'Anna' WHERE id = $1", [ana.id]);
+    try {
+      expect((await read(josh, asked)).messages[0]!.mentions).toMatchObject([{ uuid: ana.uuid, name: 'Anna Kay', written_as: 'Ana Kay' }]);
+    } finally {
+      await tenant.pool.query("UPDATE users SET first_name = 'Ana' WHERE id = $1", [ana.id]);
+    }
+  });
+
+  it("links the transactions a card's items name, and refuses one that isn't there", async () => {
+    const card = (uuid: string) => ({ cards: [{ title: 'Order', items: [{ name: 'Lamp', transaction_uuid: uuid }] }] });
+    expect((await start(penny, 'Done', card(transaction.uuid))).messages[0]!.links).toEqual([{ type: 'transaction', uuid: transaction.uuid, label: 'AMZN MKTP' }]);
+    const refused = await as(penny).send('post', '/api/conversations', { body: 'Done', ...card('00000000-0000-7000-8000-000000000000') });
+    expect([refused.status, refused.body.code]).toEqual([400, 'INVALID_REFERENCE']);
+  });
+
   describe('closing', () => {
     it('ends what waits on people, keeps what waits on an agent, and a person writing opens it again', async () => {
       const chat = await start(penny, 'Which card?', { kind: 'question' });
@@ -301,9 +330,10 @@ describe('Agent Chat', () => {
     expect((await list(ana)).conversations.map((row) => row.uuid)).toEqual([flights.uuid, lamp.uuid]);
     await reply(ana, lamp, 'Home');
     const { conversations } = await list(josh, '?view=all&limit=1');
-    expect(conversations).toMatchObject([{ uuid: lamp.uuid, reply_count: 1, participants: [{ name: 'Penny' }, { name: 'Ana Kay' }] }]);
+    expect(conversations).toMatchObject([{ uuid: lamp.uuid, reply_count: 1 }]);
     expect((await list(josh, `?with=${penny.agent}`)).conversations.map((row) => row.uuid)).toEqual([lamp.uuid]);
     expect((await list(josh, `?with=${ana.uuid}`)).total).toBe(2);
+    expect((await list(josh, '?with=00000000-0000-7000-8000-000000000000')).total).toBe(0);
     expect((await list(josh, '?view=waiting')).total).toBe(0);
     expect((await list(ana, '?view=waiting')).conversations.map((row) => row.uuid)).toEqual([flights.uuid]);
     expect((await list(josh, '?search=100%25')).conversations.map((row) => row.uuid)).toEqual([lamp.uuid]);
@@ -325,6 +355,16 @@ describe('Agent Chat', () => {
       expect(again.agent).toBe(penny.agent);
       await expect(mint(ana.id, 'Penny')).rejects.toMatchObject({ code: 'AGENT_NAME_TAKEN' });
       expect(await rowsOf(`SELECT 1 FROM personal_access_tokens WHERE user_id = $1 AND label = 'Penny'`, [ana.id])).toEqual([]);
+    });
+
+    it("are named by their token's label, which is the agent's name whatever was typed", async () => {
+      const labelOf = async (token: AgentToken) => (await one<{ label: string }>('SELECT label FROM personal_access_tokens WHERE uuid = $1', [token.tokenUuid])).label;
+      const [hers, his] = [await mint(ana.id), await mint(josh.id)];
+      expect([await labelOf(hers), await labelOf(his)]).toEqual(['mcp', 'mcp 2']);
+      await expect(mint(josh.id, 'mcp')).rejects.toMatchObject({ code: 'AGENT_NAME_TAKEN' });
+      expect(await labelOf(await mint(josh.id, 'x'.repeat(80)))).toBe('x'.repeat(60));
+      await tenant.pool.query("DELETE FROM personal_access_tokens WHERE tenant_id = $1 AND label ~ '^(mcp|x+)'", [tenant.tenantId]);
+      await tenant.pool.query("DELETE FROM agents WHERE name ~ '^(mcp|x+)'");
     });
 
     it('are changed by whose they are or a ledger admin, and a rename renames their tokens', async () => {

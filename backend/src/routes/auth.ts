@@ -512,15 +512,15 @@ export function createAuthRoutes(): Router {
       { tenantId: tenant.id, label, level, expiresIn }
     );
 
-    logger.info({ userId, label, jti: minted.jti, expiresIn, level }, 'Minted MCP personal-access token');
+    logger.info({ userId, label: minted.label, jti: minted.jti, expiresIn, level }, 'Minted MCP personal-access token');
     // Tell the account's owner, by email or push, in the background.
-    void noticeCredentialAdded(userId, { kind: 'mcp_token', name: label });
+    void noticeCredentialAdded(userId, { kind: 'mcp_token', name: minted.label });
 
     res.status(201).json({
       token: minted.token,
       uuid: minted.uuid,
       jti: minted.jti,
-      label,
+      label: minted.label,
       audience: 'mcp',
       level,
       tenantUuid,

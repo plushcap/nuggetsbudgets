@@ -1,15 +1,14 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Flex, Text } from '@radix-ui/themes';
-import toast from 'react-hot-toast';
 import type { ChatRecordType, ConversationSummary } from '@nuggets/shared';
 import { useConversationsQuery, useStartConversationMutation } from '../../hooks/queries/conversations';
-import { apiErrorMessage } from '../../utils/errors';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import Notice, { NoticeLink } from '../Notice';
 import SectionCard from '../SectionCard';
 import ChatComposer from './ChatComposer';
 import ConversationRow from './ConversationRow';
+import DividedList from './DividedList';
 import { conversationPath, conversationTitle } from './chatDisplay';
 
 interface RecordChatsProps {
@@ -68,27 +67,16 @@ const RecordChats: React.FC<RecordChatsProps> = ({ type, uuid }) => {
           draftKey={`${type}-${uuid}`}
           label="Start a conversation about this"
           placeholder="Ask about this, or @ someone"
-          action="Send"
-          onSend={(body) =>
-            start.mutateAsync({ body, links: [{ type, uuid }] }).then(
-              (conversation) => navigate(conversationPath(conversation.uuid)),
-              (failure: unknown) => {
-                toast.error(apiErrorMessage(failure, 'The message was not sent'));
-                throw failure;
-              },
-            )
-          }
+          onSend={(body) => start.mutateAsync({ body, links: [{ type, uuid }] }).then((conversation) => navigate(conversationPath(conversation.uuid)))}
         />
       }
     >
       {conversations.length > 0 ? (
-        <Flex asChild direction="column" m="0" p="0" className="list-none divide-y divide-[var(--hairline-soft)]">
-          <ul>
-            {conversations.map((conversation) => (
-              <ConversationRow key={conversation.uuid} conversation={conversation} to={conversationPath(conversation.uuid)} />
-            ))}
-          </ul>
-        </Flex>
+        <DividedList>
+          {conversations.map((conversation) => (
+            <ConversationRow key={conversation.uuid} conversation={conversation} to={conversationPath(conversation.uuid)} />
+          ))}
+        </DividedList>
       ) : (
         <Text as="p" size="2" color="gray" className="px-5 py-4">
           {isLoading || isPlaceholderData ? 'Loading conversations…' : error ? 'The conversations didn’t load.' : 'No conversation links to this yet.'}

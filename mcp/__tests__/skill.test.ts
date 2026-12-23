@@ -1,3 +1,4 @@
+import { AGENT_HOURLY_PROMPT } from '@nuggets/shared';
 import { describe, expect, it } from 'vitest';
 import { AGENT_GUIDE, AGENT_SKILL, AGENT_SKILL_NAME, agentSkills } from '../src/skill.js';
 import { ALL_TOOLS } from '../src/tools/index.js';
@@ -16,9 +17,9 @@ describe('the skill that ships with the app', () => {
     expect(AGENT_SKILL.length).toBeLessThan(6_000);
   });
 
-  it('names only tools there are', () => {
+  it.each([['the skill', AGENT_SKILL], ['the hourly prompt', AGENT_HOURLY_PROMPT]])('names only tools there are: %s', (_, text) => {
     const tools = new Set(ALL_TOOLS.map((tool) => tool.name));
-    const named = AGENT_SKILL.match(/\b(?:get|list|start|reply|react|mark|close)_[a-z_]+\b/g) ?? [];
+    const named = text.match(/\b(?:get|list|start|reply|react|mark|close)_[a-z_]+\b/g) ?? [];
     expect(named).toContain('get_chat_inbox');
     expect(named.filter((name) => !tools.has(name))).toEqual([]);
   });

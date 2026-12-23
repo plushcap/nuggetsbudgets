@@ -614,6 +614,10 @@ export interface ConversationMessageMentions {
   tenant_id: Generated<number>;
   user_id: number | null;
   uuid: Generated<string>;
+  /**
+   * The name as the message has it after the @, which a rename since leaves as it was.
+   */
+  written_as: string;
 }
 
 export interface ConversationMessageReactions {

@@ -1,18 +1,20 @@
 import React, { useEffect } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { Box, Button, Card, Flex, Grid, Select, Text } from '@radix-ui/themes';
+import { Link } from 'react-router-dom';
+import { Box, Button, Card, Flex, Grid, Select } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import { CONVERSATION_VIEWS, type ConversationView } from '@nuggets/shared';
 import ChatComposer from '../components/chat/ChatComposer';
 import ChatThread from '../components/chat/ChatThread';
 import ConversationRow from '../components/chat/ConversationRow';
+import DividedList from '../components/chat/DividedList';
 import EmptyState from '../components/EmptyState';
 import { eyebrowText } from '../components/Eyebrow';
-import { FilterSearch } from '../components/FilterBar';
+import { FilterChoice, FilterSearch } from '../components/FilterBar';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
-import { CARD_FLUSH, SMALL_TEXT, cx, pillProps } from '../components/templateStyles';
+import SharedPagination from '../components/SharedPagination';
+import { CARD_FLUSH, cx } from '../components/templateStyles';
 import {
   useChatDirectoryQuery,
   useConversationCountsQuery,
@@ -23,7 +25,9 @@ import {
 } from '../hooks/queries/conversations';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useMediaQuery } from '../hooks/useMediaQuery';
+import { usePageInRange } from '../hooks/usePageInRange';
 import { useSeededState } from '../hooks/useSeededState';
+import { useUrlParams, type UrlParamChanges } from '../hooks/useUrlParams';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { apiErrorMessage } from '../utils/errors';
 
@@ -42,7 +46,7 @@ const EMPTY: Record<ConversationView, { title: string; description: string }> = 
 
 /** Agent Chat: what the ledger's people and agents write each other, a list beside the conversation that is open. */
 const AgentChatPage: React.FC = () => {
-  const [params, setParams] = useSearchParams();
+  const { params, set: setParams } = useUrlParams();
   const wide = useMediaQuery(SIDE_BY_SIDE);
   const view = CONVERSATION_VIEWS.find((each) => each === params.get('view')) ?? 'open';
   const party = params.get('with');
@@ -60,33 +64,20 @@ const AgentChatPage: React.FC = () => {
   const conversations = list.data?.conversations ?? EMPTY_LIST;
   const total = list.data?.total ?? 0;
 
-  /** The page's address with some of its parameters changed; null takes one off. */
-  const withParams = (previous: URLSearchParams, changes: Record<string, string | null>) => {
-    const next = new URLSearchParams(previous);
-    for (const [name, value] of Object.entries(changes)) {
-      if (value === null) next.delete(name);
-      else next.set(name, value);
-    }
-    return next;
+  usePageInRange(page, list.data && !list.isPlaceholderData ? Math.ceil(total / PAGE_SIZE) : undefined, setPage);
+  const pathOf = (uuid: string) => {
+    const next = new URLSearchParams(params);
+    next.set('chat', uuid);
+    return `/agent-chat?${next.toString()}`;
   };
-  const pathOf = (uuid: string) => `/agent-chat?${withParams(params, { chat: uuid }).toString()}`;
   // Another view or person shows another list, so what was open closes (and a wide screen opens that list's first).
-  const refilter = (changes: Record<string, string | null>) => setParams((previous) => withParams(previous, { ...changes, chat: null }), { replace: true });
+  const refilter = (changes: UrlParamChanges) => setParams({ ...changes, chat: null }, { replace: true });
 
   // Side by side, an empty half helps nobody: the first conversation opens. It goes in the
   // address, so a list that changes under it doesn't change what is open.
   const first = list.isPlaceholderData ? undefined : conversations[0]?.uuid;
   useEffect(() => {
-    if (wide && openUuid === null && first !== undefined) {
-      setParams(
-        (previous) => {
-          const next = new URLSearchParams(previous);
-          next.set('chat', first);
-          return next;
-        },
-        { replace: true },
-      );
-    }
+    if (wide && openUuid === null && first !== undefined) setParams({ chat: first }, { replace: true });
   }, [wide, openUuid, first, setParams]);
 
   const countOf = (each: ConversationView): number | undefined => (each === 'waiting' ? counts?.waiting : each === 'open' ? counts?.open : undefined);
@@ -113,57 +104,36 @@ const AgentChatPage: React.FC = () => {
             ) : conversations.length === 0 ? (
               <EmptyState bare title={searched || party ? 'Nothing matches' : EMPTY[view].title} description={searched || party ? 'Try another word, person or agent.' : EMPTY[view].description} />
             ) : (
-              <Flex asChild direction="column" m="0" p="0" className="list-none divide-y divide-[var(--hairline-soft)]">
-                <ul>
-                  {conversations.map((conversation) => (
-                    <ConversationRow
-                      key={conversation.uuid}
-                      conversation={conversation}
-                      to={pathOf(conversation.uuid)}
-                      current={conversation.uuid === openUuid}
-                      onReact={(emoji, remove) =>
-                        react.mutate({ uuid: conversation.uuid, message_uuid: conversation.first_message.uuid, emoji, remove }, { onError: failed('The reaction was not saved') })
-                      }
-                      onSetClosed={(closed) =>
-                        setClosed.mutate({ uuid: conversation.uuid, closed }, { onError: failed(closed ? 'The conversation was not closed' : 'The conversation was not reopened') })
-                      }
-                    />
-                  ))}
-                </ul>
-              </Flex>
+              <DividedList>
+                {conversations.map((conversation) => (
+                  <ConversationRow
+                    key={conversation.uuid}
+                    conversation={conversation}
+                    to={pathOf(conversation.uuid)}
+                    current={conversation.uuid === openUuid}
+                    onReact={(emoji, remove) =>
+                      react.mutate({ uuid: conversation.uuid, message_uuid: conversation.first_message.uuid, emoji, remove }, { onError: failed('The reaction was not saved') })
+                    }
+                    onSetClosed={(closed) =>
+                      setClosed.mutate({ uuid: conversation.uuid, closed }, { onError: failed(closed ? 'The conversation was not closed' : 'The conversation was not reopened') })
+                    }
+                  />
+                ))}
+              </DividedList>
             )}
           </Box>
           {total > PAGE_SIZE && (
-            <Flex align="center" justify="between" gap="3" px="4" py="2" className="border-t border-[var(--hairline-soft)]">
-              <Text color="gray" className={SMALL_TEXT}>
-                {(page - 1) * PAGE_SIZE + 1} to {Math.min(page * PAGE_SIZE, total)} of {total}
-              </Text>
-              <Flex gap="2">
-                <Button size="1" variant="soft" color="gray" disabled={page === 1} onClick={() => setPage(page - 1)}>
-                  Newer
-                </Button>
-                <Button size="1" variant="soft" color="gray" disabled={page * PAGE_SIZE >= total} onClick={() => setPage(page + 1)}>
-                  Older
-                </Button>
-              </Flex>
-            </Flex>
+            <Box px="4" py="2" className="border-t border-[var(--hairline-soft)]">
+              <SharedPagination variant="footer" currentPage={page} totalPages={Math.ceil(total / PAGE_SIZE)} totalItems={total} itemsPerPage={PAGE_SIZE} onPageChange={setPage} itemLabel="conversations" />
+            </Box>
           )}
           <Box px="4" py="3" className="border-t border-[var(--hairline-soft)]">
             <ChatComposer
               draftKey="new"
               label="Start a conversation"
               placeholder="Message an agent or a person with @"
-              action="Send"
-              onSend={(body) =>
-                start.mutateAsync({ body }).then(
-                  // It is open, and may wait on someone else: a view it isn't in would hide it.
-                  ({ uuid }) => setParams((previous) => withParams(previous, { chat: uuid, view: null, with: null })),
-                  (error: unknown) => {
-                    failed('The message was not sent')(error);
-                    throw error;
-                  },
-                )
-              }
+              // It is open, and may wait on someone else: a view it isn't in would hide it.
+              onSend={(body) => start.mutateAsync({ body }).then(({ uuid }) => setParams({ chat: uuid, view: null, with: null }))}
             />
           </Box>
         </Flex>
@@ -172,7 +142,7 @@ const AgentChatPage: React.FC = () => {
   );
 
   const thread = openUuid !== null && (
-    <ChatThread key={openUuid} uuid={openUuid} fill={wide} onBack={wide ? undefined : () => setParams((previous) => withParams(previous, { chat: null }))} />
+    <ChatThread key={openUuid} uuid={openUuid} fill={wide} onBack={wide ? undefined : () => setParams({ chat: null })} />
   );
 
   return (
@@ -190,29 +160,13 @@ const AgentChatPage: React.FC = () => {
       <PageStack>
         {(wide || !thread) && (
           <Flex align="center" justify="between" gap="3" wrap="wrap">
-            <Flex role="group" aria-label="Show" align="center" gap="1" wrap="wrap">
-              {CONVERSATION_VIEWS.map((each) => {
-                const count = countOf(each);
-                return (
-                  <Button
-                    key={each}
-                    type="button"
-                    {...pillProps(each === view)}
-                    radius="small"
-                    className="note-text"
-                    aria-pressed={each === view}
-                    onClick={() => refilter({ view: each === 'open' ? null : each })}
-                  >
-                    {VIEW_LABELS[each]}{' '}
-                    {count !== undefined && (
-                      <Text as="span" weight="regular" className="opacity-75">
-                        {count}
-                      </Text>
-                    )}
-                  </Button>
-                );
-              })}
-            </Flex>
+            <FilterChoice
+              label="Show"
+              shape="square"
+              value={view}
+              onValueChange={(next) => refilter({ view: next === 'open' ? null : next })}
+              options={CONVERSATION_VIEWS.map((each) => ({ value: each, label: VIEW_LABELS[each], count: countOf(each) }))}
+            />
             <Flex align="center" gap="2" flexGrow="1" justify="end" maxWidth="520px">
               <Select.Root value={party ?? ANYONE} onValueChange={(next) => refilter({ with: next === ANYONE ? null : next })}>
                 <Select.Trigger aria-label="With" />

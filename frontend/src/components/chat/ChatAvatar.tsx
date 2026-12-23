@@ -1,16 +1,8 @@
 import React from 'react';
 import { Flex } from '@radix-ui/themes';
 import type { ChatParty } from '@nuggets/shared';
+import { initialsOf } from '../../utils/initials';
 import { cx, scaled } from '../templateStyles';
-
-const initials = (name: string): string =>
-  name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => [...word][0] ?? '')
-    .join('')
-    .toUpperCase();
 
 /** Who wrote: a person's initials in a circle, an agent's emoji in a gold square. The name stands beside it. */
 const ChatAvatar: React.FC<{ party: Pick<ChatParty, 'type' | 'name' | 'icon'>; size?: number }> = ({ party, size = 34 }) => (
@@ -28,7 +20,7 @@ const ChatAvatar: React.FC<{ party: Pick<ChatParty, 'type' | 'name' | 'icon'>; s
       party.type === 'system' && 'rounded-[var(--radius-3)] bg-[var(--gray-3)] text-[var(--gray-11)]',
     )}
   >
-    {party.type === 'agent' ? (party.icon ?? '🤖') : party.type === 'system' ? 'N' : initials(party.name)}
+    {party.type === 'agent' ? (party.icon ?? '🤖') : party.type === 'system' ? 'N' : initialsOf(party.name)}
   </Flex>
 );
 

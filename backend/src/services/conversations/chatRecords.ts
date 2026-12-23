@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { recordOfUrl, urlSpans, type ChatRecordType } from '@nuggets/shared';
+import { recordOfUrl, urlSpans, type ChatCard, type ChatRecordType } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { refuseIfBusy } from '../../utils/apiError.js';
 import { ConversationError, linkNotFound } from './ConversationError.js';
@@ -51,13 +51,15 @@ export async function recordOf(ref: RecordRef): Promise<RecordLink | null> {
 }
 
 /**
- * The records a message links to, in the order given: those sent (`links`; one that isn't there is
- * a 400), then those a link in its text opens (one that isn't there is only text).
+ * The records a message links to, in the order given: those sent (`links`, and the
+ * transactions its cards name; one that isn't there is a 400), then those a link in its text opens
+ * (one that isn't there is only text).
  */
-export async function linkedRecords(links: readonly RecordRef[], body: string): Promise<RecordLink[]> {
+export async function linkedRecords({ links = [], cards = [] }: { links?: readonly RecordRef[] | undefined; cards?: readonly ChatCard[] | undefined }, body: string): Promise<RecordLink[]> {
   const wanted = new Map<string, RecordRef>();
   const keyOf = (ref: RecordRef) => `${ref.type}:${ref.uuid.toLowerCase()}`;
-  for (const ref of links) wanted.set(keyOf(ref), ref);
+  const inCards = cards.flatMap((card) => card.items ?? []).flatMap((item): RecordRef[] => (item.transaction_uuid ? [{ type: 'transaction', uuid: item.transaction_uuid }] : []));
+  for (const ref of [...links, ...inCards]) wanted.set(keyOf(ref), ref);
   const sent = new Set(wanted.keys());
   for (const { url } of urlSpans(body)) {
     const ref = recordOfUrl(url);

@@ -8,16 +8,13 @@ import {
   type ChatMessage,
   type ChatParty,
   type ConversationSummary,
-  type ConversationView,
 } from '@nuggets/shared';
 import { shortInstant } from '../../utils/dateUtils';
 
 /** How Agent Chat words and addresses things. */
 
-/** The page's address with a conversation open, and the view its list shows. */
-export function conversationPath(uuid: string, view?: ConversationView): string {
-  return `/agent-chat?${view ? `view=${view}&` : ''}chat=${uuid}`;
-}
+/** The page's address with a conversation open. */
+export const conversationPath = (uuid: string): string => `/agent-chat?chat=${uuid}`;
 
 /** Whose an agent is: "on behalf of Josh Kay"; null for anyone else. */
 export const onBehalfOf = (party: ChatParty): string | null => (party.type === 'agent' && party.on_behalf_of ? `on behalf of ${party.on_behalf_of}` : null);
@@ -48,11 +45,11 @@ const boldParts = (text: string): TextPart[] =>
     .map((piece) => (/^\*\*[^*\n]+\*\*$/.test(piece) ? { kind: 'bold', text: piece.slice(2, -2) } : { kind: 'text', text: piece }));
 
 /**
- * A message's text in pieces: the names it mentions, its web addresses (one of a record the
+ * A message's text in pieces: the names it mentions, as it was written, its web addresses (one of a record the
  * message links to is shown by that record's name), `**bold**`, and the rest as typed.
  */
 export function textParts(body: string, mentions: ChatMessage['mentions'], links: ChatMessage['links']): TextPart[] {
-  const named = mentions.flatMap((party) => (party.uuid === null ? [] : [{ uuid: party.uuid, name: party.name }]));
+  const named = mentions.flatMap((party) => (party.uuid === null ? [] : [{ uuid: party.uuid, name: party.written_as }]));
   const urls = urlSpans(body);
   const spans: { start: number; end: number; part: TextPart }[] = urls.map(({ start, end, url }) => {
     const record = recordOfUrl(url);
@@ -76,12 +73,6 @@ export function textParts(body: string, mentions: ChatMessage['mentions'], links
 
 /** Where a message's record opens; null once it is deleted. */
 export const linkHref = (link: ChatLink): string | null => (link.uuid === null ? null : chatRecordPath(link.type, link.uuid));
-
-/** The name being typed after an `@` just before `caret`: where it starts, and its letters so far. */
-export function mentionBeing(text: string, caret: number): { start: number; query: string } | null {
-  const match = /(?:^|[\s([{"'“‘,;:/])@([^@\n]{0,40})$/.exec(text.slice(0, caret));
-  return match ? { start: caret - (match[1] ?? '').length - 1, query: (match[1] ?? '').toLowerCase() } : null;
-}
 
 /** A message in one run of plain words, as a row or a banner shows it: a linked record by its name. */
 export const plainText = (message: ChatMessage): string =>

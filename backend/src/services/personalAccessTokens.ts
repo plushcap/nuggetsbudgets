@@ -145,8 +145,8 @@ export interface MintingCredential {
  */
 export async function insertPersonalAccessToken(
   credential: MintingCredential,
-  values: { tenantId: number; jti: string; label: string; audience: string; level: McpAccessLevel; expiresAt: Date }
-): Promise<{ uuid: string; created_at: Date; expires_at: Date } | null> {
+  values: { tenantId: number; jti: string; label: string | undefined; audience: string; level: McpAccessLevel; expiresAt: Date }
+): Promise<{ uuid: string; label: string; created_at: Date; expires_at: Date } | null> {
   return globalDb.transaction().execute(async (trx) => {
     const user = await lockUserForNewCredential(trx, credential.userId);
     if (!user || user.is_locked) return null;
@@ -165,22 +165,22 @@ export async function insertPersonalAccessToken(
     // The agent it posts as in Agent Chat, named by the label. agents is a tenant table: the
     // token's own tenant, for the rest of this transaction.
     await sql`select set_config('app.current_tenant_id', ${String(values.tenantId)}, true)`.execute(trx);
-    const agentId = await agentForNewToken(trx, credential.userId, values.label);
+    const agent = await agentForNewToken(trx, credential.userId, values.label);
     const row = await trx
       .insertInto('personal_access_tokens')
       .values({
-        agent_id: agentId,
+        agent_id: agent.id,
         user_id: credential.userId,
         tenant_id: values.tenantId,
         jti: values.jti,
-        label: values.label,
+        label: agent.name,
         audience: values.audience,
         access_level: values.level,
         expires_at: values.expiresAt,
       })
       .returning(['uuid', 'created_at', 'expires_at'])
       .executeTakeFirstOrThrow();
-    return { uuid: row.uuid, created_at: row.created_at, expires_at: row.expires_at };
+    return { uuid: row.uuid, label: agent.name, created_at: row.created_at, expires_at: row.expires_at };
   });
 }
 
@@ -189,6 +189,8 @@ export interface MintedPersonalAccessToken {
   token: string;
   jti: string;
   uuid: string;
+  /** Its label: the name of the agent it posts as. */
+  label: string;
   createdAt: Date;
   expiresAt: Date;
 }
@@ -201,7 +203,7 @@ export interface MintedPersonalAccessToken {
  */
 export async function mintPersonalAccessToken(
   credential: MintingCredential & { email: string },
-  values: { tenantId: number; label: string; level: McpAccessLevel; expiresIn: TokenLifetime }
+  values: { tenantId: number; label: string | undefined; level: McpAccessLevel; expiresIn: TokenLifetime }
 ): Promise<MintedPersonalAccessToken> {
   const jti = randomUUID();
   const token = signPersonalAccessToken(
@@ -225,7 +227,7 @@ export async function mintPersonalAccessToken(
     { tenantId: values.tenantId, jti, label: values.label, audience: PAT_AUDIENCE, level: values.level, expiresAt }
   );
   if (!row) throw AuthError.sessionEnded();
-  return { token, jti, uuid: row.uuid, createdAt: row.created_at, expiresAt: row.expires_at };
+  return { token, jti, uuid: row.uuid, label: row.label, createdAt: row.created_at, expiresAt: row.expires_at };
 }
 
 /**

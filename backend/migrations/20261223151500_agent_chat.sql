@@ -214,6 +214,7 @@ CREATE TABLE public.conversation_message_mentions (
     message_id integer NOT NULL,
     user_id integer,
     agent_id integer,
+    written_as text NOT NULL,
     CONSTRAINT conversation_message_mentions_uuid_key UNIQUE (uuid),
     CONSTRAINT conversation_message_mentions_key UNIQUE NULLS NOT DISTINCT (tenant_id, message_id, user_id, agent_id),
     CONSTRAINT conversation_message_mentions_one_check CHECK (num_nonnulls(user_id, agent_id) = 1),
@@ -228,6 +229,8 @@ CREATE INDEX idx_conversation_message_mentions_user_id ON public.conversation_me
 CREATE INDEX idx_conversation_message_mentions_agent ON public.conversation_message_mentions USING btree (tenant_id, agent_id);
 
 COMMENT ON TABLE public.conversation_message_mentions IS 'A person or an agent a message names: who it is for, never who may see it.';
+
+COMMENT ON COLUMN public.conversation_message_mentions.written_as IS 'The name as the message has it after the @, which a rename since leaves as it was.';
 
 ALTER TABLE public.conversation_message_mentions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.conversation_message_mentions FORCE ROW LEVEL SECURITY;
@@ -310,7 +313,7 @@ GRANT SELECT, USAGE ON SEQUENCE public.conversation_waits_id_seq TO nuggets_app;
 -- An agent for each token that works -------------------------------------------------------
 
 -- A person's tokens with the same label in a tenant are one agent (a token and its replacement).
--- A name taken in the tenant gets a number.
+-- A name taken in the tenant gets a number, and the tokens are labelled with it.
 DO $$
 DECLARE
     grp record;
@@ -336,7 +339,7 @@ BEGIN
             chosen := base || ' ' || n;
         END LOOP;
         INSERT INTO public.agents (tenant_id, user_id, name) VALUES (grp.tenant_id, grp.user_id, chosen) RETURNING id INTO new_id;
-        UPDATE public.personal_access_tokens SET agent_id = new_id WHERE id = ANY (grp.token_ids);
+        UPDATE public.personal_access_tokens SET agent_id = new_id, label = chosen WHERE id = ANY (grp.token_ids);
     END LOOP;
 END;
 $$;

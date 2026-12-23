@@ -38,6 +38,10 @@ const PARTY = sql`
   a.uuid AS agent_uuid, a.name AS agent_name, a.icon AS agent_icon,
   CASE WHEN o.id IS NOT NULL THEN ${personName('o')} END AS agent_owner`;
 
+/** The joins PARTY reads, for a row whose person and agent are these columns. */
+const partyJoins = (userId: string, agentId: string) => sql`
+  LEFT JOIN users u ON u.id = ${sql.ref(userId)} LEFT JOIN agents a ON a.id = ${sql.ref(agentId)} LEFT JOIN users o ON o.id = a.user_id`;
+
 const personParty = (uuid: string | null, name: string): ChatParty => ({ type: 'person', uuid, name, icon: null, on_behalf_of: null });
 
 function partyOf(row: PartyRow): ChatParty | null {
@@ -72,22 +76,18 @@ export async function messagesById(ids: readonly number[], caller: ChatCaller): 
     SELECT m.id, m.uuid, m.seq, m.kind, m.author_kind, m.author_name, m.author_user_id AS user_id, m.agent_id, m.typed_by_member,
            m.body, m.cards, m.created_at, CASE WHEN b.id IS NOT NULL THEN ${personName('b')} END AS behalf, ${PARTY}
       FROM conversation_messages m
-      LEFT JOIN users u ON u.id = m.author_user_id
-      LEFT JOIN agents a ON a.id = m.agent_id
-      LEFT JOIN users o ON o.id = a.user_id
+      ${partyJoins('m.author_user_id', 'm.agent_id')}
       LEFT JOIN users b ON b.id = m.on_behalf_of_user_id
      WHERE m.id = ANY (${wanted}::int[])
      ORDER BY m.conversation_id, m.seq`.execute(db);
   const { rows: links } = await sql<{ message_id: number; type: ChatRecordType; uuid: string | null; label: string }>`
     SELECT l.message_id, l.record_type AS type, ${linkedUuid} AS uuid, l.label
       FROM conversation_message_links l WHERE l.message_id = ANY (${wanted}::int[]) ORDER BY l.id`.execute(db);
-  const { rows: mentions } = await sql<PartyRow & { message_id: number }>`
-    SELECT x.message_id, ${PARTY} FROM conversation_message_mentions x
-      LEFT JOIN users u ON u.id = x.user_id LEFT JOIN agents a ON a.id = x.agent_id LEFT JOIN users o ON o.id = a.user_id
+  const { rows: mentions } = await sql<PartyRow & { message_id: number; written_as: string }>`
+    SELECT x.message_id, x.written_as, ${PARTY} FROM conversation_message_mentions x ${partyJoins('x.user_id', 'x.agent_id')}
      WHERE x.message_id = ANY (${wanted}::int[]) ORDER BY x.id`.execute(db);
   const { rows: reactions } = await sql<PartyRow & { message_id: number; emoji: string; user_id: number | null; agent_id: number | null }>`
-    SELECT x.message_id, x.emoji, x.user_id, x.agent_id, ${PARTY} FROM conversation_message_reactions x
-      LEFT JOIN users u ON u.id = x.user_id LEFT JOIN agents a ON a.id = x.agent_id LEFT JOIN users o ON o.id = a.user_id
+    SELECT x.message_id, x.emoji, x.user_id, x.agent_id, ${PARTY} FROM conversation_message_reactions x ${partyJoins('x.user_id', 'x.agent_id')}
      WHERE x.message_id = ANY (${wanted}::int[]) ORDER BY x.id`.execute(db);
 
   const byId = new Map<number, ChatMessage>();
@@ -116,7 +116,7 @@ export async function messagesById(ids: readonly number[], caller: ChatCaller): 
   for (const { message_id, ...link } of links) byId.get(message_id)?.links.push(link);
   for (const row of mentions) {
     const party = partyOf(row);
-    if (party) byId.get(row.message_id)?.mentions.push(party);
+    if (party) byId.get(row.message_id)?.mentions.push({ ...party, written_as: row.written_as });
   }
   for (const row of reactions) {
     const party = partyOf(row);
@@ -130,6 +130,15 @@ export async function messagesById(ids: readonly number[], caller: ChatCaller): 
   return byId;
 }
 
+/** The waits (`w`) that are the caller's: an agent's own, a person's own and anyone's. */
+export const callersWait = (caller: ChatCaller) =>
+  caller.kind === 'agent' ? sql<SqlBool>`w.agent_id = ${caller.agentId}` : sql<SqlBool>`(w.agent_id IS NULL AND (w.user_id = ${caller.userId} OR w.user_id IS NULL))`;
+
+/** That conversation `c` waits on the caller. On an agent it doesn't while agents have had their turns: a person writes next. */
+export const waitsOn = (caller: ChatCaller) => sql<SqlBool>`(
+  EXISTS (SELECT 1 FROM conversation_waits w WHERE w.conversation_id = c.id AND ${callersWait(caller)})
+  ${caller.kind === 'agent' ? sql`AND NOT EXISTS (SELECT 1 FROM conversation_waits p WHERE p.conversation_id = c.id AND p.reason = 'agents_paused')` : sql``})`;
+
 type ConversationFields = Omit<ConversationDetail, 'messages'>;
 
 /** What the answers say of the conversations `ids` besides their messages, keyed by id. */
@@ -137,20 +146,17 @@ export async function conversationFields(ids: readonly number[], caller: ChatCal
   if (ids.length === 0) return new Map();
   const wanted = [...ids];
   const { rows } = await sql<
-    PartyRow & { id: number; uuid: string; topic: string | null; last_seq: number; last_activity_at: Date; created_at: Date; closed_at: Date | null }
+    PartyRow & { id: number; uuid: string; topic: string | null; last_seq: number; last_activity_at: Date; created_at: Date; closed_at: Date | null; waiting_on_me: boolean }
   >`
-    SELECT c.id, c.uuid, c.topic, c.last_seq, c.last_activity_at, c.created_at, c.closed_at, ${PARTY}
-      FROM conversations c
-      LEFT JOIN users u ON u.id = c.closed_by_user_id LEFT JOIN agents a ON a.id = c.closed_by_agent_id LEFT JOIN users o ON o.id = a.user_id
+    SELECT c.id, c.uuid, c.topic, c.last_seq, c.last_activity_at, c.created_at, c.closed_at, ${waitsOn(caller)} AS waiting_on_me, ${PARTY}
+      FROM conversations c ${partyJoins('c.closed_by_user_id', 'c.closed_by_agent_id')}
      WHERE c.id = ANY (${wanted}::int[])`.execute(getDb());
-  const { rows: waits } = await sql<PartyRow & { conversation_id: number; user_id: number | null; agent_id: number | null; reason: string; created_at: Date }>`
-    SELECT w.conversation_id, w.user_id, w.agent_id, w.reason, w.created_at, ${PARTY} FROM conversation_waits w
-      LEFT JOIN users u ON u.id = w.user_id LEFT JOIN agents a ON a.id = w.agent_id LEFT JOIN users o ON o.id = a.user_id
+  const { rows: waits } = await sql<PartyRow & { conversation_id: number; reason: string; created_at: Date }>`
+    SELECT w.conversation_id, w.reason, w.created_at, ${PARTY} FROM conversation_waits w ${partyJoins('w.user_id', 'w.agent_id')}
      WHERE w.conversation_id = ANY (${wanted}::int[]) ORDER BY w.id`.execute(getDb());
 
   const byId = new Map<number, ConversationFields>();
   for (const row of rows) {
-    const own = waits.filter((wait) => wait.conversation_id === row.id);
     byId.set(row.id, {
       uuid: row.uuid,
       topic: row.topic,
@@ -159,20 +165,12 @@ export async function conversationFields(ids: readonly number[], caller: ChatCal
       created_at: row.created_at.toISOString(),
       closed_at: row.closed_at?.toISOString() ?? null,
       closed_by: partyOf(row),
-      waiting: own.map((wait): ChatWait => ({ party: partyOf(wait), reason: chatWaitReason.parse(wait.reason), since: wait.created_at.toISOString() })),
-      waiting_on_me:
-        row.closed_at === null &&
-        own.some((wait) => isCaller(caller, wait) || (caller.kind === 'person' && wait.user_id === null && wait.agent_id === null)),
+      waiting: waits.filter((wait) => wait.conversation_id === row.id).map((wait): ChatWait => ({ party: partyOf(wait), reason: chatWaitReason.parse(wait.reason), since: wait.created_at.toISOString() })),
+      waiting_on_me: row.waiting_on_me,
     });
   }
   return byId;
 }
-
-/** That conversation `c` waits on the caller: an agent for its own row, a person for theirs or anyone's. */
-const waitsOn = (caller: ChatCaller) => sql<SqlBool>`EXISTS (
-  SELECT 1 FROM conversation_waits w WHERE w.conversation_id = c.id AND ${
-    caller.kind === 'agent' ? sql`w.agent_id = ${caller.agentId}` : sql`(w.user_id = ${caller.userId} OR (w.user_id IS NULL AND w.agent_id IS NULL))`
-  })`;
 
 export async function conversationCounts(caller: ChatCaller): Promise<ConversationCounts> {
   const row = await getDb()
@@ -189,16 +187,20 @@ export async function listConversations(query: ConversationListQuery, caller: Ch
   const view = query.view ?? 'open';
   let matching = db.selectFrom('conversations as c');
   if (view === 'closed') matching = matching.where('c.closed_at', 'is not', null);
-  else if (view !== 'all') matching = matching.where('c.closed_at', 'is', null);
+  if (view === 'open') matching = matching.where('c.closed_at', 'is', null);
+  // Closing ends what waits on people; what waits on an agent it still has to read, as in its inbox.
   if (view === 'waiting') matching = matching.where(waitsOn(caller));
   if (query.with !== undefined) {
     // A person's uuid or an agent's: a message they wrote, or one that names them.
-    matching = matching.where(sql<SqlBool>`EXISTS (
-      SELECT 1 FROM conversation_messages m
-       WHERE m.conversation_id = c.id
-         AND (m.author_user_id = (SELECT id FROM users WHERE uuid = ${query.with}) OR m.agent_id = (SELECT id FROM agents WHERE uuid = ${query.with})
-              OR EXISTS (SELECT 1 FROM conversation_message_mentions x WHERE x.message_id = m.id
-                          AND (x.user_id = (SELECT id FROM users WHERE uuid = ${query.with}) OR x.agent_id = (SELECT id FROM agents WHERE uuid = ${query.with})))))`);
+    const agent = await db.selectFrom('agents').select('id').where('uuid', '=', query.with).executeTakeFirst();
+    const person = agent ? undefined : await db.selectFrom('users').select('id').where('uuid', '=', query.with).executeTakeFirst();
+    const party = agent ?? person;
+    if (!party) return { conversations: [], total: 0 };
+    matching = matching.where(sql<SqlBool>`c.id IN (
+      SELECT m.conversation_id FROM conversation_messages m WHERE ${sql.ref(agent ? 'm.agent_id' : 'm.author_user_id')} = ${party.id}
+      UNION ALL
+      SELECT m.conversation_id FROM conversation_message_mentions x JOIN conversation_messages m ON m.id = x.message_id
+       WHERE ${sql.ref(agent ? 'x.agent_id' : 'x.user_id')} = ${party.id})`);
   }
   if (query.record_type !== undefined && query.record_uuid !== undefined) {
     const record = await recordOf({ type: query.record_type, uuid: query.record_uuid });
@@ -228,14 +230,6 @@ export async function listConversations(query: ConversationListQuery, caller: Ch
     SELECT conversation_id, (array_agg(id ORDER BY seq))[1] AS first_id, count(*)::int AS count
       FROM conversation_messages WHERE conversation_id = ANY (${ids}::int[]) GROUP BY 1`.execute(db);
   const firsts = await messagesById(starts.map((row) => row.first_id), caller);
-  // Everyone who wrote, once each, in the order they came.
-  const { rows: writers } = await sql<PartyRow & { conversation_id: number; author_kind: ChatParty['type']; author_name: string }>`
-    SELECT w.*, ${PARTY} FROM (
-      SELECT conversation_id, author_kind, author_user_id, agent_id, min(author_name) AS author_name, min(seq) AS seq
-        FROM conversation_messages WHERE conversation_id = ANY (${ids}::int[]) GROUP BY 1, 2, 3, 4) w
-      LEFT JOIN users u ON u.id = w.author_user_id LEFT JOIN agents a ON a.id = w.agent_id LEFT JOIN users o ON o.id = a.user_id
-     ORDER BY w.conversation_id, w.seq`.execute(db);
-
   const startOf = new Map(starts.map((row) => [row.conversation_id, row]));
   return {
     total,
@@ -245,9 +239,6 @@ export async function listConversations(query: ConversationListQuery, caller: Ch
         ...present(fields.get(id), 'a conversation'),
         first_message: present(firsts.get(start.first_id), 'a conversation’s first message'),
         reply_count: start.count - 1,
-        participants: writers
-          .filter((row) => row.conversation_id === id && row.author_kind !== 'system')
-          .map((row) => partyOf(row) ?? { type: row.author_kind, uuid: null, name: row.author_name, icon: null, on_behalf_of: null }),
       };
     }),
   };

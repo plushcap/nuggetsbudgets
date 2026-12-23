@@ -99,6 +99,9 @@ describeDb('the Agent Chat migration', () => {
       const agentOf = async (id: number) => (await one('SELECT agent_id FROM personal_access_tokens WHERE id = $1', [id])).agent_id;
       expect([await agentOf(claude.id), await agentOf(claudeAgain.id), await agentOf(other.id), await agentOf(gone.id)]).toEqual([agents[0].id, agents[0].id, agents[1].id, null]);
 
+      // A token that works is labelled with its agent's name.
+      expect((await one('SELECT label FROM personal_access_tokens WHERE id = $1', [claudeAgain.id])).label).toBe('Claude');
+
       // Undone, the notes are as they were.
       expect(await rows('SELECT * FROM annotations WHERE tenant_id = $1 ORDER BY id', [tenant.tenantId])).toEqual(before);
       await client.query(down);

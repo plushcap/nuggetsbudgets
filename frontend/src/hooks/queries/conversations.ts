@@ -23,28 +23,26 @@ import { chatKeys } from './keys';
 import { mcpKeys } from './mcp';
 
 /** How often the open chat page asks for what is new. */
-export const CHAT_POLL_MS = 15_000;
+const CHAT_POLL_MS = 15_000;
 /** How often the menu's count is asked for again. */
 const COUNTS_POLL_MS = 60_000;
 
 const QUIET = { meta: { suppressErrorToast: true } } as const;
 
-export function useConversationsQuery(params: ConversationListParams, options: { poll?: boolean; enabled?: boolean } = {}) {
+export function useConversationsQuery(params: ConversationListParams, options: { poll?: boolean } = {}) {
   return useQuery({
     queryKey: chatKeys.list(params),
     queryFn: () => getConversations(params),
-    enabled: options.enabled ?? true,
     placeholderData: keepPreviousData,
     ...(options.poll ? { refetchInterval: CHAT_POLL_MS } : {}),
     ...QUIET,
   });
 }
 
-export function useConversationQuery(uuid: string | null) {
+export function useConversationQuery(uuid: string) {
   return useQuery({
-    queryKey: chatKeys.detail(uuid ?? ''),
-    queryFn: () => getConversation(uuid ?? ''),
-    enabled: uuid !== null,
+    queryKey: chatKeys.detail(uuid),
+    queryFn: () => getConversation(uuid),
     refetchInterval: CHAT_POLL_MS,
     ...QUIET,
   });

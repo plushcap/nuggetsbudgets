@@ -10,6 +10,7 @@ import PageLoader from '../PageLoader';
 import { CARD_FLUSH, SMALL_TEXT, cx } from '../templateStyles';
 import ChatComposer from './ChatComposer';
 import ChatMessageView from './ChatMessageView';
+import DividedList from './DividedList';
 import { conversationTitle, messageMoment, messageTime, waitingWords } from './chatDisplay';
 
 /** This near the end (px), a new message scrolls into view; further up, someone is reading. */
@@ -145,17 +146,15 @@ const ChatThread: React.FC<ChatThreadProps> = ({ uuid, fill, onBack }) => {
           nearEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END;
         }}
       >
-        <Flex asChild direction="column" m="0" p="0" className="list-none divide-y divide-[var(--hairline-soft)]">
-          <ol>
-            {conversation.messages.map((message) => (
-              <ChatMessageView
-                key={message.uuid}
-                message={message}
-                onReact={(emoji, remove) => react.mutate({ uuid, message_uuid: message.uuid, emoji, remove }, { onError: failed('The reaction was not saved') })}
-              />
-            ))}
-          </ol>
-        </Flex>
+        <DividedList ordered>
+          {conversation.messages.map((message) => (
+            <ChatMessageView
+              key={message.uuid}
+              message={message}
+              onReact={(emoji, remove) => react.mutate({ uuid, message_uuid: message.uuid, emoji, remove }, { onError: failed('The reaction was not saved') })}
+            />
+          ))}
+        </DividedList>
       </Box>
 
       <Flex direction="column" gap="2" px="4" py="3" className="border-t border-[var(--hairline-soft)]">
@@ -169,13 +168,9 @@ const ChatThread: React.FC<ChatThreadProps> = ({ uuid, fill, onBack }) => {
           draftKey={uuid}
           label="Reply"
           placeholder={closed ? 'Reply to open it again' : 'Reply, or @ someone'}
-          action="Send"
           onSend={(body) => {
             nearEnd.current = true;
-            return reply.mutateAsync({ uuid, body, seen_seq: conversation.last_seq }).catch((error: unknown) => {
-              failed('The message was not sent')(error);
-              throw error;
-            });
+            return reply.mutateAsync({ uuid, body, seen_seq: conversation.last_seq });
           }}
         />
       </Flex>

@@ -81,7 +81,7 @@ export interface TransactionListPage {
   users: User[];
   accounts: Account[];
   currentUserId: number | null;
-  /** The open notes on the ledger's transactions (its 200 newest threads), by transaction. */
+  /** The open conversations that link to the ledger's transactions, by transaction uuid. */
   openChats: ReadonlyMap<string, TransactionChatMark>;
 }
 

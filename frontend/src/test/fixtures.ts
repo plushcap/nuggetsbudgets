@@ -942,7 +942,6 @@ export const conversationList = (conversations: ConversationWire[], total = conv
       ...rest,
       first_message: messages[0] as ChatMessageWire,
       reply_count: messages.length - 1,
-      participants: [...new Map(messages.map(({ author }) => [author.uuid, author])).values()],
     })),
     total,
   });

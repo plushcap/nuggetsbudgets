@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Badge, Box, Button, Flex, Grid, IconButton, Link, Popover, Text } from '@radix-ui/themes';
 import { ExternalLink, SmilePlus } from 'lucide-react';
-import type { ChatCard, ChatLink, ChatMessage } from '@nuggets/shared';
+import { chatRecordPath, type ChatCard, type ChatLink, type ChatMessage } from '@nuggets/shared';
 import { websiteHref } from '../../utils/safeUrls';
 import { localMediumDate } from '../../utils/dateUtils';
 import { Money } from '../LedgerMoneyFormat';
@@ -37,7 +37,7 @@ export const MessageHead: React.FC<{ message: ChatMessage }> = ({ message }) => 
 };
 
 /** A message's words, as typed: names marked, web addresses as links that open in a new tab. */
-export const MessageText: React.FC<{ message: ChatMessage }> = ({ message }) => (
+const MessageText: React.FC<{ message: ChatMessage }> = ({ message }) => (
   <Text as="div" size="2" className="whitespace-pre-wrap [overflow-wrap:anywhere]">
     {textParts(message.body, message.mentions, message.links).map((part, index) =>
       part.kind === 'link' ? (
@@ -93,8 +93,11 @@ const CardRow: React.FC<{ children: React.ReactNode; amount?: React.ReactNode; s
   </Flex>
 );
 
-/** An order, a receipt or a list of what was done: its lines, and what they add up to. */
-const DetailCard: React.FC<{ card: ChatCard }> = ({ card }) => {
+/**
+ * An order, a receipt or a list of what was done: its lines, and what they add up to. A line opens
+ * its transaction while that is one of the message's links (`opens`): one deleted or unsplit since isn't.
+ */
+const DetailCard: React.FC<{ card: ChatCard; opens: ReadonlySet<string | null> }> = ({ card, opens }) => {
   const site = websiteHref(card.url);
   return (
     <Box asChild overflow="hidden" className="rounded-[var(--radius-3)] border border-[var(--hairline)]">
@@ -129,9 +132,9 @@ const DetailCard: React.FC<{ card: ChatCard }> = ({ card }) => {
         ))}
         {card.items?.map((item, index) => (
           <CardRow key={`item-${index}`} {...(item.amount !== undefined ? { amount: <Money amount={item.amount} /> } : {})}>
-            {item.transaction_uuid ? (
+            {item.transaction_uuid && opens.has(item.transaction_uuid) ? (
               <Link asChild underline="always">
-                <RouterLink to={`/transactions/${item.transaction_uuid}`} {...NEW_TAB}>
+                <RouterLink to={chatRecordPath('transaction', item.transaction_uuid)} {...NEW_TAB}>
                   {item.name}
                 </RouterLink>
               </Link>
@@ -231,23 +234,29 @@ export const Reactions: React.FC<{ message: ChatMessage; onReact: OnReact; quick
 };
 
 /** One message of a thread: who and when, its words, its cards, the records it links to and its reactions. */
-const ChatMessageView: React.FC<{ message: ChatMessage; onReact: OnReact }> = ({ message, onReact }) => (
-  <Flex asChild gap="3" py="3">
-    <li>
-      <ChatAvatar party={message.author} />
-      <Flex direction="column" gap="2" minWidth="0" flexGrow="1">
-        <Box>
-          <MessageHead message={message} />
-          <MessageText message={message} />
-        </Box>
-        {message.cards.map((card, index) => (
-          <DetailCard key={index} card={card} />
-        ))}
-        {message.links.length > 0 && <RecordChips links={message.links} />}
-        <Reactions message={message} onReact={onReact} />
-      </Flex>
-    </li>
-  </Flex>
-);
+const ChatMessageView: React.FC<{ message: ChatMessage; onReact: OnReact }> = ({ message, onReact }) => {
+  const opens = new Set(message.links.map((link) => link.uuid));
+  // A transaction a card's line opens needs no chip as well.
+  const inCards = new Set(message.cards.flatMap((card) => card.items ?? []).map((item) => item.transaction_uuid));
+  const links = message.links.filter((link) => link.uuid === null || !inCards.has(link.uuid));
+  return (
+    <Flex asChild gap="3" py="3">
+      <li>
+        <ChatAvatar party={message.author} />
+        <Flex direction="column" gap="2" minWidth="0" flexGrow="1">
+          <Box>
+            <MessageHead message={message} />
+            <MessageText message={message} />
+          </Box>
+          {message.cards.map((card, index) => (
+            <DetailCard key={index} card={card} opens={opens} />
+          ))}
+          {links.length > 0 && <RecordChips links={links} />}
+          <Reactions message={message} onReact={onReact} />
+        </Flex>
+      </li>
+    </Flex>
+  );
+};
 
 export default ChatMessageView;
