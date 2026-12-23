@@ -22,8 +22,9 @@ const EditLoan: React.FC<{ loan: Loan }> = ({ loan }) => {
   const save = async (values: LoanFormData, picture: LoanPicture, today: string) => {
     try {
       await update.mutateAsync({ uuid: loan.uuid, data: updateRequestOf(values, today) });
-      if (picture) await upload.mutateAsync({ uuid: loan.uuid, image: picture });
-      else if (picture === null) await removeImage.mutateAsync(loan.uuid);
+      // The rest is saved, a new bill made too: say a photo's failure and go on, so nothing is saved twice.
+      const photo = picture ? upload.mutateAsync({ uuid: loan.uuid, image: picture }) : picture === null ? removeImage.mutateAsync(loan.uuid) : undefined;
+      await photo?.catch((error: unknown) => toast.error(apiErrorMessage(error, 'The loan was saved, but its photo wasn’t')));
       toast.success('Loan saved');
       navigate(page);
     } catch (error) {

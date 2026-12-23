@@ -116,8 +116,11 @@ const formOf = (meta: RetirementModelSpendingMeta, item: RetirementModelSpending
       ...form,
       inflation_class: defaultSpendingFate({ category_name: meta.category_name, parent_category_name: meta.parent_category_name }).inflation_class,
     };
-    // An item that pays a loan ends, by default, when the loan is paid off.
-    return meta.loan_account_uuid ? { ...defaults, fate: 'ends', milestone_kind: 'loan_payoff', milestone_account: meta.loan_account_uuid } : defaults;
+    if (!meta.loan_account_uuid) return defaults;
+    // An item that pays a loan ends, by default, when the loan is paid off, but for the escrow in it.
+    const change = meta.loan_change_percent;
+    const then = change === null ? ({ fate: 'ends' } as const) : ({ fate: 'changes', change_percent: String(change) } as const);
+    return { ...defaults, ...then, milestone_kind: 'loan_payoff', milestone_account: meta.loan_account_uuid };
   }
   const milestone = item?.milestone ?? null;
   return {

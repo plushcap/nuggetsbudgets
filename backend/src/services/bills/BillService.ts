@@ -297,14 +297,6 @@ export class BillService {
    * date. Safe to run as often as wanted.
    */
   async sync(today: string): Promise<void> {
-    const bills = await this.loadBills(today);
-    if (bills.length > 0) {
-      const amounts = await this.forecastAmounts(bills, today);
-      await this.ensureMonth(today.slice(0, 7), today, bills, amounts);
-      await this.ensureMonth(addMonths(today.slice(0, 7), 1), today, bills, amounts);
-      await this.dropDueAfterPayoff(bills, today);
-    }
-
     await sql`
       DELETE FROM bill_occurrence_transactions l
        USING bill_occurrences o, transactions t
@@ -317,6 +309,19 @@ export class BillService {
               OR abs(t.transaction_date - o.due_date) > ${paymentWindowDays})
     `.execute(getDb());
 
+    let bills = await this.loadBills(today);
+    // Payments come before a loan's payoff is read: its last one, made before its due date, leaves
+    // nothing owed, and the due date it pays must still be there to take it.
+    if (bills.some((bill) => bill.end)) {
+      await this.linkNewPayments(today);
+      bills = await this.loadBills(today);
+    }
+    if (bills.length > 0) {
+      const amounts = await this.forecastAmounts(bills, today);
+      await this.ensureMonth(today.slice(0, 7), today, bills, amounts);
+      await this.ensureMonth(addMonths(today.slice(0, 7), 1), today, bills, amounts);
+      await this.dropDueAfterPayoff(bills, today);
+    }
     await this.linkNewPayments(today);
 
     // The items of the ledger's bills in id order first, as a zone change and
@@ -732,15 +737,26 @@ export class BillService {
     const earlier = existing
       .filter((occurrence) => occurrence.due_date < `${start}-01` && occurrence.status !== 'paid' && occurrence.status !== 'skipped')
       .map((occurrence) => ({ due_date: occurrence.due_date, status: occurrence.status, expected: occurrence.expected }));
-    const ahead = Array.from({ length: 12 }, (_, index) => dueDateIn(bill.anchor, bill.frequency, addMonths(start, index)))
-      .filter((due): due is string => due !== null)
+    const scheduled = Array.from({ length: 12 }, (_, index) => dueDateIn(bill.anchor, bill.frequency, addMonths(start, index)))
+      .filter((due): due is string => due !== null);
+    // A loan paid off already: its last payment may have been for the next date.
+    const nextDue = scheduled.find((due) => due >= today);
+    const ahead = scheduled
       .flatMap((due): BillDueDate[] => {
         const occurrence = byDate.get(due);
-        const expected = occurrence?.expected ?? amountDue(bill, due, amounts.get(bill.id) ?? bill.amount, today);
+        const amount = amounts.get(bill.id) ?? bill.amount;
+        const lastOfPaidOff = bill.end?.lastDue === null && due === nextDue;
+        const expected = occurrence?.expected ?? amountDue(bill, due, amount, today) ?? (lastOfPaidOff ? amount : null);
         if (expected === null) return [];
         return [{ due_date: due, status: occurrence?.status ?? billStatus({ due_date: due, resolution: null }, expected, 0, today), expected }];
       });
     return [...earlier, ...ahead];
+  }
+
+  /** What a transaction paid, in dollars. */
+  private async paidBy(transactionId: number): Promise<number> {
+    const { amount } = await getDb().selectFrom('transactions').select('amount').where('id', '=', transactionId).executeTakeFirstOrThrow();
+    return Math.abs(money(amount));
   }
 
   /** Place a transaction on one of a bill's due dates (made if it doesn't exist yet). */
@@ -760,8 +776,9 @@ export class BillService {
     try {
       if (!occurrence) {
         const amounts = await this.forecastAmounts([bill], today);
-        const amount = amountDue(bill, dueDate, amounts.get(bill.id) ?? bill.amount, today);
-        if (amount === null) throw new BillError(`${bill.name} isn’t due on ${dueDate}: the loan it pays is paid off by then.`, 400);
+        const amount = amountDue(bill, dueDate, amounts.get(bill.id) ?? bill.amount, today)
+          // The payment that paid a loan off, on the due date it was for: all that was left.
+          ?? await this.paidBy(transactionId);
         occurrence = await getDb()
           .insertInto('bill_occurrences')
           .values({ budget_item_id: bill.id, due_date: sql<string>`${dueDate}::date`, expected_amount: -amount })

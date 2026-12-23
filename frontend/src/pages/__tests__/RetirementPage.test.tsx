@@ -78,7 +78,7 @@ type AccountMetaOver = Partial<RetirementModelAnswer['accounts'][number]>;
 type ModelPerson = RetirementModelAnswer['model']['people'][number];
 
 /** A spending row's figures with no one-off months, no short history and no loan. */
-const NO_EXTRAS = (cents: number) => ({ one_offs: [], actual_with_one_offs_monthly_cents: cents, short_history: false, loan_account_uuid: null, loan_payoff_date: null });
+const NO_EXTRAS = (cents: number) => ({ one_offs: [], actual_with_one_offs_monthly_cents: cents, short_history: false, loan_account_uuid: null, loan_payoff_date: null, loan_change_percent: null });
 
 function modelAnswer({
   planUuid = BASE_UUID,

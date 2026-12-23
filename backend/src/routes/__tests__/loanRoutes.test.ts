@@ -16,7 +16,7 @@ import {
 } from '@nuggets/shared';
 import { png } from '../../test/imageFixtures.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
-import { addMonths, firstOfMonth } from '../../utils/calendarDate.js';
+import { addDays, addMonths, firstOfMonth } from '../../utils/calendarDate.js';
 import { startRouteHarness, type RouteHarness } from './routeHarness.js';
 
 /**
@@ -276,6 +276,51 @@ describeDb('Loan routes', () => {
       expect(after.plans).toEqual([expect.objectContaining({ in_use: false, monthly_payment: 800 })]);
     });
 
+    it('records the payment that pays a loan off, made before its due date, on that date', async () => {
+      const loan = await addLoan({ new_account: { name: unique('Nearly'), account_type: 'loan', owed: 300 }, new_bill: { name: unique('Last'), amount: 300, next_payment_date: addDays(today, 3) } });
+      const month = addDays(today, 3).slice(0, 7);
+      const mine = async () => {
+        const res = await h.call(member, 'get', `/api/bills?month=${month}`);
+        expect(res.status, res.text).toBe(200);
+        return (res.body.occurrences as { bill: { uuid: string }; status: string }[]).filter((due) => due.bill.uuid === loan.bill!.uuid);
+      };
+      expect(await mine()).toMatchObject([{ expected: 300 }]);
+      const { id: billId } = await billRow(loan.bill!.uuid);
+      const payment = await one<Ref>(a, `INSERT INTO transactions (account_id, budget_item_id, amount, transaction_date, type, description) VALUES ($1, $2, -300, $3, 'expense', 'Last one') RETURNING id, uuid`, [checking.id, billId, today]);
+      await a.pool.query(`INSERT INTO transactions (account_id, amount, transaction_date, type, description) SELECT id, 300, $2, 'payment', 'Received' FROM accounts WHERE uuid = $1`, [loan.account.uuid, today]);
+      expect((await read(loan.uuid)).paid_off).toBe(true);
+      expect(await mine()).toMatchObject([{ status: 'paid' }]);
+
+      // Filed late, after the due date was dropped: it can still be put on it by hand.
+      await a.pool.query('DELETE FROM bill_occurrences WHERE budget_item_id = $1', [billId]);
+      const dates = await h.call(member, 'get', `/api/bills/${loan.bill!.uuid}/due-dates`);
+      const offered = (Array.isArray(dates.body) ? dates.body : dates.body.due_dates) as { due_date: string }[];
+      expect(offered.map((row) => row.due_date)).toEqual([addDays(today, 3)]);
+      const { BillService } = await import('../../services/bills/BillService.js');
+      const { withTenant } = await import('../../db/withTenant.js');
+      const placed = await withTenant(a.tenantId, () => new BillService().place(loan.bill!.uuid, payment.uuid, addDays(today, 3), a.userId, today));
+      expect(placed).toMatchObject({ status: 'paid', expected: 300 });
+    });
+
+    it('can be edited, and its archived bill too, once it is paid off; an owed one restored needs its bill', async () => {
+      const loan = await addLoan();
+      const bill = `/api/budgets/items/${loan.bill!.uuid}`;
+      await a.pool.query('UPDATE loans SET status = $2 WHERE uuid = $1', [loan.uuid, 'archived']);
+      expect((await h.call(member, 'post', `${bill}/archive`)).status).toBe(200);
+      const restored = await refused(h.call(member, 'put', `/api/loans/${loan.uuid}`, { status: 'active' }), 400, 'LOAN_BILL_NOT_MONTHLY');
+      expect(restored.message).toContain('isn’t active');
+      expect((await read(loan.uuid)).status).toBe('archived');
+
+      const renamed = await h.call(member, 'put', bill, { notes: 'Kept' });
+      expect(renamed.status, renamed.text).toBe(200);
+      await refused(h.call(member, 'put', bill, { recurring_payment_frequency: 3 }), 409, 'USED_BY_LOAN');
+
+      await a.pool.query(`INSERT INTO transactions (account_id, amount, transaction_date, type, description) SELECT id, 18420, $2, 'payment', 'Paid off' FROM accounts WHERE uuid = $1`, [loan.account.uuid, today]);
+      const saved = await h.call(member, 'put', `/api/loans/${loan.uuid}`, { status: 'active', name: 'Paid car', bill_uuid: loan.bill!.uuid });
+      expect(saved.status, saved.text).toBe(200);
+      expect(saved.body.loan).toMatchObject({ name: 'Paid car', status: 'active', paid_off: true });
+    });
+
     it('offers no due date after the payoff for a payment', async () => {
       const loan = await addLoan({ new_account: { name: unique('Small'), account_type: 'loan', owed: 1000 } });
       const dates = await h.call(member, 'get', `/api/bills/${loan.bill!.uuid}/due-dates`);
@@ -383,6 +428,34 @@ describeDb('Loan routes', () => {
       const first = await h.call(member, 'get', `/api/loans/${loan.uuid}/payments?limit=1`);
       expect(first.body).toMatchObject({ total: 2, payments: [{ description: 'More', extra: 200 }] });
     });
+
+    it('go by the due date they pay, not the month they were made in, and a part goes on from the last', async () => {
+      const loan = await addLoan({ escrow_amount: 100 });
+      const { id: accountId } = await one<Ref>(a, 'SELECT id, uuid FROM accounts WHERE uuid = $1', [loan.account.uuid]);
+      const { id: billId } = await billRow(loan.bill!.uuid);
+      const [before, last] = [addMonths(firstOfMonth(today), -3), addMonths(firstOfMonth(today), -2)];
+      await a.pool.query(`UPDATE transactions SET transaction_date = $2::date - interval '2 months' WHERE account_id = $1`, [accountId, before]);
+      const pay = async (amount: number, day: string, description: string, due?: string) => {
+        const { id } = await one<Ref>(a, `INSERT INTO transactions (account_id, budget_item_id, amount, transaction_date, type, description) VALUES ($1, $2, $3, $4, 'expense', $5) RETURNING id, uuid`, [checking.id, billId, amount, day, description]);
+        if (!due) return;
+        const occurrence = await one<Ref>(a, `INSERT INTO bill_occurrences (budget_item_id, due_date, expected_amount) VALUES ($1, $2, -615) ON CONFLICT (budget_item_id, due_date) DO UPDATE SET expected_amount = -615 RETURNING id, uuid`, [billId, due]);
+        await a.pool.query(`INSERT INTO bill_occurrence_transactions (bill_occurrence_id, transaction_id, matched_by) VALUES ($1, $2, 'auto')`, [occurrence.id, id]);
+      };
+      await pay(-200, before, 'Extra first');
+      await pay(-615, before.replace(/01$/, '05'), 'Regular', before.replace(/01$/, '05'));
+      // Early, in the same month, for the next due date; and that one in two parts.
+      await pay(-150, before.replace(/01$/, '27'), 'Part 1', last);
+      await pay(-465, before.replace(/01$/, '28'), 'Part 2', last);
+
+      const res = await h.call(member, 'get', `/api/loans/${loan.uuid}/payments`);
+      expect(res.status, res.text).toBe(200);
+      expect(res.body.payments).toMatchObject([
+        { description: 'Part 2', interest: 0, escrow: 32.89, principal: 432.11, extra: 0 },
+        { description: 'Part 1', interest: 82.89, escrow: 67.11, principal: 0, extra: 0 },
+        { description: 'Regular', interest: 82.89, escrow: 100, principal: 432.11, extra: 0 },
+        { description: 'Extra first', interest: 0, escrow: 0, principal: 0, extra: 200 },
+      ]);
+    });
   });
 
   describe('what if', () => {
@@ -457,5 +530,18 @@ describeDb('Loan routes', () => {
     const fact = loans.find((entry) => entry.uuid === loan.account.uuid)!;
     expect(fact).toMatchObject({ monthly_payment_cents: 615_00, payoff_date: addMonths(loan.outlook!.payoff_date!, 1) });
     expect(loanOfItem.get((await billRow(loan.bill!.uuid)).id)).toBe(fact);
+  });
+
+  it('leaves the escrow in the retirement plan once the loan is paid off', async () => {
+    const [plain, withEscrow] = [await addLoan(), await addLoan({ escrow_amount: 123 })];
+    const ids = [(await billRow(plain.bill!.uuid)).id, (await billRow(withEscrow.bill!.uuid)).id];
+    const { withTenant } = await import('../../db/withTenant.js');
+    const { loanAccountsOfItems } = await import('../../services/retirement/loans.js');
+    const { defaultSpendingValues } = await import('../../services/retirement/RetirementPlanService.js');
+    const loans = await withTenant(a.tenantId, () => loanAccountsOfItems(ids, today));
+    expect(ids.map((id) => defaultSpendingValues(null, loans.get(id)))).toMatchObject([
+      { fate: 'ends', change_percent: null, milestone_kind: 'loan_payoff' },
+      { fate: 'changes', change_percent: -80, milestone_kind: 'loan_payoff' },
+    ]);
   });
 });

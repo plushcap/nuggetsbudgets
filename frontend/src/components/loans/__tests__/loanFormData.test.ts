@@ -53,6 +53,10 @@ describe('the requests', () => {
     const [first, change] = rates({ rates: [{ effective_date: '', rate: '3' }, { effective_date: '2025-01-01', rate: '6' }] });
     expect(change).toBe('2025-01-01');
     expect(first! < change!).toBe(true);
+    // A saved loan's first rate, on the day it was added, moves before a change dated earlier.
+    expect(rates({ rates: [{ effective_date: TODAY, rate: '6.5' }, { effective_date: '2026-06-01', rate: '5' }] })).toEqual(['1900-01-01', '2026-06-01']);
+    expect(rates({ rates: [{ effective_date: TODAY, rate: '6.5' }, { effective_date: '2027-06-01', rate: '5' }] })).toEqual([TODAY, '2027-06-01']);
+    expect(problems(filled({ rates: [{ effective_date: TODAY, rate: '6.5' }, { effective_date: TODAY, rate: '5' }] }))).toEqual([]);
   });
 
   it('send an edit back unchanged, and none for the bill taken off', () => {

@@ -121,23 +121,26 @@ export const loanFormSchema = z
     const days = new Set<string>();
     loan.rates.forEach(({ effective_date: day }, at) => {
       if (at > 0 && day === '') refuse(['rates', at, 'effective_date'], 'Pick the day the rate changes.');
-      if (day !== '' && days.has(day)) refuse(['rates', at, 'effective_date'], 'Two rates start on the same day.');
-      days.add(day);
+      // The first's day isn't shown, and moves before any change.
+      if (at > 0 && day !== '' && days.has(day)) refuse(['rates', at, 'effective_date'], 'Two rates start on the same day.');
+      if (at > 0) days.add(day);
     });
   });
 
 /** What both a new loan and an edit send of the form. */
 const fieldsOf = (values: LoanFormData, today: string) => {
-  // The first rate counts from before its day too, so any day before the changes will do.
+  // The first rate counts from before its day too, so any day before the changes will do; the day it has stays unless a change comes before it.
   const changes = values.rates.slice(1).map((rate) => rate.effective_date);
   const from = [values.start_date || today, ...changes].sort()[0] ?? today;
   const first = values.rates[0];
+  const own = first?.effective_date ?? '';
+  const firstDay = own !== '' && changes.every((day) => day > own) ? own : changes.includes(from) ? '1900-01-01' : from;
   return {
     name: values.name.trim(),
     kind: values.kind,
     website: values.website.trim() || null,
     rates: values.rates.map((rate) => ({
-      effective_date: rate !== first || rate.effective_date !== '' ? rate.effective_date : changes.includes(from) ? '1900-01-01' : from,
+      effective_date: rate === first ? firstDay : rate.effective_date,
       rate: rate.rate.trim(),
     })),
     original_amount: values.original_amount || null,

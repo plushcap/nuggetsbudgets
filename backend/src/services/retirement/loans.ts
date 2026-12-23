@@ -51,6 +51,11 @@ export interface LoansAnswer {
   paidOff: LoanFacts[];
   /** Each paying item's loan: the one it paid most into over the window. */
   loanOfItem: Map<number, LoanFacts>;
+  /**
+   * The items whose payment has escrow in it, a loan's own bill: how much less they cost once it is
+   * paid off, in percent (below 0). The taxes and insurance go on; the rest of the items end.
+   */
+  changeOfItem: Map<number, number>;
   /** Payments into the loans with no paying item: how many, and their total, in cents. */
   unfiled: { count: number; cents: number };
 }
@@ -71,7 +76,7 @@ export async function loansOf(today: string): Promise<LoansAnswer> {
     .orderBy('name')
     .orderBy('id')
     .execute();
-  const empty: LoansAnswer = { loans: [], paidOff: [], loanOfItem: new Map(), unfiled: { count: 0, cents: 0 } };
+  const empty: LoansAnswer = { loans: [], paidOff: [], loanOfItem: new Map(), changeOfItem: new Map(), unfiled: { count: 0, cents: 0 } };
   if (accounts.length === 0) return empty;
   const ids = accounts.map((a) => a.id);
   // Owed today, and at each end of the window (the pace is over its 12 whole months).
@@ -154,21 +159,40 @@ export async function loansOf(today: string): Promise<LoansAnswer> {
   }
   const loanOfItem = new Map([...best].map(([item, { loan }]) => [item, loan]));
   // A loan's own bill pays it.
-  for (const [accountId, { budget_item_id }] of recordOf) {
+  const changeOfItem = new Map<number, number>();
+  for (const [accountId, { budget_item_id, loan: record }] of recordOf) {
     const loan = loanById.get(accountId);
     if (!loan || budget_item_id === null) continue;
     loanOfItem.set(budget_item_id, loan);
     if (!loan.item_ids.includes(budget_item_id)) loan.item_ids.push(budget_item_id);
+    const [payment, escrow] = [toCents(record.bill?.monthly_amount ?? 0) ?? 0, toCents(record.escrow_amount) ?? 0];
+    if (loan.owed_cents > 0 && escrow > 0 && payment > escrow) changeOfItem.set(budget_item_id, Math.round((escrow / payment - 1) * 10_000) / 100);
   }
-  return { loans, paidOff, loanOfItem, unfiled };
+  return { loans, paidOff, loanOfItem, changeOfItem, unfiled };
 }
 
 /**
- * The loan account an item pays (its default fate ends when that loan is paid off), by id, for the
- * items given: the one it paid most into over the window; absent for an item that pays none.
+ * The loan account an item pays, by id, for the items given: the one it paid most into over the
+ * window; absent for an item that pays none. Its default fate ends when that loan is paid off, or
+ * changes then by `changePercent` when its payment has escrow in it.
  */
-export async function loanAccountsOfItems(itemIds: readonly number[], today: string): Promise<Map<number, number>> {
-  if (itemIds.length === 0) return new Map();
-  const { loanOfItem } = await loansOf(today);
-  return new Map(itemIds.filter((id) => loanOfItem.has(id)).map((id) => [id, loanOfItem.get(id)?.id ?? 0]));
+export async function loanAccountsOfItems(itemIds: readonly number[], today: string): Promise<Map<number, ItemLoan>> {
+  return itemIds.length === 0 ? new Map() : itemLoansOf(await loansOf(today), itemIds);
+}
+
+/** The loan an item pays, as its default fate reads it. */
+export interface ItemLoan {
+  accountId: number;
+  /** What the item changes by once the loan is paid off; null when it ends. */
+  changePercent: number | null;
+}
+
+/** {@link loanAccountsOfItems}, of loans already read. */
+export function itemLoansOf({ loanOfItem, changeOfItem }: LoansAnswer, itemIds: readonly number[]): Map<number, ItemLoan> {
+  return new Map(
+    itemIds.flatMap((id) => {
+      const loan = loanOfItem.get(id);
+      return loan ? [[id, { accountId: loan.id, changePercent: changeOfItem.get(id) ?? null }] as const] : [];
+    }),
+  );
 }

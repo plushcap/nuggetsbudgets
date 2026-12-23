@@ -4,11 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
 import { Theme } from '@radix-ui/themes';
 import type { Loan } from '@nuggets/shared';
-import { mockApi, type ApiRequest } from '../../test/apiServer';
+import { apiError, mockApi, type ApiRequest } from '../../test/apiServer';
 import { loan } from '../../test/loanFixtures';
 import { uuidFor } from '../../test/fixtures';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import AddLoanPage from '../AddLoanPage';
+import EditLoanPage from '../EditLoanPage';
 import LoanPage from '../LoanPage';
 import LoanPayoffOrderPage from '../LoanPayoffOrderPage';
 import LoansPage from '../LoansPage';
@@ -40,6 +41,7 @@ const render = (route: string, routes: Api) => {
         <Route path="/loans" element={<LoansPage />} />
         <Route path="/loans/add" element={<AddLoanPage />} />
         <Route path="/loans/payoff-order" element={<LoanPayoffOrderPage />} />
+        <Route path="/loans/:uuid/edit" element={<EditLoanPage />} />
         <Route path="/loans/:uuid" element={<LoanPage />} />
       </Routes>
     </Theme>,
@@ -179,5 +181,26 @@ describe('AddLoanPage', () => {
     await waitFor(() => expect(api.calls('POST /loans')).toHaveLength(1));
     expect(api.calls('POST /loans')[0]!.body).toMatchObject({ name: 'Cabin mortgage', bill_uuid: null, new_account: { name: 'Cabin mortgage', owed: 200000 } });
     expect(await screen.findByRole('heading', { level: 1, name: 'Cabin mortgage' })).toBeInTheDocument();
+  });
+});
+
+describe('EditLoanPage', () => {
+  it('goes to the loan when only its photo failed, so the rest isn’t saved twice', async () => {
+    const { container } = render(`/loans/${loan().uuid}/edit`, {
+      ...detailRoutes(loan()),
+      'GET /loans': { today: TODAY, loans: [loan()] },
+      'GET /accounts': [],
+      'GET /budgets/items': [],
+      'GET /categories': [],
+      'PUT /loans/:uuid': { loan: loan() },
+      'POST /loans/:uuid/image': apiError(500, 'Internal server error', 'INTERNAL_ERROR'),
+    });
+    const user = userEvent.setup();
+    await screen.findByRole('button', { name: /^Save/ });
+    await user.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, new File(['x'], 'cabin.png', { type: 'image/png' }));
+    await user.click(screen.getByRole('button', { name: /^Save/ }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Cabin mortgage' })).toBeInTheDocument();
+    expect(api.calls('PUT /loans/:uuid')).toHaveLength(1);
+    expect(api.calls('POST /loans/:uuid/image')).toHaveLength(1);
   });
 });

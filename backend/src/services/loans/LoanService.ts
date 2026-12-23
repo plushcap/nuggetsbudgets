@@ -20,6 +20,7 @@ import {
   assetType,
   budgetExpenseType,
   loanBillPaymentCents,
+  loanStatus,
   loanTermsOf,
   paymentToPayOffBy,
   planLoanPayoffs,
@@ -165,7 +166,8 @@ export class LoanService {
 
       let bill: LinkedBill | null | undefined;
       if (new_bill) bill = await this.newBill(new_bill, userId);
-      else if (bill_uuid !== undefined) bill = bill_uuid === null ? null : await this.billFor(bill_uuid, loan.id);
+      // The bill it has already, sent back, is no change: one paid off keeps its archived bill.
+      else if (bill_uuid !== undefined && bill_uuid !== loan.bill_uuid) bill = bill_uuid === null ? null : await this.billFor(bill_uuid, loan.id);
       const billChanges = bill !== undefined && (bill?.id ?? null) !== loan.budget_item_id;
       if (billChanges) await stopPlan(loan);
 
@@ -188,6 +190,7 @@ export class LoanService {
         await getDb().deleteFrom('loan_rates').where('loan_id', '=', loan.id).execute();
         await this.writeRates(loan.id, rates);
       }
+      if (fields.status === loanStatus.enum.active && loan.status !== loanStatus.enum.active) await this.refuseBillGone(uuid);
     }, loanBusy());
     logger.info({ userId, loan: uuid }, 'Updated a loan');
     return this.answer(uuid);
@@ -204,13 +207,22 @@ export class LoanService {
     logger.info({ userId, loan: uuid }, 'Deleted a loan');
   }
 
+  /** A loan made active again while still owed on needs a bill that can pay it: its own may have been archived meanwhile. */
+  private async refuseBillGone(uuid: string): Promise<void> {
+    const { budget_item_id, loan } = await this.row(uuid, await appToday());
+    if (budget_item_id === null || loan.paid_off) return;
+    const bill = await getDb().selectFrom('budget_items').selectAll().where('id', '=', budget_item_id).forNoKeyUpdate().executeTakeFirstOrThrow();
+    refuseUnfitBill(bill.name, bill);
+  }
+
   /** Lock the loan's row, so two changes of one loan run one after the other. */
   private async locked(uuid: string) {
     const loan = await getDb()
-      .selectFrom('loans')
-      .select(['id', 'budget_item_id', 'escrow_amount', 'image_path'])
-      .where('uuid', '=', uuid)
-      .forNoKeyUpdate()
+      .selectFrom('loans as l')
+      .leftJoin('budget_items as b', 'b.id', 'l.budget_item_id')
+      .select(['l.id', 'l.status', 'l.budget_item_id', 'l.escrow_amount', 'l.image_path', 'b.uuid as bill_uuid'])
+      .where('l.uuid', '=', uuid)
+      .forNoKeyUpdate('l')
       .executeTakeFirst();
     if (!loan) throw loanNotFound();
     return loan;
@@ -469,30 +481,44 @@ export class LoanService {
     const today = await appToday();
     const row = await this.row(uuid, today);
     if (row.budget_item_id === null) return { payments: [], total: 0 };
-    const { rows } = await sql<{ uuid: string; date: string; description: string | null; account: string | null; type: string; amount: string; expected: string | null; place: number; total: number }>`
-      SELECT t.uuid, t.transaction_date AS date, t.description, a.name AS account, t.type, -t.amount AS amount,
-             (SELECT -o.expected_amount FROM bill_occurrence_transactions l JOIN bill_occurrences o ON o.id = l.bill_occurrence_id
-               WHERE l.transaction_id = t.id AND l.matched_by <> 'excluded' LIMIT 1) AS expected,
-             (row_number() OVER (PARTITION BY date_trunc('month', t.transaction_date::timestamp) ORDER BY t.transaction_date, t.id))::int AS place,
+    // A month's payments are those on its due date, or made in it on none: the ones on a due date first.
+    const { rows } = await sql<{ uuid: string; date: string; description: string | null; account: string | null; type: string; amount: string; due: string; before: string; first_date: string; total: number }>`
+      WITH paid AS (
+        SELECT t.id, t.uuid, t.transaction_date AS date, t.description, t.account_id, t.type, -t.amount AS amount,
+               o.expected, o.id IS NULL AS on_none, date_trunc('month', COALESCE(o.due_date, t.transaction_date)::timestamp) AS month
+          FROM transactions t
+          LEFT JOIN LATERAL (
+                SELECT o.id, o.due_date, -o.expected_amount AS expected
+                  FROM bill_occurrence_transactions l
+                  JOIN bill_occurrences o ON o.id = l.bill_occurrence_id
+                 WHERE l.transaction_id = t.id AND l.matched_by <> 'excluded'
+                 LIMIT 1
+               ) o ON true
+         WHERE t.budget_item_id = ${row.budget_item_id}
+           AND t.amount < 0
+           AND t.type IN ('expense', 'payment')
+           AND t.account_id <> ${row.account_id}
+           AND NOT COALESCE(t.is_split_parent, false)
+      )
+      SELECT p.uuid, p.date, p.description, a.name AS account, p.type, p.amount,
+             COALESCE(max(p.expected) OVER (PARTITION BY p.month), first_value(p.amount) OVER in_order) AS due,
+             COALESCE(sum(p.amount) OVER (in_order ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS before,
+             min(p.date) OVER (PARTITION BY p.month) AS first_date,
              (count(*) OVER ())::int AS total
-        FROM transactions t
-        LEFT JOIN accounts a ON a.id = t.account_id
-       WHERE t.budget_item_id = ${row.budget_item_id}
-         AND t.amount < 0
-         AND t.type IN ('expense', 'payment')
-         AND t.account_id <> ${row.account_id}
-         AND NOT COALESCE(t.is_split_parent, false)
-       ORDER BY t.transaction_date DESC, t.id DESC
+        FROM paid p
+        LEFT JOIN accounts a ON a.id = p.account_id
+      WINDOW in_order AS (PARTITION BY p.month ORDER BY p.on_none, p.date, p.id)
+       ORDER BY p.date DESC, p.id DESC
        LIMIT ${limit}
     `.execute(getDb());
     if (rows.length === 0) return { payments: [], total: 0 };
 
     // What was owed as each month began to be paid: the day before its first payment.
-    const firsts = rows.filter((payment) => payment.place === 1).map((payment) => addDays(payment.date, -1));
+    const dayBefore = [...new Set(rows.map((payment) => addDays(payment.first_date, -1)))];
     const { rows: balances } = await sql<{ date: string; owed: string; known: boolean }>`
       SELECT b.as_of AS date, GREATEST(-b.balance, 0) AS owed,
              EXISTS (SELECT 1 FROM transactions t WHERE t.account_id = ${row.account_id} AND t.transaction_date <= b.as_of) AS known
-        FROM account_balances_as_of(ARRAY[${row.account_id}]::int[], ${firsts}::date[]) b
+        FROM account_balances_as_of(ARRAY[${row.account_id}]::int[], ${dayBefore}::date[]) b
     `.execute(getDb());
     const owedOn = new Map(balances.filter((balance) => balance.known).map((balance) => [balance.date, numericToCents(balance.owed)]));
 
@@ -501,12 +527,12 @@ export class LoanService {
       payments: rows.map((payment) => {
         const split = splitLoanPayment({
           paidCents: numericToCents(payment.amount),
-          dueCents: payment.expected === null ? null : numericToCents(payment.expected),
-          first: payment.place === 1,
-          owedCents: owedOn.get(addDays(payment.date, -1)) ?? null,
+          beforeCents: numericToCents(payment.before),
+          dueCents: numericToCents(payment.due),
+          owedCents: owedOn.get(addDays(payment.first_date, -1)) ?? null,
           escrowCents: numericToCents(row.loan.escrow_amount),
           rates: row.loan.rates,
-          date: payment.date,
+          date: payment.first_date,
         });
         const dollars = (cents: number | null) => (cents === null ? null : centsToNumber(cents));
         return {

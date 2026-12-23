@@ -104,7 +104,7 @@ function answerOf({ people = [person({})], meta, spendingRow = null, spendingSou
         actual_with_one_offs_monthly_cents: 90_000,
         short_history: false,
         loan_account_uuid: null,
-        loan_payoff_date: null,
+        loan_payoff_date: null, loan_change_percent: null,
       },
     ],
     income_items: [],

@@ -86,7 +86,7 @@ import {
   staleWrite,
 } from './RetirementError.js';
 import { personByUuid } from './HouseholdPeopleService.js';
-import { loanAccountsOfItems } from './loans.js';
+import { type ItemLoan, loanAccountsOfItems } from './loans.js';
 import { accountIncludedByDefault, effectiveIncluded } from './accountReading.js';
 import { guardAccountLimit, lockAccountLimit } from './accountLimit.js';
 
@@ -971,13 +971,19 @@ export interface ItemCategoryNames {
 
 /**
  * A budget item's plan fate when no row says otherwise (defaultSpendingFate, by its category's
- * name and its parent's): for an item that pays a loan (`loanAccountId`, loans.ts), it ends when
- * that loan is paid off.
+ * name and its parent's): for an item that pays a loan (`loan`, loans.ts), it ends when that loan
+ * is paid off, or goes down then to the escrow its payment had.
  */
-export function defaultSpendingValues(category: ItemCategoryNames | null, loanAccountId: number | null = null): SpendingValues {
+export function defaultSpendingValues(category: ItemCategoryNames | null, loan: ItemLoan | null = null): SpendingValues {
   const fallback = defaultSpendingFate(category ?? {});
-  if (loanAccountId !== null) {
-    return { ...defaultSpendingValues(category), fate: spendingFate.enum.ends, milestone_kind: 'loan_payoff', milestone_account_id: loanAccountId };
+  if (loan !== null) {
+    return {
+      ...defaultSpendingValues(category),
+      fate: loan.changePercent === null ? spendingFate.enum.ends : spendingFate.enum.changes,
+      change_percent: loan.changePercent,
+      milestone_kind: 'loan_payoff',
+      milestone_account_id: loan.accountId,
+    };
   }
   return {
     fate: fallback.fate,

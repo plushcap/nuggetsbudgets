@@ -1,4 +1,4 @@
-import { LOAN_CODES, type LoanBillFields, amountCents, loanBillPaymentCents, loanBillProblem, loanTermsOf, projectLoan } from '@nuggets/shared';
+import { LOAN_CODES, type LoanBillFields, amountCents, budgetItemStatus, loanBillPaymentCents, loanBillProblem, loanTermsOf, projectLoan } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { appToday } from '../../utils/appDate.js';
 import { centsToAmount, numericToCents, toCents } from '../../utils/money.js';
@@ -45,7 +45,9 @@ export async function syncLoanBill(item: LoanBillFields & { id: number; name: st
   after.default_budget_amount = payment;
   after.recurring_payment_amount = payment;
 
-  const problem = loanBillProblem(after);
+  // Archived, as a paid-off loan's bill may be, it can still be edited: only its schedule is held to.
+  const archived = item.status === budgetItemStatus.enum.archived;
+  const problem = loanBillProblem(archived ? { ...after, status: budgetItemStatus.enum.active } : after);
   if (problem) {
     throw usedByLoan(loan, `${item.name} pays the loan ${loan.name}, so it stays a bill due every month, with an amount and a due date. Choose another bill for the loan first.`);
   }
