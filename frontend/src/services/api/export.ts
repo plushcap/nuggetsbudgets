@@ -126,6 +126,10 @@ export const exportBudgetItems = async (options?: ExportDownloadOptions): Promis
 export const exportGoals = async (options?: ExportDownloadOptions): Promise<Blob> =>
   readCsvDownload(await fetch(`${API_BASE_URL}/export/goals`, { method: 'GET', headers: getAuthHeaders(), signal: options?.signal ?? null }), options);
 
+/** Every loan (archived ones too), with its terms and what is owed today. */
+export const exportLoans = async (options?: ExportDownloadOptions): Promise<Blob> =>
+  readCsvDownload(await fetch(`${API_BASE_URL}/export/loans`, { method: 'GET', headers: getAuthHeaders(), signal: options?.signal ?? null }), options);
+
 export const exportAccounts = async (options?: ExportDownloadOptions): Promise<Blob> =>
   readCsvDownload(await fetch(`${API_BASE_URL}/export/accounts`, { method: 'GET', headers: getAuthHeaders(), signal: options?.signal ?? null }), options);
 

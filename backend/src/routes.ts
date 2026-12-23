@@ -47,6 +47,7 @@ import { createBackupRoutes } from './routes/backup.js';
 import { createAdminDatabaseRoutes } from './routes/adminDatabase.js';
 import { createDeploymentSettingsRoutes } from './routes/deploymentSettings.js';
 import { createGoalRoutes } from './routes/goals.js';
+import { createLoanRoutes } from './routes/loans.js';
 import { createHouseholdPeopleRoutes, createRetirementRoutes } from './routes/retirement.js';
 import {
   createEmployersRoutes,
@@ -211,6 +212,7 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   // don't meet these too.
   app.use('/api/admin', authenticateToken, requireDeploymentAdmin, createAdminRoutes());
   app.use('/api/goals', authenticateToken, resolveTenant, requireTenantMember, ids(createGoalRoutes()));
+  app.use('/api/loans', authenticateToken, resolveTenant, requireTenantMember, ids(createLoanRoutes()));
   // Retirement planning: shared household data, any member's. The MCP tools reach it (TOKEN_ROUTES).
   app.use('/api/household-people', authenticateToken, resolveTenant, requireTenantMember, ids(createHouseholdPeopleRoutes()));
   app.use('/api/retirement', authenticateToken, resolveTenant, requireTenantMember, ids(createRetirementRoutes()));

@@ -10,6 +10,7 @@ import {
   dashboardKeys,
   goalKeys,
   investmentKeys,
+  loanKeys,
   merchantKeys,
   netWorthKeys,
   reportKeys,
@@ -23,7 +24,7 @@ import {
 /**
  * Everything a write to transactions can change: the transactions, account balances and
  * budget spend, and every total derived from them (tag and merchant totals, what the tag rules tag, bills paid,
- * net worth, goal progress, reports, investment cash, and the retirement plans' models, which
+ * net worth, goal progress, loans, reports, investment cash, and the retirement plans' models, which
  * read the balances and the spending history). Invalidating only marks the queries not on
  * screen as stale, so a broad list costs nothing until they're shown.
  */
@@ -39,6 +40,8 @@ const TRANSACTION_DERIVED = [
   netWorthKeys.all,
   dashboardKeys.all,
   goalKeys.all,
+  // A loan owes its account's balance, and its payments are its bill's transactions.
+  loanKeys.all,
   reportKeys.all,
   investmentKeys.all,
   retirementKeys.models(),

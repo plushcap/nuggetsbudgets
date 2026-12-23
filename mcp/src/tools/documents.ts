@@ -27,7 +27,7 @@ const DOCUMENT_ANSWER =
   'A document answers: uuid, name, original_filename, file_extension, file_size, mime_type, created_at, notes, folder_uuid (null: the library’s top), and links (each record it is on: kind, record_uuid, label).';
 
 const KINDS =
-  'kind is the kind of record: transaction, account, paycheck, w2, budget_item, merchant, goal or holding_event; record_uuid is its uuid (from list_transactions, list_paychecks, list_w2s and the like).';
+  'kind is the kind of record: transaction, account, paycheck, w2, budget_item, merchant, goal, loan or holding_event; record_uuid is its uuid (from list_transactions, list_paychecks, list_w2s and the like).';
 
 export const DOCUMENT_TOOLS = defineTools({ untrustedFields: DOCUMENT_UNTRUSTED_FIELDS }, (tool) => {
   tool({

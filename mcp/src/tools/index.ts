@@ -7,6 +7,7 @@ import { BUDGET_ITEM_TOOLS } from './budget_items.js';
 import { BUDGET_PERIOD_TOOLS } from './budget_periods.js';
 import { ACCOUNT_TOOLS } from './accounts.js';
 import { GOAL_TOOLS } from './goals.js';
+import { LOAN_TOOLS } from './loans.js';
 import { TAG_TOOLS } from './tags.js';
 import { TAG_RULE_TOOLS } from './tagRules.js';
 import { BUDGET_MATCHING_RULE_TOOLS } from './budget_matching_rules.js';
@@ -31,6 +32,7 @@ export const TOOL_AREAS: readonly { readonly area: string; readonly tools: reado
   { area: 'Budget periods', tools: BUDGET_PERIOD_TOOLS },
   { area: 'Accounts', tools: ACCOUNT_TOOLS },
   { area: 'Goals', tools: GOAL_TOOLS },
+  { area: 'Loans', tools: LOAN_TOOLS },
   { area: 'Tags', tools: TAG_TOOLS },
   { area: 'Tag and category rules', tools: TAG_RULE_TOOLS },
   { area: 'Budget matching rules', tools: BUDGET_MATCHING_RULE_TOOLS },

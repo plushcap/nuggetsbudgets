@@ -16,6 +16,8 @@ const describesRules =
   '"budget_item" (a budget item in the current period whose figures match `when`; once per item per period), ' +
   '"transaction" (a transaction added in the last week that matches `when`; `audience` "everyone" or "assignee"), ' +
   '"review_reminder" (a nudge to each person with transactions assigned to them that need review, while `when` holds, from `hour` 0-23 in the application time zone, at most once every `everyDays` days, 1-30), ' +
+  '"bill" (a bill payment due whose status matches `when`; once per due date), ' +
+  '"loan" (an active loan whose figures match `when`; once per milestone reached, else at most once a month per loan), ' +
   'or "digest" (a weekly summary on `weekday` 1=Monday..7=Sunday at `hour` 0-23 in the application time zone; no `when`). ' +
   '`when` is a condition: {"all": [...]}, {"any": [...]}, {"not": {...}}, or a comparison of one fact: ' +
   '{"fact": f, "is": value}, {"fact": f, "in": [values]}, {"fact": f, "lt"|"lte"|"gt"|"gte": number} for number facts, ' +

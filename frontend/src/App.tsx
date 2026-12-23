@@ -76,6 +76,11 @@ const GoalsPage = lazy(() => import('./pages/GoalsPage'));
 const RetirementPage = lazy(() => import('./pages/RetirementPage'));
 const AddGoalPage = lazy(() => import('./pages/AddGoalPage'));
 const EditGoalPage = lazy(() => import('./pages/EditGoalPage'));
+const LoansPage = lazy(() => import('./pages/LoansPage'));
+const LoanPage = lazy(() => import('./pages/LoanPage'));
+const AddLoanPage = lazy(() => import('./pages/AddLoanPage'));
+const EditLoanPage = lazy(() => import('./pages/EditLoanPage'));
+const LoanPayoffOrderPage = lazy(() => import('./pages/LoanPayoffOrderPage'));
 const GoalAnalysisPage = lazy(() => import('./pages/GoalAnalysisPage'));
 const CloseOutPage = lazy(() => import('./pages/CloseOutPage'));
 const ReportsPage = lazy(() => import('./pages/ReportsPage'));
@@ -182,6 +187,11 @@ function App() {
                 <Route path="/goals/add" element={<AddGoalPage />} />
                 <Route path="/goals/:uuid/view" element={<GoalAnalysisPage />} />
                 <Route path="/goals/:uuid/edit" element={<EditGoalPage />} />
+                <Route path="/loans" element={<LoansPage />} />
+                <Route path="/loans/add" element={<AddLoanPage />} />
+                <Route path="/loans/payoff-order" element={<LoanPayoffOrderPage />} />
+                <Route path="/loans/:uuid" element={<LoanPage />} />
+                <Route path="/loans/:uuid/edit" element={<EditLoanPage />} />
                 <Route path="/categories/*" element={<CategoriesPage />} />
                 <Route path="/tags" element={<TagsPage />} />
                 <Route path="/tags/:tagUuid" element={<ViewTagPage />} />

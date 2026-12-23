@@ -1,5 +1,6 @@
 import { sql } from 'kysely';
 import {
+  LOAN_ACCOUNT_TYPES,
   suggestedTaxTreatment,
   DEFAULT_RETIREMENT_SETTINGS,
   budgetExpenseType,
@@ -85,7 +86,7 @@ import {
   staleWrite,
 } from './RetirementError.js';
 import { personByUuid } from './HouseholdPeopleService.js';
-import { LOAN_ACCOUNT_TYPES, loanAccountsOfItems } from './loans.js';
+import { loanAccountsOfItems } from './loans.js';
 import { accountIncludedByDefault, effectiveIncluded } from './accountReading.js';
 import { guardAccountLimit, lockAccountLimit } from './accountLimit.js';
 

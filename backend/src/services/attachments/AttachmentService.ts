@@ -11,7 +11,7 @@ import { DOCUMENT_DEFAULT_FOLDER_KEYS, type DocumentRecordKind } from '@nuggets/
 /**
  * The ledger's documents (the library: services/attachments/library.ts): files, each in a folder or
  * none, on any number of records (attachment_links: transactions, accounts, budget items,
- * merchants, holding events, paychecks, W-2s, goals).
+ * merchants, holding events, paychecks, W-2s, goals, loans).
  * The rows are tenant-scoped (RLS): every statement runs on getDb(), under the ledger. The
  * bytes live flat in the uploads directory, named by the row's database-generated
  * safe_filename (`<uuid>_<sanitized-original>`), encrypted (fileEncryption.ts): they are
@@ -110,6 +110,7 @@ export const OWNER_TABLES = {
   w2_id: 'w2s',
   account_id: 'accounts',
   goal_id: 'goals',
+  loan_id: 'loans',
 } as const;
 export type OwnerField = keyof typeof OWNER_TABLES;
 export type OwnerIds = Partial<Record<OwnerField, number>>;
@@ -123,6 +124,7 @@ export const KIND_FIELDS: Readonly<Record<DocumentRecordKind, OwnerField>> = {
   budget_item: 'budget_item_id',
   merchant: 'merchant_id',
   goal: 'goal_id',
+  loan: 'loan_id',
   holding_event: 'holding_event_id',
 };
 const FIELD_KINDS = Object.fromEntries(Object.entries(KIND_FIELDS).map(([kind, field]) => [field, kind])) as Record<OwnerField, DocumentRecordKind>;

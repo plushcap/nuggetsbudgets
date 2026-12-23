@@ -110,6 +110,14 @@ export const goalKeys = {
   detail: (uuid: string) => [...goalKeys.all, 'detail', uuid] as const,
 };
 
+export const loanKeys = {
+  all: ['loans'] as const,
+  list: () => [...loanKeys.all, 'list'] as const,
+  detail: (uuid: string) => [...loanKeys.all, 'detail', uuid] as const,
+  payments: (uuid: string, limit: number) => [...loanKeys.detail(uuid), 'payments', limit] as const,
+  payoffOrder: (extraMonthly: number) => [...loanKeys.all, 'payoffOrder', extraMonthly] as const,
+};
+
 export const netWorthKeys = {
   all: ['netWorth'] as const,
 };

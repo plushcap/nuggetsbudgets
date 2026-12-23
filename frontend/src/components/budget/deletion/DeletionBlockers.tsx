@@ -84,7 +84,7 @@ const DeletionBlockers: React.FC<DeletionBlockersProps> = ({ report, idOf, inDel
         </Box>
       )}
       {blocked.map((item) => {
-        const { transactions, closed_months: closedMonths, envelope, attachments, moves } = item.blockers;
+        const { transactions, closed_months: closedMonths, envelope, attachments, moves, loan } = item.blockers;
         const id = idOf(item.uuid);
         const others = [...new Map(moves.map((move) => [move.other_item.uuid, move.other_item])).values()];
         const outside = others.filter((other) => !inDelete.has(other.uuid));
@@ -196,6 +196,18 @@ const DeletionBlockers: React.FC<DeletionBlockersProps> = ({ report, idOf, inDel
                         </React.Fragment>
                       ))}
                     </Detail>
+                  </BlockerRow>
+                )}
+                {loan && (
+                  <BlockerRow
+                    title={`It pays the loan ${loan.name}`}
+                    actions={
+                      <Button size="2" variant="soft" asChild>
+                        <RouterLink to={`/loans/${loan.uuid}/edit`}>Edit the loan…</RouterLink>
+                      </Button>
+                    }
+                  >
+                    <Detail>Choose another bill for the loan, or none, first.</Detail>
                   </BlockerRow>
                 )}
                 {moves.length > 0 && (

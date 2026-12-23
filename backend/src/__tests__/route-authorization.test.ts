@@ -225,6 +225,7 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['* /api/attachments/*', 'member'],
   ['* /api/documents/*', 'member'], // the ledger's document library: shared household data
   ['* /api/goals/*', 'member'],
+  ['* /api/loans/*', 'member'],
   ['* /api/household-people/*', 'member'], // retirement planning: shared household data
   ['* /api/retirement/*', 'member'],
   ['* /api/paychecks/*', 'member'], // paystubs' gross-to-net detail: shared household data

@@ -9,7 +9,8 @@ import {
   getBudgetItemActivity, getBudgetItemTransactions,
   getBudgetPeriodsManagement, createManagedBudgetPeriod, getEnvelopeTransfers, getEnvelopeBalance, archiveBudgetPeriod, restoreBudgetPeriod,
 } from '../../services/api';
-import { budgetKeys, categoryKeys } from './keys';
+import { billKeys } from './bills';
+import { budgetKeys, categoryKeys, loanKeys } from './keys';
 import { invalidateKeys, invalidateRetirementModels, invalidateTransactionData } from './invalidation';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
@@ -77,6 +78,9 @@ function useInvalidateBudgets() {
     void qc.invalidateQueries({ queryKey: budgetKeys.all });
     // Each category's answer counts its budget items.
     void qc.invalidateQueries({ queryKey: categoryKeys.all });
+    // A loan is paid by a bill, and the Bills page shows it.
+    void qc.invalidateQueries({ queryKey: loanKeys.all });
+    void qc.invalidateQueries({ queryKey: billKeys.all });
     // A retirement plan's spending lines are the budget items.
     invalidateRetirementModels(qc);
   };

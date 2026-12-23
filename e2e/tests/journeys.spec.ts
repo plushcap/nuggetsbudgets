@@ -9,8 +9,8 @@ import { databaseUrl, householdDay, setHouseholdZone } from '../support/deployme
  * out and in, a new ledger, an account with an opening balance, a budget (an income and an
  * expense item, its figures under their column headings on a wide screen; a goal, on its own pages
  * and not in the budget), a transaction that shows in the account, the transaction list and the
- * budget, that transaction edited and saved, a transfer to a second account, the deployment
- * admin's users and organizations pages (their /api/admin routes), a passkey that signs in
+ * budget, that transaction edited and saved, a transfer to a second account, a loan with its account
+ * and its bill, a payoff plan of it tried, saved and used, the deployment admin's users and organizations pages (their /api/admin routes), a passkey that signs in
  * without an email, an older passkey replaced as the profile page says, and a deleted one taken
  * off the device. One deployment, one user, in order: each step starts where the one before it
  * left off.
@@ -26,6 +26,7 @@ const BUDGET_ITEM = 'Groceries';
 const INCOME_ITEM = 'Paycheck';
 const GOAL = 'Emergency Fund';
 const MERCHANT = 'Corner Grocer';
+const LOAN = 'Cabin mortgage';
 
 // One page for the whole file: the session (its cookies) carries from step to step.
 test.describe.configure({ mode: 'serial' });
@@ -437,6 +438,36 @@ test('a transfer to a second account moves the money: both balances, and both si
   await expect(accountCard(ACCOUNT)).toContainText(usd(717.5));
   await expect(accountCard(SAVINGS)).toContainText(usd(700));
   await expect(page.getByRole('main')).toContainText(/Net Worth\s*\$1,417\.50/);
+});
+
+test('a loan is made with its account and its bill, and a plan of it changes the bill', async () => {
+  await page.goto('/loans');
+  await page.getByRole('link', { name: 'Add your first loan' }).click();
+  await page.getByRole('textbox', { name: /^Name/ }).fill(LOAN);
+  await page.getByRole('textbox', { name: /^Interest rate/ }).fill('6');
+  await page.getByRole('textbox', { name: /^Owed today/ }).fill('100,000.00');
+  await page.getByRole('textbox', { name: /^Payment each month/ }).fill('1,000.00');
+  await page.getByRole('button', { name: /^Next payment/ }).click();
+  await page.getByRole('button', { name: /^Today, / }).click();
+  await page.getByRole('button', { name: 'Add loan', exact: true }).click();
+
+  await expect(page.getByRole('heading', { level: 1, name: LOAN })).toBeVisible();
+  const standing = page.getByRole('group', { name: 'Where the loan stands' });
+  await expect(standing).toContainText(usd(100000));
+
+  // 250.00 more a month, kept as a plan and used: the bill's own amount becomes the plan's.
+  await page.getByRole('button', { name: '+$250' }).click();
+  await expect(page.getByText('Interest saved')).toBeVisible();
+  await page.getByRole('textbox', { name: 'Save this as a plan' }).fill('Faster');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Use this plan: Faster' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Use this plan' }).click();
+  await expect(standing).toContainText(`${usd(1250)} a month`);
+
+  await page.goto('/bills');
+  const bill = page.getByRole('row', { name: new RegExp(LOAN) });
+  await expect(bill).toContainText(usd(1250));
+  await expect(bill.getByRole('link', { name: LOAN }).last()).toHaveAttribute('href', /\/loans\/[0-9a-f-]{36}$/);
 });
 
 // The deployment-admin routes moved under /api/admin, and no journey opened a

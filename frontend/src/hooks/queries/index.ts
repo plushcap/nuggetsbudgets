@@ -7,6 +7,7 @@ export * from './referenceData';
 export * from './tagRules';
 export * from './merchantRuleSuggestions';
 export * from './goals';
+export * from './loans';
 export * from './retirement';
 export * from './paychecks';
 export * from './w2s';

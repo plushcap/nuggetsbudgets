@@ -12,7 +12,7 @@ import {
   updateAccountImportSettings,
   adjustAccountBalance,
 } from '../../services/api';
-import { accountKeys, budgetKeys, investmentKeys, netWorthKeys } from './keys';
+import { accountKeys, budgetKeys, investmentKeys, loanKeys, netWorthKeys } from './keys';
 import { invalidateRetirementModels, invalidateTransactionData, useKeepPreviousLedgerData } from './invalidation';
 
 type QueryOverrides = {
@@ -123,6 +123,8 @@ export function useUpdateAccountWithImageMutation() {
       // Which account is the envelope account, and whether it is hidden or closed, decide the
       // envelope accounts' money through a period (Close-Out, the Budget page).
       void queryClient.invalidateQueries({ queryKey: [...budgetKeys.all, 'envelopeBalance'] });
+      // A loan shows its account's name, and whether it is closed.
+      void queryClient.invalidateQueries({ queryKey: loanKeys.all });
       // The retirement plans read its treatment, and whether it is hidden or closed.
       invalidateRetirementModels(queryClient);
     },

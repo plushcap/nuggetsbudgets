@@ -104,6 +104,11 @@
 1    GET    /api/investments/securities/cleanup/unused
 3    POST   /api/investments/underlying-holdings
 3    POST   /api/investments/underlying-tracking
+1    GET    /api/loans
+1    GET    /api/loans/:uuid
+1    GET    /api/loans/:uuid/payments
+1    GET    /api/loans/:uuid/what-if
+1    GET    /api/loans/payoff-order
 mcp  DELETE /api/mcp
 mcp  GET    /api/mcp
 mcp  POST   /api/mcp

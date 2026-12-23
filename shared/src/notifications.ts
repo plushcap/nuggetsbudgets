@@ -2,12 +2,13 @@
  * Notification rules: what a tenant's members get told about, and each
  * person's choice of which they get and how (email, push).
  *
- * A rule is one of five kinds:
+ * A rule is one of six kinds:
  * - `budget_item`      a budget item in the current period whose figures match `when`
  * - `transaction`      a transaction added in the last week that matches `when`
  * - `review_reminder`  a nudge to the person transactions are assigned to, at most every few days, while `when` holds
  * - `digest`           a weekly summary, on a weekday and hour in the application time zone
  * - `bill`             a bill payment due (one per due date) whose status matches `when`
+ * - `loan`             an active loan whose figures match `when`
  *
  * `when` is a small condition language over the facts each kind computes.
  * Which facts exist, and what values they take, is listed here so the server,
@@ -19,7 +20,7 @@ import { dayText, instant, nullableInstant, storedValue } from './responses.js';
 import { transactionType } from './transactions.js';
 import { NOTIFICATION_STATUSES } from './vocabulary.js';
 
-export const notificationRuleKinds = ['budget_item', 'transaction', 'review_reminder', 'digest', 'bill'] as const;
+export const notificationRuleKinds = ['budget_item', 'transaction', 'review_reminder', 'digest', 'bill', 'loan'] as const;
 export type NotificationRuleKind = (typeof notificationRuleKinds)[number];
 
 /** A fact's type decides which comparisons and values make sense for it. */
@@ -86,6 +87,19 @@ export const notificationFacts = {
     /** Days from today to the due date; negative once it has passed. */
     days_until_due: { type: 'number' },
     varies: { type: 'boolean' },
+  },
+  loan: {
+    name: { type: 'words' },
+    owed: { type: 'number' },
+    /** 0 to 100; empty without an original amount. */
+    percent_paid: { type: 'number' },
+    /** The milestone reached in the last week (25, 50, 75 or 100 percent paid), else 0. */
+    new_milestone: { type: 'number' },
+    paid_off: { type: 'boolean' },
+    /** Payments left at the present pace; empty when it is never paid off, or has no bill. */
+    months_left: { type: 'number' },
+    payment_covers_interest: { type: 'boolean' },
+    days_since_balance_update: { type: 'number' },
   },
 } as const satisfies Record<Exclude<NotificationRuleKind, 'digest'>, Record<string, NotificationFactType>>;
 
@@ -306,12 +320,20 @@ export const billNotificationRuleSchema = z.object({
   when: conditionSchema,
 });
 
+/** An active loan whose figures match `when`. Sent once per milestone, else at most once a month for each loan. */
+export const loanNotificationRuleSchema = z.object({
+  ...ruleBase,
+  kind: z.literal('loan'),
+  when: conditionSchema,
+});
+
 export const notificationRuleSchema = z.discriminatedUnion('kind', [
   budgetItemNotificationRuleSchema,
   transactionNotificationRuleSchema,
   reviewReminderNotificationRuleSchema,
   digestNotificationRuleSchema,
   billNotificationRuleSchema,
+  loanNotificationRuleSchema,
 ]);
 
 export type NotificationRule = z.infer<typeof notificationRuleSchema>;
@@ -430,11 +452,31 @@ export const defaultBillNotificationRules: NotificationRule[] = [
   },
 ];
 
+/** Loan notices: a loan reaching 25, 50, 75 or 100 percent paid, and one whose payment doesn't cover its interest. */
+export const defaultLoanNotificationRules: NotificationRule[] = [
+  {
+    key: 'loan_milestone',
+    label: 'A loan milestone',
+    enabled: true,
+    sendBy: 'both',
+    kind: 'loan',
+    when: { fact: 'new_milestone', gt: 0 },
+  },
+  {
+    key: 'loan_not_shrinking',
+    label: 'A loan that isn’t shrinking',
+    enabled: true,
+    sendBy: 'both',
+    kind: 'loan',
+    when: { fact: 'payment_covers_interest', is: false },
+  },
+];
+
 /**
  * The rules a tenant has until someone saves its own. The first two are the
  * alerts Nuggets always sent (review reminders at 10 waiting, at most every 3
  * days, from 9am; overspent budget items); the large-purchase rule and the
- * digest start off, as examples to turn on; the bill reminders start on. A
+ * digest start off, as examples to turn on; the bill reminders and loan notices start on. A
  * tenant that has saved its rules keeps them.
  */
 export const defaultNotificationRules: NotificationRules = {
@@ -478,6 +520,7 @@ export const defaultNotificationRules: NotificationRules = {
       hour: 18,
     },
     ...defaultBillNotificationRules,
+    ...defaultLoanNotificationRules,
   ],
 };
 
@@ -564,6 +607,7 @@ export const queuedNotificationDataSchemas = {
   review_reminder: z.object({ rule: z.string().min(1), day: dayText }),
   digest: z.object({ rule: z.string().min(1), dueOn: dayText }),
   bill: z.object({ rule: z.string().min(1), occurrence: z.uuid() }),
+  loan: z.object({ rule: z.string().min(1), loan: z.uuid() }),
 } satisfies Record<NotificationRuleKind, z.ZodType>;
 export type QueuedNotificationData = z.infer<(typeof queuedNotificationDataSchemas)[NotificationRuleKind]>;
 
@@ -603,6 +647,7 @@ export const notificationHistoryItemResponseSchema = z.union([
   queuedAs('review_reminder'),
   queuedAs('digest'),
   queuedAs('bill'),
+  queuedAs('loan'),
   z.object({ ...notificationHistoryFields, notification_type: z.enum(RETIRED_NOTIFICATION_TYPES), template_data: z.unknown() }),
 ]);
 export type NotificationHistoryItem = z.infer<typeof notificationHistoryItemResponseSchema>;

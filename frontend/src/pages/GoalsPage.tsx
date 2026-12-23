@@ -1,7 +1,7 @@
 import React, { useId } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { Badge, Box, Button, Card, Flex, Grid, Heading, Link as TextLink, Text } from '@radix-ui/themes';
+import { Box, Button, Card, Flex, Grid, Heading, Text } from '@radix-ui/themes';
 import { BUDGET_ITEM_STATUS_LABELS, GOAL_STATUSES, type GoalStatus, goalStatus } from '@nuggets/shared';
 import { type Goal } from '../services/api';
 import { useGoalsQuery, useUpdateGoalMutation } from '../hooks/queries/goals';
@@ -10,6 +10,7 @@ import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
 import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
+import CardPhoto from '../components/CardPhoto';
 import ProgressBar from '../components/ProgressBar';
 import { CapsLabel, eyebrowText } from '../components/Eyebrow';
 import { FilterChoice } from '../components/FilterBar';
@@ -20,7 +21,6 @@ import { centsToAmount, toCents } from '../utils/currency';
 import { calendarDaysBetween, mediumDate } from '../utils/dateUtils';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { EMPTY_LIST } from '../utils/emptyList';
-import { ownImageSrc } from '../utils/safeUrls';
 import { apiErrorMessage } from '../utils/errors';
 import { logger } from '../utils/logger';
 
@@ -54,11 +54,6 @@ const SORT_PARAM = 'sort';
 
 /** The cards' narrowest width: as many to a row as fit, one on a phone. */
 const MIN_CARD_WIDTH = scaled(280);
-
-/** The photo's height with the gold rule under it (the rule is its bottom border), and the stripes that stand in for a photo. */
-const PHOTO_HEIGHT = scaled(132);
-const PHOTO_RULE = 'border-b-[3px] border-[var(--accent-9)]';
-const NO_PHOTO_STRIPES = 'bg-[repeating-linear-gradient(135deg,var(--gray-3)_0_8px,var(--gray-4)_8px_16px)]';
 
 /** The caps over a card's Saved and Target: the design's closer spacing, on the figure's own line height. */
 const FIGURE_LABEL = 'tracking-[0.1em]! leading-[calc(20px*var(--scaling))]!';
@@ -155,39 +150,17 @@ const GoalCard: React.FC<{ goal: Goal; today: string }> = ({ goal, today }) => {
   const days = daysUntil(goal.target_date, today);
   const pace = goalPace(goal, days);
   const monthly = goal.estimated_monthly_contribution;
-  // Its photo, when it is one the app serves.
-  const photo = ownImageSrc(goal.image_path);
 
   return (
     <Card asChild className={CARD_FLUSH}>
       <article aria-labelledby={nameId}>
         <Flex direction="column" height="100%">
-          <Box
-            position="relative"
-            height={PHOTO_HEIGHT}
-            flexShrink="0"
-            overflow="hidden"
-            className={cx(PHOTO_RULE, photo ? 'bg-[var(--gray-3)]' : NO_PHOTO_STRIPES)}
-          >
-            {photo ? (
-              <Box asChild width="100%" height="100%">
-                <img src={photo} alt="" className="object-cover" />
-              </Box>
-            ) : (
-              <Flex align="center" justify="center" height="100%">
-                <TextLink asChild color="gray" underline="hover" className={SMALL_TEXT}>
-                  <Link to={`/goals/${goal.uuid}/edit`} aria-label={`Add a photo to ${goal.name}`}>
-                    Add a photo
-                  </Link>
-                </TextLink>
-              </Flex>
-            )}
-            {goal.status !== goalStatus.enum.active && (
-              <Box position="absolute" top="3" left="3">
-                <Badge variant="solid">{BUDGET_ITEM_STATUS_LABELS[goal.status]}</Badge>
-              </Box>
-            )}
-          </Box>
+          <CardPhoto
+            path={goal.image_path}
+            name={goal.name}
+            editTo={`/goals/${goal.uuid}/edit`}
+            badge={goal.status === goalStatus.enum.active ? undefined : BUDGET_ITEM_STATUS_LABELS[goal.status]}
+          />
 
           <Flex direction="column" gap="14px" flexGrow="1" px={CARD_PAD_X} py={CARD_PAD_X}>
             <Flex direction="column" gap="1">

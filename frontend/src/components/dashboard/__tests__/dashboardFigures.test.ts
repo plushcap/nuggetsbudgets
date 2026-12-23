@@ -67,7 +67,7 @@ describe('dashboardBudget', () => {
 describe('dashboardBills', () => {
   const occurrence = (n: number, status: string, expected: number, paid: number) => ({
     uuid: `0190a000-0009-7000-8000-00000000000${n}`,
-    bill: { uuid: `0190a000-0003-7000-8000-00000000000${n}`, name: `Bill ${n}`, varies: false },
+    bill: { uuid: `0190a000-0003-7000-8000-00000000000${n}`, name: `Bill ${n}`, varies: false, loan: null },
     due_date: `2026-10-0${n}`,
     expected,
     paid,

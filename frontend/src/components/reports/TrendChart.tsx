@@ -21,7 +21,7 @@ export interface TrendSeries {
 }
 
 interface TrendChartProps {
-  /** The lines, the main one first. A line may stop short of the others: the labels are the longest line's, which starts where the others do. */
+  /** The lines, the main one first. A line may stop short of the others, or start where an earlier one ends: the labels are all of theirs, in that order. */
   series: readonly TrendSeries[];
   /** The chart's height in px. */
   height?: number;
@@ -126,9 +126,9 @@ const SliceTooltip: React.FC<SliceTooltipProps<TrendSeries> & { dashed: Readonly
  */
 const TrendChart: React.FC<TrendChartProps> = ({ series, height = 240, area = true, wholeUnits = false }) => {
   const chart = useChartTheme();
-  // The labels along the bottom: the longest line's (lines may end at different points: a
-  // shorter plan's stops where its years do).
-  const main = series.reduce<TrendPoint[]>((longest, line) => (line.data.length > longest.length ? line.data : longest), []);
+  // The labels along the bottom: every line's, in the lines' order (a line may stop short of the
+  // others, or start where another ends, as a projection does).
+  const labels = [...new Set(series.flatMap((line) => line.data.map((point) => point.x)))];
   const axis = moneyAxis(series.flatMap((line) => line.data.map((point) => point.y)), 4);
   const narrow = useMediaQuery(NARROW);
   const dashed = new Set(series.filter((line) => line.dashed).map((line) => line.id));
@@ -153,7 +153,7 @@ const TrendChart: React.FC<TrendChartProps> = ({ series, height = 240, area = tr
           tickSize: 0,
           tickPadding: 10,
           // Counted back from the latest point, so today's label is always shown.
-          tickValues: axisTicks(main.map((point) => point.x), narrow ? LABELS.narrow : LABELS.wide),
+          tickValues: axisTicks(labels, narrow ? LABELS.narrow : LABELS.wide),
         }}
         axisLeft={{ tickSize: 0, tickPadding: 10, tickValues: axis.tickValues, format: (value: number | string) => axis.format(Number(value)) }}
         enableSlices="x"

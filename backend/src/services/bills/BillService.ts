@@ -15,8 +15,9 @@ import type {
 import { currentTenant, getDb, withSavepoint } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { lockTransactionsForReference } from '../transactions/locks.js';
-import { addDays, addMonths, daysBetween, dueDateIn, monthsBetween } from './schedule.js';
+import { addDays, addMonths, daysBetween, dueDateIn, monthsBetween, paidTolerance } from './schedule.js';
 import { createLogger } from '../../utils/logger.js';
+import { type LoanEnd, loanEndsOf } from '../loans/loanBills.js';
 import { containsPattern } from '../../utils/likePattern.js';
 import { requestCents } from '../../utils/decimal.js';
 import { centsToAmount } from '../../utils/money.js';
@@ -27,8 +28,6 @@ const logger = createLogger({ service: 'BillService' });
 
 /** A transaction within this many days of a due date is matched to it automatically. */
 export const paymentWindowDays = 10;
-/** Paid within this share of the expected amount counts as fully paid. */
-export const paidTolerance = 0.1;
 /** Unpaid and due within this many days: "due soon". */
 export const dueSoonDays = 7;
 /** A varying bill is forecast from the average of this many recent payments. */
@@ -59,6 +58,20 @@ interface Bill extends BillRef {
   amount: number;
 }
 
+/** The loan a bill pays, as the answers name it. */
+const loanRef = (row: { loan_uuid: string | null; loan_name: string | null }): BillRef['loan'] =>
+  row.loan_uuid === null || row.loan_name === null ? null : { uuid: row.loan_uuid, name: row.loan_name };
+
+/**
+ * What a bill is due on `due`: `amount`, unless the loan it pays ends by then. The loan's last
+ * payment is only what is left, and nothing is due after it (null). A day gone by keeps its amount.
+ */
+function amountDue(due: string, amount: number, end: LoanEnd | undefined, today: string): number | null {
+  if (!end || due < today) return amount;
+  if (end.lastDue === null || due > end.lastDue) return null;
+  return due === end.lastDue ? Math.min(amount, end.lastCents / 100) : amount;
+}
+
 interface OccurrenceRow {
   id: number;
   uuid: string;
@@ -66,6 +79,8 @@ interface OccurrenceRow {
   bill_uuid: string;
   bill_name: string;
   bill_varies: boolean;
+  loan_uuid: string | null;
+  loan_name: string | null;
   category: string | null;
   due_date: string;
   expected_amount: string;
@@ -172,10 +187,13 @@ export class BillService {
     const rows = await getDb()
       .selectFrom('budget_items as bi')
       .leftJoin('categories as c', 'c.id', 'bi.category_id')
+      .leftJoin('loans as ln', 'ln.budget_item_id', 'bi.id')
       .select([
         'bi.id',
         'bi.uuid',
         'bi.name',
+        'ln.uuid as loan_uuid',
+        'ln.name as loan_name',
         'c.name as category',
         'bi.recurring_next_payment_date as anchor',
         'bi.recurring_payment_frequency as frequency',
@@ -196,6 +214,7 @@ export class BillService {
       uuid: row.uuid,
       name: row.name,
       varies: row.varies,
+      loan: loanRef(row),
       category: row.category,
       anchor: row.anchor,
       frequency: row.frequency,
@@ -232,16 +251,19 @@ export class BillService {
    * back-fill). An occurrence nobody has paid, skipped or linked yet, due today
    * or later, takes the bill's current expected amount.
    */
-  async ensureMonth(month: string, today: string, bills?: Bill[], amounts?: Map<number, number>): Promise<void> {
+  async ensureMonth(month: string, today: string, bills?: Bill[], amounts?: Map<number, number>, ends?: ReadonlyMap<number, LoanEnd>): Promise<void> {
     if (monthsBetween(today.slice(0, 7), month) < 0) return;
     bills ??= await this.loadBills();
     if (bills.length === 0) return;
     amounts ??= await this.forecastAmounts(bills, today);
+    ends ??= await this.loanEnds(bills, today);
 
     for (const bill of bills) {
       const due = dueDateIn(bill.anchor, bill.frequency, month);
       if (!due) continue;
-      const expected = -(amounts.get(bill.id) ?? bill.amount);
+      const amount = amountDue(due, amounts.get(bill.id) ?? bill.amount, ends.get(bill.id), today);
+      if (amount === null) continue;
+      const expected = -amount;
       // In a savepoint: a bill deleted since it was loaded (its budget item deleted; the key
       // check waited for the delete) has no due dates to make, and the rest still get theirs.
       try {
@@ -274,8 +296,10 @@ export class BillService {
     const bills = await this.loadBills();
     if (bills.length > 0) {
       const amounts = await this.forecastAmounts(bills, today);
-      await this.ensureMonth(today.slice(0, 7), today, bills, amounts);
-      await this.ensureMonth(addMonths(today.slice(0, 7), 1), today, bills, amounts);
+      const ends = await this.loanEnds(bills, today);
+      await this.ensureMonth(today.slice(0, 7), today, bills, amounts, ends);
+      await this.ensureMonth(addMonths(today.slice(0, 7), 1), today, bills, amounts, ends);
+      await this.dropDueAfterPayoff(ends, today);
     }
 
     await sql`
@@ -324,6 +348,26 @@ export class BillService {
          AND p.last_paid IS NOT NULL
          AND bi.recurring_last_payment_date IS DISTINCT FROM p.last_paid
     `.execute(getDb());
+  }
+
+  /** When the bills that pay a loan stop (loans/loanBills.ts). */
+  private loanEnds(bills: readonly Bill[], today: string): Promise<Map<number, LoanEnd>> {
+    return loanEndsOf(bills.filter((bill) => bill.loan !== null).map((bill) => bill.id), today);
+  }
+
+  /** Drop the due dates ahead that a loan's payoff leaves behind (paid off sooner than when they were made), unless someone paid or decided them. */
+  private async dropDueAfterPayoff(ends: ReadonlyMap<number, LoanEnd>, today: string): Promise<void> {
+    for (const [billId, end] of ends) {
+      await sql`
+        DELETE FROM bill_occurrences o
+         WHERE o.budget_item_id = ${billId}
+           AND o.tenant_id = ${currentTenant}
+           AND o.resolution IS NULL
+           AND o.due_date >= ${today}::date
+           AND (${end.lastDue}::date IS NULL OR o.due_date > ${end.lastDue}::date)
+           AND NOT EXISTS (SELECT 1 FROM bill_occurrence_transactions l WHERE l.bill_occurrence_id = o.id)
+      `.execute(getDb());
+    }
   }
 
   /** Link each unlinked payment in a bill's budget item to its earliest open due date within the window. */
@@ -382,7 +426,10 @@ export class BillService {
       .selectFrom('bill_occurrences as o')
       .innerJoin('budget_items as bi', 'bi.id', 'o.budget_item_id')
       .leftJoin('categories as c', 'c.id', 'bi.category_id')
+      .leftJoin('loans as ln', 'ln.budget_item_id', 'bi.id')
       .select([
+        'ln.uuid as loan_uuid',
+        'ln.name as loan_name',
         'o.id',
         'o.uuid',
         'o.budget_item_id',
@@ -470,7 +517,7 @@ export class BillService {
         uuid: row.uuid,
         billId: row.budget_item_id,
         category: row.category,
-        bill: { uuid: row.bill_uuid, name: row.bill_name, varies: row.bill_varies },
+        bill: { uuid: row.bill_uuid, name: row.bill_name, varies: row.bill_varies, loan: loanRef(row) },
         due_date: row.due_date,
         expected,
         paid,
@@ -496,7 +543,10 @@ export class BillService {
       .selectFrom('transactions as t')
       .innerJoin('budget_items as bi', (join) => join.onRef('bi.id', '=', 't.budget_item_id').on('bi.isbill', '=', true))
       .leftJoin('accounts as a', 'a.id', 't.account_id')
+      .leftJoin('loans as ln', 'ln.budget_item_id', 'bi.id')
       .select([
+        'ln.uuid as loan_uuid',
+        'ln.name as loan_name',
         't.uuid',
         't.transaction_date as date',
         't.amount',
@@ -542,7 +592,7 @@ export class BillService {
         amount: cents(-money(row.amount)),
         description: row.description,
         account: row.account,
-        bill: { uuid: row.bill_uuid, name: row.bill_name, varies: row.bill_varies },
+        bill: { uuid: row.bill_uuid, name: row.bill_name, varies: row.bill_varies, loan: loanRef(row) },
       })),
     };
   }
@@ -550,12 +600,13 @@ export class BillService {
   /**
    * Expected bill spending for `months` months from today's: each bill on each
    * of its due dates, at what was paid (paid months), nothing (skipped), or its
-   * expected amount.
+   * expected amount. A bill that pays a loan stops at the loan's payoff, its last payment what is left.
    */
   async forecast(months: number, today: string): Promise<BillForecastMonth[]> {
     await this.sync(today);
     const bills = await this.loadBills();
     const amounts = await this.forecastAmounts(bills, today);
+    const ends = await this.loanEnds(bills, today);
     const start = today.slice(0, 7);
     const end = addMonths(start, months);
     const existing = await this.loadOccurrences({ dueFrom: `${start}-01`, dueBefore: `${end}-01` }, today);
@@ -567,10 +618,11 @@ export class BillService {
         const due = dueDateIn(bill.anchor, bill.frequency, month);
         if (!due) return [];
         const occurrence = byKey.get(`${bill.id}:${due}`);
-        const ref = { uuid: bill.uuid, name: bill.name, varies: bill.varies };
+        const ref = { uuid: bill.uuid, name: bill.name, varies: bill.varies, loan: bill.loan };
         if (occurrence?.status === 'skipped') return [{ bill: ref, due_date: due, amount: 0, basis: 'skipped' }];
         if (occurrence?.status === 'paid') return [{ bill: ref, due_date: due, amount: occurrence.paid, basis: 'paid' }];
-        return [{ bill: ref, due_date: due, amount: occurrence?.expected ?? amounts.get(bill.id) ?? bill.amount, basis: 'expected' }];
+        const amount = amountDue(due, occurrence?.expected ?? amounts.get(bill.id) ?? bill.amount, ends.get(bill.id), today);
+        return amount === null ? [] : [{ bill: ref, due_date: due, amount, basis: 'expected' }];
       }).sort((a, b) => a.due_date.localeCompare(b.due_date));
       return { month, total: cents(items.reduce((sum, item) => sum + item.amount, 0)), items };
     });

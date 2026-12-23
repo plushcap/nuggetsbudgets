@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, Flex, Progress, SegmentedControl, Select, Text } from '@radix-ui/themes';
-import { exportTransactions, exportAccountTransactions, exportBudgetItems, exportGoals, exportAccounts, getBudgetPeriodItems } from '../services/api';
+import { exportTransactions, exportAccountTransactions, exportBudgetItems, exportGoals, exportLoans, exportAccounts, getBudgetPeriodItems } from '../services/api';
 import type { BudgetPeriodItem, ExportDownloadOptions, ExportProgress } from '../services/api';
 import {
   useAccountsQuery,
@@ -8,6 +8,7 @@ import {
   useBudgetPeriodItemsQuery,
   useBudgetPeriodsQuery,
   useGoalsQuery,
+  useLoansQuery,
   usePaginatedTransactionsQuery,
 } from '../hooks/queries';
 import { periodLabel } from '../hooks/useBudgetPeriodSelection';
@@ -80,6 +81,15 @@ const KINDS: readonly { value: ExportKind; label: string; about: string; columns
     label: 'Goals',
     about: 'Every savings goal, archived ones too, with its target, its date, its monthly plan and the accounts it counts.',
     columns: ['UUID', 'Name', 'Description', 'Status', 'Target amount', 'Target date', 'Monthly amount', 'Accounts', 'Created at', 'Updated at'],
+  },
+  {
+    value: 'loans',
+    label: 'Loans',
+    about: 'Every loan, archived ones too, with its rate, its payment, what is owed today and the account and bill it uses.',
+    columns: [
+      'UUID', 'Name', 'Kind', 'Status', 'Owed', 'Rate', 'Monthly payment', 'Escrow amount', 'Payoff date', 'Original amount',
+      'Start date', 'Term months', 'Account', 'Account UUID', 'Bill', 'Bill UUID', 'Website', 'Notes', 'Created at', 'Updated at',
+    ],
   },
   {
     value: 'accounts',
@@ -217,6 +227,7 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
   // The goals list leaves archived goals out, which the goals export lists too: its count is the
   // file's rows less the archived goals, and says so.
   const goals = useGoalsQuery({ ...quiet, enabled: kind === 'goals' });
+  const loans = useLoansQuery({ ...quiet, enabled: kind === 'loans' });
   // The accounts export lists hidden and closed accounts too.
   const everyAccount = useAccountsQuery(true, { ...quiet, enabled: kind === 'accounts' });
 
@@ -449,6 +460,15 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
     );
   };
 
+  const handleExportLoans = async () => {
+    await runDownload(
+      (options) => exportLoans(options),
+      `loans_${todayLocal()}.csv`,
+      { done: 'Loans export completed successfully', failed: 'Failed to export loans' },
+      {},
+    );
+  };
+
   const handleExportAccountsList = async () => {
     await runDownload(
       (options) => exportAccounts(options),
@@ -464,6 +484,7 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
     'budget-period': handleExportBudget,
     'budget-items': handleExportBudgetItems,
     goals: handleExportGoals,
+    loans: handleExportLoans,
     accounts: handleExportAccountsList,
   };
 
@@ -490,6 +511,8 @@ function ExportBuilder({ tenantUuid, person }: { tenantUuid: string | null; pers
         const count = countText(goals, goals.data?.goals.length, 'goal');
         return goals.data ? `${count}, plus any archived` : count;
       }
+      case 'loans':
+        return countText(loans, loans.data?.loans.length, 'loan');
       case 'accounts':
         return countText(everyAccount, everyAccount.data?.length, 'account');
     }

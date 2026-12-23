@@ -99,7 +99,7 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
       ) : (
         <>
           <Text size="2" color="gray">
-            It has transactions, budget history or attachments. The delete page lists what has to be fixed first, each with its fix, and what goes with it; a ledger admin makes the delete.
+            It has transactions, budget history, attachments or a loan it pays. The delete page lists what has to be fixed first, each with its fix, and what goes with it; a ledger admin makes the delete.
           </Text>
           <Box>
             <Button color="red" variant="soft" asChild>
@@ -144,6 +144,11 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
               </Flex>
             ) : (
               <>
+                {data.loan && (
+                  <Notice tone="info">
+                    It pays the loan <Link to={`/loans/${data.loan.uuid}`} onClick={onClose}>{data.loan.name}</Link>. It can’t be archived while the loan is owed on, or deleted. Merged, the other item pays the loan.
+                  </Notice>
+                )}
                 {funded && (
                   <Notice tone="warn">
                     It holds {ledgerMoney(data.balance)}. Transfer that to another budget item from the Budget page first; an envelope with money in it can’t be archived or merged.

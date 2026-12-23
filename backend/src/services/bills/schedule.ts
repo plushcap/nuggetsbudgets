@@ -43,4 +43,7 @@ export function dueDateIn(anchor: string, frequencyMonths: number, month: string
   return dueDayIn(month, parts(anchor).date);
 }
 
+/** Paid within this share of the expected amount counts as fully paid. */
+export const paidTolerance = 0.1;
+
 export { addDays, daysBetween, monthsBetween } from '../../utils/calendarDate.js';

@@ -30,6 +30,7 @@ export const UUID_PARAMS = [
   'memberUuid',
   'periodUuid',
   'personUuid',
+  'planUuid',
   'recordUuid',
   'rootTagUuid',
   'securityUuid',

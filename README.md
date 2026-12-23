@@ -153,7 +153,7 @@ hundred tools. They cover:
 
 - accounts and transactions;
 - budget items, budget periods and matching rules;
-- merchants, tags and goals;
+- merchants, tags, goals and loans;
 - investments and notifications;
 - tasks and notes.
 
@@ -221,6 +221,8 @@ hundred tools. They cover:
 - **Bills, goals and reports.** Upcoming bills with due dates; savings goals, each counted by
   the balances of the accounts linked to it, with progress history; spending reports by tag,
   and a Sankey view of where the money went.
+- **Loans.** What each loan still owes and when it is paid off, what paying more would save, and
+  the order to pay several off in.
 - **Investments.** Holdings and lots, cost basis, realized and unrealized gains, dividends,
   fees, and look-through into what funds hold.
 - **Notifications.** Email and web push for budget items, transactions, bills, review
@@ -228,7 +230,8 @@ hundred tools. They cover:
 - **Sign-in and safety.**
   - Passkeys or passwords.
   - Encrypted backups, with optional upload to OneDrive.
-  - CSV exports of transactions, accounts, budget items, goals and budget periods.
+  - CSV exports of transactions, accounts, budget items, goals, loans and budget
+    periods.
 
 ## Running Nuggets
 

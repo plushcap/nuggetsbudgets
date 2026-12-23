@@ -98,7 +98,7 @@ function dayRange(req: AuthenticatedRequest): DayRange {
 
 /**
  * The active ledger's data as CSV (/api/export): transactions, an account's transactions,
- * budget items, goals, accounts and merchants, streamed. Mounted behind authenticateToken,
+ * budget items, goals, loans, accounts and merchants, streamed. Mounted behind authenticateToken,
  * resolveTenant and requireTenantMember.
  */
 export function createExportRoutes(): Router {
@@ -125,6 +125,11 @@ export function createExportRoutes(): Router {
   // GET /api/export/goals - every goal (archived too), with its target and the accounts it counts
   router.get('/goals', tenantNetworkHandler(async (_req: AuthenticatedRequest, res: Response, tenantId) => {
     await streamCsv(res, await service.goals(tenantId));
+  }));
+
+  // GET /api/export/loans - every loan (archived too), with what is owed, its payment and its payoff
+  router.get('/loans', tenantNetworkHandler(async (_req: AuthenticatedRequest, res: Response, tenantId) => {
+    await streamCsv(res, await service.loans(tenantId));
   }));
 
   // GET /api/export/accounts - every account (hidden and closed too), with its ledger and bank balances

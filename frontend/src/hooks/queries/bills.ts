@@ -10,6 +10,7 @@ import {
   resolveBillOccurrence,
   unlinkBillPayment,
 } from '../../services/api';
+import { loanKeys } from './keys';
 
 export const billKeys = {
   all: ['bills'] as const,
@@ -47,7 +48,11 @@ export function useBillDueDatesQuery(billUuid: string | null) {
 /** Every change to a payment moves a month's status, its totals and the forecast. */
 function useBillMutation<T>(mutationFn: (args: T) => Promise<unknown>) {
   const qc = useQueryClient();
-  return useMutation({ mutationFn, onSuccess: () => void qc.invalidateQueries({ queryKey: billKeys.all }) });
+  return useMutation({ mutationFn, onSuccess: () => {
+    void qc.invalidateQueries({ queryKey: billKeys.all });
+    // A loan's next payment is its bill's.
+    void qc.invalidateQueries({ queryKey: loanKeys.all });
+  } });
 }
 
 export function useLinkBillPaymentMutation() {

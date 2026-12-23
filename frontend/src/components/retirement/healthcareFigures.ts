@@ -47,16 +47,6 @@ export function coverTotals(projection: RetirementProjection): Map<string, Perso
 
 export const coverOf = (totals: Map<string, PersonCoverTotal>, uuid: string): PersonCoverTotal => totals.get(uuid) ?? NONE;
 
-/** Months as years: "7 years", "6 years 5 months", "5 months", "None". */
-export function monthsText(months: number): string {
-  if (months <= 0) return 'None';
-  const years = Math.floor(months / 12);
-  const rest = months % 12;
-  const y = years === 0 ? '' : `${years} ${years === 1 ? 'year' : 'years'}`;
-  const m = rest === 0 ? '' : `${rest} ${rest === 1 ? 'month' : 'months'}`;
-  return [y, m].filter(Boolean).join(' ');
-}
-
 /** Cover in a projection year, a month: the year, the cents a month, and each person's share of it. */
 export interface CoverYear {
   year: number;

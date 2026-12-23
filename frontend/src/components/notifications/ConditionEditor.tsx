@@ -72,6 +72,16 @@ const factLabels: Record<ConditionRuleKind, Record<string, string>> = {
     days_until_due: 'Days until it’s due (negative once past)',
     varies: 'Its amount varies',
   },
+  loan: {
+    name: 'The loan’s name',
+    owed: 'What is owed ($)',
+    percent_paid: 'Percent of it paid',
+    new_milestone: 'Milestone reached this week (25, 50, 75 or 100 percent)',
+    paid_off: 'It’s paid off',
+    months_left: 'Months until it’s paid off',
+    payment_covers_interest: 'Its payment covers the interest',
+    days_since_balance_update: 'Days since its balance was updated',
+  },
 };
 
 const valueLabels: Record<string, string> = {

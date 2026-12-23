@@ -75,6 +75,8 @@ export const billRefResponseSchema = z.object({
   name: z.string(),
   /** Its amount changes from payment to payment; it's forecast from recent payments. */
   varies: z.boolean(),
+  /** The loan it pays, if any. */
+  loan: z.object({ uuid: z.uuid(), name: z.string() }).nullable(),
 });
 export type BillRef = z.infer<typeof billRefResponseSchema>;
 

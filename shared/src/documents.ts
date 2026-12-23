@@ -14,7 +14,7 @@ import { queryBoolean, queryEnum, queryPage, querySentOnce, queryUuid } from './
 // ---------------------------------------------------------------------------
 
 /** The kinds of record a document can be on. */
-export const DOCUMENT_RECORD_KINDS = ['transaction', 'account', 'paycheck', 'w2', 'budget_item', 'merchant', 'goal', 'holding_event'] as const;
+export const DOCUMENT_RECORD_KINDS = ['transaction', 'account', 'paycheck', 'w2', 'budget_item', 'merchant', 'goal', 'loan', 'holding_event'] as const;
 export type DocumentRecordKind = (typeof DOCUMENT_RECORD_KINDS)[number];
 export const documentRecordKind = z.enum(DOCUMENT_RECORD_KINDS, {
   error: `kind must be one of: ${DOCUMENT_RECORD_KINDS.join(', ')}.`,
@@ -29,6 +29,7 @@ export const DOCUMENT_RECORD_KIND_LABELS: Readonly<Record<DocumentRecordKind, st
   budget_item: 'Budget item',
   merchant: 'Merchant',
   goal: 'Goal',
+  loan: 'Loan',
   holding_event: 'Investment event',
 };
 
@@ -62,6 +63,7 @@ export const DOCUMENT_FOLDER_DEFAULTS: readonly DocumentFolderDefault[] = [
   { key: 'bank_statements', name: 'Bank Statements' },
   { key: 'insurance', name: 'Insurance' },
   { key: 'bills', name: 'Bills' },
+  { key: 'loans', name: 'Loans' },
 ];
 
 /**
@@ -76,6 +78,7 @@ export const DOCUMENT_DEFAULT_FOLDER_KEYS: Readonly<Record<DocumentRecordKind, s
   w2: 'w2s',
   budget_item: 'bills',
   goal: null,
+  loan: 'loans',
   holding_event: null,
 };
 

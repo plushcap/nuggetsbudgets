@@ -22,6 +22,7 @@ import {
   billMessage,
   budgetItemMessage,
   digestMessage,
+  loanMessage,
   plainText,
   reviewReminderMessage,
   transactionMessage,
@@ -29,6 +30,7 @@ import {
 } from './notifications/messages.js';
 import { digestDueOn, mondayOf } from './notifications/schedule.js';
 import { BillService, type BillSubject } from './bills/BillService.js';
+import { type LoanSubject, loadLoanSubjects } from './loans/loanNotices.js';
 import { notificationNotFailed, notificationNotFound, notificationsOff } from './notifications/history.js';
 import { createLogger } from '../utils/logger.js';
 import { appDateOf, appLocalTime } from '../utils/appDate.js';
@@ -141,6 +143,7 @@ export class NotificationRulesEngine {
     let transactions: TransactionSubject[] | undefined;
     let reviewFacts: Map<number, Facts> | undefined;
     let bills: BillSubject[] | undefined;
+    let loans: LoanSubject[] | undefined;
 
     let queued = 0;
     const deliver = async (rule: NotificationRule, member: Member, subjectKey: string, data: Queued) => {
@@ -215,6 +218,16 @@ export class NotificationRulesEngine {
             if (!evaluate(rule.when, bill.facts)) continue;
             for (const member of recipients) {
               await deliver(rule, member, `bill:${bill.occurrence.uuid}`, { rule: rule.key, occurrence: bill.occurrence.uuid });
+            }
+          }
+          break;
+        }
+        case 'loan': {
+          loans ??= await loadLoanSubjects(local.day);
+          for (const { loan, key, facts } of loans) {
+            if (!evaluate(rule.when, facts)) continue;
+            for (const member of recipients) {
+              await deliver(rule, member, key, { rule: rule.key, loan: loan.uuid });
             }
           }
           break;
@@ -363,6 +376,12 @@ export class NotificationRulesEngine {
         const [bill] = await this.billService.subjects(today, data.occurrence);
         if (!bill || !evaluate(rule.when, bill.facts)) return undefined;
         return billMessage(rule.label, bill.occurrence, today, member.firstName, money);
+      }
+      case 'loan': {
+        if (typeof data.loan !== 'string') return undefined;
+        const [subject] = await loadLoanSubjects(today, data.loan);
+        if (!subject || !evaluate(rule.when, subject.facts)) return undefined;
+        return loanMessage(rule.label, subject, member.firstName, money);
       }
     }
   }

@@ -38,6 +38,7 @@ export const NAV_ITEMS: NavItem[] = [
   { name: 'Agent Activity', href: '/activity', section: 'overview' },
   { name: 'Budgets', href: '/budgets', section: 'planning', also: ['/budget-items'], period: true },
   { name: 'Goals', href: '/goals', section: 'planning' },
+  { name: 'Loans', href: '/loans', section: 'planning' },
   { name: 'Bills', href: '/bills', section: 'planning' },
   { name: 'Retirement', href: '/retirement', section: 'planning' },
   { name: 'Close-Out', href: '/close-out', section: 'planning', period: true },

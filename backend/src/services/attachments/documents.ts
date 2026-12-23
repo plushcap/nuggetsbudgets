@@ -4,6 +4,7 @@ import multer from 'multer';
 import type { AttachmentResponse, DocumentBase64Body, DocumentRecordKind } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { DomainError } from '../domainErrors.js';
+import { loanNotFound } from '../loans/LoanError.js';
 import { accountNotFound } from '../accounts/AccountError.js';
 import { notFound } from '../transactions/refusal.js';
 import { AttachmentService, KIND_FIELDS, UPLOAD_DIR, recordIdOf, type CheckedFile, type OwnerIds } from './AttachmentService.js';
@@ -50,6 +51,14 @@ export const ACCOUNT_DOCUMENTS: DocumentRecord = {
   notFound: accountNotFound,
   noun: 'Account',
   logKey: 'accountId',
+};
+
+/** A loan's documents (its note, its statements): /api/loans/:uuid/attachments. */
+export const LOAN_DOCUMENTS: DocumentRecord = {
+  kind: 'loan',
+  notFound: loanNotFound,
+  noun: 'Loan',
+  logKey: 'loanId',
 };
 
 /** The id of the record `uuid` names, or its 404; on the caller's transaction (getDb()). */
