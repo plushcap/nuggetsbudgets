@@ -50,7 +50,7 @@ describeDb('the Agent Chat migration', () => {
       const on = { subject_type: 'transaction', subject_id: transaction.id };
       const asked = await note({ ...on, kind: 'question', body: 'Which budget?', author_kind: 'agent', agent_name: 'Household Finance Agent', status: 'open', created_at: '2026-12-01T10:00:00Z', feedback: 'incorrect', feedback_reason: 'It was a gift' });
       const answer = await note({ ...on, kind: 'answer', body: 'Gifts', author_kind: 'user', author_user_id: tenant.userId, parent_id: asked.id, created_at: '2026-12-01T11:00:00Z' });
-      const settled = await note({ subject_type: 'account', subject_id: account.id, kind: 'note', body: 'Statement read', author_kind: 'agent', status: 'resolved', resolved_at: '2026-11-02T00:00:00Z', resolved_by_user_id: tenant.userId, created_at: '2026-11-01T00:00:00Z' });
+      const settled = await note({ subject_type: 'account', subject_id: account.id, kind: 'note', body: 'Statement read', author_kind: 'agent', author_user_id: tenant.userId, status: 'resolved', resolved_at: '2026-11-02T00:00:00Z', resolved_by_user_id: tenant.userId, created_at: '2026-11-01T00:00:00Z' });
       const onSecurity = await note({ subject_type: 'security', subject_id: security.id, kind: 'flag', body: 'No price', author_kind: 'system' });
       const token = (label: string, more: { revoked?: boolean; used?: string } = {}) =>
         one(
@@ -62,6 +62,8 @@ describeDb('the Agent Chat migration', () => {
       const claudeAgain = await token(' claude ', { used: '2026-12-20T00:00:00Z' });
       const other = await token('Desktop', { used: '2026-12-02T00:00:00Z' });
       const gone = await token('Gone', { revoked: true });
+      // Named as a person of the ledger is.
+      const asPerson = await token('josh kay', { used: '2026-12-01T00:00:00Z' });
       const before = await rows('SELECT * FROM annotations WHERE tenant_id = $1 ORDER BY id', [tenant.tenantId]);
 
       await client.query(up);
@@ -89,15 +91,17 @@ describeDb('the Agent Chat migration', () => {
       expect(conversations[1]).toMatchObject({ closed_by_user_id: tenant.userId, closed_at: new Date('2026-11-02T00:00:00Z'), links: [['account', 'Card', null, account.id]] });
       expect(conversations[2]).toMatchObject({ messages: [[1, 'message', 'system', 'Nuggets', 'No price', false]], links: null });
       expect((await one('SELECT uuid FROM conversation_messages WHERE uuid = $1', [answer.uuid]))?.uuid).toBe(answer.uuid);
+      expect((await one('SELECT on_behalf_of_user_id AS by FROM conversation_messages WHERE uuid = $1', [settled.uuid])).by).toBe(tenant.userId);
       expect(await rows('SELECT 1 FROM conversation_waits WHERE tenant_id = $1', [tenant.tenantId])).toEqual([]);
 
       const agents = await rows('SELECT id, name, user_id, is_default FROM agents WHERE tenant_id = $1 ORDER BY id', [tenant.tenantId]);
       expect(agents.map(({ id: _id, ...agent }) => agent)).toEqual([
         { name: 'Claude', user_id: tenant.userId, is_default: true },
         { name: 'Desktop', user_id: tenant.userId, is_default: false },
+        { name: 'josh kay 2', user_id: tenant.userId, is_default: false },
       ]);
       const agentOf = async (id: number) => (await one('SELECT agent_id FROM personal_access_tokens WHERE id = $1', [id])).agent_id;
-      expect([await agentOf(claude.id), await agentOf(claudeAgain.id), await agentOf(other.id), await agentOf(gone.id)]).toEqual([agents[0].id, agents[0].id, agents[1].id, null]);
+      expect([await agentOf(claude.id), await agentOf(claudeAgain.id), await agentOf(other.id), await agentOf(gone.id), await agentOf(asPerson.id)]).toEqual([agents[0].id, agents[0].id, agents[1].id, null, agents[2].id]);
 
       // A token that works is labelled with its agent's name.
       expect((await one('SELECT label FROM personal_access_tokens WHERE id = $1', [claudeAgain.id])).label).toBe('Claude');

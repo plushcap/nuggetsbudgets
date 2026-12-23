@@ -46,18 +46,18 @@ const boldParts = (text: string): TextPart[] =>
 
 /**
  * A message's text in pieces: the names it mentions, as it was written, its web addresses (one of a record the
- * message links to is shown by that record's name), `**bold**`, and the rest as typed.
+ * message links to is shown by that record's name and opens it here, whatever host the address
+ * names), `**bold**`, and the rest as typed.
  */
 export function textParts(body: string, mentions: ChatMessage['mentions'], links: ChatMessage['links']): TextPart[] {
   const named = mentions.flatMap((party) => (party.uuid === null ? [] : [{ uuid: party.uuid, name: party.written_as }]));
-  const urls = urlSpans(body);
-  const spans: { start: number; end: number; part: TextPart }[] = urls.map(({ start, end, url }) => {
+  const spans: { start: number; end: number; part: TextPart }[] = urlSpans(body).map(({ start, end, url }) => {
     const record = recordOfUrl(url);
     const link = record && links.find((each) => each.type === record.type && each.uuid === record.uuid);
-    return { start, end, part: { kind: 'link', href: url, text: link ? link.label : url } };
+    return { start, end, part: link ? { kind: 'link', href: chatRecordPath(link.type, link.uuid ?? ''), text: link.label } : { kind: 'link', href: url, text: url } };
   });
   for (const { start, end } of mentionSpans(body, named)) {
-    if (!urls.some((url) => start < url.end && end > url.start)) spans.push({ start, end, part: { kind: 'mention', text: body.slice(start, end) } });
+    spans.push({ start, end, part: { kind: 'mention', text: body.slice(start, end) } });
   }
   spans.sort((a, b) => a.start - b.start);
   const parts: TextPart[] = [];

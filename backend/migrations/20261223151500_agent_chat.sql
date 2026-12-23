@@ -66,6 +66,7 @@ CREATE TABLE public.conversations (
     tenant_id integer DEFAULT public.current_tenant_id() NOT NULL,
     topic character varying(200),
     last_seq integer DEFAULT 0 NOT NULL,
+    agent_turns integer DEFAULT 0 NOT NULL,
     last_activity_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     closed_at timestamp with time zone,
     closed_by_user_id integer,
@@ -85,6 +86,7 @@ CREATE INDEX idx_conversations_closed_by_agent ON public.conversations USING btr
 
 COMMENT ON TABLE public.conversations IS 'A conversation in Agent Chat. Every member of the tenant sees every one.';
 COMMENT ON COLUMN public.conversations.last_seq IS 'Goes up by one with each message and each reaction added. An agent says how far it has read by it.';
+COMMENT ON COLUMN public.conversations.agent_turns IS 'Messages agents have posted in a row since a person last wrote or closed it. At the limit they post no more until one does.';
 
 ALTER TABLE public.conversations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.conversations FORCE ROW LEVEL SECURITY;
@@ -279,30 +281,30 @@ CREATE TABLE public.conversation_waits (
     agent_id integer,
     reason character varying(20) NOT NULL,
     message_id integer NOT NULL,
-    from_seq integer NOT NULL,
     seq integer NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT conversation_waits_uuid_key UNIQUE (uuid),
-    CONSTRAINT conversation_waits_key UNIQUE NULLS NOT DISTINCT (tenant_id, conversation_id, user_id, agent_id),
     CONSTRAINT conversation_waits_one_check CHECK (num_nonnulls(user_id, agent_id) <= 1),
-    CONSTRAINT conversation_waits_reason_check CHECK (((reason)::text = ANY (ARRAY[('mention'::character varying)::text, ('question'::character varying)::text, ('message'::character varying)::text, ('reaction'::character varying)::text, ('agents_paused'::character varying)::text]))),
+    CONSTRAINT conversation_waits_reason_check CHECK (((reason)::text = ANY (ARRAY[('mention'::character varying)::text, ('question'::character varying)::text, ('message'::character varying)::text, ('reaction'::character varying)::text]))),
     CONSTRAINT conversation_waits_tenant_fk FOREIGN KEY (tenant_id) REFERENCES public.tenants(id),
     CONSTRAINT conversation_waits_conversation_id_fkey FOREIGN KEY (tenant_id, conversation_id)
         REFERENCES public.conversations(tenant_id, id) ON DELETE CASCADE,
     CONSTRAINT conversation_waits_message_id_fkey FOREIGN KEY (tenant_id, message_id)
         REFERENCES public.conversation_messages(tenant_id, id) ON DELETE CASCADE,
-    CONSTRAINT conversation_waits_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE,
+    CONSTRAINT conversation_waits_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT conversation_waits_agent_id_fkey FOREIGN KEY (tenant_id, agent_id)
         REFERENCES public.agents(tenant_id, id) ON DELETE CASCADE
 );
 CREATE INDEX idx_conversation_waits_user_id ON public.conversation_waits USING btree (user_id);
 CREATE INDEX idx_conversation_waits_agent ON public.conversation_waits USING btree (tenant_id, agent_id);
+CREATE INDEX idx_conversation_waits_conversation ON public.conversation_waits USING btree (tenant_id, conversation_id);
 CREATE INDEX idx_conversation_waits_message ON public.conversation_waits USING btree (tenant_id, message_id);
+-- One of an agent's for each message, however many people react to it.
+CREATE UNIQUE INDEX conversation_waits_agent_message_key ON public.conversation_waits USING btree (tenant_id, message_id, agent_id) WHERE agent_id IS NOT NULL;
 
-COMMENT ON TABLE public.conversation_waits IS 'Who a conversation waits on: a person (user_id), an agent (agent_id: its inbox), or any member (neither). The row goes when they answer.';
-COMMENT ON COLUMN public.conversation_waits.message_id IS 'The latest message that made it wait on them (for a reaction, the message reacted to).';
-COMMENT ON COLUMN public.conversation_waits.from_seq IS 'The first seq they haven''t answered: an agent''s inbox shows the messages from it on.';
-COMMENT ON COLUMN public.conversation_waits.seq IS 'The conversation''s last_seq at the latest thing that made it wait: an agent that has read less than this hasn''t answered it.';
+COMMENT ON TABLE public.conversation_waits IS 'Who a conversation waits on: a person (user_id), an agent (agent_id: its inbox), or any member (neither). A row for each message they have yet to answer, which goes when they do.';
+COMMENT ON COLUMN public.conversation_waits.message_id IS 'The message they have to answer (for a reaction, their own that it is on).';
+COMMENT ON COLUMN public.conversation_waits.seq IS 'The conversation''s last_seq as the message or the latest reaction came: someone who has read less than this hasn''t answered it.';
 COMMENT ON COLUMN public.conversation_waits.created_at IS 'Since when it waits on them.';
 
 ALTER TABLE public.conversation_waits ENABLE ROW LEVEL SECURITY;
@@ -315,7 +317,8 @@ GRANT SELECT, USAGE ON SEQUENCE public.conversation_waits_id_seq TO nuggets_app;
 -- An agent for each token that works -------------------------------------------------------
 
 -- A person's tokens with the same label in a tenant are one agent (a token and its replacement).
--- A name taken in the tenant gets a number, and the tokens are labelled with it.
+-- A name taken in the tenant, by an agent or a person, gets a number, and the tokens are labelled
+-- with it.
 DO $$
 DECLARE
     grp record;
@@ -336,7 +339,9 @@ BEGIN
         base := COALESCE(NULLIF(btrim(left(grp.label, 50)), ''), 'Agent');
         chosen := base;
         n := 1;
-        WHILE EXISTS (SELECT 1 FROM public.agents a WHERE a.tenant_id = grp.tenant_id AND lower(a.name) = lower(chosen)) LOOP
+        WHILE EXISTS (SELECT 1 FROM public.agents a WHERE a.tenant_id = grp.tenant_id AND lower(a.name) = lower(chosen))
+              OR EXISTS (SELECT 1 FROM public.tenant_users tu JOIN public.users u ON u.id = tu.user_id
+                          WHERE tu.tenant_id = grp.tenant_id AND lower(btrim(concat_ws(' ', u.first_name, u.last_name))) = lower(chosen)) LOOP
             n := n + 1;
             chosen := base || ' ' || n;
         END LOOP;
@@ -387,10 +392,11 @@ WITH entries AS (
       FROM public.annotations a
      WHERE a.parent_id IS NULL AND a.feedback IS NOT NULL
 )
-INSERT INTO public.conversation_messages (tenant_id, conversation_id, uuid, seq, kind, author_kind, author_user_id, author_name, body, created_at)
+INSERT INTO public.conversation_messages (tenant_id, conversation_id, uuid, seq, kind, author_kind, author_user_id, on_behalf_of_user_id, author_name, body, created_at)
 SELECT e.tenant_id, c.id, e.uuid,
        row_number() OVER (PARTITION BY c.id ORDER BY e.is_root DESC, e.created_at, e.entry_id, e.part),
-       e.kind, e.author_kind, CASE WHEN e.author_kind = 'person' THEN e.user_id END, e.author_name, e.body, e.created_at
+       e.kind, e.author_kind, CASE WHEN e.author_kind = 'person' THEN e.user_id END,
+       CASE WHEN e.author_kind = 'agent' THEN e.user_id END, e.author_name, e.body, e.created_at
   FROM entries e
   JOIN public.conversations c ON c.uuid = e.conversation_uuid
  ORDER BY c.id, 4;

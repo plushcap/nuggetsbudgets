@@ -239,6 +239,19 @@ describe('Agent Chat', () => {
       expect(waiting(await call<ConversationDetail>(josh, 'post', `/api/conversations/${chat.uuid}/handled`, { seen_seq: handled.last_seq }))).toEqual([]);
     });
 
+    it('a message that names nobody goes past a default agent whose token may only read, unless it is raised', async () => {
+      const level = (now: number, raised: number | null) =>
+        tenant.pool.query("UPDATE personal_access_tokens SET access_level = $2, raised_level = $3::smallint, raised_until = CASE WHEN $3::smallint IS NOT NULL THEN now() + interval '1 hour' END WHERE id = $1", [penny.pat, now, raised]);
+      try {
+        await level(1, null);
+        expect(waiting(await start(josh, 'Anyone there?'))).toEqual(['Ledger bot: message']);
+        await level(0, 2);
+        expect(waiting(await start(josh, 'Anyone there?'))).toEqual(['Penny: message']);
+      } finally {
+        await level(2, null);
+      }
+    });
+
     it('a message that names nobody goes to an agent that can connect before the default that no longer can', async () => {
       const revoked = (on: boolean) => tenant.pool.query('UPDATE personal_access_tokens SET revoked_at = CASE WHEN $2 THEN now() END WHERE id = $1', [penny.pat, on]);
       const chat = await start(josh, '@Penny hello');
@@ -270,6 +283,47 @@ describe('Agent Chat', () => {
       }
     });
 
+    it('an @name is found inside markup and accents, never in an email or a web address', async () => {
+      const waits = async (body: string) => waiting(await start(penny, body));
+      for (const written of ['**@Ana** look', '_@Ana Kay_', '`@Ana`', '—@Ana', '¿@Ana?', '>@Ana', '|@Ana|', '@Ana the İstanbul hotel', '(@Ana)']) expect(await waits(written), written).toEqual(['Ana Kay: mention']);
+      for (const written of ['bills@Ana.example', 'first.last@Ana', 'https://medium.com/@ana/x', '@Anabel']) expect(await waits(written), written).toEqual([]);
+      expect((await start(penny, 'cut\ud83d', { cards: [{ title: 'cut\ud83d' }] })).messages[0]!.cards[0]!.title).toBe('cut\ufffd');
+      const far = await start(josh, 'Hello');
+      expect((await as(josh).send('post', `/api/conversations/${far.uuid}/handled`, { seen_seq: 2 ** 31 })).status).toBe(400);
+    });
+
+    it('what waited on someone who has left waits on anyone', async () => {
+      const gone = await one<{ id: number }>(`INSERT INTO users (email, password_hash, first_name) VALUES ('g-' || uuidv7() || '@example.com', 'x', 'Gone') RETURNING id`);
+      await tenant.pool.query('INSERT INTO tenant_users (tenant_id, user_id) VALUES ($1, $2)', [tenant.tenantId, gone.id]);
+      const asked = await start(penny, '@Gone is this yours?', { kind: 'question' });
+      expect(waiting(asked)).toEqual(['Gone: question']);
+      await tenant.pool.query('DELETE FROM tenant_users WHERE user_id = $1', [gone.id]);
+      const left = await read(josh, asked);
+      expect([waiting(left), left.waiting_on_me]).toEqual([['anyone: question'], true]);
+      await call(josh, 'post', `/api/conversations/${asked.uuid}/handled`, {});
+      expect(waiting(await read(josh, asked))).toEqual([]);
+    });
+
+    it("an agent's reaction leaves a person's later one in its inbox", async () => {
+      const asked = await start(penny, 'Shall I delete these?', { kind: 'question' });
+      const answered = await reply(josh, asked, 'Let me look');
+      await react(josh, answered, 0, '👎');
+      await react(penny, answered, 1, '👍');
+      expect((await inbox(penny)).inbox.map((item) => item.reason)).toEqual(['reaction']);
+    });
+
+    it("a person closing one where agents had their turns ends their own talk, and leaves them what a person asked", async () => {
+      const chat = await start(josh, '@Penny file the lamp');
+      for (let turn = 1; turn <= AGENT_TURNS_MAX; turn++) await reply(tenantBot, chat, turn === AGENT_TURNS_MAX ? '@Penny over to you' : 'Working');
+      expect((await close(tenantBot, chat)).body.code).toBe('CONVERSATION_WAITING');
+      expect(await inboxUuids(penny)).toEqual([]);
+      await close(josh, chat);
+      expect((await inbox(penny)).inbox.map((item) => item.reason)).toEqual(['mention']);
+      // It can be answered: nothing is left in an inbox its agent can't clear.
+      expect((await reply(penny, chat, 'Filed.')).closed_at).not.toBeNull();
+      expect(await inboxUuids(penny)).toEqual([]);
+    });
+
     it(`stops agents after ${AGENT_TURNS_MAX} messages in a row until a person writes`, async () => {
       const chat = await start(penny, '@Ledger bot can you look?');
       for (let turn = 2; turn <= AGENT_TURNS_MAX; turn++) await reply(turn % 2 === 0 ? tenantBot : penny, chat, turn % 2 === 0 ? '@Penny look at what?' : '@Ledger bot at this');
@@ -284,7 +338,9 @@ describe('Agent Chat', () => {
       // Nor is saying it is handled: the agents would only be refused.
       expect(waiting(await call(josh, 'post', `/api/conversations/${chat.uuid}/handled`, {}))).toContain('anyone: agents_paused');
       await close(josh, chat);
-      expect([await inboxUuids(penny), await inboxUuids(tenantBot)]).toEqual([[], []]);
+      // What they still asked each other is over; Penny has the thumbs up to see.
+      expect((await inbox(penny)).inbox.map((item) => item.reason)).toEqual(['reaction']);
+      expect(await inboxUuids(tenantBot)).toEqual([]);
       await reply(josh, chat, '@Penny go on');
       expect(await inboxUuids(penny)).toEqual([chat.uuid]);
       await reply(penny, chat, 'Going on');
@@ -334,6 +390,15 @@ describe('Agent Chat', () => {
       expect((await reply(ana, chat, 'Wait')).closed_at).toBeNull();
       await close(penny, chat);
       expect((await reply(penny, chat, 'One thing?', { kind: 'question' })).closed_at).toBeNull();
+    });
+
+    it("is refused to an agent over someone else's question, though it asked the same person since", async () => {
+      const toAna = await start(josh, '@Ana did you pay the plumber?');
+      await reply(penny, toAna, '@Ana I see a 200 payment');
+      expect((await close(penny, toAna)).body.code).toBe('CONVERSATION_WAITING');
+      const open = await start(tenantBot, 'Which budget?', { kind: 'question' });
+      await reply(penny, open, 'And which account?', { kind: 'question' });
+      expect((await close(penny, open)).body.code).toBe('CONVERSATION_WAITING');
     });
 
     it('is refused to an agent while someone else waits on a person', async () => {
@@ -456,7 +521,8 @@ describe('Agent Chat', () => {
       await call(ana, 'delete', `/api/agents/${temp.agent}`);
       const after = await read(josh, chat);
       expect(after.messages[0]!.author.name).toBe('Temp');
-      expect(after.waiting).toEqual([]);
+      // What Josh wrote to it is anyone's now, not lost.
+      expect(waiting(after)).toEqual(['anyone: message']);
       expect((await as(temp).send('get', '/api/conversations/inbox')).body.code).toBe('TOKEN_HAS_NO_AGENT');
     });
 

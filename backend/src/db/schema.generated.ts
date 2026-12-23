@@ -666,6 +666,10 @@ export interface ConversationMessages {
 }
 
 export interface Conversations {
+  /**
+   * Messages agents have posted in a row since a person last wrote or closed it. At the limit they post no more until one does.
+   */
+  agent_turns: Generated<number>;
   closed_at: Timestamp | null;
   closed_by_agent_id: number | null;
   closed_by_user_id: number | null;
@@ -688,18 +692,14 @@ export interface ConversationWaits {
    * Since when it waits on them.
    */
   created_at: Generated<Timestamp>;
-  /**
-   * The first seq they haven't answered: an agent's inbox shows the messages from it on.
-   */
-  from_seq: number;
   id: Generated<number>;
   /**
-   * The latest message that made it wait on them (for a reaction, the message reacted to).
+   * The message they have to answer (for a reaction, their own that it is on).
    */
   message_id: number;
   reason: string;
   /**
-   * The conversation's last_seq at the latest thing that made it wait: an agent that has read less than this hasn't answered it.
+   * The conversation's last_seq as the message or the latest reaction came: someone who has read less than this hasn't answered it.
    */
   seq: number;
   tenant_id: Generated<number>;

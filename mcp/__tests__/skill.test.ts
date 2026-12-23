@@ -27,7 +27,7 @@ describe('the skill that ships with the app', () => {
   it('comes from get_agent_guide with who the agent is, in any client', async () => {
     const result = resultJson(await callTool(makeFetchStub(CHAT_INBOX).fetchImpl, 'get_agent_guide', {}));
     expect(result).toEqual({
-      agent: { name: 'Receipts agent', purpose: 'Splits orders', on_behalf_of: 'Josh Kohl', is_default: true },
+      agent: { name: 'Receipts agent', purpose: 'Splits orders', on_behalf_of: 'Josh Kay', is_default: true },
       access_level: null,
       waiting_on_you: 2,
       guide: AGENT_GUIDE,

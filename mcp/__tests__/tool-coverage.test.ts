@@ -1318,7 +1318,7 @@ const CASES: Record<string, ToolCase[]> = {
   start_conversation: [
     {
       args: {
-        topic: 'Costco order', body: '@Josh Kohl Household or Groceries?', kind: 'question', links: [{ type: 'transaction', uuid: TXN }], idempotencyKey: 'run-1',
+        topic: 'Costco order', body: '@Josh Kay Household or Groceries?', kind: 'question', links: [{ type: 'transaction', uuid: TXN }], idempotencyKey: 'run-1',
         cards: [{
           title: 'Costco order', subtitle: '112-1', date: DATE, url: 'https://costco.example/112-1', fields: [{ label: 'Shipped to', value: 'Home' }],
           items: [{ name: 'Paper towels', quantity: 2, amount: 21.99, note: 'Household?', transactionUuid: TXN2 }], totals: [{ label: 'Total', amount: 47.2 }],
@@ -1326,7 +1326,7 @@ const CASES: Record<string, ToolCase[]> = {
       },
       responses: [CHAT_CONVERSATION],
       calls: [send('POST', '/api/conversations', {
-        topic: 'Costco order', body: '@Josh Kohl Household or Groceries?', kind: 'question', links: [{ type: 'transaction', uuid: TXN }], idempotency_key: 'run-1',
+        topic: 'Costco order', body: '@Josh Kay Household or Groceries?', kind: 'question', links: [{ type: 'transaction', uuid: TXN }], idempotency_key: 'run-1',
         cards: [{
           title: 'Costco order', subtitle: '112-1', date: DATE, url: 'https://costco.example/112-1', fields: [{ label: 'Shipped to', value: 'Home' }],
           items: [{ name: 'Paper towels', quantity: 2, amount: 21.99, note: 'Household?', transaction_uuid: TXN2 }], totals: [{ label: 'Total', amount: 47.2 }],

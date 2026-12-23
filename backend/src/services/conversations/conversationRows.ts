@@ -1,5 +1,6 @@
 import { sql, type SqlBool } from 'kysely';
 import {
+  AGENT_TURNS_MAX,
   chatCardSchema,
   type ChatCard,
   type ChatMessage,
@@ -18,7 +19,7 @@ import {
 import { getDb } from '../../db/withTenant.js';
 import { containsPattern } from '../../utils/likePattern.js';
 import { present } from '../../utils/present.js';
-import { personName, type ChatCaller } from './AgentService.js';
+import { mayOpenTenant, personName, type ChatCaller } from './AgentService.js';
 import { conversationNotFound } from './ConversationError.js';
 import { linkColumn, linkTable, linkedUuid, recordOf } from './chatRecords.js';
 
@@ -130,14 +131,21 @@ export async function messagesById(ids: readonly number[], caller: ChatCaller): 
   return byId;
 }
 
+/** That wait `w` is on a person who may still open the tenant. One on somebody who has left is anyone's. */
+const onSomeoneHere = sql<SqlBool>`EXISTS (SELECT 1 FROM users u WHERE u.id = w.user_id AND ${mayOpenTenant})`;
+
 /** The waits (`w`) that are the caller's: an agent's own, a person's own and anyone's. */
 export const callersWait = (caller: ChatCaller) =>
-  caller.kind === 'agent' ? sql<SqlBool>`w.agent_id = ${caller.agentId}` : sql<SqlBool>`(w.agent_id IS NULL AND (w.user_id = ${caller.userId} OR w.user_id IS NULL))`;
+  caller.kind === 'agent' ? sql<SqlBool>`w.agent_id = ${caller.agentId}` : sql<SqlBool>`(w.agent_id IS NULL AND (w.user_id = ${caller.userId} OR NOT ${onSomeoneHere}))`;
 
-/** That conversation `c` waits on the caller. On an agent it doesn't while agents have had their turns: a person writes next. */
-export const waitsOn = (caller: ChatCaller) => sql<SqlBool>`(
-  EXISTS (SELECT 1 FROM conversation_waits w WHERE w.conversation_id = c.id AND ${callersWait(caller)})
-  ${caller.kind === 'agent' ? sql`AND NOT EXISTS (SELECT 1 FROM conversation_waits p WHERE p.conversation_id = c.id AND p.reason = 'agents_paused')` : sql``})`;
+/** That agents have had their turns in conversation `c`: they post no more until a person writes or closes it. */
+const paused = sql<SqlBool>`c.agent_turns >= ${sql.lit(AGENT_TURNS_MAX)}`;
+
+/** That conversation `c` waits on the caller. While agents have had their turns it does on people, unless it is closed, and on no agent. */
+export const waitsOn = (caller: ChatCaller) => {
+  const waits = sql`EXISTS (SELECT 1 FROM conversation_waits w WHERE w.conversation_id = c.id AND ${callersWait(caller)})`;
+  return caller.kind === 'agent' ? sql<SqlBool>`(${waits} AND NOT ${paused})` : sql<SqlBool>`(${waits} OR (${paused} AND c.closed_at IS NULL))`;
+};
 
 type ConversationFields = Omit<ConversationDetail, 'messages'>;
 
@@ -146,14 +154,28 @@ export async function conversationFields(ids: readonly number[], caller: ChatCal
   if (ids.length === 0) return new Map();
   const wanted = [...ids];
   const { rows } = await sql<
-    PartyRow & { id: number; uuid: string; topic: string | null; last_seq: number; last_activity_at: Date; created_at: Date; closed_at: Date | null; waiting_on_me: boolean }
+    PartyRow & { id: number; uuid: string; topic: string | null; last_seq: number; last_activity_at: Date; created_at: Date; closed_at: Date | null; waiting_on_me: boolean; paused: boolean }
   >`
-    SELECT c.id, c.uuid, c.topic, c.last_seq, c.last_activity_at, c.created_at, c.closed_at, ${waitsOn(caller)} AS waiting_on_me, ${PARTY}
+    SELECT c.id, c.uuid, c.topic, c.last_seq, c.last_activity_at, c.created_at, c.closed_at, ${waitsOn(caller)} AS waiting_on_me, ${paused} AS paused, ${PARTY}
       FROM conversations c ${partyJoins('c.closed_by_user_id', 'c.closed_by_agent_id')}
      WHERE c.id = ANY (${wanted}::int[])`.execute(getDb());
-  const { rows: waits } = await sql<PartyRow & { conversation_id: number; reason: string; created_at: Date }>`
-    SELECT w.conversation_id, w.reason, w.created_at, ${PARTY} FROM conversation_waits w ${partyJoins('w.user_id', 'w.agent_id')}
+  const { rows: waits } = await sql<PartyRow & { conversation_id: number; reason: string; created_at: Date; here: boolean }>`
+    SELECT w.conversation_id, w.reason, w.created_at, w.agent_id IS NOT NULL OR ${onSomeoneHere} AS here, ${PARTY}
+      FROM conversation_waits w ${partyJoins('w.user_id', 'w.agent_id')}
      WHERE w.conversation_id = ANY (${wanted}::int[]) ORDER BY w.id`.execute(getDb());
+  const waitsOf = (id: number): ChatWait[] => {
+    // One for each party: since the first, for the latest but a reaction, which hides nothing unanswered.
+    const byParty = new Map<string, ChatWait>();
+    for (const row of waits) {
+      if (row.conversation_id !== id) continue;
+      const party = row.here ? partyOf(row) : null;
+      const reason = chatWaitReason.parse(row.reason);
+      const known = byParty.get(party?.uuid ?? '');
+      if (!known) byParty.set(party?.uuid ?? '', { party, reason, since: row.created_at.toISOString() });
+      else if (reason !== chatWaitReason.enum.reaction) known.reason = reason;
+    }
+    return [...byParty.values()];
+  };
 
   const byId = new Map<number, ConversationFields>();
   for (const row of rows) {
@@ -165,7 +187,10 @@ export async function conversationFields(ids: readonly number[], caller: ChatCal
       created_at: row.created_at.toISOString(),
       closed_at: row.closed_at?.toISOString() ?? null,
       closed_by: partyOf(row),
-      waiting: waits.filter((wait) => wait.conversation_id === row.id).map((wait): ChatWait => ({ party: partyOf(wait), reason: chatWaitReason.parse(wait.reason), since: wait.created_at.toISOString() })),
+      waiting: [
+        ...waitsOf(row.id),
+        ...(row.paused && row.closed_at === null ? [{ party: null, reason: chatWaitReason.enum.agents_paused, since: row.last_activity_at.toISOString() }] : []),
+      ],
       waiting_on_me: row.waiting_on_me,
     });
   }

@@ -200,7 +200,8 @@ describe('untrusted text is marked for the model', () => {
 
   it('gives a chat message as a request only when a signed-in member typed it', async () => {
     const [typed, posted] = CHAT_CONVERSATION.messages;
-    const stub = makeFetchStub({ ...CHAT_CONVERSATION, messages: [typed, { ...posted, body: injected }] });
+    const old = { ...posted, author: { ...posted.author, uuid: null, name: injected } };
+    const stub = makeFetchStub({ ...CHAT_CONVERSATION, messages: [typed, { ...posted, body: injected }, old] });
     const { messages, topic } = resultJson(await callTool(stub.fetchImpl, 'get_conversation', { uuid: THREAD })) as {
       messages: Record<string, unknown>[];
       topic: unknown;
@@ -210,6 +211,8 @@ describe('untrusted text is marked for the model', () => {
     // An agent's words, a card, a record's name and the topic can repeat what a bank or a shop wrote.
     expect(messages[1]).toMatchObject({ body: { untrusted: injected }, cards: { untrusted: posted.cards }, links: [{ label: { untrusted: posted.links[0].label } }] });
     expect(messages[1]).not.toHaveProperty('member_message');
+    // An old note's author is whatever its token called itself.
+    expect(messages[2]).toMatchObject({ author: { type: 'agent', name: { untrusted: injected } } });
     expect(topic).toEqual({ untrusted: CHAT_CONVERSATION.topic });
     for (const message of messages) expect(message).not.toHaveProperty('typed_by_member');
   });

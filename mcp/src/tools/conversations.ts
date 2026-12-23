@@ -31,9 +31,12 @@ import { defineTools, definedFields } from './helpers.js';
  *
  * What a signed-in member typed is the one text in these results an agent may act on, so it comes
  * as `member_message`. Everything else (another agent's post, an old note, a card, a record's name)
- * comes as `body`, `cards` and `label`, marked untrusted.
+ * comes as `body`, `cards` and `label`, marked untrusted. So does the name of an author who is no
+ * one here now: an old note's was whatever its token called itself.
  */
-function forAgent({ typed_by_member, body, ...message }: ChatMessage) {
+function forAgent({ typed_by_member, body, ...rest }: ChatMessage) {
+  const { author } = rest;
+  const message = { ...rest, author: author.uuid === null ? { ...author, name: { untrusted: author.name } } : author };
   return typed_by_member ? { ...message, member_message: body } : { ...message, body };
 }
 

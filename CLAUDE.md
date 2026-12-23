@@ -339,15 +339,17 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   agent, on behalf of the token's owner, and a token whose label is one of its owner's agents'
   names is another token of that agent (a name another person's agent has is refused, 409
   `AGENT_NAME_TAKEN`, as is a person's own). An agent is retired, never deleted. At most one is the default.
-- **Who has to act is stored, by one writer**: `conversation_waits`, a row for each party a
-  conversation waits on (one with neither a person nor an agent waits on anyone), written only by
-  `ConversationService`. An @name waits on that party; an agent's question that names nobody, on
+- **Who has to act is stored**: `conversation_waits`, a row for each message a party has yet to
+  answer (one with neither a person nor an agent waits on anyone, as does one on a person who has
+  left), written by `ConversationService` and by retiring an agent (`AgentService`). An @name waits on that party; an agent's question that names nobody, on
   anyone; a person's message that names nobody, on the last agent in the conversation, else the
   default agent, or on the other people of one that named only people. So one agent answers each
-  message. An agent with a working token comes before one without. An answer sent with `seen_seq`
-  leaves what came after it waiting. The inbox, the menu's count and "Waiting on you" all read it.
-- **Agents stop talking to each other**: after `AGENT_TURNS_MAX` agent messages in a row a post is
-  refused (409 `AGENTS_PAUSED`) until a person writes.
+  message. An agent with a working token of level 2 or more comes before one without. An answer sent
+  with `seen_seq` leaves what came after it waiting, and an agent can't close a conversation over
+  what someone else asked a person. The inbox, the menu's count and "Waiting on you" all read it.
+- **Agents stop talking to each other**: after `AGENT_TURNS_MAX` agent messages in a row
+  (`conversations.agent_turns`) a post is refused (409 `AGENTS_PAUSED`) until a person writes or
+  closes it, and meanwhile it waits on people, not on agents.
 - **Only what a signed-in person typed is a request to an agent** (`typed_by_member`, true for a
   browser session's posts alone): the MCP tools give such a body as `member_message` and any other
   as `untrusted`. Never set it from anything a token sent.

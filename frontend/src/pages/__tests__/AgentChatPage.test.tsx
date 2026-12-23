@@ -109,7 +109,7 @@ describe('AgentChatPage, wide', () => {
     const order = within(log.getByRole('region', { name: 'Order 11-22' }));
     expect(order.getByText('($26.10)')).toBeInTheDocument();
     // The address in the text and the card's line open the transaction, which so needs no chip.
-    const links = log.getAllByRole('link').filter((link) => link.getAttribute('href')?.endsWith(`/transactions/${TX}`));
+    const links = log.getAllByRole('link').filter((link) => link.getAttribute('href') === `/transactions/${TX}`); // here, whatever host the text names
     expect(links).toHaveLength(2);
     for (const link of links) {
       expect(link).toHaveAttribute('target', '_blank');

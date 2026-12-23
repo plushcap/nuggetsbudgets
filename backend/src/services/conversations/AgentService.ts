@@ -36,7 +36,17 @@ export async function chatCaller(req: { user: { userId: number }; patId?: number
 }
 
 /** A token of the outer query's agent `a` that still works. */
-export const workingToken = sql`pat.agent_id = a.id AND pat.tenant_id = ${currentTenant} AND pat.revoked_at IS NULL AND pat.expires_at > now()`;
+const workingToken = sql`pat.agent_id = a.id AND pat.tenant_id = ${currentTenant} AND pat.revoked_at IS NULL AND pat.expires_at > now()`;
+
+/** Whether that agent can answer: a token of level 2 or more, counting a raise while it lasts. */
+export const canAnswer = sql<boolean>`EXISTS (SELECT 1 FROM personal_access_tokens pat WHERE ${workingToken}
+  AND CASE WHEN pat.raised_until > now() THEN pat.raised_level ELSE pat.access_level END >= 2)`;
+
+/** Whether user `u` may open the tenant: its members and its organization's admins, unless their account is locked. */
+export const mayOpenTenant = sql<boolean>`(NOT u.is_locked AND (
+  EXISTS (SELECT 1 FROM tenant_users tu WHERE tu.user_id = u.id AND tu.tenant_id = ${currentTenant})
+  OR EXISTS (SELECT 1 FROM organization_users ou JOIN tenants t ON t.organization_id = ou.organization_id
+              WHERE ou.user_id = u.id AND ou.is_admin AND t.id = ${currentTenant})))`;
 
 /** The caller of an agent list: their id, and whether they administer the tenant. */
 export interface AgentViewer {
@@ -84,14 +94,7 @@ export async function tenantPeople(userId: number, db: Kysely<DB> = getDb()): Pr
   const people = await db
     .selectFrom('users as u')
     .select(['u.id', 'u.uuid', personName('u').as('name')])
-    .where((eb) =>
-      eb.or([
-        eb('u.id', '=', userId),
-        sql<boolean>`EXISTS (SELECT 1 FROM tenant_users tu WHERE tu.user_id = u.id AND tu.tenant_id = ${currentTenant})`,
-        sql<boolean>`EXISTS (SELECT 1 FROM organization_users ou JOIN tenants t ON t.organization_id = ou.organization_id
-                              WHERE ou.user_id = u.id AND ou.is_admin AND t.id = ${currentTenant})`,
-      ])
-    )
+    .where((eb) => eb.or([eb('u.id', '=', userId), mayOpenTenant]))
     .where('u.is_locked', '=', false)
     .orderBy('u.id')
     .execute();
@@ -183,8 +186,8 @@ export async function updateAgent(uuid: string, input: AgentUpdateInput, viewer:
 }
 
 /**
- * Retire an agent: its name is free again, nothing waits on it, and its messages stay under its
- * name. Refused while it has a token that still works (409 AGENT_HAS_TOKENS).
+ * Retire an agent: its name is free again, what a person wrote to it waits on anyone instead, and
+ * its messages stay under its name. Refused while it has a token that still works (409 AGENT_HAS_TOKENS).
  */
 export async function retireAgent(uuid: string, viewer: AgentViewer): Promise<void> {
   await lockAgentNames(getDb());
@@ -193,6 +196,8 @@ export async function retireAgent(uuid: string, viewer: AgentViewer): Promise<vo
   const { rows } = await sql`SELECT 1 FROM agents a JOIN personal_access_tokens pat ON ${workingToken} WHERE a.id = ${agent.id} LIMIT 1`.execute(getDb());
   if (rows.length > 0) throw agentHasTokens();
   await getDb().updateTable('agents').set({ retired_at: sql<Date>`now()`, is_default: false }).where('id', '=', agent.id).execute();
+  await sql`UPDATE conversation_waits w SET agent_id = NULL FROM conversation_messages m
+     WHERE w.agent_id = ${agent.id} AND m.id = w.message_id AND m.author_kind = 'person'`.execute(getDb());
   await getDb().deleteFrom('conversation_waits').where('agent_id', '=', agent.id).execute();
 }
 

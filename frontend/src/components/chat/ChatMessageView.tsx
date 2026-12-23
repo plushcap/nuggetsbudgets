@@ -106,9 +106,15 @@ const DetailCard: React.FC<{ card: ChatCard; opens: ReadonlySet<string | null> }
           <Flex direction="column" minWidth="0">
             <Text size="2" weight="bold" className="break-words">
               {site ? (
-                <Link href={site} color="gray" highContrast underline="always" {...NEW_TAB}>
-                  {card.title}
-                </Link>
+                <>
+                  <Link href={site} color="gray" highContrast underline="always" {...NEW_TAB}>
+                    {card.title}
+                  </Link>{' '}
+                  {/* Whoever wrote the title chose the address too: where it goes is said. */}
+                  <Text color="gray" weight="regular" className={SMALL_TEXT}>
+                    {new URL(site).host}
+                  </Text>
+                </>
               ) : (
                 card.title
               )}

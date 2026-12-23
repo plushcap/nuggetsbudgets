@@ -56,8 +56,9 @@ export const chatRecordType = z.enum(CHAT_RECORD_TYPES);
 export type ChatRecordType = z.infer<typeof chatRecordType>;
 
 /** Why a conversation waits on someone. */
-export const CHAT_WAIT_REASONS = ['mention', 'question', 'message', 'reaction', 'agents_paused'] as const;
-export const chatWaitReason = z.enum(CHAT_WAIT_REASONS);
+export const CHAT_WAIT_REASONS = ['mention', 'question', 'message', 'reaction'] as const;
+/** Or agents have had their turns there, so a person writes next. */
+export const chatWaitReason = z.enum([...CHAT_WAIT_REASONS, 'agents_paused']);
 export type ChatWaitReason = z.infer<typeof chatWaitReason>;
 
 /** The lists the database checks too, by `table.column`. */
@@ -72,7 +73,10 @@ const ONLY_EMOJI = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component})+$/u;
 export const isEmoji = (text: string): boolean => text.length <= 32 && ONLY_EMOJI.test(text) && HAS_EMOJI.test(text);
 const emoji = z.string({ error: 'emoji must be an emoji' }).trim().refine(isEmoji, 'emoji must be an emoji');
 
-const cardText = (name: string) => z.string().trim().min(1, `${name} can’t be empty`).max(CHAT_CARD_TEXT_MAX, `${name} is up to ${CHAT_CARD_TEXT_MAX} characters`);
+/** Half an emoji, as text cut in the middle leaves: the database takes none. */
+const whole = (text: string) => text.replace(/\p{Surrogate}/gu, '\uFFFD');
+
+const cardText = (name: string) => z.string().transform(whole).pipe(z.string().trim().min(1, `${name} can’t be empty`).max(CHAT_CARD_TEXT_MAX, `${name} is up to ${CHAT_CARD_TEXT_MAX} characters`));
 const cardWebsite = z.string().transform((text, ctx) => {
   const result = websiteUrlProblem(text);
   if (result.url === null) {
@@ -109,7 +113,8 @@ export const chatCardSchema = z.object({
 export type ChatCard = z.infer<typeof chatCardSchema>;
 
 const messageFields = {
-  body: z.string({ error: 'body is required' }).trim().min(1, 'body is required').max(CHAT_BODY_MAX, `A message is up to ${CHAT_BODY_MAX} characters`),
+  // Composed, so a name typed as letters and accents is the name (mentionSpans).
+  body: z.string({ error: 'body is required' }).transform(whole).pipe(z.string().normalize('NFC').trim().min(1, 'body is required').max(CHAT_BODY_MAX, `A message is up to ${CHAT_BODY_MAX} characters`)),
   kind: chatMessageKind.default('message'),
   links: z.array(z.object({ type: chatRecordType, uuid: z.uuid() })).max(CHAT_LINKS_MAX, `A message links up to ${CHAT_LINKS_MAX} records`).optional(),
   cards: z.array(chatCardSchema).max(CHAT_CARDS_MAX, `A message has up to ${CHAT_CARDS_MAX} cards`).optional(),
@@ -128,7 +133,7 @@ export type ConversationCreateInput = z.infer<typeof conversationCreateSchema>;
  * How far the caller has read (`seq`, the conversation's `last_seq` it saw). What came after isn't
  * answered by this call, so the conversation still waits on them for it.
  */
-const seenSeq = z.number().int().min(0).optional();
+const seenSeq = z.number().int().min(0).max(2_147_483_647).optional();
 
 /** POST /api/conversations/:uuid/messages: a reply. */
 export const conversationReplySchema = z.strictObject({ ...messageFields, seen_seq: seenSeq });
@@ -306,38 +311,51 @@ export interface Mentionable {
   name: string;
 }
 
-/** What may stand before an `@` that names someone, besides the start: not a letter, as in an email address. */
-const BEFORE_NAME = '[\\s([{"\'“‘,;:/]';
-const NAME_BEFORE = new RegExp(BEFORE_NAME);
-const NAME_BEING = new RegExp(`(?:^|${BEFORE_NAME})@([^@\\n]{0,${AGENT_NAME_MAX}})$`);
-const NAME_AFTER = /[\p{L}\p{N}_]/u;
+const LETTER = /[\p{L}\p{N}]/u;
+/** What an email address may have before its `@` besides letters. */
+const EMAIL_MARK = /[._%+*~-]/;
+/** Whether the `@` at `at` may name someone: not one in an email address, where a letter comes before it. Marks alone (`**@Ana**`) are only marks. */
+function mayName(text: string, at: number): boolean {
+  let before = at - 1;
+  while (before >= 0 && EMAIL_MARK.test(text.charAt(before))) before--;
+  return before < 0 || !LETTER.test(text.charAt(before));
+}
+const NAME_BEING = new RegExp(`@([^@\\n]{0,${AGENT_NAME_MAX}})$`);
+/** The name goes on: letters after it, but not the `_` that ends `_@Ana_`. */
+const NAME_AFTER = /^_*[\p{L}\p{N}]/u;
+
+/** In lower case, each character in its place: one whose lower case is longer (`İ`) stays as it is. */
+const folded = (text: string): string => {
+  const lower = text.toLowerCase();
+  return lower.length === text.length ? lower : text.replace(/[^]/g, (char) => (char.toLowerCase().length === 1 ? char.toLowerCase() : char));
+};
 
 /**
  * Where `text` names someone with an `@`: the longest name that fits, else a first name only one of
- * them has. Of two with one name it is the first in `parties`, which so lists people before agents.
+ * them has. Of two with one name it is the first in `parties`, which so lists people before agents. An `@` in
+ * an email or a web address names nobody.
  */
 export function mentionSpans<T extends Mentionable>(text: string, parties: readonly T[]): { start: number; end: number; party: T }[] {
   const handles = new Map<string, T | null>();
   for (const party of parties) {
-    const name = party.name.toLowerCase();
+    const name = folded(party.name.normalize('NFC'));
     if (!handles.has(name)) handles.set(name, party);
   }
   const firsts = new Map<string, T | null>();
   for (const party of parties) {
-    const first = party.name.split(/\s+/)[0]?.toLowerCase() ?? '';
-    if (first && first !== party.name.toLowerCase()) firsts.set(first, firsts.has(first) ? null : party);
+    const name = folded(party.name.normalize('NFC'));
+    const first = name.split(/\s+/)[0] ?? '';
+    if (first && first !== name) firsts.set(first, firsts.has(first) ? null : party);
   }
   for (const [first, party] of firsts) if (!handles.has(first)) handles.set(first, party);
   const byLength = [...handles].sort(([a], [b]) => b.length - a.length);
 
   const spans: { start: number; end: number; party: T }[] = [];
-  const lower = text.toLowerCase();
-  // A character whose lower case is longer would shift the places: match only text that keeps them.
-  if (lower.length !== text.length) return spans;
+  const lower = folded(text);
+  const urls = urlSpans(text);
   for (let at = text.indexOf('@'); at !== -1; at = text.indexOf('@', at + 1)) {
-    const before = text[at - 1];
-    if (before !== undefined && !NAME_BEFORE.test(before)) continue;
-    const found = byLength.find(([handle]) => lower.startsWith(handle, at + 1) && !NAME_AFTER.test(text[at + 1 + handle.length] ?? ''));
+    if (!mayName(text, at) || urls.some((url) => at > url.start && at < url.end)) continue;
+    const found = byLength.find(([handle]) => lower.startsWith(handle, at + 1) && !NAME_AFTER.test(text.slice(at + 1 + handle.length, at + 9 + handle.length)));
     if (found?.[1]) spans.push({ start: at, end: at + 1 + found[0].length, party: found[1] });
   }
   return spans;
@@ -346,7 +364,7 @@ export function mentionSpans<T extends Mentionable>(text: string, parties: reado
 /** The name being typed after an `@` just before `caret`: where it starts, and its letters so far, in lower case. */
 export function mentionBeing(text: string, caret: number): { start: number; query: string } | null {
   const query = NAME_BEING.exec(text.slice(0, caret))?.[1];
-  return query === undefined ? null : { start: caret - query.length - 1, query: query.toLowerCase() };
+  return query === undefined || !mayName(text, caret - query.length - 1) ? null : { start: caret - query.length - 1, query: query.toLowerCase() };
 }
 
 /** Each kind of record's pages: `before` its uuid, `view` after it for the page that shows it, and `also` the others. */

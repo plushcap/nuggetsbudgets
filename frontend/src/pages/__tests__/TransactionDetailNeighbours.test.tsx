@@ -78,6 +78,8 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useCreateMerchantMutation: noop,
   };
 });
+// The chat's message box keeps its unsent words by who is signed in, and in which ledger.
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { uuid: 'josh' }, activeTenant: { uuid: 'home' } }) }));
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
 
 const Where = () => {

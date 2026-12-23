@@ -14,7 +14,7 @@ import {
 } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { present } from '../../utils/present.js';
-import { tenantPeople, listAgents, workingToken, type ChatCaller } from './AgentService.js';
+import { tenantPeople, canAnswer, listAgents, type ChatCaller } from './AgentService.js';
 import { agentOnly, agentsPaused, conversationMovedOn, conversationNotFound, keyReused, messageNotFound, waitingOnPerson } from './ConversationError.js';
 import { linkColumn, linkedRecords } from './chatRecords.js';
 import { callersWait, conversationDetail, conversationFields, messagesById, waitsOn } from './conversationRows.js';
@@ -27,12 +27,12 @@ import { callersWait, conversationDetail, conversationFields, messagesById, wait
  *   - a person's message that names nobody goes to the agent who is part of the conversation (the
  *     latest to write or be named), else to the default agent, and in a conversation people keep
  *     among themselves to the others in it. One agent, so two never answer at once, and one that
- *     can connect before one whose tokens have all ended;
+ *     can answer before one with no working token of level 2 or more;
  *   - a person's reaction to an agent's message goes to that agent.
  * It stops waiting on someone when they write, react to what it waits for, or say it is handled,
  * but for what came after they last read it (`seen_seq`).
- * After AGENT_TURNS_MAX agents' messages in a row it waits on a person to write, and agents post no
- * more.
+ * After AGENT_TURNS_MAX agents' messages in a row (conversations.agent_turns) it waits on a person
+ * to write, and agents post no more.
  *
  * Every write locks the conversation's row first, so its messages have one order. Queries run on
  * the request's tenant transaction (getDb(), RLS).
@@ -41,11 +41,13 @@ import { callersWait, conversationDetail, conversationFields, messagesById, wait
 interface LockedConversation {
   id: number;
   last_seq: number;
+  agent_turns: number;
   closed_at: Date | null;
 }
+const LOCKED = ['id', 'last_seq', 'agent_turns', 'closed_at'] as const;
 
 async function lockConversation(uuid: string): Promise<LockedConversation> {
-  const row = await getDb().selectFrom('conversations').select(['id', 'last_seq', 'closed_at']).where('uuid', '=', uuid).forUpdate().executeTakeFirst();
+  const row = await getDb().selectFrom('conversations').select(LOCKED).where('uuid', '=', uuid).forUpdate().executeTakeFirst();
   if (!row) throw conversationNotFound();
   return row;
 }
@@ -62,42 +64,30 @@ interface WaitTarget {
   agent_id?: number;
 }
 
-/** The conversation waits on `target`: one row each, which a later reason moves on and keeps the start of. */
-async function waitOn(conversationId: number, target: WaitTarget, reason: ChatWaitReason, messageId: number, seq: number): Promise<void> {
-  await getDb()
+/**
+ * The message just posted waits on `targets`. An agent retired while it was being written is no
+ * one to wait on: then it is anyone's.
+ */
+async function waitOn(conversationId: number, targets: readonly WaitTarget[], reason: ChatWaitReason, messageId: number, seq: number): Promise<void> {
+  if (targets.length === 0) return;
+  const db = getDb();
+  const agentIds = targets.flatMap((target) => target.agent_id ?? []);
+  const held = agentIds.length === 0 ? [] : await db.selectFrom('agents').select('id').where('id', 'in', agentIds).where('retired_at', 'is', null).orderBy('id').forKeyShare().execute();
+  const left = targets.filter((target) => target.agent_id === undefined || held.some((agent) => agent.id === target.agent_id));
+  await db
     .insertInto('conversation_waits')
-    .values({ conversation_id: conversationId, user_id: target.user_id ?? null, agent_id: target.agent_id ?? null, reason, message_id: messageId, from_seq: seq, seq })
-    .onConflict((oc) =>
-      oc.columns(['tenant_id', 'conversation_id', 'user_id', 'agent_id']).doUpdateSet(
-        // A reaction on top of something unanswered doesn't hide it.
-        reason === chatWaitReason.enum.reaction ? { seq } : { reason, message_id: messageId, seq }
-      )
-    )
+    .values((left.length > 0 ? left : [{}]).map((target: WaitTarget) => ({ conversation_id: conversationId, user_id: target.user_id ?? null, agent_id: target.agent_id ?? null, reason, message_id: messageId, seq })))
     .execute();
 }
 
 /**
- * The conversation no longer waits on the caller (a person answers anyone's wait for all), unless
- * something came after what they have read (`seenSeq`): then it waits on them for that. Agents who
- * had their turns still wait for a person to write.
+ * The conversation no longer waits on the caller (a person answers anyone's wait for all), but for
+ * what came after they last read it (`seenSeq`).
  */
 async function stopWaitingOn(conversationId: number, caller: ChatCaller, seenSeq?: number): Promise<void> {
-  const db = getDb();
-  let answered = db.deleteFrom('conversation_waits as w').where('w.conversation_id', '=', conversationId).where(callersWait(caller)).where('w.reason', '<>', chatWaitReason.enum.agents_paused);
+  let answered = getDb().deleteFrom('conversation_waits as w').where('w.conversation_id', '=', conversationId).where(callersWait(caller));
   if (seenSeq !== undefined) answered = answered.where('w.seq', '<=', seenSeq);
   await answered.execute();
-  if (seenSeq === undefined) return;
-  await sql`UPDATE conversation_waits w SET from_seq = GREATEST(w.from_seq, ${seenSeq}::int + 1)
-     WHERE w.conversation_id = ${conversationId} AND ${callersWait(caller)}`.execute(db);
-}
-
-/** How many messages agents have posted since a person last wrote. */
-async function agentTurns(conversationId: number): Promise<number> {
-  const { rows } = await sql<{ turns: number }>`
-    SELECT count(*)::int AS turns FROM conversation_messages
-     WHERE conversation_id = ${conversationId} AND author_kind = 'agent'
-       AND seq > COALESCE((SELECT max(seq) FROM conversation_messages WHERE conversation_id = ${conversationId} AND author_kind = 'person'), 0)`.execute(getDb());
-  return present(rows[0], 'a count of messages').turns;
 }
 
 /** Who a person's message that names nobody is for (above), before it is posted. */
@@ -107,11 +97,11 @@ async function unnamedTargets(conversationId: number, caller: ChatCaller): Promi
     SELECT x.user_id, m.seq = 1 AS first FROM conversation_message_mentions x JOIN conversation_messages m ON m.id = x.message_id
      WHERE m.conversation_id = ${conversationId} AND x.user_id IS NOT NULL`.execute(db);
   const amongPeople = named.some((row) => row.first);
-  // Those in the conversation, the latest first; then the default; then, when neither can connect
+  // Those in the conversation, the latest first; then the default; then, when neither can answer
   // any more, another that can, or nobody would ever read it.
   const { rows: agents } = await sql<{ id: number }>`
     SELECT a.id FROM agents a
-      CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM personal_access_tokens pat WHERE ${workingToken}) AS connected) can
+      CROSS JOIN LATERAL (SELECT ${canAnswer} AS answers) can
       LEFT JOIN (
         SELECT agent_id, max(seq) AS seq FROM (
           SELECT agent_id, seq FROM conversation_messages WHERE conversation_id = ${conversationId} AND agent_id IS NOT NULL
@@ -120,8 +110,8 @@ async function unnamedTargets(conversationId: number, caller: ChatCaller): Promi
            WHERE m.conversation_id = ${conversationId} AND x.agent_id IS NOT NULL
         ) took GROUP BY agent_id
       ) part ON part.agent_id = a.id
-     WHERE a.retired_at IS NULL AND (part.seq IS NOT NULL OR (${!amongPeople}::boolean AND (a.is_default OR can.connected)))
-     ORDER BY can.connected DESC, part.seq DESC NULLS LAST, a.is_default DESC, a.id LIMIT 1`.execute(db);
+     WHERE a.retired_at IS NULL AND (part.seq IS NOT NULL OR (${!amongPeople}::boolean AND (a.is_default OR can.answers)))
+     ORDER BY can.answers DESC, part.seq DESC NULLS LAST, a.is_default DESC, a.id LIMIT 1`.execute(db);
   if (agents[0]) return [{ agent_id: agents[0].id }];
   const wrote = await db.selectFrom('conversation_messages').select('author_user_id').distinct().where('conversation_id', '=', conversationId).where('author_user_id', 'is not', null).execute();
   const others = new Set([...named.map((row) => row.user_id), ...wrote.flatMap((row) => row.author_user_id ?? [])]);
@@ -132,8 +122,7 @@ async function unnamedTargets(conversationId: number, caller: ChatCaller): Promi
 /** Write one message in a conversation this transaction holds, and move who it waits on. */
 async function post(conversation: LockedConversation, caller: ChatCaller, input: ConversationReplyInput): Promise<void> {
   const db = getDb();
-  const turns = caller.kind === 'agent' ? await agentTurns(conversation.id) : 0;
-  if (turns >= AGENT_TURNS_MAX) throw agentsPaused();
+  if (caller.kind === 'agent' && conversation.agent_turns >= AGENT_TURNS_MAX) throw agentsPaused();
 
   const people = await tenantPeople(caller.userId);
   const agents = await db.selectFrom('agents').select(['id', 'uuid', 'name']).where('retired_at', 'is', null).orderBy('id').execute();
@@ -193,20 +182,16 @@ async function post(conversation: LockedConversation, caller: ChatCaller, input:
   }
 
   await stopWaitingOn(conversation.id, caller, input.seen_seq);
-  if (caller.kind === 'person') {
-    await db.deleteFrom('conversation_waits').where('conversation_id', '=', conversation.id).where('reason', '=', chatWaitReason.enum.agents_paused).execute();
-  }
   const reason =
     input.kind === chatMessageKind.enum.question ? chatWaitReason.enum.question : mentions.length > 0 ? chatWaitReason.enum.mention : chatWaitReason.enum.message;
-  for (const target of targets) await waitOn(conversation.id, target, reason, message.id, seq);
-  const paused = turns + 1 === AGENT_TURNS_MAX;
-  if (caller.kind === 'agent' && paused) await waitOn(conversation.id, {}, chatWaitReason.enum.agents_paused, message.id, seq);
+  await waitOn(conversation.id, targets, reason, message.id, seq);
+  const turns = caller.kind === 'agent' ? conversation.agent_turns + 1 : 0;
 
   // A person writing opens a closed conversation again, and so does an agent that needs someone.
-  const reopens = caller.kind === 'person' || targets.length > 0 || paused;
+  const reopens = caller.kind === 'person' || targets.length > 0 || turns >= AGENT_TURNS_MAX;
   await db
     .updateTable('conversations')
-    .set({ last_seq: seq, last_activity_at: sql<Date>`now()`, ...(reopens ? { closed_at: null, closed_by_user_id: null, closed_by_agent_id: null } : {}) })
+    .set({ last_seq: seq, agent_turns: turns, last_activity_at: sql<Date>`now()`, ...(reopens ? { closed_at: null, closed_by_user_id: null, closed_by_agent_id: null } : {}) })
     .where('id', '=', conversation.id)
     .execute();
 }
@@ -238,7 +223,7 @@ export async function startConversation(input: ConversationCreateInput, caller: 
   const conversation = await getDb()
     .insertInto('conversations')
     .values({ topic: topic ?? null })
-    .returning(['id', 'last_seq', 'closed_at'])
+    .returning(LOCKED)
     .executeTakeFirstOrThrow();
   await post(conversation, caller, message);
   return conversationDetail(conversation.id, caller);
@@ -271,10 +256,9 @@ export async function reactToMessage(uuid: string, input: ConversationReactionIn
     let mine = db.deleteFrom('conversation_message_reactions').where('message_id', '=', message.id).where('emoji', '=', input.emoji);
     mine = caller.kind === 'agent' ? mine.where('agent_id', '=', caller.agentId) : mine.where('user_id', '=', caller.userId);
     await mine.execute();
-    // The agent has nothing to see once the last reaction it was waiting to read is gone.
-    await sql`DELETE FROM conversation_waits w WHERE w.conversation_id = ${conversation.id} AND w.reason = 'reaction'
-      AND NOT EXISTS (SELECT 1 FROM conversation_message_reactions r JOIN conversation_messages m ON m.id = r.message_id
-                       WHERE m.conversation_id = w.conversation_id AND m.agent_id = w.agent_id AND r.user_id IS NOT NULL AND r.created_at >= w.created_at)`.execute(db);
+    // The agent has nothing to see on it once the last reaction of a person is gone.
+    await sql`DELETE FROM conversation_waits w WHERE w.message_id = ${message.id} AND w.reason = 'reaction'
+      AND NOT EXISTS (SELECT 1 FROM conversation_message_reactions r WHERE r.message_id = w.message_id AND r.user_id IS NOT NULL)`.execute(db);
     return conversationDetail(conversation.id, caller);
   }
 
@@ -287,13 +271,14 @@ export async function reactToMessage(uuid: string, input: ConversationReactionIn
   if (added.length > 0) {
     const seq = conversation.last_seq + 1;
     await db.updateTable('conversations').set({ last_seq: seq }).where('id', '=', conversation.id).execute();
-    // A reaction answers what asked for one: the message it is on, and any before it. Not agents
-    // waiting for a person, who has to write.
-    await sql`DELETE FROM conversation_waits w USING conversation_messages asked
-       WHERE w.conversation_id = ${conversation.id} AND asked.id = w.message_id AND asked.seq <= ${message.seq} AND w.reason <> 'agents_paused'
-         AND ${callersWait(caller)}`.execute(db);
+    // A reaction answers the message it is on and what came before that, nothing later.
+    await stopWaitingOn(conversation.id, caller, message.seq);
     if (caller.kind === 'person' && message.agent_id !== null) {
-      await waitOn(conversation.id, { agent_id: message.agent_id }, chatWaitReason.enum.reaction, message.id, seq);
+      await db
+        .insertInto('conversation_waits')
+        .values({ conversation_id: conversation.id, agent_id: message.agent_id, reason: chatWaitReason.enum.reaction, message_id: message.id, seq })
+        .onConflict((oc) => oc.columns(['tenant_id', 'message_id', 'agent_id']).where('agent_id', 'is not', null).doUpdateSet({ seq }))
+        .execute();
     }
   }
   return conversationDetail(conversation.id, caller);
@@ -323,18 +308,21 @@ export async function setClosed(uuid: string, { closed, seen_seq: seenSeq }: Con
     if (caller.kind === 'agent') {
       const { rows } = await sql`
         SELECT 1 FROM conversation_waits w JOIN conversation_messages m ON m.id = w.message_id
-         WHERE w.conversation_id = ${conversation.id} AND w.agent_id IS NULL
-           AND (m.agent_id IS DISTINCT FROM ${caller.agentId} OR w.reason = 'agents_paused') LIMIT 1`.execute(db);
-      if (rows.length > 0) throw waitingOnPerson();
+         WHERE w.conversation_id = ${conversation.id} AND w.agent_id IS NULL AND m.agent_id IS DISTINCT FROM ${caller.agentId} LIMIT 1`.execute(db);
+      if (rows.length > 0 || conversation.agent_turns >= AGENT_TURNS_MAX) throw waitingOnPerson();
       await stopWaitingOn(conversation.id, caller);
     }
-    // Agents who had their turns can't answer each other here any more: only a person's words still wait on them.
-    await sql`DELETE FROM conversation_waits w USING conversation_messages m WHERE m.id = w.message_id AND w.conversation_id = ${conversation.id} AND w.reason <> 'reaction'
-      AND m.author_kind = 'agent' AND EXISTS (SELECT 1 FROM conversation_waits p WHERE p.conversation_id = w.conversation_id AND p.reason = 'agents_paused')`.execute(db);
+    // A person ends what agents still wanted of each other once they had their turns. A person's own
+    // words still wait on them, and they may answer those.
+    const ended = caller.kind === 'person' && conversation.agent_turns >= AGENT_TURNS_MAX;
+    if (ended) {
+      await sql`DELETE FROM conversation_waits w USING conversation_messages m
+         WHERE w.conversation_id = ${conversation.id} AND m.id = w.message_id AND m.author_kind = 'agent' AND w.reason <> 'reaction'`.execute(db);
+    }
     await db.deleteFrom('conversation_waits').where('conversation_id', '=', conversation.id).where('agent_id', 'is', null).execute();
     await db
       .updateTable('conversations')
-      .set({ closed_at: sql<Date>`now()`, ...(caller.kind === 'agent' ? { closed_by_agent_id: caller.agentId } : { closed_by_user_id: caller.userId }) })
+      .set({ closed_at: sql<Date>`now()`, ...(ended ? { agent_turns: 0 } : {}), ...(caller.kind === 'agent' ? { closed_by_agent_id: caller.agentId } : { closed_by_user_id: caller.userId }) })
       .where('id', '=', conversation.id)
       .execute();
   } else if (!closed && conversation.closed_at !== null) {
@@ -358,36 +346,33 @@ export async function agentInbox(caller: ChatCaller): Promise<ChatInbox> {
   if (caller.kind !== 'agent') throw agentOnly();
   const db = getDb();
   const [agent] = await listAgents({ userId: caller.userId, isAdmin: false }, caller.agentId);
-  const { rows: waits } = await sql<{ conversation_id: number; reason: string; from_seq: number; created_at: Date }>`
-    SELECT w.conversation_id, w.reason, w.from_seq, w.created_at FROM conversation_waits w JOIN conversations c ON c.id = w.conversation_id
+  const { rows: waits } = await sql<{ conversation_id: number; since: Date; from_seq: number | null; message_ids: number[] }>`
+    SELECT w.conversation_id, min(w.created_at) AS since, min(w.seq) FILTER (WHERE w.reason <> 'reaction') AS from_seq, array_agg(w.message_id) AS message_ids
+      FROM conversation_waits w JOIN conversations c ON c.id = w.conversation_id
      WHERE ${callersWait(caller)} AND ${waitsOn(caller)}
-     ORDER BY w.created_at, w.id`.execute(db);
+     GROUP BY w.conversation_id ORDER BY since, min(w.id)`.execute(db);
   const page = waits.slice(0, INBOX_PAGE);
   const ids = page.map((wait) => wait.conversation_id);
   const fields = await conversationFields(ids, caller);
-  const { rows } = await sql<{ id: number; conversation_id: number; seq: number; agent_id: number | null; reacted: boolean }>`
-    SELECT m.id, m.conversation_id, m.seq, m.agent_id,
-           m.agent_id IS NOT DISTINCT FROM w.agent_id AND EXISTS (
-             SELECT 1 FROM conversation_message_reactions r WHERE r.message_id = m.id AND r.user_id IS NOT NULL AND r.created_at >= w.created_at) AS reacted
-      FROM conversation_messages m JOIN conversation_waits w ON w.conversation_id = m.conversation_id AND ${callersWait(caller)}
-     WHERE m.conversation_id = ANY (${ids}::int[]) ORDER BY m.seq`.execute(db);
+  const rows = ids.length === 0 ? [] : await db.selectFrom('conversation_messages').select(['id', 'conversation_id', 'seq', 'agent_id']).where('conversation_id', 'in', ids).orderBy('seq').execute();
   const shownOf = new Map(
-    page.map(({ conversation_id: id, from_seq: fromSeq }) => {
+    page.map(({ conversation_id: id, from_seq: fromSeq, message_ids: asked }) => {
       const own = rows.filter((row) => row.conversation_id === id);
-      const since = own.findIndex((row) => row.seq >= fromSeq);
       const lastOwn = own.map((row) => row.agent_id).lastIndexOf(caller.agentId);
-      const from = Math.max(since === -1 ? lastOwn : Math.min(since, lastOwn), own.length - INBOX_MESSAGES, 0);
-      const shown = own.filter((row, index) => index === 0 || index >= from || row.reacted).map((row) => row.id);
+      const since = fromSeq === null ? lastOwn : Math.min(own.findIndex((row) => row.seq >= fromSeq), lastOwn);
+      const from = Math.max(since, own.length - INBOX_MESSAGES, 0);
+      const shown = own.filter((row, index) => index === 0 || index >= from || asked.includes(row.id)).map((row) => row.id);
       return [id, { shown, earlier: own.length - shown.length }];
     })
   );
   const messages = await messagesById([...shownOf.values()].flatMap(({ shown }) => shown), caller);
   const inbox = page.map((wait): ChatInbox['inbox'][number] => {
     const { shown, earlier } = present(shownOf.get(wait.conversation_id), 'a conversation’s messages');
+    const conversation = present(fields.get(wait.conversation_id), 'a conversation');
     return {
-      ...present(fields.get(wait.conversation_id), 'a conversation'),
-      reason: chatWaitReason.parse(wait.reason),
-      since: wait.created_at.toISOString(),
+      ...conversation,
+      reason: present(conversation.waiting.find(({ party }) => party?.uuid === agent?.uuid), 'why it waits').reason,
+      since: wait.since.toISOString(),
       messages: shown.map((id) => present(messages.get(id), 'a message')),
       earlier_messages: earlier,
     };

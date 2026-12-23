@@ -103,6 +103,8 @@ vi.mock('react-router-dom', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-router-dom')>();
   return { ...actual, useNavigate: () => vi.fn(), useParams: () => ({ uuid: PARENT_UUID }) };
 });
+// The chat's message box keeps its unsent words by who is signed in, and in which ledger.
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { uuid: 'josh' }, activeTenant: { uuid: 'home' } }) }));
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
 import toast from 'react-hot-toast';
 
