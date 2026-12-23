@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { registerTools, type Tool, type ToolContext } from './helpers.js';
 import { TASK_TOOLS } from './tasks.js';
 import { TRANSACTION_TOOLS } from './transactions.js';
@@ -13,7 +13,7 @@ import { TAG_RULE_TOOLS } from './tagRules.js';
 import { BUDGET_MATCHING_RULE_TOOLS } from './budget_matching_rules.js';
 import { TRANSFER_TOOLS } from './transfers.js';
 import { INVESTMENT_TOOLS } from './investments.js';
-import { ANNOTATION_TOOLS } from './annotations.js';
+import { CONVERSATION_TOOLS } from './conversations.js';
 import { NOTIFICATION_TOOLS } from './notifications.js';
 import { SETTINGS_TOOLS } from './settings.js';
 import { RETIREMENT_TOOLS } from './retirement.js';
@@ -38,7 +38,7 @@ export const TOOL_AREAS: readonly { readonly area: string; readonly tools: reado
   { area: 'Budget matching rules', tools: BUDGET_MATCHING_RULE_TOOLS },
   { area: 'Transfers', tools: TRANSFER_TOOLS },
   { area: 'Investments', tools: INVESTMENT_TOOLS },
-  { area: 'Annotations', tools: ANNOTATION_TOOLS },
+  { area: 'Agent Chat', tools: CONVERSATION_TOOLS },
   { area: 'Notifications', tools: NOTIFICATION_TOOLS },
   { area: 'Settings', tools: SETTINGS_TOOLS },
   { area: 'Retirement', tools: RETIREMENT_TOOLS },

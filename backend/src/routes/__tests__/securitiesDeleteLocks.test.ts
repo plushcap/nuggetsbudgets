@@ -30,7 +30,6 @@ vi.mock('../../db/withTenant.js', async (importOriginal) => {
 import request from 'supertest';
 import express, { type Express } from 'express';
 import type { PoolClient } from 'pg';
-import { createAnnotationsRoutes } from '../annotations.js';
 import { createInvestmentsRoutes } from '../investments.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { PriceIngestService } from '../../services/investments/PriceIngestService.js';
@@ -40,9 +39,9 @@ import type { PriceProviderClient } from '../../services/investments/PriceProvid
  * The securities deletes, against writes that hold their rows (the shape the
  * pass-through cleanup was fixed for):
  *
- * - POST /securities/bulk-delete took its rows as it scanned them. Against a manual resolve of
- *   notes on two of them (which locks its subjects in id order, FOR KEY SHARE), holding the
- *   higher one it waited for the lower one the resolve held, while the resolve waited for the
+ * - POST /securities/bulk-delete took its rows as it scanned them. Against notes
+ *   written on two of them (whose inserts lock their subjects, FOR KEY SHARE), holding the
+ *   higher one it waited for the lower one the write held, while the write waited for the
  *   higher one: a deadlock, which Postgres broke by failing one of them.
  * - DELETE /securities/:uuid and the bulk delete checked "not held" in the statement that
  *   deleted. A buy of the security under way (its lot's foreign key holds the security FOR KEY
@@ -54,7 +53,7 @@ import type { PriceProviderClient } from '../../services/investments/PriceProvid
  *
  * The race is set up from a third connection, as in deletesLockInIdOrder.test.ts: it holds the
  * lower row FOR KEY SHARE (as an insert with a foreign key to it would), so the delete waits
- * there; the resolve then takes the lower row (a key share waits for no other) and goes for
+ * there; the write then takes the lower row (a key share waits for no other) and goes for
  * the higher one. The rows are written higher id first, so a delete that scans the table
  * meets the higher one first.
  */
@@ -67,7 +66,6 @@ describe('securities deletes lock their rows in id order', () => {
     app = express();
     app.use(express.json());
     app.use(tenant.context());
-    app.use('/api/annotations', createAnnotationsRoutes());
     app.use('/api/investments', createInvestmentsRoutes());
   });
 
@@ -106,15 +104,25 @@ describe('securities deletes lock their rows in id order', () => {
     return { ids, uuids: [uuidOf(ids[0]), uuidOf(ids[1])] as [string, string] };
   };
 
-  it('the bulk delete takes them in id order: neither it nor a resolve of their notes answers a server error', async () => {
+  it('the bulk delete takes them in id order: neither it nor a write of notes on them fails', async () => {
     const { ids, uuids } = await twoSecurities('BLK');
-    await query(
-      `INSERT INTO annotations (subject_type, subject_id, kind, body) VALUES ('security', $1, 'question', 'Lower?'), ('security', $2, 'question', 'Higher?')`,
-      ids
-    );
+    const writeNotes = async (): Promise<unknown> => {
+      const writer = await tenant.pool.connect();
+      try {
+        await writer.query('BEGIN');
+        for (const id of ids) await writer.query(`INSERT INTO annotations (subject_type, subject_id, kind, body) VALUES ('security', $1, 'note', 'On it')`, [id]);
+        await writer.query('COMMIT');
+        return null;
+      } catch (err) {
+        await writer.query('ROLLBACK');
+        return err;
+      } finally {
+        writer.release();
+      }
+    };
     const gate: PoolClient = await tenant.pool.connect();
     let removing: Promise<request.Response> | undefined;
-    let resolving: Promise<request.Response> | undefined;
+    let writing: Promise<unknown> | undefined;
     try {
       await gate.query('BEGIN');
       const gatePid = await pidOf(gate);
@@ -123,24 +131,18 @@ describe('securities deletes lock their rows in id order', () => {
       removing = request(app).post('/api/investments/securities/bulk-delete').send({ uuids: [uuids[1], uuids[0]] }).then((res) => res);
       await waitUntil(async () => (await blockedBy(gatePid)).length > 0);
       const removerPid = (await blockedBy(gatePid))[0]!;
-      let resolved = false;
-      resolving = request(app)
-        .post('/api/annotations/manual-resolve')
-        .send({ scope: 'all' })
-        .then((res) => {
-          resolved = true;
-          return res;
-        });
-      // The resolve either goes through (the delete holds none of its rows) or waits for the
+      let written = false;
+      writing = writeNotes().finally(() => (written = true));
+      // The write either goes through (the delete holds none of its rows) or waits for the
       // delete at the higher row (it holds that one).
-      await waitUntil(async () => resolved || (await blockedBy(removerPid)).length > 0);
+      await waitUntil(async () => written || (await blockedBy(removerPid)).length > 0);
     } finally {
       await gate.query('COMMIT').catch(() => undefined);
       gate.release();
     }
-    const [removed, resolvedRes] = await Promise.all([removing!, resolving!]);
+    const [removed, writeError] = await Promise.all([removing!, writing!]);
 
-    expect(resolvedRes.status, JSON.stringify(resolvedRes.body)).toBe(200);
+    expect(writeError).toBeNull();
     expect(removed.status, JSON.stringify(removed.body)).toBe(200);
     expect(removed.body).toMatchObject({ deleted: 2, skipped: [] });
     expect(await remaining(ids)).toEqual([]);

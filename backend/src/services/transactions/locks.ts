@@ -92,9 +92,9 @@ export function lockingTransactions<T>(lock: () => Promise<T>, { nothing = 'save
  * Run `lock`, a statement that locks, in id order, the rows a delete of several is about to
  * delete (the budget-period delete, the unused-merchants and pass-through-securities
  * cleanups). A delete alone takes its rows in the order it scans them; a note written on two
- * of them (a manual resolve, which locks its subjects in id order) could hold one the delete
- * waited for while it waited for one the delete had taken: a deadlock, which Postgres broke by
- * failing one of them (the delete with a 500, or the resolve with a 409). Locked first, in id
+ * of them, or a chat message that links to both (its links lock their records in id order), could
+ * hold one the delete waited for while it waited for one the delete had taken: a deadlock, which
+ * Postgres broke by failing one of them (the delete with a 500, or the message with a 409). Locked first, in id
  * order, the delete waits at the first row they share, holding none after it. A wait past
  * the pool's lock_timeout, or a deadlock with a write outside the app, is a 409 RECORD_BUSY
  * to try again, nothing deleted (the error aborted the request's transaction, which the
@@ -165,30 +165,6 @@ const REFERENCED_LABELS: Record<ReferencedType, string> = {
 };
 
 /**
- * The order a write locks the subjects of its tags or notes in: the database's own order
- * as it inserts them, lock_referenced_subjects' table order, then the transactions
- * (lock_referenced_transactions, whose trigger fires after it: triggers fire in name
- * order). A table at a time, each in id order.
- */
-const REFERENCE_LOCK_ORDER: readonly ReferencedType[] = [
-  'account',
-  'budget_item',
-  'budget_period_item',
-  'category',
-  'merchant',
-  'security',
-  'tag',
-  'transaction',
-];
-
-/**
- * Whether `type` is a subject type a tag or a note can be written on today. A row may keep
- * another, a legacy value from before check_known_or_unchanged, which refuses a new row of
- * it: such a note can be edited, resolved or dismissed, but takes no reply.
- */
-export const isReferencedType = (type: string): type is ReferencedType => Object.hasOwn(REFERENCED_TABLES, type);
-
-/**
  * Lock the rows `ids` of a subject type for a tag or a note put on them, changed or taken
  * off: FOR KEY SHARE, in id order, as {@link lockTransactionsForReference}
  * locks transactions (which this calls for them). A delete under way is waited for, and its
@@ -212,20 +188,4 @@ export async function lockRowsForReference(type: ReferencedType, ids: readonly n
     { logger, message: 'A tag or note write could not lock its subject in time; nothing saved', fields: { subjectType: type } }
   );
   return rows.map((row) => row.id);
-}
-
-/**
- * {@link lockRowsForReference} for the subjects of several notes (or tags) at once, in
- * {@link REFERENCE_LOCK_ORDER}: answers the ones still there. One of a type this doesn't
- * know (a legacy value check_known_or_unchanged kept) has no table to lock, and is answered
- * as it is, as before v2.0.0: the caller decides what it may do with it (a reply on one is
- * refused by the database, {@link isReferencedType}).
- */
-export async function lockSubjectsForReference<T extends { subject_type: string; subject_id: number }>(subjects: readonly T[]): Promise<T[]> {
-  const locked = new Map<string, Set<number>>();
-  for (const type of REFERENCE_LOCK_ORDER) {
-    const ids = [...new Set(subjects.filter((s) => s.subject_type === type).map((s) => s.subject_id))];
-    if (ids.length > 0) locked.set(type, new Set(await lockRowsForReference(type, ids)));
-  }
-  return subjects.filter((s) => !isReferencedType(s.subject_type) || locked.get(s.subject_type)!.has(s.subject_id));
 }

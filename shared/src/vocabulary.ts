@@ -427,25 +427,6 @@ export const LOAN_KIND_LABELS: VocabularyLabels<typeof LOAN_KINDS> = {
   other: 'Other',
 };
 
-export const ANNOTATION_KIND_LABELS: VocabularyLabels<typeof ANNOTATION_KINDS> = {
-  reasoning: 'Reasoning',
-  question: 'Question',
-  answer: 'Answer',
-  observation: 'Observation',
-  decision: 'Decision',
-  flag: 'Flag',
-  correction: 'Correction',
-  note: 'Note',
-};
-
-export const ANNOTATION_STATUS_LABELS: VocabularyLabels<typeof ANNOTATION_STATUSES> = {
-  open: 'Open',
-  answered: 'Answered',
-  resolved: 'Resolved',
-  dismissed: 'Dismissed',
-  acknowledged: 'Acknowledged',
-};
-
 export const SECURITY_TYPE_LABELS: VocabularyLabels<typeof SECURITY_TYPES> = {
   stock: 'Stock',
   etf: 'ETF',

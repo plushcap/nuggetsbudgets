@@ -1,19 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { annotationAuthorKind, annotationSubjectType } from '@nuggets/shared';
 import type { Account, BudgetItem, BudgetPeriod, Transaction, User } from '../services/api';
-import { getAnnotationThreads } from '../services/api/annotations';
 import {
-  annotationKeys,
   useAccountsQuery,
   useBudgetItemsQuery,
   useBudgetPeriodsQuery,
+  useLinkedRecordsQuery,
   usePaginatedTransactionsQuery,
   useUsersQuery,
 } from './queries';
 import type { TransactionFilters } from '../components/SharedTransactionFilter';
-import type { TransactionNoteMark } from '../components/transactions/transactionRows';
+import type { TransactionChatMark } from '../components/transactions/transactionRows';
 import { useAuth } from '../contexts/AuthContext';
 import { buildTransactionFilterParams, parseUrlFilters } from '../utils/transactionFilterParams';
 import { periodKey } from '../utils/budgetPeriods';
@@ -84,8 +81,8 @@ export interface TransactionListPage {
   users: User[];
   accounts: Account[];
   currentUserId: number | null;
-  /** The open notes on the ledger's transactions (its 200 newest threads), by transaction. */
-  openNotes: ReadonlyMap<string, TransactionNoteMark>;
+  /** The open conversations that link to the ledger's transactions, by transaction uuid. */
+  openChats: ReadonlyMap<string, TransactionChatMark>;
 }
 
 /** A filter's value as the address holds it, or null when it is the list's default (and so left out). */
@@ -94,9 +91,6 @@ const urlValue = (value: unknown, fallback: unknown): string | null => {
   if (empty(value) ? empty(fallback) : value === fallback) return null;
   return empty(value) ? '' : String(value);
 };
-
-/** The open threads the rows are marked from: as many as the API gives at once. */
-const OPEN_THREADS = { status: 'open', limit: 200 } as const;
 
 /**
  * The state of a page that lists the ledger's transactions (Transactions, Tasks): its filters
@@ -233,24 +227,12 @@ export function useTransactionListPage({
   };
   const clearSelection = () => setSelected(new Set());
 
-  // The open notes, to mark the rows that have one. A list that can't be read marks none.
-  const threadsQuery = useQuery({
-    queryKey: annotationKeys.threads(OPEN_THREADS),
-    queryFn: () => getAnnotationThreads(OPEN_THREADS),
-    meta: { suppressErrorToast: true },
-  });
-  const openNotes = useMemo(() => {
-    const notes = new Map<string, TransactionNoteMark>();
-    for (const thread of threadsQuery.data?.threads ?? []) {
-      if (thread.subject_type !== annotationSubjectType.enum.transaction || !thread.subject_uuid) continue;
-      const mark = notes.get(thread.subject_uuid);
-      notes.set(thread.subject_uuid, {
-        count: (mark?.count ?? 0) + 1,
-        fromAgent: (mark?.fromAgent ?? false) || thread.author_kind === annotationAuthorKind.enum.agent,
-      });
-    }
-    return notes;
-  }, [threadsQuery.data]);
+  // The open conversations, to mark the rows they link to. A list that can't be read marks none.
+  const linkedQuery = useLinkedRecordsQuery('transaction');
+  const openChats = useMemo(
+    () => new Map<string, TransactionChatMark>((linkedQuery.data ?? []).map((each) => [each.record_uuid, { count: each.open, fromAgent: each.from_agent, conversationUuid: each.conversation_uuid }])),
+    [linkedQuery.data],
+  );
 
   const filtered =
     budgetPeriodId !== null ||
@@ -280,6 +262,6 @@ export function useTransactionListPage({
     users,
     accounts,
     currentUserId,
-    openNotes,
+    openChats,
   };
 }

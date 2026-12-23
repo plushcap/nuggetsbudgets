@@ -105,12 +105,12 @@ export const PERSONAL_ACCESS_TOKEN_DEFAULT_LIFETIME = '365d' satisfies (typeof P
 const TENANT_NEEDED = 'A tenant is required for the token';
 
 /**
- * POST /api/auth/mcp-token body: a label (trimmed, at most 100 characters; 'mcp' when there
- * is none), a lifetime (365 days when not given), an access level (0 for Off, or 1 to 4; 1 when
+ * POST /api/auth/mcp-token body: a label (trimmed; the name of the agent the token
+ * posts as in Agent Chat, which the server gives it when there is none), a lifetime (365 days when not given), an access level (0 for Off, or 1 to 4; 1 when
  * not given) and the ledger the token is pinned to, by uuid.
  */
 export const mcpTokenCreateSchema = z.object({
-  label: z.unknown().optional().transform((label) => (typeof label === 'string' && label.trim() ? label.trim().slice(0, 100) : 'mcp')),
+  label: z.unknown().optional().transform((label) => (typeof label === 'string' && label.trim() ? label.trim() : undefined)),
   expiresIn: z
     .enum(PERSONAL_ACCESS_TOKEN_LIFETIMES, { error: `expiresIn must be one of ${PERSONAL_ACCESS_TOKEN_LIFETIMES.join(', ')}` })
     .nullish()

@@ -1,15 +1,6 @@
 import React from 'react';
 import { Flex, Text } from '@radix-ui/themes';
-
-/** The initials of a name: "Alex Rivera" → "AR", "Sam" → "S". */
-export const initialsOf = (name: string): string =>
-  name
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => word[0]?.toUpperCase() ?? '')
-    .join('');
+import { initialsOf } from '../../utils/initials';
 
 // The household's first person in the theme's gold, the next in blue, by their place in the plan.
 const FILLS = ['bg-[var(--accent-7)]', 'bg-[var(--blue-6)]', 'bg-[var(--green-6)]', 'bg-[var(--gray-6)]'] as const;

@@ -351,7 +351,7 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
     title: 'Delete a transaction',
     description:
       'Delete a transaction by its uuid, only when the user asked for it; it can’t be undone. ' +
-      'Its splits, and the other side of a transfer, payment or savings move, go with it, as do its tags, category, annotations, attachments (one that is also on something else, such as a merchant, stays there) and links (a bill’s payment, a paycheck’s deposit). ' +
+      'Its splits, and the other side of a transfer, payment or savings move, go with it, as do its tags, category, attachments (one that is also on something else, such as a merchant, stays there) and links (a bill’s payment, a paycheck’s deposit). ' +
       'One split isn’t deleted on its own (400): change the splits with split_transaction instead. ' +
       'A transaction filed under a closed budget period, or whose split or other side is, isn’t deleted (409 BUDGET_PERIOD_CLOSED): don’t retry. ' +
       'One a bank sync brought in (is_import in get_transaction) comes back with the next sync while the bank still sends it, and on an account that follows the bank’s balance (import_account_rebalance in get_account), a balance adjustment takes its place once the bank stops sending it: say so before deleting one. ' +

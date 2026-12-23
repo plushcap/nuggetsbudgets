@@ -202,6 +202,29 @@ export interface Accounts {
   uuid: Generated<string>;
 }
 
+export interface Agents {
+  created_at: Generated<Timestamp>;
+  icon: Generated<string>;
+  id: Generated<number>;
+  /**
+   * Whether it answers a person's message that names nobody; at most one of a tenant's does.
+   */
+  is_default: Generated<boolean>;
+  name: string;
+  /**
+   * What it does, in a line or two, for people and for the agent itself.
+   */
+  purpose: string | null;
+  retired_at: Timestamp | null;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  /**
+   * The person it acts for, whose tokens it has. NULL once they are gone.
+   */
+  user_id: number | null;
+  uuid: Generated<string>;
+}
+
 export interface Annotations {
   agent_name: string | null;
   agent_run_id: string | null;
@@ -563,6 +586,124 @@ export interface Categories {
    */
   parent_id: number | null;
   tenant_id: Generated<number>;
+  uuid: Generated<string>;
+}
+
+export interface ConversationMessageLinks {
+  account_id: number | null;
+  attachment_id: number | null;
+  budget_item_id: number | null;
+  id: Generated<number>;
+  /**
+   * The record's name when it was linked.
+   */
+  label: string;
+  merchant_id: number | null;
+  message_id: number;
+  paycheck_id: number | null;
+  record_type: string;
+  tenant_id: Generated<number>;
+  transaction_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface ConversationMessageMentions {
+  agent_id: number | null;
+  id: Generated<number>;
+  message_id: number;
+  tenant_id: Generated<number>;
+  user_id: number | null;
+  uuid: Generated<string>;
+  /**
+   * The name as the message has it after the @, which a rename since leaves as it was.
+   */
+  written_as: string;
+}
+
+export interface ConversationMessageReactions {
+  agent_id: number | null;
+  created_at: Generated<Timestamp>;
+  emoji: string;
+  id: Generated<number>;
+  message_id: number;
+  tenant_id: Generated<number>;
+  user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface ConversationMessages {
+  /**
+   * The agent that wrote it, from its token. NULL on an agent's message from before agents had names: author_name is what it called itself.
+   */
+  agent_id: number | null;
+  author_kind: string;
+  /**
+   * The author's name as it was when they wrote, kept for when they are gone.
+   */
+  author_name: string;
+  author_user_id: number | null;
+  body: string;
+  /**
+   * Detail cards (an order, a list), shaped by chatCardSchema. No budget or balance reads their amounts.
+   */
+  cards: Json | null;
+  conversation_id: number;
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  /**
+   * The key an agent sent with it: the same key from the same agent again is the same message.
+   */
+  idempotency_key: string | null;
+  kind: Generated<string>;
+  on_behalf_of_user_id: number | null;
+  seq: number;
+  tenant_id: Generated<number>;
+  /**
+   * Whether a member posted it from a signed-in browser: only such a message is a request an agent may act on.
+   */
+  typed_by_member: Generated<boolean>;
+  uuid: Generated<string>;
+}
+
+export interface Conversations {
+  /**
+   * Messages agents have posted in a row since a person last wrote or closed it. At the limit they post no more until one does.
+   */
+  agent_turns: Generated<number>;
+  closed_at: Timestamp | null;
+  closed_by_agent_id: number | null;
+  closed_by_user_id: number | null;
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  last_activity_at: Generated<Timestamp>;
+  /**
+   * Goes up by one with each message and each reaction added. An agent says how far it has read by it.
+   */
+  last_seq: Generated<number>;
+  tenant_id: Generated<number>;
+  topic: string | null;
+  uuid: Generated<string>;
+}
+
+export interface ConversationWaits {
+  agent_id: number | null;
+  conversation_id: number;
+  /**
+   * Since when it waits on them.
+   */
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  /**
+   * The message they have to answer (for a reaction, their own that it is on).
+   */
+  message_id: number;
+  reason: string;
+  /**
+   * The conversation's last_seq as the message or the latest reaction came: someone who has read less than this hasn't answered it.
+   */
+  seq: number;
+  tenant_id: Generated<number>;
+  user_id: number | null;
   uuid: Generated<string>;
 }
 
@@ -1420,6 +1561,10 @@ export interface PersonalAccessTokens {
    * What the token may do: 0 (Off) or 1 to 4; it reaches a tool or route that needs at most this level. While a raise lasts (raised_until in the future) raised_level applies instead, and this is the level it goes back to.
    */
   access_level: number;
+  /**
+   * The agent it posts as. NULL only for a token that had stopped working before agents had names.
+   */
+  agent_id: number | null;
   audience: Generated<string>;
   created_at: Generated<Timestamp>;
   expires_at: Timestamp;
@@ -2421,6 +2566,7 @@ export interface DB {
   account_imported_balance_history: AccountImportedBalanceHistory;
   account_institutions: AccountInstitutions;
   accounts: Accounts;
+  agents: Agents;
   annotations: Annotations;
   attachment_links: AttachmentLinks;
   attachments: Attachments;
@@ -2437,6 +2583,12 @@ export interface DB {
   budget_period_items: BudgetPeriodItems;
   budget_period_transactions: BudgetPeriodTransactions;
   categories: Categories;
+  conversation_message_links: ConversationMessageLinks;
+  conversation_message_mentions: ConversationMessageMentions;
+  conversation_message_reactions: ConversationMessageReactions;
+  conversation_messages: ConversationMessages;
+  conversation_waits: ConversationWaits;
+  conversations: Conversations;
   cost_basis_method_settings: CostBasisMethodSettings;
   data_freshness_thresholds: DataFreshnessThresholds;
   deployment: Deployment;

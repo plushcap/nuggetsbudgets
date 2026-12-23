@@ -34,6 +34,7 @@ COPY shared/tsconfig.json shared/
 COPY shared/src shared/src
 COPY mcp/tsconfig.json mcp/tsconfig.build.json mcp/
 COPY mcp/src mcp/src
+COPY mcp/skills mcp/skills
 COPY backend/. backend/
 RUN npm run build:server
 

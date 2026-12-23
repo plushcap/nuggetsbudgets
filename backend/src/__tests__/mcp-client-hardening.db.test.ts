@@ -25,7 +25,7 @@ import { createTestTenant, type TestTenant } from '../test/testTenant.js';
 /**
  * MCP client hardening, on the backend's side: the API rate limiter counts each
  * personal access token on its own, and the deployment-admin toggle takes only an explicit boolean, so a request that
- * reaches it by accident (the annotation tools' path traversal) can't demote anyone.
+ * reaches it by accident (a tool's path traversal) can't demote anyone.
  */
 
 const pat = (jti: string = crypto.randomUUID()) =>
@@ -158,7 +158,7 @@ describeDb('a request that reaches the deployment-admin toggle by accident demot
       .set('X-CSRF-Token', csrfTokenFor(actor.session))
       .send(body as object);
 
-  it('refuses a body without the flag, as the annotation tools sent ({"status":"resolved"}), and keeps the admin', async () => {
+  it('refuses a body without the flag, as a tool sent ({"status":"resolved"}), and keeps the admin', async () => {
     for (const body of [{ status: 'resolved' }, {}, { feedback: 'incorrect' }, { learning_status: 'applied' }]) {
       const res = await toggle(body);
       expect(res.status, JSON.stringify(res.body)).toBe(400);
@@ -185,7 +185,7 @@ describeDb('a request that reaches the deployment-admin toggle by accident demot
     expect(await isDeploymentAdmin(victim.id)).toBe(true);
   });
 
-  it('can’t be reached through the MCP tools: an injected "resolve annotation ../admin/…" is refused', async () => {
+  it('can’t be reached through the MCP tools: an injected "reply to conversation ../admin/…" is refused', async () => {
     const minted = await request(server)
       .post('/api/auth/mcp-token')
       .set('Cookie', `${SESSION_COOKIE_NAME}=${actor.session}; csrf_token=${CSRF_TOKEN}`)
@@ -194,7 +194,7 @@ describeDb('a request that reaches the deployment-admin toggle by accident demot
     expect(minted.status, JSON.stringify(minted.body)).toBe(201);
     const token = minted.body.token as string;
 
-    for (const name of ['resolve_annotation', 'set_annotation_feedback', 'apply_annotation_learning']) {
+    for (const name of ['reply_to_conversation', 'close_conversation', 'mark_conversation_handled']) {
       const res = await request(server)
         .post('/api/mcp')
         .set('Authorization', `Bearer ${token}`)
@@ -203,7 +203,7 @@ describeDb('a request that reaches the deployment-admin toggle by accident demot
           jsonrpc: '2.0',
           id: 1,
           method: 'tools/call',
-          params: { name, arguments: { uuid: `../admin/users/${victim.uuid}/deployment-admin`, feedback: 'incorrect' } },
+          params: { name, arguments: { uuid: `../admin/users/${victim.uuid}/deployment-admin`, body: 'x' } },
         });
       expect(res.status).toBe(200);
       expect(res.body.result.isError).toBe(true);

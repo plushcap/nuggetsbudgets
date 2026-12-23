@@ -2,7 +2,6 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { answerProblem, categoryWriteSchema, tagRuleWriteSchema, transactionWithSplitsResponseSchema, type CategoryWriteInput } from '@nuggets/shared';
-import { createAnnotationsRoutes } from '../annotations.js';
 import { createBillRoutes } from '../bills.js';
 import { createPaychecksRoutes } from '../paychecks.js';
 import { createTransactionsRoutes } from '../transactions.js';
@@ -25,6 +24,7 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 /** What becomes of each when its split is deleted (deleteSplits). */
 const HANGS_OFF_A_SPLIT: Record<string, string> = {
   annotations: 'moves to the transaction',
+  conversation_message_links: 'moves to the transaction',
   attachment_links: 'moves to the transaction',
   paycheck_deposits: 'moves to the transaction',
   bill_occurrence_transactions: 'goes, once the person knows which bill loses a payment',
@@ -69,7 +69,6 @@ describe('the splits of a transaction, kept and removed', () => {
       (req as TenantRequest).tenant = { id: tenant.tenantId, isAdmin: true };
       next();
     });
-    app.use('/api/annotations', createAnnotationsRoutes());
     app.use('/api/bills', createBillRoutes());
     app.use('/api/paychecks', createPaychecksRoutes());
     app.use('/api/transactions', createTransactionsRoutes());
@@ -123,17 +122,16 @@ describe('the splits of a transaction, kept and removed', () => {
     request(app).put(`/api/paychecks/${paycheck.uuid}/deposits`).send({ transaction_uuids: payments.map((each) => each.uuid) }).expect(200);
   const depositsOf = async (paycheck: Row) =>
     ((await request(app).get(`/api/paychecks/${paycheck.uuid}`).expect(200)).body.deposits as { transaction_uuid: string }[]).map((each) => each.transaction_uuid);
-  const annotate = async (subject: Row, body: string, parentUuid?: string) => {
-    const res = await request(app).post('/api/annotations').send({
-      ...(parentUuid ? { parent_uuid: parentUuid } : { subject_type: 'transaction', subject_uuid: subject.uuid }),
-      kind: 'note',
-      body,
-    });
-    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
-    return res.body.uuid as string;
-  };
+  const annotate = async (subject: Row, body: string, parentUuid?: string) =>
+    (
+      await one(
+        `INSERT INTO annotations (subject_type, subject_id, kind, body, parent_id)
+         VALUES ('transaction', $1, 'note', $2, (SELECT id FROM annotations WHERE uuid = $3::uuid)) RETURNING id, uuid`,
+        [subject.id, body, parentUuid ?? null]
+      )
+    ).uuid;
   const notesOn = async (subject: Row) =>
-    ((await request(app).get(`/api/annotations?subject_type=transaction&subject_uuid=${subject.uuid}`).expect(200)).body.annotations as { body: string }[]).map((each) => each.body);
+    (await rowsOf<{ body: string }>(`SELECT body FROM annotations WHERE subject_type = 'transaction' AND subject_id = $1 ORDER BY id`, [subject.id])).map((each) => each.body);
   const notesField = async (row: Row) => (await one<{ notes: string | null }>('SELECT notes FROM transactions WHERE id = $1', [row.id])).notes;
   const taggingsOf = (row: Row) =>
     rowsOf<{ name: string; type: string }>(

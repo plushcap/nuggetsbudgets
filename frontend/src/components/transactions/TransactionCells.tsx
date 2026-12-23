@@ -10,6 +10,7 @@ import { DateUtils } from '../../utils/dateUtils';
 import { Money } from '../LedgerMoneyFormat';
 import { Dot } from '../StatusDot';
 import { SMALL_TEXT, cx } from '../templateStyles';
+import { conversationPath } from '../chat/chatDisplay';
 import {
   closedPeriodLockWords,
   isFlagged,
@@ -25,7 +26,7 @@ import {
   statusLabel,
   tagIconComponent,
   typeLabel,
-  type TransactionNoteMark,
+  type TransactionChatMark,
 } from './transactionRows';
 
 /**
@@ -248,13 +249,13 @@ export const TagIcons: React.FC<{ tags: TransactionTag[] | null | undefined }> =
   </>
 );
 
-/** The transaction's open notes: a link to its page, where they are read and answered. */
-export const NoteChip: React.FC<{ transaction: Transaction; note: TransactionNoteMark; to: string }> = ({ transaction, note, to }) => {
-  const words = `${note.count === 1 ? 'An open' : `${note.count} open`} ${note.fromAgent ? 'agent ' : ''}${note.count === 1 ? 'note' : 'notes'}`;
+/** The open conversations about the transaction: a link to the latest one. */
+export const ChatChip: React.FC<{ transaction: Transaction; chat: TransactionChatMark }> = ({ transaction, chat }) => {
+  const words = `${chat.count === 1 ? 'An open conversation' : `${chat.count} open conversations`}${chat.fromAgent ? ' with an agent' : ''}`;
   return (
     <IconButton asChild variant="soft" color="amber" size="1" className={CHIP_BUTTON}>
-      <RouterLink to={to} title={words} aria-label={`${words} on ${rowLabel(transaction)}`}>
-        {note.fromAgent ? <Bot size={14} aria-hidden="true" /> : <MessageSquare size={14} aria-hidden="true" />}
+      <RouterLink to={conversationPath(chat.conversationUuid)} title={words} aria-label={`${words} about ${rowLabel(transaction)}`}>
+        {chat.fromAgent ? <Bot size={14} aria-hidden="true" /> : <MessageSquare size={14} aria-hidden="true" />}
       </RouterLink>
     </IconButton>
   );

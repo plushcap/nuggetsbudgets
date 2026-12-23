@@ -40,7 +40,7 @@ const routes = () => ({
   'GET /tenants/current/users': [userFixture({ id: 1, first_name: 'Ada' })],
   'GET /accounts': accountsResponse([checking]),
   'GET /settings/general': [generalSetting()],
-  'GET /annotations/threads': { threads: [] },
+  'GET /conversations/linked': { linked: [] },
   // 125 matches: three pages of 50, the default size.
   'GET /transactions/paginated': ({ query }: ApiRequest) =>
     transactionsPage(rows, { page: Number(query.get('page')), limit: Number(query.get('limit')), total: 125 }),

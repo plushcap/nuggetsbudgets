@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from '@modelcontextprotocol/node';
+import { createMcpHandler, isLegacyRequest } from '@modelcontextprotocol/server';
 import { createMcpServer } from './server.js';
 import { extractAuthorization } from './auth.js';
 import type { McpLogger, ToolAccess } from './tools/helpers.js';
@@ -84,15 +85,9 @@ export function createMcpHttpHandler(opts: CreateMcpHttpHandlerOptions): McpRequ
 
     const requestId = requestIdOf(req);
     let server: ReturnType<typeof createMcpServer> | undefined;
-    let transport: StreamableHTTPServerTransport | undefined;
-
-    res.on('close', () => {
-      transport?.close().catch(() => undefined);
-      server?.close().catch(() => undefined);
-    });
-
-    try {
-      server = createMcpServer({
+    let transport: NodeStreamableHTTPServerTransport | undefined;
+    const newServer = () =>
+      createMcpServer({
         baseUrl: opts.baseUrl,
         authorization,
         fetchImpl: opts.fetchImpl,
@@ -100,14 +95,31 @@ export function createMcpHttpHandler(opts: CreateMcpHttpHandlerOptions): McpRequ
         requestId,
         access: tokenAccessOf(req),
       });
-      transport = new StreamableHTTPServerTransport({
+    const logFailure = (err: unknown) => opts.logger?.error({ err, requestId }, 'MCP request failed');
+
+    res.on('close', () => {
+      transport?.close().catch(() => undefined);
+      server?.close().catch(() => undefined);
+    });
+
+    try {
+      // A client of the 2026-07-28 protocol, which has no handshake and may load the skill. The parsed
+      // body goes along: read again, one over the SDK's 4 MB (a document) would pass for it.
+      if (!(await isLegacyRequest(await toWebRequest(req, req.body), req.body))) {
+        const modern = createMcpHandler(newServer, { legacy: 'reject', responseMode: 'json', onerror: logFailure });
+        await toNodeHandler(modern, { onerror: logFailure })(req, res, req.body);
+        return;
+      }
+      // An older one: the same tools over the transport it knows, answered as JSON.
+      server = newServer();
+      transport = new NodeStreamableHTTPServerTransport({
         // No sessionIdGenerator: stateless mode, a fresh transport per request.
         enableJsonResponse: true,
       });
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
     } catch (err) {
-      opts.logger?.error({ err, requestId }, 'MCP request failed');
+      logFailure(err);
       if (!res.headersSent) {
         // The error's own text can name internals; the log has it.
         res.status(500).json({

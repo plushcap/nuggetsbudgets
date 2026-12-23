@@ -9,6 +9,7 @@ import http from 'http';
 import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { Pool } from 'pg';
+import { randomUUID } from 'crypto';
 import { sql, type Kysely } from 'kysely';
 import { createApp } from '../app.js';
 import { mountRoutes } from '../routes.js';
@@ -203,7 +204,7 @@ describeDb('Admin user edits under concurrency', { timeout: 30_000 }, () => {
     req.set('Cookie', `${sessionCookieName()}=${sessionToken}`).set('X-CSRF-Token', csrfTokenFor(sessionToken));
 
   const mint = (sessionToken: string) =>
-    withCookie(request(server).post('/api/auth/mcp-token'), sessionToken).send({ label: 'admin-edit-race', tenantUuid });
+    withCookie(request(server).post('/api/auth/mcp-token'), sessionToken).send({ label: `admin-edit-race ${randomUUID()}`, tenantUuid });
   const login = (email: string, password = OLD_PASSWORD) => request(server).post('/api/auth/login').send({ email, password });
   const edit = (admin: string, user: TestUser, body: Record<string, unknown>) =>
     withCookie(request(server).put(`/api/admin/users/${user.uuid}`), admin).send(body);

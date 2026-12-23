@@ -1,4 +1,5 @@
 import { moveDocumentLinks } from '../attachments/links.js';
+import { moveConversationLinks } from '../conversations/chatRecords.js';
 import { sql, type Selectable } from 'kysely';
 import type { Transactions } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
@@ -62,7 +63,7 @@ function lockSplits(parentId: number): Promise<{ id: number; uuid: string }[]> {
 /**
  * Delete the splits `ids` of transaction `parentId`, once {@link lockSplits} holds them. What a
  * person recorded on them moves to the transaction first, since it would go with them:
- *   - their attachments, and their notes (annotations, and the notes field, each on a line of its
+ *   - their attachments, what Agent Chat links to them, and their notes (annotations, and the notes field, each on a line of its
  *     own after the parent's). The pages never show a split's, only its parent's;
  *   - their paycheck links, one to a paycheck, unless the parent or a split that stays is linked to
  *     it already. The paycheck's page compares what its deposits add up to with its net pay.
@@ -81,6 +82,7 @@ async function deleteSplits(parentId: number, ids: readonly number[], unlinkBill
   }
   await lockingTransactions(async () => {
     await moveDocumentLinks('transaction_id', ids, parentId);
+    await moveConversationLinks('transaction_id', ids, parentId);
     await db.updateTable('annotations').set({ subject_id: parentId }).where('subject_type', '=', annotationSubjectType.enum.transaction).where('subject_id', 'in', ids).execute();
     await sql`
       UPDATE transactions p

@@ -15,7 +15,7 @@ import {
   CategoryLabel,
   EmptyMark,
   LockMark,
-  NoteChip,
+  ChatChip,
   PayeeLink,
   ReviewToggle,
   RowDate,
@@ -55,14 +55,14 @@ const TransactionTableRow: React.FC<TransactionTableRowProps> = ({
   onOpenActions,
   onToggleReviewed,
   hrefFor,
-  notesFor,
+  chatFor,
   menu,
   optional,
 }) => {
   const navigate = useNavigate();
   const href = hrefFor(transaction);
   const accountName = showAccount ? lookups.accountName(transaction) : null;
-  const note = notesFor(transaction);
+  const chat = chatFor(transaction);
   const hasTags = !!transaction.tags && transaction.tags.length > 0;
   // A task nobody has taken: the row offers to assign it.
   const canAssign = !transaction.assigned_to && !isReviewed(transaction);
@@ -121,9 +121,9 @@ const TransactionTableRow: React.FC<TransactionTableRowProps> = ({
             <Flex gap="6px" align="center">
               <LockMark transaction={transaction} />
               <TagIcons tags={transaction.tags} />
-              {note && <NoteChip transaction={transaction} note={note} to={href} />}
+              {chat && <ChatChip transaction={transaction} chat={chat} />}
               {canAssign && <AssignChip transaction={transaction} onAssign={(opener) => onOpenActions(transaction, opener, 'assignUser')} />}
-              {!hasTags && !note && !canAssign && !locked && <EmptyMark />}
+              {!hasTags && !chat && !canAssign && !locked && <EmptyMark />}
             </Flex>
           </Table.Cell>
           <Table.Cell className={TIGHT}>

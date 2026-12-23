@@ -17,11 +17,13 @@ import {
   accountResponseSchema,
   adminUserListItemResponseSchema,
   adminUserUpdatedResponseSchema,
-  annotationResponseSchema,
-  annotationTimelineResponseSchema,
+  agentSchema,
   answerProblem,
   attachmentResponseSchema,
   authMeResponseSchema,
+  chatMessageSchema,
+  conversationDetailSchema,
+  conversationListResponseSchema,
   backupFileResponseSchema,
   backupKeysResponseSchema,
   backupRecipientResponseSchema,
@@ -894,34 +896,74 @@ export function attachment(overrides: Partial<AttachmentWire> & { name: string }
   });
 }
 
-export type AnnotationWire = z.input<typeof annotationResponseSchema>;
+// --- Agent Chat ---------------------------------------------------------------
 
-/** One entry of a record's timeline: a person's note at the root of its thread unless overridden. */
-export function annotation(overrides: Partial<AnnotationWire> & { uuid: string; body: string }): AnnotationWire {
-  return checked(annotationResponseSchema, `annotation ${overrides.uuid}`, {
-    parent_uuid: null,
-    kind: 'note',
-    meta: null,
-    author_kind: 'user',
-    author_user_id: 1,
-    agent_name: null,
-    author_first_name: 'Sam',
-    status: 'open',
-    notify: false,
-    severity: null,
-    pinned: false,
-    feedback: null,
-    feedback_reason: null,
-    learning_status: null,
+export type ChatMessageWire = z.input<typeof chatMessageSchema>;
+export type ConversationWire = z.input<typeof conversationDetailSchema>;
+type ChatPartyWire = ChatMessageWire['author'];
+
+export const chatPerson = (name = 'Sam Doe', uuid = '0190a000-0100-7000-8000-000000000001'): ChatPartyWire => ({ type: 'person', uuid, name, icon: null, on_behalf_of: null });
+export const chatAgent = (name = 'Receipts', uuid = '0190a000-0101-7000-8000-000000000001'): ChatPartyWire => ({ type: 'agent', uuid, name, icon: '🧾', on_behalf_of: 'Sam Doe' });
+
+/** One message; the agent's unless overridden. */
+export const chatMessage = (overrides: Partial<ChatMessageWire> & { seq: number; body: string }): ChatMessageWire =>
+  checked(chatMessageSchema, `chat message ${overrides.seq}`, {
+    uuid: `0190a000-0102-7000-8000-${String(overrides.seq).padStart(12, '0')}`,
+    kind: 'message',
+    author: chatAgent(),
+    typed_by_member: false,
+    mine: false,
+    cards: [],
+    links: [],
+    mentions: [],
+    reactions: [],
     created_at: STAMP,
-    edited: false,
     ...overrides,
   });
-}
 
-/** GET /annotations: the record's timeline. */
-export const annotationTimeline = (subjectType: string, subjectUuid: string, annotations: AnnotationWire[] = []) =>
-  checked(annotationTimelineResponseSchema, 'annotation timeline', { subject_type: subjectType, subject_uuid: subjectUuid, annotations });
+/** One conversation, open and waiting on nobody unless overridden. */
+export const conversation = (overrides: Partial<ConversationWire> & { uuid: string; messages: ChatMessageWire[] }): ConversationWire =>
+  checked(conversationDetailSchema, `conversation ${overrides.uuid}`, {
+    topic: null,
+    last_seq: overrides.messages.length,
+    last_activity_at: STAMP,
+    created_at: STAMP,
+    closed_at: null,
+    closed_by: null,
+    waiting: [],
+    waiting_on_me: false,
+    ...overrides,
+  });
+
+/** GET /conversations: those conversations as the list has them. */
+export const conversationList = (conversations: ConversationWire[], total = conversations.length) =>
+  checked(conversationListResponseSchema, 'conversation list', {
+    conversations: conversations.map(({ messages, ...rest }) => ({
+      ...rest,
+      first_message: messages[0] as ChatMessageWire,
+      reply_count: messages.length - 1,
+    })),
+    total,
+  });
+
+export type AgentWire = z.input<typeof agentSchema>;
+export const agent = (overrides: Partial<AgentWire> & { uuid: string; name: string }): AgentWire =>
+  checked(agentSchema, `agent ${overrides.name}`, {
+    icon: '🧾',
+    purpose: null,
+    on_behalf_of: 'Sam Doe',
+    is_default: false,
+    connected: true,
+    last_used_at: null,
+    can_edit: true,
+    ...overrides,
+  });
+
+/** What a record's page asks of Agent Chat, with nothing said yet. */
+export const emptyChat = {
+  'GET /conversations': conversationList([]),
+  'GET /conversations/people': { people: [], agents: [] },
+};
 
 // --- the household reports (GET /api/reports/…) -------------------------------
 

@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
-import { z, type ZodRawShape } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { z } from 'zod';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { NuggetsApiClient } from '../src/client.js';
 import { registerAllTools } from '../src/tools/index.js';
 import type { McpLogger } from '../src/tools/helpers.js';
@@ -42,7 +42,7 @@ export interface RegisteredTool {
   config: {
     title?: string;
     description?: string;
-    inputSchema: ZodRawShape;
+    inputSchema: z.ZodObject;
     annotations?: { title?: string; readOnlyHint?: boolean; destructiveHint?: boolean };
   };
   callback: (args: unknown, extra: object) => Promise<ToolResult>;
@@ -99,7 +99,7 @@ function toolNamed(fetchImpl: typeof fetch, toolName: string, logger?: McpLogger
 }
 
 /** A tool's input schema, as the SDK parses arguments with it. */
-export const inputSchemaOf = (tool: RegisteredTool) => z.object(tool.config.inputSchema);
+export const inputSchemaOf = (tool: RegisteredTool) => tool.config.inputSchema;
 
 /** Call a tool's handler with `args` as given, skipping its input schema. */
 export async function callTool(fetchImpl: typeof fetch, toolName: string, args: Record<string, unknown>, logger?: McpLogger) {

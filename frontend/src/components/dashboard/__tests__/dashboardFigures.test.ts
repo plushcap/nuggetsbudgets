@@ -192,8 +192,7 @@ describe('attentionEmptyText', () => {
     myTasks: { state: 'ready', value: 0 },
     closedPeriodReview: { state: 'ready', value: 0 },
     zeroBalance: { state: 'ready', value: null },
-    openThreads: { state: 'ready', value: 0 },
-    flaggedThreads: { state: 'ready', value: 0 },
+    waitingChats: { state: 'ready', value: 0 },
     connections: { state: 'ready', value: { total: 0, disconnected: 0, delayed: 0, healthy: 0 } },
     recent: { state: 'loading' },
     goals: { state: 'error' },
@@ -210,7 +209,7 @@ describe('attentionEmptyText', () => {
   });
 
   it('says it could not check everything when a source did not load', () => {
-    expect(attentionEmptyText({ ...settled, bills: { state: 'loading' }, openThreads: { state: 'error' } })).toBe(
+    expect(attentionEmptyText({ ...settled, bills: { state: 'loading' }, waitingChats: { state: 'error' } })).toBe(
       'Couldn’t check everything. Reload the page to try again.',
     );
   });

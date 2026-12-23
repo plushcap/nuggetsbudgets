@@ -5,7 +5,7 @@ import {
   applyTagToTransaction, applyTagsToTransactions, removeTagFromTransaction, splitTransaction, unsplitTransaction, getTransactionTags,
   createTransfer, setTransactionCategory,
 } from '../../services/api';
-import { annotationKeys, documentKeys, paycheckKeys, transactionKeys } from './keys';
+import { chatKeys, documentKeys, paycheckKeys, transactionKeys } from './keys';
 import { invalidateTransactionData, useKeepPreviousLedgerData } from './invalidation';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
@@ -88,8 +88,15 @@ export function useUpdateTransactionMutation() {
   return useMutation({ mutationFn: ({ uuid, data }: { uuid: string; data: Parameters<typeof updateTransaction>[1] }) => updateTransaction(uuid, data), onSuccess: invalidate });
 }
 export function useDeleteTransactionMutation() {
-  const invalidate = useInvalidateTransactions();
-  return useMutation({ mutationFn: (uuid: string) => deleteTransaction(uuid), onSuccess: invalidate });
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (uuid: string) => deleteTransaction(uuid),
+    onSuccess: () => {
+      invalidateTransactionData(qc);
+      // A conversation's link to it is only its name now.
+      void qc.invalidateQueries({ queryKey: chatKeys.all });
+    },
+  });
 }
 export function useBulkUpdateTransactionsMutation() {
   const invalidate = useInvalidateTransactions();
@@ -131,7 +138,7 @@ function useInvalidateSplit() {
   return (uuid: string) => {
     invalidateTransactionData(qc);
     void qc.invalidateQueries({ queryKey: documentKeys.record('transaction', uuid) });
-    void qc.invalidateQueries({ queryKey: annotationKeys.all });
+    void qc.invalidateQueries({ queryKey: chatKeys.all });
     void qc.invalidateQueries({ queryKey: paycheckKeys.all });
   };
 }

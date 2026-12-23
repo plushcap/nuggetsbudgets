@@ -67,7 +67,7 @@ const CopyableCode: React.FC<CopyableCodeProps> = ({ title, description, code, w
           <pre
             className={cx(
               'font-[family-name:var(--code-font-family)] text-[length:var(--font-size-1)] leading-[calc(18px*var(--scaling))] text-[var(--accent-11)]',
-              wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre',
+              wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre',
             )}
           >
             {code}

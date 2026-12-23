@@ -30,6 +30,19 @@ export function writeStored(which: Area, key: string, value: string | null): boo
   }
 }
 
+/** What Agent Chat's unsent words are kept under in session storage; signing out removes them. */
+export const CHAT_DRAFT_PREFIX = 'agent-chat-draft:';
+
+/** Removes every key that starts with `prefix`. */
+export function removeStoredWithPrefix(which: Area, prefix: string): void {
+  try {
+    const store = area(which);
+    for (const key of Object.keys(store)) if (key.startsWith(prefix)) store.removeItem(key);
+  } catch {
+    // Nothing readable, so nothing kept.
+  }
+}
+
 /** The JSON stored under `key`, or `fallback` when there is none or it doesn't parse. */
 export function readStoredJson<T>(which: Area, key: string, fallback: T): T {
   const raw = readStored(which, key);

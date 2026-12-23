@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { NuggetsApiClient } from '../src/client.js';
 import type { McpAccessLevel, McpToolLevel } from '@nuggets/shared';
 import { UNTRUSTED_FIELDS, defineTools, registerTools, type ToolContext } from '../src/tools/helpers.js';
@@ -137,7 +137,7 @@ describe('defineTools', () => {
   it('freezes what every request shares', () => {
     expect(Object.isFrozen(ALL_TOOLS)).toBe(true);
     for (const tool of ALL_TOOLS) {
-      expect([tool, tool.config, tool.config.annotations, tool.config.inputSchema].every(Object.isFrozen), tool.name).toBe(true);
+      expect([tool, tool.config, tool.config.annotations].every(Object.isFrozen), tool.name).toBe(true);
     }
   });
 

@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
+import { useAgentsQuery } from '../../hooks/queries/conversations';
 import McpAccessPage from '../McpAccessPage';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
@@ -16,6 +17,9 @@ vi.mock('../../contexts/AuthContext', () => ({
     isDeploymentAdmin: auth.isDeploymentAdmin,
   }),
 }));
+
+const getAgents = vi.hoisted(() => vi.fn(() => Promise.resolve([])));
+vi.mock('../../services/api/conversations', async (importOriginal) => ({ ...(await importOriginal<object>()), getAgents }));
 
 const api = vi.hoisted(() => ({
   getMcpTokens: vi.fn(),
@@ -95,6 +99,14 @@ const tool = (name: string, title: string, area: string, level: number, more: Re
   ...more,
 });
 
+// The ledger's agents, under their own test (AgentsCard.test.tsx): here only when they are asked for.
+vi.mock('../../components/chat/AgentsCard', () => ({
+  default: function AgentsCard() {
+    useAgentsQuery();
+    return null;
+  },
+}));
+
 const renderPage = () => renderWithProviders(<Theme><McpAccessPage /></Theme>, { route: '/settings/mcp' });
 
 async function startCreating() {
@@ -104,6 +116,7 @@ async function startCreating() {
   // The header's button (the empty table offers the same one).
   await user.click(screen.getAllByRole('button', { name: 'Create token' })[0]);
   const dialog = await screen.findByRole('dialog', { name: 'New MCP token' });
+  await user.type(within(dialog).getByRole('textbox', { name: 'Agent name' }), 'Receipts');
   await user.click(within(dialog).getByRole('button', { name: 'Create token' }));
   return user;
 }
@@ -148,7 +161,7 @@ describe('McpAccessPage', () => {
     expect(api.mintMcpToken).toHaveBeenCalledTimes(2);
     // Defaults: level 1 (it only looks), one year, the active ledger.
     expect(api.mintMcpToken).toHaveBeenLastCalledWith({
-      label: 'my-ai-agent',
+      label: 'Receipts',
       tenantUuid: 'ledger-1',
       level: 1,
       expiresIn: '365d',
@@ -293,6 +306,11 @@ describe('McpAccessPage', () => {
     expect(within(levels).getByRole('radio', { checked: true })).toHaveAccessibleName('1');
     await user.click(within(levels).getByRole('radio', { name: '2' }));
     expect(within(dialog).getByText(/Also the day-to-day/)).toBeInTheDocument();
+    // Every connection has a name of its own.
+    await user.click(within(dialog).getByRole('button', { name: 'Create token' }));
+    expect(toast.error).toHaveBeenCalledWith('Give the agent a name');
+    expect(api.mintMcpToken).not.toHaveBeenCalled();
+    await user.type(within(dialog).getByRole('textbox', { name: 'Agent name' }), 'Receipts');
     await user.click(within(dialog).getByRole('button', { name: 'Create token' }));
     await waitFor(() => expect(api.mintMcpToken).toHaveBeenCalledWith(expect.objectContaining({ level: 2 })));
   });
@@ -532,10 +550,13 @@ describe('McpAccessPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Actions for reader' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Revoke' }));
     const dialog = await screen.findByRole('alertdialog', { name: 'Revoke token "reader"?' });
+    const asked = getAgents.mock.calls.length;
     expect(api.revokeMcpToken).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Revoke token' }));
     await waitFor(() => expect(api.revokeMcpToken).toHaveBeenCalledWith('a'));
     expect(toast.success).toHaveBeenCalledWith('Revoked "reader"');
+    // Its agent may be connected no more.
+    await waitFor(() => expect(getAgents.mock.calls.length).toBeGreaterThan(asked));
   });
 
   it('says the tokens did not load, and loads them on Try again', async () => {

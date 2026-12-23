@@ -39,6 +39,7 @@ vi.mock('bcryptjs', async (importOriginal) => {
 
 import http from 'http';
 import bcrypt from 'bcryptjs';
+import { randomUUID } from 'crypto';
 import request from 'supertest';
 import { Pool } from 'pg';
 import { createApp } from '../app.js';
@@ -173,7 +174,7 @@ describeDb('Credential revocation and session lifetime', () => {
   /** Mint an MCP personal access token the way Settings → MCP Access does. */
   async function mintToken(sessionToken: string): Promise<string> {
     const res = await withCookie(request(server).post('/api/auth/mcp-token'), sessionToken).send({
-      label: 'credential-revocation',
+      label: `credential-revocation ${randomUUID()}`,
       tenantUuid,
     });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -676,7 +677,7 @@ describeDb('Credential revocation and session lifetime', () => {
       const hold = await holdTenantRow();
       try {
         const minting = withCookie(request(server).post('/api/auth/mcp-token'), mintingSession)
-          .send({ label: 'race', tenantUuid })
+          .send({ label: `race ${user.uuid}`, tenantUuid })
           .then((r) => r);
         const minters = await untilWaitingOn([hold.pid]); // checked, about to insert
         const changing = changes[change](user, otherSession).then((r) => r);
@@ -700,7 +701,7 @@ describeDb('Credential revocation and session lifetime', () => {
       const revocation = await holdRow('SELECT id FROM users WHERE id = $1 FOR UPDATE', [user.id]);
       try {
         const minting = withCookie(request(server).post('/api/auth/mcp-token'), session)
-          .send({ label: 'race', tenantUuid })
+          .send({ label: `race ${user.uuid}`, tenantUuid })
           .then((r) => r);
         await untilWaitingOn([revocation.pid]);
         await revocation.query(

@@ -252,8 +252,10 @@ describeDb('Personal access tokens: reach, levels, verification and step-up', ()
     level: McpAccessLevel,
     opts: { session?: string; tenantUuid?: string } = {}
   ): Promise<{ token: string; jti: string; uuid: string }> {
-    const res = await mintRequest(opts.session ?? memberSession, {
-      label: `pat-${level}`,
+    const session = opts.session ?? memberSession;
+    // Its label names its agent, and two people's agents can't share a name.
+    const res = await mintRequest(session, {
+      label: `pat-${level} ${sessionHash(session).slice(0, 12)}`,
       tenantUuid: opts.tenantUuid ?? aUuid,
       level,
       expiresIn: '30d',
@@ -324,7 +326,7 @@ describeDb('Personal access tokens: reach, levels, verification and step-up', ()
         [await bearer(request(server).post('/api/categories'), token).send({ name: 'Level 1 new', icon: 'tag' }), 3],
         [await bearer(request(server).put(`/api/categories/${uuid}`), token).send({ name: 'Level 1 renamed', icon: 'tag' }), 3],
         [await bearer(request(server).delete(`/api/budgets/item-matching-rules/${NIL_UUID}`), token), 4],
-        [await bearer(request(server).patch(`/api/annotations/${NIL_UUID}`), token).send({ status: 'resolved' }), 2],
+        [await bearer(request(server).post(`/api/conversations/${NIL_UUID}/messages`), token).send({ body: 'Hello' }), 2],
       ] as const) {
         expect(res.status, JSON.stringify(res.body)).toBe(403);
         expect(res.body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', needed_level: needed, token_level: 1 });
@@ -344,8 +346,8 @@ describeDb('Personal access tokens: reach, levels, verification and step-up', ()
 
     it('lets a token do what its level allows and no more: 2 works the inbox, 3 changes the setup, 4 deletes', async () => {
       const two = await mint(2);
-      // An annotation that doesn't exist answers 404, past the token check (resolve_annotation is 2).
-      expect((await bearer(request(server).patch(`/api/annotations/${NIL_UUID}`), two.token).send({ status: 'resolved' })).status).toBe(404);
+      // A conversation that doesn't exist answers 404, past the token check (reply_to_conversation is 2).
+      expect((await bearer(request(server).post(`/api/conversations/${NIL_UUID}/messages`), two.token).send({ body: 'Hello' })).status).toBe(404);
       const refused = await bearer(request(server).post('/api/categories'), two.token).send({ name: 'Level 2 new', icon: 'tag' });
       expect(refused.status).toBe(403);
       expect(refused.body).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW', needed_level: 3, token_level: 2 });

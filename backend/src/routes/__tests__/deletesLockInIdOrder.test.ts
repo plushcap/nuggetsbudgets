@@ -30,28 +30,27 @@ vi.mock('../../db/withTenant.js', async (importOriginal) => {
 import request from 'supertest';
 import express, { type Express } from 'express';
 import type { PoolClient } from 'pg';
-import { createAnnotationsRoutes } from '../annotations.js';
 import { createMerchantsRoutes } from '../merchants.js';
 import { createBudgetPeriodRoutes } from '../budget-periods.js';
 import { createInvestmentsRoutes } from '../investments.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 /**
- * Deletes of several rows against a manual resolve of notes on them. The resolve
- * locks its notes' subjects in id order (FOR KEY SHARE, lockSubjectsForReference) and then
- * answers each thread. The budget-period delete (its period items), and the unused-merchants
+ * Deletes of several rows against a write that points at them. It locks each row it points
+ * at, in id order (FOR KEY SHARE: a chat message's links do, and here notes, whose insert
+ * locks their subjects). The budget-period delete (its period items), and the unused-merchants
  * and pass-through-securities cleanups, took their rows as they scanned them: holding the
- * higher one, a delete waited for the lower one the resolve held, while the resolve waited
+ * higher one, a delete waited for the lower one the write held, while the write waited
  * for the higher one. Postgres broke the deadlock by failing one of them, a 500. Each now
  * locks its rows in id order first, so it waits at the lower one holding none, and the two
  * go one after the other.
  *
  * The race is set up from a third connection: it holds the lower row FOR KEY SHARE (as an
- * insert with a foreign key to it would), so the delete waits there; the resolve then takes
+ * insert with a foreign key to it would), so the delete waits there; the write then takes
  * the lower row (a key share waits for no other) and goes for the higher one. The rows are
  * written higher id first, so a delete that scans the table meets the higher one first.
  */
-describe('deletes of several rows against a manual resolve of notes on them', () => {
+describe('deletes of several rows against a write that points at them', () => {
   let app: Express;
   let tenant: TestTenant;
 
@@ -60,7 +59,6 @@ describe('deletes of several rows against a manual resolve of notes on them', ()
     app = express();
     app.use(express.json());
     app.use(tenant.context());
-    app.use('/api/annotations', createAnnotationsRoutes());
     app.use('/api/merchants', createMerchantsRoutes());
     app.use('/api/budget-periods', createBudgetPeriodRoutes());
     app.use('/api/investments', createInvestmentsRoutes());
@@ -91,18 +89,28 @@ describe('deletes of several rows against a manual resolve of notes on them', ()
   };
 
   /**
-   * An open note on each of the two rows of `subjectType`, then the race: `remove` (the
-   * delete) waits behind a third connection's key share of the lower row, and a manual
-   * resolve of every open thread starts. Answers both answers.
+   * `remove` (the delete) waits behind a third connection's key share of the lower row, and a
+   * transaction writes a note on each of the two rows of `subjectType`, the lower first.
+   * Answers the delete's answer and the write's error, if it had one.
    */
   const race = async (table: string, subjectType: string, [lower, higher]: [number, number], remove: () => Promise<request.Response>) => {
-    await query(
-      `INSERT INTO annotations (subject_type, subject_id, kind, body) VALUES ($1, $2, 'question', 'Lower?'), ($1, $3, 'question', 'Higher?')`,
-      [subjectType, lower, higher]
-    );
+    const writeNotes = async (): Promise<unknown> => {
+      const writer = await tenant.pool.connect();
+      try {
+        await writer.query('BEGIN');
+        for (const id of [lower, higher]) await writer.query(`INSERT INTO annotations (subject_type, subject_id, kind, body) VALUES ($1, $2, 'note', 'On it')`, [subjectType, id]);
+        await writer.query('COMMIT');
+        return null;
+      } catch (err) {
+        await writer.query('ROLLBACK');
+        return err;
+      } finally {
+        writer.release();
+      }
+    };
     const gate: PoolClient = await tenant.pool.connect();
     let removing: Promise<request.Response> | undefined;
-    let resolving: Promise<request.Response> | undefined;
+    let writing: Promise<unknown> | undefined;
     try {
       await gate.query('BEGIN');
       const gatePid = await pidOf(gate);
@@ -110,30 +118,24 @@ describe('deletes of several rows against a manual resolve of notes on them', ()
       removing = remove().then((res) => res);
       await waitUntil(async () => (await blockedBy(gatePid)).length > 0);
       const removerPid = (await blockedBy(gatePid))[0]!;
-      let resolved = false;
-      resolving = request(app)
-        .post('/api/annotations/manual-resolve')
-        .send({ scope: 'all' })
-        .then((res) => {
-          resolved = true;
-          return res;
-        });
-      // The resolve either goes through (the delete holds none of its rows) or waits for the
+      let written = false;
+      writing = writeNotes().finally(() => (written = true));
+      // The write either goes through (the delete holds none of its rows) or waits for the
       // delete at the higher row (it holds that one).
-      await waitUntil(async () => resolved || (await blockedBy(removerPid)).length > 0);
+      await waitUntil(async () => written || (await blockedBy(removerPid)).length > 0);
     } finally {
       await gate.query('COMMIT').catch(() => undefined);
       gate.release();
     }
-    const [removed, resolvedRes] = await Promise.all([removing!, resolving!]);
-    return { removed, resolved: resolvedRes };
+    const [removed, writeError] = await Promise.all([removing!, writing!]);
+    return { removed, writeError };
   };
 
   const remaining = async (table: string, ids: number[]) => (await query<{ id: number }>(`SELECT id FROM ${table} WHERE id = ANY($1::int[]) ORDER BY id`, [ids])).map((r) => r.id);
   const notesOn = async (subjectType: string, ids: number[]) =>
     (await query(`SELECT 1 FROM annotations WHERE subject_type = $1 AND subject_id = ANY($2::int[])`, [subjectType, ids])).length;
 
-  it('the budget-period delete takes its items in id order: neither answers a server error', async () => {
+  it('the budget-period delete takes its items in id order: neither it nor the write fails', async () => {
     const period = (
       await query<{ id: number; uuid: string }>(
         `INSERT INTO budget_period (name, month, month_number, year, start_date, end_date)
@@ -147,38 +149,38 @@ describe('deletes of several rows against a manual resolve of notes on them', ()
     const ids = await twoIds('budget_period_items_id_seq');
     await query(`INSERT INTO budget_period_items (id, budget_period_id, budget_item_id) VALUES ($1, $3, $4), ($2, $3, $5)`, [ids[1], ids[0], period.id, first, second]);
 
-    const { removed, resolved } = await race('budget_period_items', 'budget_period_item', ids, () => request(app).delete(`/api/budget-periods/${period.uuid}`));
+    const { removed, writeError } = await race('budget_period_items', 'budget_period_item', ids, () => request(app).delete(`/api/budget-periods/${period.uuid}`));
 
-    expect(resolved.status, JSON.stringify(resolved.body)).toBe(200);
+    expect(writeError).toBeNull();
     expect(removed.status, JSON.stringify(removed.body)).toBe(200);
-    // The resolve went first; the delete then took the items and their threads with them.
+    // The write went first; the delete then took the items and their notes with them.
     expect(await remaining('budget_period_items', ids)).toEqual([]);
     expect(await notesOn('budget_period_item', ids)).toBe(0);
   }, 30_000);
 
-  it('the unused-merchants cleanup takes them in id order: neither answers a server error', async () => {
+  it('the unused-merchants cleanup takes them in id order: neither it nor the write fails', async () => {
     const ids = await twoIds('merchants_id_seq');
     await query(`INSERT INTO merchants (id, name) VALUES ($2, 'Unused higher'), ($1, 'Unused lower')`, ids);
 
-    const { removed, resolved } = await race('merchants', 'merchant', ids, () => request(app).post('/api/merchants/admin/remove-unused'));
+    const { removed, writeError } = await race('merchants', 'merchant', ids, () => request(app).post('/api/merchants/admin/remove-unused'));
 
-    expect(resolved.status, JSON.stringify(resolved.body)).toBe(200);
+    expect(writeError).toBeNull();
     expect(removed.status, JSON.stringify(removed.body)).toBe(200);
     expect(removed.body.removedCount).toBe(2);
     expect(await remaining('merchants', ids)).toEqual([]);
     expect(await notesOn('merchant', ids)).toBe(0);
   }, 30_000);
 
-  it('the pass-through-securities cleanup takes them in id order: neither answers a server error', async () => {
+  it('the pass-through-securities cleanup takes them in id order: neither it nor the write fails', async () => {
     const ids = await twoIds('securities_id_seq');
     await query(
       `INSERT INTO securities (id, ticker, name, is_pass_through) VALUES ($2, 'ORDH', 'Order higher fund', true), ($1, 'ORDL', 'Order lower fund', true)`,
       ids
     );
 
-    const { removed, resolved } = await race('securities', 'security', ids, () => request(app).delete('/api/investments/securities/cleanup/pass-through-unused'));
+    const { removed, writeError } = await race('securities', 'security', ids, () => request(app).delete('/api/investments/securities/cleanup/pass-through-unused'));
 
-    expect(resolved.status, JSON.stringify(resolved.body)).toBe(200);
+    expect(writeError).toBeNull();
     expect(removed.status, JSON.stringify(removed.body)).toBe(200);
     expect(removed.body.deleted).toBe(2);
     expect(await remaining('securities', ids)).toEqual([]);

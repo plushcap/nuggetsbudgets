@@ -54,7 +54,7 @@ function nearMisses(schema: JsonSchema, at: string): string[] {
   );
 }
 
-const jsonSchema = (shape: z.ZodRawShape) => z.toJSONSchema(z.object(shape), { io: 'input' }) as JsonSchema;
+const jsonSchema = (schema: z.ZodObject) => z.toJSONSchema(schema, { io: 'input' }) as JsonSchema;
 const tools = registeredTools(makeFetchStub().fetchImpl);
 const enumOf = (tool: string, ...path: string[]) => {
   let schema = z.toJSONSchema(inputSchemaOf(tools.get(tool)!), { io: 'input' }) as JsonSchema;
@@ -69,11 +69,11 @@ describe("the tools' fixed lists", () => {
   });
 
   it('would catch a value in another spelling', () => {
-    expect(nearMisses(jsonSchema({ status: z.enum(['Cleared', 'pending']) }), 'probe')).toEqual([
+    expect(nearMisses(jsonSchema(z.object({ status: z.enum(['Cleared', 'pending']) })), 'probe')).toEqual([
       "probe.status 'Cleared': nearly transactions.status 'cleared'",
     ]);
-    expect(nearMisses(jsonSchema({ rows: z.array(z.object({ review: z.enum(['needs_review']).optional() })) }), 'probe')).toHaveLength(1);
-    expect(nearMisses(jsonSchema({ merger: z.enum(['cash', 'stock']) }), 'probe')).toEqual([]);
+    expect(nearMisses(jsonSchema(z.object({ rows: z.array(z.object({ review: z.enum(['needs_review']).optional() })) })), 'probe')).toHaveLength(1);
+    expect(nearMisses(jsonSchema(z.object({ merger: z.enum(['cash', 'stock']) })), 'probe')).toEqual([]);
   });
 
   it('are the shared lists, with the subsets the tools have always offered', () => {

@@ -5,6 +5,7 @@ import { Theme } from '@radix-ui/themes';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi, type ApiRequest } from '../../test/apiServer';
+import { emptyChat } from '../../test/fixtures';
 import TransactionDetailPage from '../TransactionDetailPage';
 
 /**
@@ -77,6 +78,8 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useCreateMerchantMutation: noop,
   };
 });
+// The chat's message box keeps its unsent words by who is signed in, and in which ledger.
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { uuid: 'josh' }, activeTenant: { uuid: 'home' } }) }));
 vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
 
 const Where = () => {
@@ -113,7 +116,7 @@ beforeEach(() => {
   sessionStorage.clear();
   POSITION = 99;
   api = mockApi({
-    'GET /annotations': (req: ApiRequest) => ({ subject_type: req.query.get('subject_type'), subject_uuid: req.query.get('subject_uuid'), annotations: [] }),
+    ...emptyChat,
     'GET /transactions/:uuid/neighbours': ({ params }: ApiRequest) => {
       const at = ORDER.indexOf(params.uuid);
       return { previous: ORDER[at - 1] ?? null, next: ORDER[at + 1] ?? null, position: POSITION + at };

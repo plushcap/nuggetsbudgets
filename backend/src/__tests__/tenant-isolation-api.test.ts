@@ -143,6 +143,9 @@ describeDb('Tenant isolation through the API', () => {
     | 'price'
     | 'netWorth'
     | 'annotation'
+    | 'agent'
+    | 'conversation'
+    | 'message'
     | 'occurrence'
     | 'attachment'
     | 'image'
@@ -365,6 +368,13 @@ describeDb('Tenant isolation through the API', () => {
       `INSERT INTO annotations (subject_type, subject_id, kind, body) VALUES ('transaction', $1, 'note', $2)`,
       [seed.transaction.id, m('annotation')]
     );
+    seed.agent = await one('INSERT INTO agents (name, purpose, is_default) VALUES ($1, $2, true)', [m('agent'), m('agentPurpose')]);
+    seed.conversation = await one('INSERT INTO conversations (topic, last_seq) VALUES ($1, 1)', [m('conversation')]);
+    seed.message = await one(
+      `INSERT INTO conversation_messages (conversation_id, seq, author_kind, agent_id, author_name, body) VALUES ($1, 1, 'agent', $2, $3, $4)`,
+      [seed.conversation.id, seed.agent.id, m('agent'), m('message')]
+    );
+    await one('INSERT INTO conversation_message_links (message_id, record_type, label, transaction_id) VALUES ($1, \'transaction\', $2, $3)', [seed.message.id, m('linkLabel'), seed.transaction.id]);
     seed.occurrence = await one(
       'INSERT INTO bill_occurrences (budget_item_id, due_date, expected_amount) VALUES ($1, $2, $3)',
       [seed.bill.id, today, AMOUNTS.bill]
@@ -524,7 +534,8 @@ describeDb('Tenant isolation through the API', () => {
     };
     const bySegment: Record<string, string> = {
       accounts: seed.account.uuid,
-      annotations: seed.annotation.uuid,
+      agents: seed.agent.uuid,
+      conversations: seed.conversation.uuid,
       attachments: seed.attachment.uuid,
       documents: seed.attachment.uuid,
       folders: seed.folder.uuid,

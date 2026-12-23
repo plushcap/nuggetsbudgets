@@ -58,7 +58,7 @@ const EditW2Page = lazy(() => import('./pages/EditW2Page'));
 const PayYearsPage = lazy(() => import('./pages/PayYearsPage'));
 const PayYearPage = lazy(() => import('./pages/PayYearPage'));
 const TasksPage = lazy(() => import('./pages/TasksPage'));
-const AnnotationsInboxPage = lazy(() => import('./pages/AnnotationsInboxPage'));
+const AgentChatPage = lazy(() => import('./pages/AgentChatPage'));
 const CategoriesPage = lazy(() => import('./pages/CategoriesPage'));
 const TagsPage = lazy(() => import('./pages/TagsPage'));
 const ViewTagPage = lazy(() => import('./pages/ViewTagPage'));
@@ -173,7 +173,8 @@ function App() {
                 <Route path="/paychecks/pay-years" element={<PayYearsPage />} />
                 <Route path="/paychecks/pay-years/:personUuid/:year" element={<PayYearPage />} />
                 <Route path="/tasks" element={<TasksPage />} />
-                <Route path="/activity" element={<AnnotationsInboxPage />} />
+                <Route path="/agent-chat" element={<AgentChatPage />} />
+                <Route path="/activity" element={<Navigate to="/agent-chat" replace />} />
                 <Route path="/budgets" element={<BudgetPage />} />
                 <Route path="/bills" element={<BillsPage />} />
                 <Route path="/budget-items/add" element={<AddBudgetItemPage />} />

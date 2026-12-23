@@ -1,4 +1,5 @@
 import { moveDocumentLinks } from '../attachments/links.js';
+import { moveConversationLinks } from '../conversations/chatRecords.js';
 import { sql, type RawBuilder, type SqlBool } from 'kysely';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
@@ -229,12 +230,13 @@ export async function lockMerchants(locks: ReadonlyArray<{ id: number; forDelete
 
 /**
  * Moves to merchant `toId` what deleting merchant `fromId` would otherwise take with it
- * (ON DELETE CASCADE / SET NULL), other than its rules: its attachments, its budget-item
+ * (ON DELETE CASCADE / SET NULL), other than its rules: its attachments, what Agent Chat links to it, its budget-item
  * usage counts, and the ledger's balance-adjustment setting. Merging and deleting with a
  * replacement both call it; before v3.0.0, a migration merged duplicate names the same way.
  */
 async function moveMerchantRecords(fromId: number, toId: number): Promise<void> {
   await moveDocumentLinks('merchant_id', [fromId], toId);
+  await moveConversationLinks('merchant_id', [fromId], toId);
 
   // One usage row per budget item and merchant: where `toId` has the budget item too, its
   // row takes the other's count and latest use, and the other's row goes.

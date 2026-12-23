@@ -8,7 +8,7 @@
  * The client only ever calls this API's own routes: a path must be
  * an `/api/...` path, which rules out an absolute URL (the token would go to another
  * host), and it must reach the server as written. The URL parser resolves `.` and `..`
- * segments, raw or percent-encoded, so `/api/annotations/../admin/...` would otherwise
+ * segments, raw or percent-encoded, so `/api/conversations/../admin/...` would otherwise
  * call `/api/admin/...` with the caller's token. Tools build paths with {@link apiPath},
  * which percent-encodes each interpolated value as one path segment.
  */
@@ -45,7 +45,7 @@ export class RefusedPathError extends Error {
 
 /**
  * Build an API path from a template, percent-encoding each interpolated value as a single
- * path segment: apiPath`/api/annotations/${uuid}`. A value can't add a segment (`/` is
+ * path segment: apiPath`/api/conversations/${uuid}`. A value can't add a segment (`/` is
  * encoded), start a query (`?`, `#`), or be a `.`/`..` segment, which are refused because
  * percent-encoding leaves dots alone.
  */

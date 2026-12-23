@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { z, type ZodRawShape } from 'zod';
 import { QueryStringError, UUID_PATTERN, mcpLevelRefusal, type McpTokenAccess, type McpToolLevel } from '@nuggets/shared';
 import { NuggetsApiClient, NuggetsApiError } from '../client.js';
@@ -80,7 +80,7 @@ export type ToolDefinition<Shape extends ZodRawShape> = ToolEffect & {
 /**
  * Result fields whose text can come from outside the household: a bank's or card network's
  * transaction text (description, payee, memo, which lands in `notes`, and the raw import
- * fields), the merchant names made from it, annotation bodies, and the name of the category rule
+ * fields), the merchant names made from it, a chat message no signed-in member typed (`body`), and the name of the category rule
  * that gave a transaction its category (a tag rule's name, as the tag rule tools mark it: one made
  * from a merchant's automatic tag is named after the merchant). A tool's result carries
  * each as `{ "untrusted": <value> }`, and the server's instructions tell the model that
@@ -255,7 +255,7 @@ export interface Tool {
   readonly config: {
     readonly title: string;
     readonly description: string;
-    readonly inputSchema: ZodRawShape;
+    readonly inputSchema: z.ZodObject;
     readonly annotations: { readonly title: string; readonly readOnlyHint: boolean; readonly destructiveHint?: boolean };
   };
   readonly untrusted: ReadonlySet<string>;
@@ -273,8 +273,8 @@ function toolOf<Shape extends ZodRawShape>(def: ToolDefinition<Shape>, options: 
     readOnly: def.readOnly === true,
     summary: def.description,
     routes: Object.freeze([...def.routes]),
-    // The SDK parses the arguments with this shape, so the handler gets its ToolArgs.
-    config: Object.freeze({ title: def.title, description: def.description + levelSentence(level), inputSchema: Object.freeze(def.inputSchema), annotations: Object.freeze(annotations) }),
+    // The SDK parses the arguments with this schema, so the handler gets its ToolArgs.
+    config: Object.freeze({ title: def.title, description: def.description + levelSentence(level), inputSchema: z.object(def.inputSchema), annotations: Object.freeze(annotations) }),
     untrusted: new Set([...UNTRUSTED_FIELDS, ...(def.untrustedFields ?? options.untrustedFields ?? [])]),
     handler: def.handler as ToolHandler<unknown>,
   });

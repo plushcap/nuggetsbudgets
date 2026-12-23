@@ -7,7 +7,7 @@ import { createDataManagementRoutes } from '../data-management.js';
 import { createTransactionsRoutes } from '../transactions.js';
 import { createTagsRoutes } from '../tags.js';
 import { createTagRulesRoutes } from '../tagRules.js';
-import { createAnnotationsRoutes } from '../annotations.js';
+import { createConversationRoutes } from '../conversations.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { BackupService } from '../../services/BackupService.js';
 
@@ -45,7 +45,7 @@ describe('delete-transactions against tags and notes written at the same time', 
     app.use('/api/transactions', createTransactionsRoutes());
     app.use('/api/tags', createTagsRoutes());
     app.use('/api/tag-rules', createTagRulesRoutes());
-    app.use('/api/annotations', createAnnotationsRoutes());
+    app.use('/api/conversations', createConversationRoutes());
     accountId = (
       await tenant.pool.query<{ id: number }>(
         `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Tags and notes checking', 'checking', 'cash', 'Asset') RETURNING id`
@@ -224,45 +224,19 @@ describe('delete-transactions against tags and notes written at the same time', 
     expect(answered(written).status, JSON.stringify(answered(written).body)).toBe(404);
   });
 
-  it('a new thread on it waits for Delete, then answers 404', async () => {
+  it('a chat message linking to it waits for Delete, then answers 400 and is not posted', async () => {
     const { written } = await deleteFirst(
       '2021-04',
       async () => undefined,
       (x) =>
         request(app)
-          .post('/api/annotations')
-          .send({ subject_type: 'transaction', subject_uuid: x.uuid, kind: 'note', body: 'Noted while deleting' })
+          .post('/api/conversations')
+          .send({ body: 'Linked while deleting', links: [{ type: 'transaction', uuid: x.uuid }] })
           .then((res) => res)
     );
-    expect(answered(written).status, JSON.stringify(answered(written).body)).toBe(404);
-  });
-
-  it('a reply to its thread waits for Delete, then answers 404', async () => {
-    const { written } = await deleteFirst(
-      '2021-05',
-      (x) => noteOn(x.id, 'Which card?'),
-      (_x, note) =>
-        request(app).post('/api/annotations').send({ parent_uuid: note.uuid, kind: 'answer', body: 'The blue one' }).then((res) => res)
-    );
-    expect(answered(written).status, JSON.stringify(answered(written).body)).toBe(404);
-  });
-
-  it('an edit of its note waits for Delete, then answers 404', async () => {
-    const { written } = await deleteFirst(
-      '2021-06',
-      (x) => noteOn(x.id, 'Before the edit'),
-      (_x, note) => request(app).patch(`/api/annotations/${note.uuid}`).send({ body: 'Edited while deleting' }).then((res) => res)
-    );
-    expect(answered(written).status, JSON.stringify(answered(written).body)).toBe(404);
-  });
-
-  it('resolving its thread by hand waits for Delete, then answers 404', async () => {
-    const { written } = await deleteFirst(
-      '2021-07',
-      (x) => noteOn(x.id, 'Resolve me'),
-      (_x, note) => request(app).post('/api/annotations/manual-resolve').send({ uuid: note.uuid }).then((res) => res)
-    );
-    expect(answered(written).status, JSON.stringify(answered(written).body)).toBe(404);
+    expect(answered(written).status, JSON.stringify(answered(written).body)).toBe(400);
+    expect(answered(written).body.code).toBe('INVALID_REFERENCE');
+    expect((await tenant.pool.query('SELECT 1 FROM conversations')).rowCount).toBe(0);
   });
 
   /** A two-way tag rule giving `tag` to the transactions of `merchant`, as the merchant's auto tag was. */

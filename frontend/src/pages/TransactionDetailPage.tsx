@@ -26,8 +26,7 @@ import LoadError from '../components/LoadError';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import DetailLayout from '../components/DetailLayout';
 import { ledgerMoney } from '../components/LedgerMoneyFormat';
-import RecordActivity from '../components/RecordActivity';
-import RecordNotifyBanner from '../components/RecordNotifyBanner';
+import RecordChats, { RecordChatBanner } from '../components/chat/RecordChats';
 import { TransactionDetailHeader, type TransactionNeighbourLinks } from '../components/transactions/TransactionDetailHeader';
 import { TransactionInfoCard } from '../components/transactions/TransactionInfoCard';
 import { isTransferSide } from '../components/transactions/SplitAllocationsCard';
@@ -117,8 +116,8 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
       />
 
       <PageStack>
-        {/* Agent notify banner (open questions/flags) for this transaction */}
-        <RecordNotifyBanner subjectType="transaction" subjectUuid={transaction.uuid} />
+        {/* The conversations about this transaction that wait on whoever is reading */}
+        <RecordChatBanner type="transaction" uuid={transaction.uuid} />
 
         {closedName !== null && (
           <Notice
@@ -160,8 +159,7 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
             onDelete={onDelete}
             lockedBy={closedName ?? undefined}
           />
-          {/* Agent & human activity / reasoning log for this transaction */}
-          <RecordActivity subjectType="transaction" subjectUuid={transaction.uuid} />
+          <RecordChats type="transaction" uuid={transaction.uuid} />
         </DetailLayout>
       </PageStack>
 

@@ -1,0 +1,99 @@
+import { sql } from 'kysely';
+import { recordOfUrl, urlSpans, type ChatCard, type ChatRecordType } from '@nuggets/shared';
+import { getDb } from '../../db/withTenant.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
+import { ConversationError, linkNotFound } from './ConversationError.js';
+
+/**
+ * The records a message links to: each kind's column on conversation_message_links, its table, and
+ * its name, which the link keeps for when the record is deleted.
+ */
+const RECORDS = {
+  transaction: { column: 'transaction_id', table: 'transactions', label: sql<string>`COALESCE(NULLIF(btrim(r.description), ''), 'Transaction')` },
+  account: { column: 'account_id', table: 'accounts', label: sql<string>`r.name` },
+  merchant: { column: 'merchant_id', table: 'merchants', label: sql<string>`r.name` },
+  budget_item: { column: 'budget_item_id', table: 'budget_items', label: sql<string>`r.name` },
+  paycheck: {
+    column: 'paycheck_id',
+    table: 'paychecks',
+    label: sql<string>`(SELECT e.name FROM employers e WHERE e.id = r.employer_id) || ' paycheck, ' || to_char(r.pay_date, 'YYYY-MM-DD')`,
+  },
+  document: { column: 'attachment_id', table: 'attachments', label: sql<string>`r.name` },
+} as const satisfies Record<ChatRecordType, { column: string; table: string; label: unknown }>;
+
+export type RecordRef = { type: ChatRecordType; uuid: string };
+/** A record found: the link's row but for its message. */
+export interface RecordLink extends RecordRef {
+  id: number;
+  label: string;
+}
+
+async function find(type: ChatRecordType, uuids: readonly string[], lock: boolean): Promise<RecordLink[]> {
+  const { table, label } = RECORDS[type];
+  const what = type.replace('_', ' ');
+  // Locked as the link's foreign key locks it, so a delete running alongside is waited for.
+  const { rows } = await refuseIfBusy(
+    () => sql<{ id: number; uuid: string; label: string }>`
+      SELECT r.id, r.uuid, ${label} AS label FROM ${sql.table(table)} r
+       WHERE r.uuid = ANY (${[...uuids]}::uuid[]) ORDER BY r.id ${lock ? sql`FOR KEY SHARE` : sql``}`.execute(getDb()),
+    new ConversationError(
+      409,
+      type === 'transaction' ? 'TRANSACTION_BUSY' : 'RECORD_BUSY',
+      `Another change to this ${what} was being saved at the same time, so nothing was saved. Try again.`
+    )
+  );
+  return rows.map((row) => ({ type, ...row }));
+}
+
+/** The record `ref` names, or null when it isn't in this tenant. */
+export async function recordOf(ref: RecordRef): Promise<RecordLink | null> {
+  return (await find(ref.type, [ref.uuid], false))[0] ?? null;
+}
+
+/**
+ * The records a message links to, in the order given: those sent (`links`, and the
+ * transactions its cards name; one that isn't there is a 400), then those a link in its text opens
+ * (one that isn't there is only text).
+ */
+export async function linkedRecords({ links = [], cards = [] }: { links?: readonly RecordRef[] | undefined; cards?: readonly ChatCard[] | undefined }, body: string): Promise<RecordLink[]> {
+  const wanted = new Map<string, RecordRef>();
+  const keyOf = (ref: RecordRef) => `${ref.type}:${ref.uuid.toLowerCase()}`;
+  const inCards = cards.flatMap((card) => card.items ?? []).flatMap((item): RecordRef[] => (item.transaction_uuid ? [{ type: 'transaction', uuid: item.transaction_uuid }] : []));
+  for (const ref of [...links, ...inCards]) wanted.set(keyOf(ref), ref);
+  const sent = new Set(wanted.keys());
+  for (const { url } of urlSpans(body)) {
+    const ref = recordOfUrl(url);
+    if (ref && !wanted.has(keyOf(ref))) wanted.set(keyOf(ref), ref);
+  }
+  const found = new Map<string, RecordLink>();
+  // In the order RECORDS lists the kinds, so two messages take their locks alike.
+  for (const type of Object.keys(RECORDS) as ChatRecordType[]) {
+    const uuids = [...wanted.values()].filter((ref) => ref.type === type).map((ref) => ref.uuid);
+    if (uuids.length > 0) for (const record of await find(type, uuids, true)) found.set(keyOf(record), record);
+  }
+  return [...wanted].flatMap(([key, ref]) => {
+    const record = found.get(key);
+    if (!record && sent.has(key)) throw linkNotFound(ref.type, ref.uuid);
+    return record ? [record] : [];
+  });
+}
+
+/** The column of conversation_message_links a kind of record is in. */
+export const linkColumn = (type: ChatRecordType) => RECORDS[type].column;
+
+/** The table a kind of record is in. */
+export const linkTable = (type: ChatRecordType) => RECORDS[type].table;
+
+/** The uuid of the record a link (`l`) names, null once it is deleted. */
+export const linkedUuid = sql<string | null>`CASE l.record_type ${sql.join(
+  Object.entries(RECORDS).map(([type, { column, table }]) => sql`WHEN ${sql.lit(type)} THEN (SELECT r.uuid FROM ${sql.table(table)} r WHERE r.id = ${sql.ref(`l.${column}`)})`),
+  sql` `
+)} END`;
+
+type LinkColumn = (typeof RECORDS)[ChatRecordType]['column'];
+
+/** Point the links to records `fromIds` at `toId`: a merge's, or a split's delete, whose record goes. */
+export async function moveConversationLinks(column: LinkColumn, fromIds: readonly number[], toId: number): Promise<void> {
+  if (fromIds.length === 0) return;
+  await sql`UPDATE conversation_message_links SET ${sql.ref(column)} = ${toId}::int WHERE ${sql.ref(column)} = ANY (${[...fromIds]}::int[])`.execute(getDb());
+}

@@ -10,7 +10,7 @@ const previousLockTimeout = vi.hoisted(() => {
 import request from 'supertest';
 import express, { type Express } from 'express';
 import type { PoolClient } from 'pg';
-import { createAnnotationsRoutes } from '../annotations.js';
+import { createConversationRoutes } from '../conversations.js';
 import { createAccountsRoutes } from '../accounts.js';
 import { createTransactionsRoutes } from '../transactions.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
@@ -34,7 +34,7 @@ describe('Deleting an account while it is written', () => {
     app = express();
     app.use(express.json());
     app.use(tenant.context());
-    app.use('/api/annotations', createAnnotationsRoutes());
+    app.use('/api/conversations', createConversationRoutes());
     app.use('/api/accounts', createAccountsRoutes());
     app.use('/api/transactions', createTransactionsRoutes());
   });
@@ -81,17 +81,16 @@ describe('Deleting an account while it is written', () => {
     }
   };
 
-  it('and its notes are resolved: neither answers a server error', async () => {
+  it('and a chat message links to it and its opening balance: neither answers a server error', async () => {
     const { account, opening } = await newAccount('Old checking');
-    await tenant.pool.query(`INSERT INTO annotations (subject_type, subject_id, kind, body) VALUES ('account', $1, 'question', 'a'), ('transaction', $2, 'question', 't')`, [account.id, opening.id]);
 
     // Something holds the account FOR KEY SHARE a moment (an import's settings read, a row
     // inserted with a foreign key to it), so the two requests overlap.
     const [d, r] = await overlapping('SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE', account.id, async (waitForGate) => {
       const del = request(app).delete(`/api/accounts/${account.uuid}`).then((x) => x);
       await waitForGate();
-      const resolve = request(app).post('/api/annotations/manual-resolve').send({ scope: 'all' }).then((x) => x);
-      return Promise.all([del, resolve]);
+      const post = request(app).post('/api/conversations').send({ body: 'Is this one gone?', links: [{ type: 'account', uuid: account.uuid }, { type: 'transaction', uuid: opening.uuid }] }).then((x) => x);
+      return Promise.all([del, post]);
     });
     expect(d.status, JSON.stringify(d.body)).toBeLessThan(500);
     expect(r.status, JSON.stringify(r.body)).toBeLessThan(500);

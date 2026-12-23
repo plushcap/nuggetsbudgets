@@ -278,23 +278,15 @@ export function attentionItems(data: DashboardData, paths: DashboardPaths): Atte
     });
   }
 
-  const threads = ready(data.openThreads) ?? 0;
-  // The figure is the menu's badge: the open threads marked as needing attention. With none
-  // marked, it is the open threads themselves, and the line under it says which it is.
-  const flagged = Math.min(threads, ready(data.flaggedThreads) ?? 0);
-  if (threads > 0) {
+  const chats = ready(data.waitingChats) ?? 0;
+  if (chats > 0) {
     items.push({
-      key: 'activity',
-      to: '/activity',
+      key: 'chat',
+      to: '/agent-chat?view=waiting',
       tone: 'gray',
-      label: 'Agent activity',
-      detail:
-        flagged > 0
-          ? `${flagged === 1 ? 'Needs' : 'Need'} attention · ${threads} open`
-          : threads === 1
-            ? 'An open thread waiting for an answer'
-            : 'Open threads waiting for an answer',
-      value: flagged > 0 ? flagged : threads,
+      label: 'Agent Chat',
+      detail: chats === 1 ? 'A conversation is waiting on you' : 'Conversations are waiting on you',
+      value: chats,
     });
   }
 
@@ -320,7 +312,7 @@ export function attentionItems(data: DashboardData, paths: DashboardPaths): Atte
  * it says so: neither is "nothing".
  */
 export function attentionEmptyText(data: DashboardData): string {
-  const sources = [data.myTasks, data.toReview, data.closedPeriodReview, data.bills, data.budget, data.zeroBalance, data.openThreads, data.connections];
+  const sources = [data.myTasks, data.toReview, data.closedPeriodReview, data.bills, data.budget, data.zeroBalance, data.waitingChats, data.connections];
   if (sources.some((source) => source.state === 'error')) return 'Couldn’t check everything. Reload the page to try again.';
   if (sources.some((source) => source.state === 'loading')) return 'Checking what needs attention…';
   return 'Nothing needs attention.';

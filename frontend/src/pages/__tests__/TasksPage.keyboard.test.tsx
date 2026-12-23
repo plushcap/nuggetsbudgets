@@ -59,7 +59,7 @@ const routes = () => ({
   'GET /tenants/current/users': [userFixture({ id: 7, first_name: 'Ada' })],
   'GET /accounts': accountsResponse([checking]),
   'GET /settings/general': [generalSetting()],
-  'GET /annotations/threads': { threads: [] },
+  'GET /conversations/linked': { linked: [] },
   'GET /transactions/paginated': async ({ query }: ApiRequest) => {
     if (listGate) await listGate;
     if (query.get('limit') === '1') return transactionsPage(tasks.slice(0, 1), { page: 1, limit: 1, total: tasks.length });
