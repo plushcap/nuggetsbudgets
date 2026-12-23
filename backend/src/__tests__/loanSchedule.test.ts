@@ -42,6 +42,9 @@ describe('levelPaymentCents and the original schedule', () => {
     expect(levelPaymentCents(320_000_00, 6.5, 360)).toBe(2_022_62);
     expect(levelPaymentCents(1_200_00, 0, 12)).toBe(100_00);
     expect(levelPaymentCents(100_00, 0, 3)).toBe(33_34);
+    // Rounded down, this one would take a month more.
+    const refinanced = projectLoan({ ...flat(3_831_32, levelPaymentCents(3_831_32, 7.818, 180)), rates: [{ effective_date: '2026-01-01', rate: 7.818 }] });
+    expect(refinanced.months).toHaveLength(180);
   });
 
   it('owes what the lender’s table says after 4 years, and nothing at the end', () => {
@@ -249,7 +252,7 @@ describe('planLoanPayoffs', () => {
 
 describe('loanTermsOf', () => {
   const plan = { uuid: '', name: 'Faster', in_use: true, monthly_payment: 700, one_time_amount: 500, one_time_date: '2027-03-01', yearly_amount: 100, yearly_month: 12 };
-  const bill = { uuid: '', name: 'Car', monthly_amount: 700, next_payment_date: '2027-01-31', due_day: 31 };
+  const bill = { uuid: '', name: 'Car', monthly_amount: 700, next_payment_date: '2027-01-31', due_day: 31, archived: false };
   const loan = { owed: 1000.5, escrow_amount: 50, rates: [{ effective_date: '2026-01-01', rate: 5 }], bill, plans: [plan] };
 
   it('takes the escrow off the bill’s payment, and the payments on top from the plan in use', () => {

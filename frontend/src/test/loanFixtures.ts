@@ -23,7 +23,7 @@ export const loan = (overrides: Partial<Loan> = {}): Loan =>
     rate: 6,
     rates: [{ effective_date: '2016-02-01', rate: 6 }],
     account: { uuid: uuidFor(71, 1), name: 'Cabin loan', account_type: 'mortgage', institution_name: 'Example Bank', closed: false, synced: false, balance_as_of: '2026-11-10' },
-    bill: { uuid: uuidFor(72, 1), name: 'Cabin payment', monthly_amount: 1700, next_payment_date: '2026-12-01', due_day: 1 },
+    bill: { uuid: uuidFor(72, 1), name: 'Cabin payment', monthly_amount: 1700, next_payment_date: '2026-12-01', due_day: 1, archived: false },
     owed: 200000,
     paid_off: false,
     paid_percent: 20,

@@ -190,7 +190,8 @@ export class LoanService {
         await getDb().deleteFrom('loan_rates').where('loan_id', '=', loan.id).execute();
         await this.writeRates(loan.id, rates);
       }
-      if (fields.status === loanStatus.enum.active && loan.status !== loanStatus.enum.active) await this.refuseBillGone(uuid);
+      const madeActive = fields.status === loanStatus.enum.active && loan.status !== loanStatus.enum.active;
+      if (madeActive || account_uuid !== undefined) await this.refuseBillGone(uuid, loan);
     }, loanBusy());
     logger.info({ userId, loan: uuid }, 'Updated a loan');
     return this.answer(uuid);
@@ -207,10 +208,11 @@ export class LoanService {
     logger.info({ userId, loan: uuid }, 'Deleted a loan');
   }
 
-  /** A loan made active again while still owed on needs a bill that can pay it: its own may have been archived meanwhile. */
-  private async refuseBillGone(uuid: string): Promise<void> {
-    const { budget_item_id, loan } = await this.row(uuid, await appToday());
-    if (budget_item_id === null || loan.paid_off) return;
+  /** An active loan made owed on (made active again, or its account changed) needs a bill that can pay it: its own may have been archived meanwhile. */
+  private async refuseBillGone(uuid: string, before: { account_id: number; status: string }): Promise<void> {
+    const { account_id, budget_item_id, loan } = await this.row(uuid, await appToday());
+    if (budget_item_id === null || loan.paid_off || loan.status !== loanStatus.enum.active) return;
+    if (account_id === before.account_id && loan.status === before.status) return;
     const bill = await getDb().selectFrom('budget_items').selectAll().where('id', '=', budget_item_id).forNoKeyUpdate().executeTakeFirstOrThrow();
     refuseUnfitBill(bill.name, bill);
   }
@@ -220,7 +222,7 @@ export class LoanService {
     const loan = await getDb()
       .selectFrom('loans as l')
       .leftJoin('budget_items as b', 'b.id', 'l.budget_item_id')
-      .select(['l.id', 'l.status', 'l.budget_item_id', 'l.escrow_amount', 'l.image_path', 'b.uuid as bill_uuid'])
+      .select(['l.id', 'l.status', 'l.account_id', 'l.budget_item_id', 'l.escrow_amount', 'l.image_path', 'b.uuid as bill_uuid'])
       .where('l.uuid', '=', uuid)
       .forNoKeyUpdate('l')
       .executeTakeFirst();

@@ -120,11 +120,11 @@ export function projectLoan(terms: LoanTerms, { exact = false }: { exact?: boole
   return { months, payoffDate: paidOff ? months.at(-1)?.date ?? null : null, interestCents: paidOff ? interestTotal : null, coversInterest };
 }
 
-/** The level payment that pays `owedCents` off in `months` at `rate` percent a year. */
+/** The level payment that pays `owedCents` off in `months` at `rate` percent a year: rounded up, so it takes no month more. */
 export function levelPaymentCents(owedCents: number, rate: number, months: number): number {
   const monthly = rate / 1200;
   if (monthly === 0) return Math.ceil(owedCents / months);
-  return Math.round((owedCents * monthly) / (1 - (1 + monthly) ** -months));
+  return Math.ceil((owedCents * monthly) / (1 - (1 + monthly) ** -months));
 }
 
 /**

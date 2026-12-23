@@ -271,6 +271,8 @@ export const loanResponseSchema = z.object({
       next_payment_date: dayText,
       /** The day of the month it is due. */
       due_day: z.number().int(),
+      /** Archived since the loan was paid off: nothing is due on the Bills page, even if the loan is owed on again. */
+      archived: z.boolean(),
     })
     .nullable(),
   /** The account's balance, as money owed: 0 when nothing is. null when it can't be worked out. */

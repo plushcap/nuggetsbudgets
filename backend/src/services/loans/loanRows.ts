@@ -70,6 +70,7 @@ interface StoredLoan {
   bill_name: string | null;
   bill_amount: string | null;
   bill_anchor: string | null;
+  bill_archived: boolean;
 }
 
 const amount = (value: string | null): number | null => (value === null ? null : centsToNumber(numericToCents(value)));
@@ -103,7 +104,8 @@ async function storedLoans(filter: LoanFilter): Promise<StoredLoan[]> {
              (a.import_last_sync AT TIME ZONE app_timezone())::date) AS balance_as_of,
            bi.id AS budget_item_id, bi.uuid AS bill_uuid, bi.name AS bill_name,
            ABS(COALESCE(NULLIF(bi.default_budget_amount, 0), bi.recurring_payment_amount)) AS bill_amount,
-           bi.recurring_next_payment_date AS bill_anchor
+           bi.recurring_next_payment_date AS bill_anchor,
+           COALESCE(bi.status, 'active') <> 'active' AS bill_archived
       FROM loans l
       JOIN accounts a ON a.id = l.account_id
       LEFT JOIN account_institutions i ON i.id = a.institution_id
@@ -137,6 +139,7 @@ export async function readLoans(today: string, filter: LoanFilter = {}): Promise
             monthly_amount: centsToNumber(billCents),
             next_payment_date: nextUnsettledDue(row.bill_anchor, today, settled.get(row.budget_item_id)),
             due_day: Number(row.bill_anchor.slice(8, 10)),
+            archived: row.bill_archived,
           };
     const balance = balances?.get(row.account_id);
     // Pre-signed: a debt is below 0. Overpaid is nothing owed.

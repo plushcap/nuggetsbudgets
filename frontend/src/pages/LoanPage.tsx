@@ -50,6 +50,11 @@ const Warnings: React.FC<{ loan: Loan; today: string; onUpdateBalance: () => voi
           The bill’s monthly amount is the loan’s payment: with one, this page shows when the loan is paid off and what paying more would do.
         </Notice>
       )}
+      {loan.bill?.archived && (
+        <Notice tone="warn" title={`${loan.bill.name} is archived`} actions={<NoticeLink to={`/loans/${loan.uuid}/edit`}>Choose its bill</NoticeLink>}>
+          This loan is owed on again, but nothing is due for it on the Bills page. Restore the bill, or choose another.
+        </Notice>
+      )}
       {loan.outlook && !loan.outlook.covers_interest && (
         <Notice tone="danger" title="This loan isn’t shrinking">
           The payment doesn’t cover the month’s interest, so what is owed grows.

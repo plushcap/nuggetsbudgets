@@ -66,12 +66,12 @@ const loanRef = (row: { loan_uuid: string | null; loan_name: string | null }): B
 
 /**
  * What a bill is due on `due`, a day of its schedule: `amount`, unless the loan it pays ends by then. The loan's last
- * payment is only what is left, and nothing is due after it (null). A day gone by keeps its amount.
+ * payment is what is left (a few dollars over `amount`, rather than one more for them), and nothing is due after it (null). A day gone by keeps its amount.
  */
 function amountDue({ end }: Bill, due: string, amount: number, today: string): number | null {
   if (!end || due < today) return amount;
   if (end.lastDue === null || due > end.lastDue) return null;
-  return due === end.lastDue ? Math.min(amount, end.lastCents / 100) : amount;
+  return due === end.lastDue ? end.lastCents / 100 : amount;
 }
 
 interface OccurrenceRow {
@@ -217,7 +217,8 @@ export class BillService {
       id: row.id,
       uuid: row.uuid,
       name: row.name,
-      varies: row.varies,
+      // A loan's payment is its bill's amount, never an average.
+      varies: row.varies && row.loan_uuid === null,
       loan: loanRef(row),
       category: row.category,
       anchor: row.anchor,

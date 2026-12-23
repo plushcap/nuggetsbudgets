@@ -284,7 +284,8 @@ describeDb('Loan routes', () => {
         expect(res.status, res.text).toBe(200);
         return (res.body.occurrences as { bill: { uuid: string }; status: string }[]).filter((due) => due.bill.uuid === loan.bill!.uuid);
       };
-      expect(await mine()).toMatchObject([{ expected: 300 }]);
+      // What is left, with the month's interest.
+      expect(await mine()).toMatchObject([{ expected: 301.35 }]);
       const { id: billId } = await billRow(loan.bill!.uuid);
       const payment = await one<Ref>(a, `INSERT INTO transactions (account_id, budget_item_id, amount, transaction_date, type, description) VALUES ($1, $2, -300, $3, 'expense', 'Last one') RETURNING id, uuid`, [checking.id, billId, today]);
       await a.pool.query(`INSERT INTO transactions (account_id, amount, transaction_date, type, description) SELECT id, 300, $2, 'payment', 'Received' FROM accounts WHERE uuid = $1`, [loan.account.uuid, today]);
@@ -319,6 +320,26 @@ describeDb('Loan routes', () => {
       const saved = await h.call(member, 'put', `/api/loans/${loan.uuid}`, { status: 'active', name: 'Paid car', bill_uuid: loan.bill!.uuid });
       expect(saved.status, saved.text).toBe(200);
       expect(saved.body.loan).toMatchObject({ name: 'Paid car', status: 'active', paid_off: true });
+      // Owed on again, by another account or a new charge: refused, or said.
+      const other = await addLoan();
+      await h.call(member, 'delete', `/api/loans/${other.uuid}`).expect(200);
+      await refused(h.call(member, 'put', `/api/loans/${loan.uuid}`, { account_uuid: other.account.uuid }), 400, 'LOAN_BILL_NOT_MONTHLY');
+      await a.pool.query(`INSERT INTO transactions (account_id, amount, transaction_date, type, description) SELECT id, -900, $2, 'payment', 'Reversed' FROM accounts WHERE uuid = $1`, [loan.account.uuid, today]);
+      expect(await read(loan.uuid)).toMatchObject({ owed: 900, bill: { archived: true } });
+    });
+
+    it('is due at the loan’s payment, whatever was paid before, and its last asks for all that is left', async () => {
+      const loan = await addLoan({ rates: [{ effective_date: '2025-01-01', rate: 0 }], new_account: { name: unique('Even'), account_type: 'loan', owed: 1240 } });
+      const varies = await h.call(member, 'put', `/api/budgets/items/${loan.bill!.uuid}`, { recurring_amount_varies: true });
+      expect(varies.status, varies.text).toBe(200);
+      const { id: billId } = await billRow(loan.bill!.uuid);
+      const past = addMonths(firstOfMonth(today), -1);
+      const paid = await one<Ref>(a, `INSERT INTO transactions (account_id, budget_item_id, amount, transaction_date, type, description) VALUES ($1, $2, -2000, $3, 'expense', 'Big') RETURNING id, uuid`, [checking.id, billId, past]);
+      const due = await one<Ref>(a, 'INSERT INTO bill_occurrences (budget_item_id, due_date, expected_amount) VALUES ($1, $2, -615) RETURNING id, uuid', [billId, past]);
+      await a.pool.query(`INSERT INTO bill_occurrence_transactions (bill_occurrence_id, transaction_id, matched_by) VALUES ($1, $2, 'auto')`, [due.id, paid.id]);
+      const dates = await h.call(member, 'get', `/api/bills/${loan.bill!.uuid}/due-dates`);
+      const ahead = ((Array.isArray(dates.body) ? dates.body : dates.body.due_dates) as { due_date: string; expected: number }[]).filter((row) => row.due_date >= nextMonth);
+      expect(ahead.map((row) => row.expected)).toEqual([615, 625]);
     });
 
     it('offers no due date after the payoff for a payment', async () => {
