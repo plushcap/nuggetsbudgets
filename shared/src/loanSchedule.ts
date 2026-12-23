@@ -73,10 +73,8 @@ export const monthInterestCents = (owedCents: number, rate: number): number => M
 
 /** The payment day `index` months after `first`, on `dueDay` or the month's last day. */
 export function loanPaymentDay(first: string, index: number, dueDay: number = Number(first.slice(8, 10))): string {
-  // From the first of the month, so a short month doesn't lose the day for good.
-  const month = addMonthsToDay(`${first.slice(0, 7)}-01`, index).slice(0, 7);
-  const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
-  return `${month}-${String(Math.min(dueDay, lastDay)).padStart(2, '0')}`;
+  // From the day wanted, not the first payment's, so a short month doesn't lose it for good.
+  return addMonthsToDay(`${first.slice(0, 8)}${String(dueDay).padStart(2, '0')}`, index);
 }
 
 /** The day of month `index` of a loan's payments. */

@@ -8,8 +8,6 @@ import { useConfirmation, type UseConfirmationReturn } from '../hooks/useConfirm
 import { useSeededState } from '../hooks/useSeededState';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
-import PageLoader from '../components/PageLoader';
-import LoadError from '../components/LoadError';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import DetailLayout from '../components/DetailLayout';
 import KeyValueList, { type KeyValueItem } from '../components/KeyValueList';
@@ -18,7 +16,7 @@ import SectionCard from '../components/SectionCard';
 import StatBand, { Stat } from '../components/StatBand';
 import StatusDot from '../components/StatusDot';
 import RecordDocumentsCard from '../components/attachments/RecordDocumentsCard';
-import LoanNotFound from '../components/loans/LoanNotFound';
+import LoanUnavailable from '../components/loans/LoanUnavailable';
 import LenderSiteLink from '../components/loans/LenderSiteLink';
 import LoanBurnDown from '../components/loans/LoanBurnDown';
 import LoanCalculator from '../components/loans/LoanCalculator';
@@ -31,7 +29,7 @@ import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import { eyebrowText } from '../components/Eyebrow';
 import { toCents } from '../utils/currency';
 import { calendarDaysBetween, mediumDate, monthsText } from '../utils/dateUtils';
-import { apiErrorMessage, errorStatus } from '../utils/errors';
+import { apiErrorMessage } from '../utils/errors';
 import { STALE_BALANCE_DAYS, planOfTried, presentPayment, rateText, sameTried, shortMonth, type TriedPayment } from '../utils/loans';
 
 const InlineLink: React.FC<{ to: string; children: React.ReactNode }> = ({ to, children }) => (
@@ -212,7 +210,7 @@ const LoanView: React.FC<{ detail: LoanDetail; confirmAsync: UseConfirmationRetu
         <Standing loan={loan} />
 
         {now ? (
-          <DetailLayout side={<LoanCalculator today={today} loan={loan} tried={tried} onTry={setTried} now={now} outcome={outcome} />}>
+          <DetailLayout side={<LoanCalculator today={today} loan={loan} present={present} tried={tried} unchanged={!changed} onTry={setTried} now={now} outcome={outcome} />}>
             <LoanBurnDown today={today} loan={loan} history={history} now={now} tried={changed ? outcome : null} />
             <LoanPlans today={today} loan={loan} confirmAsync={confirmAsync} onTry={setTried} />
             <LoanYearsChart months={now.months} />
@@ -263,37 +261,12 @@ const LoanView: React.FC<{ detail: LoanDetail; confirmAsync: UseConfirmationRetu
 /** One loan: where it stands, when it is paid off, what paying more would do, its payments and its documents. */
 const LoanPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
-  const { data, isLoading, isError, error, refetch, isFetching } = useLoanQuery(uuid);
+  const query = useLoanQuery(uuid);
   const { dialogProps, confirmAsync } = useConfirmation();
-
-  if (isLoading) {
-    return (
-      <PageContainer>
-        <PageLoader label="Loading loan…" />
-      </PageContainer>
-    );
-  }
-  if (!data) {
-    if (isError && errorStatus(error) !== 404) {
-      return (
-        <LoadError
-          title="This loan didn’t load"
-          message="The server couldn’t be reached, or the loan couldn’t be read. Try again in a moment."
-          error={error}
-          onRetry={() => void refetch()}
-          retrying={isFetching}
-        />
-      );
-    }
-    return (
-      <PageContainer>
-        <LoanNotFound />
-      </PageContainer>
-    );
-  }
+  if (!query.data) return <LoanUnavailable query={query} width="wide" />;
   return (
     <>
-      <LoanView key={data.loan.uuid} detail={data} confirmAsync={confirmAsync} />
+      <LoanView key={query.data.loan.uuid} detail={query.data} confirmAsync={confirmAsync} />
       <ConfirmationDialog {...dialogProps} />
     </>
   );

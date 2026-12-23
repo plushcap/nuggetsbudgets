@@ -4,7 +4,6 @@ import {
   type LoanKind,
   type LoanOutcome,
   type LoanPlan,
-  type LoanProjection,
   type LoanStatus,
   type LoanTerms,
   loanRateOn,
@@ -35,9 +34,8 @@ export interface LoanFilter {
   activeOnly?: boolean;
 }
 
-/** A loan with the ids of its row, account and bill, which no answer carries. */
+/** A loan with the ids of its account and bill, which no answer carries. */
 export interface LoanRow {
-  id: number;
   account_id: number;
   budget_item_id: number | null;
   loan: Loan;
@@ -77,7 +75,8 @@ interface StoredLoan {
 const amount = (value: string | null): number | null => (value === null ? null : centsToNumber(numericToCents(value)));
 
 /** How a projection ends, as the answers say it. `escrowCents` goes back on the payment. */
-export function outcomeOf(terms: LoanTerms, escrowCents: number, projection: LoanProjection = projectLoan(terms)): LoanOutcome {
+export function outcomeOf(terms: LoanTerms, escrowCents: number): LoanOutcome {
+  const projection = projectLoan(terms);
   return {
     monthly_payment: centsToNumber(terms.paymentCents + escrowCents),
     payoff_date: projection.payoffDate,
@@ -203,6 +202,6 @@ export async function readLoans(today: string, filter: LoanFilter = {}): Promise
         months_ahead: payoff === null ? null : monthIndexOf(schedule.payoffDate) - monthIndexOf(payoff),
       };
     }
-    return { id: row.id, account_id: row.account_id, budget_item_id: row.budget_item_id, loan };
+    return { account_id: row.account_id, budget_item_id: row.budget_item_id, loan };
   });
 }

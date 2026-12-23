@@ -19,6 +19,7 @@ import {
   accountGroup,
   assetType,
   budgetExpenseType,
+  loanBillPaymentCents,
   loanTermsOf,
   paymentToPayOffBy,
   planLoanPayoffs,
@@ -37,7 +38,7 @@ import { createAccount } from '../accounts/AccountService.js';
 import { createBudgetItem } from '../budgetItems/BudgetItemEditor.js';
 import { deleteImageByUrl, imageUrl, storeImage } from '../ImageService.js';
 import { LoanError, type LoanRef, accountTaken, billTaken, escrowTooHigh, loanNotFound } from './LoanError.js';
-import { billPaymentCents, refuseUnfitBill, setBillPayment } from './loanBills.js';
+import { paymentOf, refuseUnfitBill, setBillPayment, stopPlan } from './loanBills.js';
 import { splitLoanPayment } from './loanPayments.js';
 import { type LoanRow, outcomeOf, readLoans } from './loanRows.js';
 
@@ -149,8 +150,6 @@ export class LoanService {
           .executeTakeFirstOrThrow(),
       );
       await this.writeRates(loan.id, input.rates);
-      // One amount from here on: what it is due and its default monthly amount.
-      if (bill) await setBillPayment(bill.id, bill.paymentCents);
       return loan.uuid;
     }, loanBusy());
     logger.info({ userId, loan: uuid }, 'Added a loan');
@@ -168,9 +167,9 @@ export class LoanService {
       if (new_bill) bill = await this.newBill(new_bill, userId);
       else if (bill_uuid !== undefined) bill = bill_uuid === null ? null : await this.billFor(bill_uuid, loan.id);
       const billChanges = bill !== undefined && (bill?.id ?? null) !== loan.budget_item_id;
-      if (billChanges) await this.stopPlan(loan);
+      if (billChanges) await stopPlan(loan);
 
-      const payment = bill === undefined ? await this.paymentOf(loan.budget_item_id) : (bill?.paymentCents ?? null);
+      const payment = bill === undefined ? await paymentOf(loan.budget_item_id) : (bill?.paymentCents ?? null);
       if (payment !== null && payment <= escrow) throw escrowTooHigh();
 
       const changes = Object.fromEntries(
@@ -189,7 +188,6 @@ export class LoanService {
         await getDb().deleteFrom('loan_rates').where('loan_id', '=', loan.id).execute();
         await this.writeRates(loan.id, rates);
       }
-      if (billChanges && bill) await setBillPayment(bill.id, bill.paymentCents);
     }, loanBusy());
     logger.info({ userId, loan: uuid }, 'Updated a loan');
     return this.answer(uuid);
@@ -259,7 +257,10 @@ export class LoanService {
     refuseUnfitBill(bill.name, bill);
     const other = await this.otherLoan('budget_item_id', bill.id, loanId);
     if (other) throw billTaken(other);
-    return { id: bill.id, paymentCents: billPaymentCents(bill) };
+    const paymentCents = loanBillPaymentCents(bill);
+    // One amount from here on: what it is due and its default monthly amount.
+    await setBillPayment(bill.id, paymentCents);
+    return { id: bill.id, paymentCents };
   }
 
   /** A new bill due every month, paid from each month's budget. */
@@ -283,17 +284,6 @@ export class LoanService {
       userId,
     );
     return { id: bill.id, paymentCents: numericToCents(payment) };
-  }
-
-  /** What the bill pays each month, in cents; null without one. */
-  private async paymentOf(budgetItemId: number | null): Promise<number | null> {
-    if (budgetItemId === null) return null;
-    const bill = await getDb()
-      .selectFrom('budget_items')
-      .select(['default_budget_amount', 'recurring_payment_amount'])
-      .where('id', '=', budgetItemId)
-      .executeTakeFirstOrThrow();
-    return billPaymentCents(bill);
   }
 
   private otherLoan(field: 'account_id' | 'budget_item_id', id: number, loanId: number | undefined): Promise<LoanRef | undefined> {
@@ -372,7 +362,7 @@ export class LoanService {
       // The escrow may have gone up since the plan was saved.
       if (payment <= numericToCents(loan.escrow_amount)) throw escrowTooHigh();
       await getDb().selectFrom('budget_items').select('id').where('id', '=', loan.budget_item_id).forUpdate().execute();
-      await this.stopPlan(loan);
+      await stopPlan(loan);
       await getDb().updateTable('loan_scenarios').set({ in_use: true, monthly_payment: null }).where('id', '=', plan.id).execute();
       await setBillPayment(loan.budget_item_id, payment);
     }, loanBusy());
@@ -398,13 +388,6 @@ export class LoanService {
       .executeTakeFirst();
     if (!plan) throw new LoanError(404, 'NOT_FOUND', 'Plan not found');
     return plan;
-  }
-
-  /** The plan in use, if any, no longer is: it keeps the payment the bill makes now. */
-  private async stopPlan(loan: { id: number; budget_item_id: number | null }): Promise<void> {
-    const payment = await this.paymentOf(loan.budget_item_id);
-    if (payment === null) return;
-    await getDb().updateTable('loan_scenarios').set({ in_use: false, monthly_payment: centsToAmount(payment) }).where('loan_id', '=', loan.id).where('in_use', '=', true).execute();
   }
 
   // What if --------------------------------------------------------------------------------

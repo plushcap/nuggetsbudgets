@@ -3,10 +3,9 @@ import { Controller, useFieldArray, useForm, useWatch, type FieldError as FormEr
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Box, Button, Flex, IconButton, SegmentedControl, Select, Text, TextArea, TextField } from '@radix-ui/themes';
 import { Plus, X } from 'lucide-react';
-import { ACCOUNT_TYPE_LABELS, budgetExpenseType, LOAN_ACCOUNT_TYPES, LOAN_KINDS, LOAN_KIND_LABELS, type Loan, type LoanKind } from '@nuggets/shared';
+import { ACCOUNT_TYPE_LABELS, LOAN_ACCOUNT_TYPES, LOAN_KINDS, LOAN_KIND_LABELS, centsAmount, loanBillPaymentCents, loanBillProblem, type Loan, type LoanKind } from '@nuggets/shared';
 import { useAccountsQuery, useBudgetItemsQuery, useCategoriesQuery, useLoansQuery } from '../../hooks/queries';
 import { useHouseholdToday } from '../../hooks/useHouseholdToday';
-import type { BudgetItem } from '../../services/api';
 import CategoryPicker from '../CategoryPicker';
 import CurrencyInput from '../CurrencyInput';
 import FormActions from '../FormActions';
@@ -34,18 +33,6 @@ interface LoanFormProps {
   onSave: (values: LoanFormData, picture: LoanPicture, today: string) => void;
   onCancel: () => void;
 }
-
-/** Whether a budget item can pay a loan: an active bill due every month, on a day, with an amount. The server checks the same. */
-const canPay = (item: BudgetItem): boolean =>
-  item.isbill &&
-  item.expense_type !== budgetExpenseType.enum.Income &&
-  (item.status ?? 'active') === 'active' &&
-  item.recurring_payment_frequency === 1 &&
-  item.recurring_next_payment_date !== null &&
-  !!(item.default_budget_amount || item.recurring_payment_amount);
-
-/** What a budget item pays a month, as a loan reads it. */
-const billAmount = (item: BudgetItem): number => Math.abs(item.default_budget_amount || item.recurring_payment_amount || 0);
 
 /**
  * A loan's form, to add one and to edit one: what it is, the account its balance is in and the
@@ -91,7 +78,7 @@ const LoanForm: React.FC<LoanFormProps> = ({ loan, saving, onSave, onCancel }) =
   const loanAccounts = accounts.filter(
     (account) => account.uuid === loan?.account.uuid || (LOAN_ACCOUNT_TYPES.some((type) => type === account.account_type) && !account.close_account && !takenAccounts.has(account.uuid)),
   );
-  const bills = budgetItems.filter((item) => item.uuid === loan?.bill?.uuid || (canPay(item) && !takenBills.has(item.uuid)));
+  const bills = budgetItems.filter((item) => item.uuid === loan?.bill?.uuid || (loanBillProblem(item) === null && !takenBills.has(item.uuid)));
   const bill = bills.find((item) => item.uuid === billUuid);
 
   const amountField = (name: 'original_amount' | 'escrow_amount' | 'owed' | 'bill_amount') => (
@@ -292,7 +279,7 @@ const LoanForm: React.FC<LoanFormProps> = ({ loan, saving, onSave, onCancel }) =
             required
             span="full"
             error={errors.bill_uuid?.message}
-            hint={bill ? `Pays ${ledgerMoney(billAmount(bill))} a month.` : 'A bill due every month, with an amount and a due date.'}
+            hint={bill ? `Pays ${ledgerMoney(centsAmount(loanBillPaymentCents(bill)))} a month.` : 'A bill due every month, with an amount and a due date.'}
           >
             <Controller
               control={control}

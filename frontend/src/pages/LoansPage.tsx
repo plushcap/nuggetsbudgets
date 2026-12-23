@@ -124,9 +124,8 @@ const LoanCard: React.FC<{ loan: Loan }> = ({ loan }) => {
 };
 
 /** What the active loans come to: owed, paid each month, and the day the last is paid off. */
-const Totals: React.FC<{ loans: readonly Loan[] }> = ({ loans }) => {
-  const owing = loans.filter(isOwedOn);
-  const { owed, monthly, debtFreeBy } = loanTotals(loans);
+const Totals: React.FC<{ owing: readonly Loan[] }> = ({ owing }) => {
+  const { owed, monthly, debtFreeBy } = loanTotals(owing);
   const unplanned = owing.filter((loan) => !loan.bill).length;
   return (
     <StatBand label="Loans together">
@@ -192,7 +191,7 @@ const LoansPage: React.FC = () => {
         }
       />
       <PageStack roomy>
-        {owing.length > 0 && <Totals loans={all} />}
+        {owing.length > 0 && <Totals owing={owing} />}
         {all.length > 0 && (
           <Flex justify="between" align="center" gapX="5" gapY="3" wrap="wrap">
             <FilterChoice label="Show loans" shape="square" value={view} onValueChange={(next) => set({ view: next === DEFAULT_VIEW ? null : next })} options={VIEWS} />

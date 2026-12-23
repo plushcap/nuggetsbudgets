@@ -374,8 +374,9 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   (`loans.account_id`, required, one loan's; a loan, mortgage or line of credit account), and its
   payment the bill's `default_budget_amount` (`budget_item_id`, one loan's, or none), so a change
   of either anywhere changes the loan. The plan in use (`loan_scenarios.in_use`) has no
-  `monthly_payment` of its own for the same reason: using a plan writes the bill's amount, through
-  the budget item's service. The payoff math is one module the server and the pages share
+  `monthly_payment` of its own for the same reason: using a plan writes the bill's amount
+  (`setBillPayment`, `services/loans/loanBills.ts`), and an edit of the bill's amount moves the plan
+  (`syncLoanBill`). The payoff math is one module the server and the pages share
   (`shared/src/loanSchedule.ts`, whole cents, `loanTermsOf` for its inputs): don't write another.
   A payment's interest and principal are worked out when read, never written on the transaction.
   The writers that would break a loan (archiving, merging, deleting or re-kinding its bill,

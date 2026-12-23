@@ -263,6 +263,28 @@ describeDb('Loan routes', () => {
       expect((await read(loan.uuid)).bill).toMatchObject({ uuid: into.bill!.uuid, monthly_amount: 650 });
     });
 
+    it('leaves the plan in use behind, at its own payment, when its bill is merged away', async () => {
+      const loan = await addLoan();
+      const saved = await h.call(member, 'post', `/api/loans/${loan.uuid}/plans`, { name: 'Faster', monthly_payment: 800 });
+      const plan = (saved.body.loan as Loan).plans[0]!;
+      await h.call(member, 'post', `/api/loans/${loan.uuid}/plans/${plan.uuid}/use`).expect(200);
+      const into = await addLoan({ new_bill: { name: unique('Other'), amount: 650, next_payment_date: nextMonth } });
+      await h.call(member, 'put', `/api/loans/${into.uuid}`, { bill_uuid: null }).expect(200);
+      await h.call(member, 'post', `/api/budgets/items/${loan.bill!.uuid}/merge`, { into_uuid: into.bill!.uuid }).expect(200);
+      const after = await read(loan.uuid);
+      expect(after.bill?.monthly_amount).toBe(650);
+      expect(after.plans).toEqual([expect.objectContaining({ in_use: false, monthly_payment: 800 })]);
+    });
+
+    it('offers no due date after the payoff for a payment', async () => {
+      const loan = await addLoan({ new_account: { name: unique('Small'), account_type: 'loan', owed: 1000 } });
+      const dates = await h.call(member, 'get', `/api/bills/${loan.bill!.uuid}/due-dates`);
+      expect(dates.status, dates.text).toBe(200);
+      const due = (Array.isArray(dates.body) ? dates.body : dates.body.due_dates) as { due_date: string; expected: number }[];
+      expect(due.map((row) => row.due_date)).toEqual([nextMonth, addMonths(nextMonth, 1)]);
+      expect(due[1]!.expected).toBeLessThan(400);
+    });
+
     it('names the loan in the bill’s usage, and holds back its deletion', async () => {
       const loan = await addLoan();
       const usage = await h.call(member, 'get', `/api/budgets/items/${loan.bill!.uuid}/usage`);

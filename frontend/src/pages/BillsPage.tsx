@@ -417,6 +417,9 @@ const BillMonth: React.FC<{ month: string }> = ({ month }) => {
   }
 
   const data = view.data;
+  // A loan's payment once its month's is made is extra, all of it off the balance; before that it may be the month's own.
+  const paidBills = new Set(data.occurrences.filter((occurrence) => occurrence.status === 'paid').map((occurrence) => occurrence.bill.uuid));
+  const isExtra = (payment: UnplacedBillPayment) => payment.bill.loan !== null && paidBills.has(payment.bill.uuid);
   return (
     <>
       {data.occurrences.length === 0 ? (
@@ -436,18 +439,17 @@ const BillMonth: React.FC<{ month: string }> = ({ month }) => {
         </>
       )}
 
-      {/* A loan's payment outside its due dates comes off the balance: extra principal, not a bill gone astray. */}
       <UnplacedPayments
         title="Extra principal"
-        description="Paid toward a loan outside its due dates, so all of it comes off what is owed. Assign one that was a month’s payment after all."
-        payments={data.unplaced.filter((payment) => payment.bill.loan)}
+        description="Paid toward a loan on top of the month’s payment, so all of it comes off what is owed."
+        payments={data.unplaced.filter(isExtra)}
         month={month}
         onAssign={(payment) => setDialog({ kind: 'place', payment })}
       />
       <UnplacedPayments
         title="Payments without a due date"
         description="Paid more than 10 days from any due date of their bill. Assign each to the due date it pays."
-        payments={data.unplaced.filter((payment) => !payment.bill.loan)}
+        payments={data.unplaced.filter((payment) => !isExtra(payment))}
         month={month}
         onAssign={(payment) => setDialog({ kind: 'place', payment })}
       />

@@ -12,7 +12,7 @@ import {
   type LoanPlanCreateRequest,
 } from '@nuggets/shared';
 import type { TrendPoint } from '../components/reports/TrendChart';
-import { centsToAmount, toCents } from './currency';
+import { centsToAmount, sumCents, toCents } from './currency';
 import { formatCalendarMonth, monthsText } from './dateUtils';
 
 /**
@@ -111,13 +111,13 @@ export interface LoanTotals {
   debtFreeBy: string | null;
 }
 
-export function loanTotals(loans: readonly Loan[]): LoanTotals {
-  const owing = loans.filter(isOwedOn);
+/** `owing`: the loans still owed on ({@link isOwedOn}). */
+export function loanTotals(owing: readonly Loan[]): LoanTotals {
   const ends = owing.map((loan) => loan.outlook?.payoff_date ?? null);
   return {
-    owed: owing.some((loan) => loan.owed === null) ? null : centsToAmount(owing.reduce((sum, loan) => sum + toCents(loan.owed ?? 0), 0)),
-    monthly: centsToAmount(owing.reduce((sum, loan) => sum + toCents(loan.bill?.monthly_amount ?? 0), 0)),
-    debtFreeBy: ends.reduce<string | null>((latest, end) => (latest === null || end === null ? null : end > latest ? end : latest), ends[0] ?? null),
+    owed: owing.some((loan) => loan.owed === null) ? null : centsToAmount(sumCents(owing.map((loan) => loan.owed))),
+    monthly: centsToAmount(sumCents(owing.map((loan) => loan.bill?.monthly_amount))),
+    debtFreeBy: ends.includes(null) ? null : (ends.sort().pop() ?? null),
   };
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loanTermsOf, projectLoan } from '@nuggets/shared';
 import { loan } from '../../test/loanFixtures';
-import { historyPoints, loanTotals, paymentOfPlan, payoffDifference, planOfTried, presentPayment, projectionPoints, rateText, sameTried } from '../loans';
+import { historyPoints, isOwedOn, loanTotals, paymentOfPlan, payoffDifference, planOfTried, presentPayment, projectionPoints, rateText, sameTried } from '../loans';
 
 const plan = { uuid: '0190a000-0000-7000-8000-000000000001', name: 'Faster', in_use: true, monthly_payment: 2000, one_time_amount: 500, one_time_date: '2027-03-01', yearly_amount: null, yearly_month: null };
 
@@ -60,7 +60,7 @@ describe('loanTotals', () => {
     const car = loan({ owed: 0.1, bill: { ...loan().bill!, monthly_amount: 0.2 }, outlook: { ...loan().outlook!, payoff_date: '2027-01-01' } });
     const gone = loan({ paid_off: true, owed: 0, outlook: null });
     const put = loan({ status: 'archived' });
-    expect(loanTotals([loan(), car, gone, put])).toEqual({ owed: 200000.1, monthly: 1700.2, debtFreeBy: '2044-08-01' });
+    expect(loanTotals([loan(), car, gone, put].filter(isOwedOn))).toEqual({ owed: 200000.1, monthly: 1700.2, debtFreeBy: '2044-08-01' });
   });
 
   it('has no debt-free day while one loan has none, whatever its place, and no total while one balance is unknown', () => {

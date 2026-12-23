@@ -1,12 +1,10 @@
 import { z } from 'zod';
-import { loanPaymentsQuery, loanPayoffOrderQuery, loanWhatIfQuery, queryString } from '@nuggets/shared';
+import { calendarDay, loanPaymentsQuery, loanPayoffOrderQuery, loanWhatIfQuery, queryString } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { decimalArg } from '../schemas.js';
 import { defineTools } from './helpers.js';
 
 const uuid = z.string().uuid();
-/** A calendar date, as the loan routes read one. */
-const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'a date (YYYY-MM-DD)');
 const wholeNumber = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
 
 const HOW_IT_IS_WORKED_OUT =
@@ -61,10 +59,10 @@ export const LOAN_TOOLS = defineTools((tool) => {
       uuid,
       monthlyPayment: decimalArg().optional(),
       oneTimeAmount: decimalArg().optional(),
-      oneTimeDate: calendarDate.optional(),
+      oneTimeDate: calendarDay.optional(),
       yearlyAmount: decimalArg().optional(),
       yearlyMonth: wholeNumber(1, 12).optional(),
-      payoffDate: calendarDate.optional(),
+      payoffDate: calendarDay.optional(),
       refinanceRate: z.coerce.number().min(0).max(100).optional(),
       refinanceMonths: wholeNumber(1, 600).optional(),
       refinanceCosts: decimalArg().optional(),

@@ -4,18 +4,12 @@ import toast from 'react-hot-toast';
 import type { BudgetPeriod } from '../../services/api';
 import { useCreateBudgetPeriodMutation } from '../../hooks/queries';
 import { apiErrorMessage, errorCode } from '../../utils/errors';
-import { todayLocal } from '../../utils/dateUtils';
+import { monthName, todayLocal } from '../../utils/dateUtils';
 import { logger } from '../../utils/logger';
 import FormSection, { FormField } from '../FormSection';
 import FormActions from '../FormActions';
 
-const MONTHS = Array.from({ length: 12 }, (_, i) => ({
-  value: i + 1,
-  label: new Date(2000, i).toLocaleDateString('en-US', { month: 'long' }),
-}));
-
-/** A month's name ("December"), by its number, 1 to 12. */
-export const monthName = (month: number): string => MONTHS[month - 1]?.label ?? '';
+const MONTHS = Array.from({ length: 12 }, (_, i) => ({ value: i + 1, label: monthName(i + 1) }));
 
 /**
  * The month the dialog offers to create: the first one, from this month on, that has no period

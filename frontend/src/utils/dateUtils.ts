@@ -238,3 +238,8 @@ export class DateUtils {
     return formatCalendarDate(dateString, locale, options);
   }
 }
+
+const MONTH_NAMES = Array.from({ length: 12 }, (_, i) => new Date(2000, i).toLocaleDateString('en-US', { month: 'long' }));
+
+/** A month's name ("December"), by its number, 1 to 12. */
+export const monthName = (month: number): string => MONTH_NAMES[month - 1] ?? '';

@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { accountType, calendarDay, emptyAsUndefined, isPositiveDecimal, moneyInput, queryCalendarDay, queryInt, rowIdInput, wholeNumberInput } from './primitives.js';
+import { accountType, calendarDay, emptyAsUndefined, isNonNegativeDecimal, isPositiveDecimal, moneyInput, queryCalendarDay, queryInt, rowIdInput, wholeNumberInput } from './primitives.js';
 import { dayText, instant, nullableDayText, nullableResponseAmount, responseAmount } from './responses.js';
+import { amountCents } from './budgetTotals.js';
 import { LOAN_PAYOFF_ORDERS, type LoanTerms } from './loanSchedule.js';
 import { merchantWebsite } from './merchants.js';
-import { loanKind, loanStatus } from './vocabulary.js';
+import { budgetExpenseType, budgetItemStatus, loanKind, loanStatus } from './vocabulary.js';
 
 /**
  * Loans: a loan's terms beside the account its balance is in and the bill that pays it.
@@ -67,7 +68,7 @@ const loanFields = {
   start_date: calendarDay.nullable(),
   term_months: wholeNumberInput(1, MAX_LOAN_TERM_MONTHS, `A term is 1 to ${MAX_LOAN_TERM_MONTHS} months.`).nullable(),
   /** The part of each payment that isn't the loan's: taxes, insurance, fees. */
-  escrow_amount: moneyInput('Escrow must be a number').refine((value) => Number(value) >= 0, 'Escrow can’t be below 0.'),
+  escrow_amount: moneyInput('Escrow must be a number').refine(isNonNegativeDecimal, 'Escrow can’t be below 0.'),
   /** The lender's website, stored as merchantWebsite reads it. */
   website: merchantWebsite,
   notes: text('notes'),
@@ -169,7 +170,7 @@ export type LoanPlanCreateRequest = z.input<typeof loanPlanCreateSchema>;
 export const loanPaymentsQuery = z.object({ limit: queryInt({ min: 1, max: 600, default: 60 }) });
 
 const queryAmountAbove0 = (what: string) => emptyAsUndefined(amountAbove0(what));
-const queryAmountFrom0 = (what: string) => emptyAsUndefined(moneyInput(`${what} must be a number`).refine((value) => Number(value) >= 0, `${what} can’t be below 0`));
+const queryAmountFrom0 = (what: string) => emptyAsUndefined(moneyInput(`${what} must be a number`).refine(isNonNegativeDecimal, `${what} can’t be below 0`));
 /**
  * GET /api/loans/:uuid/what-if: a plan to try, nothing saved. What is left out stays as the loan
  * has it now: the payment is the bill's.
@@ -366,9 +367,6 @@ export const loanPayoffOrderResponseSchema = z.object({
 });
 export type LoanPayoffOrderAnswer = z.infer<typeof loanPayoffOrderResponseSchema>;
 
-/** Dollars as whole cents, and back. */
-const cents = (amount: number | string | null | undefined): number => Math.round(Number(amount ?? 0) * 100);
-
 /** A way to pay a loan: what a saved plan or the calculator holds. */
 export interface LoanPlanTerms {
   /** The whole payment, escrow included; the bill's when left out. */
@@ -391,12 +389,37 @@ export function loanTermsOf(loan: LoanForTerms, today: string, plan?: LoanPlanTe
   if (!loan.bill || loan.owed === null) return null;
   const way: LoanPlanTerms = plan ?? loan.plans.find((candidate) => candidate.in_use) ?? {};
   return {
-    owedCents: cents(loan.owed),
-    paymentCents: cents(way.monthly_payment ?? loan.bill.monthly_amount) - cents(loan.escrow_amount),
+    owedCents: amountCents(loan.owed),
+    paymentCents: amountCents(way.monthly_payment ?? loan.bill.monthly_amount) - amountCents(loan.escrow_amount),
     nextPayment: loan.bill.next_payment_date,
     dueDay: loan.bill.due_day,
     rates: loan.rates,
-    oneTime: way.one_time_amount != null && way.one_time_date != null && way.one_time_date >= today ? { date: way.one_time_date, cents: cents(way.one_time_amount) } : null,
-    yearly: way.yearly_amount != null && way.yearly_month != null ? { month: way.yearly_month, cents: cents(way.yearly_amount) } : null,
+    oneTime: way.one_time_amount != null && way.one_time_date != null && way.one_time_date >= today ? { date: way.one_time_date, cents: amountCents(way.one_time_amount) } : null,
+    yearly: way.yearly_amount != null && way.yearly_month != null ? { month: way.yearly_month, cents: amountCents(way.yearly_amount) } : null,
   };
+}
+
+/** What a loan reads of the budget item that pays it. */
+export interface LoanBillFields {
+  isbill: boolean | null;
+  status?: string | null | undefined;
+  expense_type: string | null;
+  recurring_payment_frequency: number | null;
+  recurring_next_payment_date: string | null;
+  recurring_payment_amount: unknown;
+  default_budget_amount: unknown;
+}
+
+/** The monthly payment a bill makes, in cents: its default monthly amount, or its due amount while it has none. */
+export const loanBillPaymentCents = (bill: Pick<LoanBillFields, 'default_budget_amount' | 'recurring_payment_amount'>): number =>
+  Math.abs(amountCents(bill.default_budget_amount) || amountCents(bill.recurring_payment_amount));
+
+/** Why a budget item can't pay a loan, or null when it can: an active bill, due every month from a day on, with an amount. */
+export function loanBillProblem(bill: LoanBillFields): string | null {
+  if (bill.isbill !== true || bill.expense_type === budgetExpenseType.enum.Income) return 'It isn’t a bill.';
+  if ((bill.status ?? budgetItemStatus.enum.active) !== budgetItemStatus.enum.active) return 'It isn’t active.';
+  if (bill.recurring_payment_frequency !== 1) return 'It isn’t due every month.';
+  if (!bill.recurring_next_payment_date) return 'It has no due date.';
+  if (loanBillPaymentCents(bill) === 0) return 'It has no amount.';
+  return null;
 }

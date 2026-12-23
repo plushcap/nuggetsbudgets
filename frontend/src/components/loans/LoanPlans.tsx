@@ -7,17 +7,15 @@ import { useDeleteLoanPlanMutation, useFollowLoanPlanMutation } from '../../hook
 import type { UseConfirmationReturn } from '../../hooks/useConfirmation';
 import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import TableCard, { ActionsCell, ActionsHeaderCell, MoneyCell, MoneyHeaderCell, TableRow } from '../TableCard';
-import { mediumDate } from '../../utils/dateUtils';
+import { mediumDate, monthName } from '../../utils/dateUtils';
 import { apiErrorMessage } from '../../utils/errors';
 import { paymentOfPlan, shortMonth, type TriedPayment } from '../../utils/loans';
-
-const MONTH = new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' });
 
 /** A plan's payments on top of the month's: "$2,000.00 on Mar 1, 2027 · $500.00 every April". */
 const extraWords = (plan: LoanPlan): string =>
   [
     plan.one_time_amount !== null && plan.one_time_date !== null && `${ledgerMoney(plan.one_time_amount)} on ${mediumDate(plan.one_time_date)}`,
-    plan.yearly_amount !== null && plan.yearly_month !== null && `${ledgerMoney(plan.yearly_amount)} every ${MONTH.format(new Date(Date.UTC(2026, plan.yearly_month - 1, 1)))}`,
+    plan.yearly_amount !== null && plan.yearly_month !== null && `${ledgerMoney(plan.yearly_amount)} every ${monthName(plan.yearly_month)}`,
   ]
     .filter(Boolean)
     .join(' · ');

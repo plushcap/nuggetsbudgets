@@ -1,7 +1,7 @@
-import React, { useId, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { Button, Flex, Grid, Select, Text, TextField } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
-import { MAX_LOAN_PLANS, centsAmount, isCalendarDay, loanTermsOf, paymentToPayOffBy, type Loan, type LoanProjection } from '@nuggets/shared';
+import { MAX_LOAN_PLANS, centsAmount, isCalendarDay, loanTermsOf, paymentToPayOffBy, type Loan, type LoanPlanTerms, type LoanProjection } from '@nuggets/shared';
 import { useSaveLoanPlanMutation } from '../../hooks/queries';
 import CurrencyInput from '../CurrencyInput';
 import FormSection, { FormField } from '../FormSection';
@@ -11,19 +11,21 @@ import RadixDatePicker from '../RadixDatePicker';
 import SectionCard from '../SectionCard';
 import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import { centsToAmount, toCents } from '../../utils/currency';
-import { mediumDate } from '../../utils/dateUtils';
+import { mediumDate, monthName } from '../../utils/dateUtils';
 import { apiErrorMessage } from '../../utils/errors';
-import { payoffDifference, planOfTried, presentPayment, sameTried, shortMonth, type TriedPayment } from '../../utils/loans';
+import { payoffDifference, planOfTried, shortMonth, type TriedPayment } from '../../utils/loans';
 
 /** Amounts to add to the month's payment in one click. */
 const STEPS = [50, 100, 250];
 
-const MONTHS = Array.from({ length: 12 }, (_, at) => new Date(Date.UTC(2026, at, 1)).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' }));
-
 interface LoanCalculatorProps {
   today: string;
   loan: Loan;
+  /** How it is paid now, which the calculator starts from. */
+  present: TriedPayment;
   tried: TriedPayment;
+  /** Whether `tried` is `present`. */
+  unchanged: boolean;
   onTry: (tried: TriedPayment) => void;
   now: LoanProjection;
   /** What `tried` comes to; null while its payment can't be worked out. */
@@ -56,20 +58,22 @@ const Outcome: React.FC<{ now: LoanProjection; tried: LoanProjection }> = ({ now
  * that has it paid off by a day. Worked out here as it is typed, by the math the server runs;
  * nothing is saved until the plan is.
  */
-const LoanCalculator: React.FC<LoanCalculatorProps> = ({ today, loan, tried, onTry, now, outcome }) => {
+const LoanCalculator: React.FC<LoanCalculatorProps> = ({ today, loan, present, tried, unchanged, onTry, now, outcome }) => {
   const baseId = useId();
   const id = (name: string) => `${baseId}-${name}`;
   const savePlan = useSaveLoanPlanMutation();
   const [name, setName] = useState('');
   const [payOffBy, setPayOffBy] = useState('');
-  const present = presentPayment(loan);
-  const unchanged = sameTried(present, tried);
   const change = (part: Partial<TriedPayment>) => onTry({ ...tried, ...part });
   const more = toCents(tried.monthly) - toCents(present.monthly);
 
   const day = isCalendarDay(payOffBy) ? payOffBy : null;
-  const terms = day ? loanTermsOf(loan, today, planOfTried(tried)) : null;
-  const neededCents = day && terms ? paymentToPayOffBy(terms, day) : null;
+  // Found by trying payments, so kept while nothing it reads changes.
+  const extras = JSON.stringify({ ...planOfTried(tried), monthly_payment: undefined });
+  const neededCents = useMemo(() => {
+    const terms = day ? loanTermsOf(loan, today, JSON.parse(extras) as LoanPlanTerms) : null;
+    return day && terms ? paymentToPayOffBy(terms, day) : null;
+  }, [day, loan, today, extras]);
   const needed = neededCents === null ? null : centsToAmount(neededCents + toCents(loan.escrow_amount));
 
   const save = async (event: React.FormEvent) => {
@@ -132,9 +136,9 @@ const LoanCalculator: React.FC<LoanCalculatorProps> = ({ today, loan, tried, onT
             <Select.Root value={String(tried.yearlyMonth)} onValueChange={(month) => change({ yearlyMonth: Number(month) })} size="2">
               <Select.Trigger id={id('yearly-in')} />
               <Select.Content>
-                {MONTHS.map((month, at) => (
-                  <Select.Item key={month} value={String(at + 1)}>
-                    {month}
+                {Array.from({ length: 12 }, (_, at) => at + 1).map((month) => (
+                  <Select.Item key={month} value={String(month)}>
+                    {monthName(month)}
                   </Select.Item>
                 ))}
               </Select.Content>

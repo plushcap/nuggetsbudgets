@@ -117,7 +117,7 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   off, with a link to the lender's website. Add one with an account and a bill you already have,
   or make both on the same form. What is owed is the account's balance, and the payment is the
   bill's monthly amount, so the loan follows both; the bill links to its loan on the Bills page,
-  where a payment outside its due dates is listed as **Extra principal**.
+  where a payment on top of the month's is listed as **Extra principal**.
 - **See what a different payment does to a loan.** A loan's page draws its balance down to zero,
   as it is paid now and as you try it: more each month, a one-time payment, an extra one each
   year, or the payment that has it paid off by a date. Save up to three plans to compare;

@@ -111,11 +111,11 @@ describe('BillsPage', () => {
     api.periods.mockResolvedValue(periods);
   });
 
-  it('links a loan’s bill to its loan, and lists a payment outside its due dates as extra principal', async () => {
+  it('links a loan’s bill to its loan, and lists a payment on top of the month’s as extra principal', async () => {
     const mortgage = { uuid: 'bill-mortgage', name: 'Cabin payment', varies: false, loan: { uuid: 'loan-1', name: 'Cabin mortgage' } };
     api.month.mockResolvedValue({
       ...november,
-      occurrences: [{ ...november.occurrences[1]!, bill: mortgage }],
+      occurrences: [{ ...november.occurrences[1]!, bill: mortgage, status: 'paid' }],
       unplaced: [...november.unplaced, { ...november.unplaced[0]!, transaction_uuid: 'tx-extra', bill: mortgage }],
     });
     renderPage('/bills?month=2026-11');
@@ -124,6 +124,14 @@ describe('BillsPage', () => {
     expect(screen.getByText('Extra principal')).toBeInTheDocument();
     expect(screen.getByText('Payments without a due date')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Assign the Nov 10 Cabin payment payment' })).toBeInTheDocument();
+  });
+
+  it('doesn’t call a loan’s payment extra while its month’s isn’t made', async () => {
+    const mortgage = { uuid: 'bill-mortgage', name: 'Cabin payment', varies: false, loan: { uuid: 'loan-1', name: 'Cabin mortgage' } };
+    api.month.mockResolvedValue({ ...november, occurrences: [{ ...november.occurrences[1]!, bill: mortgage }], unplaced: [{ ...november.unplaced[0]!, bill: mortgage }] });
+    renderPage('/bills?month=2026-11');
+    expect(await screen.findByText('Payments without a due date')).toBeInTheDocument();
+    expect(screen.queryByText('Extra principal')).not.toBeInTheDocument();
   });
 
   it("shows the month's bills, their status and what paid them, with the month's totals", async () => {

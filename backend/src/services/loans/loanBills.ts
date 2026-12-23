@@ -1,4 +1,4 @@
-import { LOAN_CODES, budgetExpenseType, budgetItemStatus, loanTermsOf, projectLoan } from '@nuggets/shared';
+import { LOAN_CODES, type LoanBillFields, amountCents, loanBillPaymentCents, loanBillProblem, loanTermsOf, projectLoan } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { appToday } from '../../utils/appDate.js';
 import { centsToAmount, numericToCents, toCents } from '../../utils/money.js';
@@ -11,7 +11,7 @@ import { readLoans } from './loanRows.js';
  * The loan stores no payment: it reads the bill's default monthly amount. So that the Bills list
  * shows that payment too, a loan's bill keeps its default monthly amount and its due amount the
  * same ({@link syncLoanBill}, which every edit of a budget item goes through), stays a bill due
- * every month ({@link billProblem}), and isn't archived or deleted while the loan needs it.
+ * every month ({@link loanBillProblem}), and isn't archived or deleted while the loan needs it.
  */
 
 /** The loan a budget item pays, or none; `escrowCents` is the part of its payment that isn't the loan's. */
@@ -20,37 +20,12 @@ export async function loanOfBill(budgetItemId: number): Promise<(LoanRef & { id:
   return loan && { id: loan.id, uuid: loan.uuid, name: loan.name, escrowCents: numericToCents(loan.escrow_amount) };
 }
 
-/** What a loan reads of its bill. */
-export interface LoanBillFields {
-  isbill: boolean | null;
-  status?: string | null;
-  expense_type: string | null;
-  recurring_payment_frequency: number | null;
-  recurring_next_payment_date: string | null;
-  recurring_payment_amount: unknown;
-  default_budget_amount: unknown;
-}
-
 /** An amount a budget item holds or is sent, in cents; 0 for none. Bills hold theirs positive. */
-const amountCents = (value: unknown): number => Math.abs(toCents(value) ?? 0);
-
-/** The monthly payment a bill makes: its default monthly amount, or its due amount while it has none. */
-export const billPaymentCents = (bill: Pick<LoanBillFields, 'default_budget_amount' | 'recurring_payment_amount'>): number =>
-  amountCents(bill.default_budget_amount) || amountCents(bill.recurring_payment_amount);
-
-/** Why a budget item can't pay a loan, or null when it can: an active bill, due every month from a day on, with an amount. */
-export function billProblem(bill: LoanBillFields): string | null {
-  if (bill.isbill !== true || bill.expense_type === budgetExpenseType.enum.Income) return 'It isn’t a bill.';
-  if ((bill.status ?? budgetItemStatus.enum.active) !== budgetItemStatus.enum.active) return 'It isn’t active.';
-  if (bill.recurring_payment_frequency !== 1) return 'It isn’t due every month.';
-  if (!bill.recurring_next_payment_date) return 'It has no due date.';
-  if (billPaymentCents(bill) === 0) return 'It has no amount.';
-  return null;
-}
+const billCents = (value: unknown): number => Math.abs(amountCents(value));
 
 /** Refuse a bill that can't pay a loan (400 LOAN_BILL_NOT_MONTHLY). */
 export function refuseUnfitBill(name: string, bill: LoanBillFields): void {
-  const problem = billProblem(bill);
+  const problem = loanBillProblem(bill);
   if (problem) throw new LoanError(400, LOAN_CODES.billNotMonthly, `${name} can’t pay a loan. ${problem} A loan’s bill is due every month, with an amount and a due date.`);
 }
 
@@ -63,18 +38,18 @@ export async function syncLoanBill(item: LoanBillFields & { id: number; name: st
   const loan = await loanOfBill(item.id);
   if (!loan) return;
   const after = { ...item, ...changes };
-  const defaultCents = amountCents(after.default_budget_amount);
-  const dueCents = amountCents(after.recurring_payment_amount);
-  const onlyDueChanged = dueCents !== amountCents(item.recurring_payment_amount) && defaultCents === amountCents(item.default_budget_amount);
+  const defaultCents = billCents(after.default_budget_amount);
+  const dueCents = billCents(after.recurring_payment_amount);
+  const onlyDueChanged = dueCents !== billCents(item.recurring_payment_amount) && defaultCents === billCents(item.default_budget_amount);
   const payment = centsToAmount(onlyDueChanged || defaultCents === 0 ? dueCents : defaultCents);
   after.default_budget_amount = payment;
   after.recurring_payment_amount = payment;
 
-  const problem = billProblem(after);
+  const problem = loanBillProblem(after);
   if (problem) {
     throw usedByLoan(loan, `${item.name} pays the loan ${loan.name}, so it stays a bill due every month, with an amount and a due date. Choose another bill for the loan first.`);
   }
-  if (billPaymentCents(after) <= loan.escrowCents) throw escrowTooHigh();
+  if (loanBillPaymentCents(after) <= loan.escrowCents) throw escrowTooHigh();
   if (defaultCents !== dueCents) {
     changes.default_budget_amount = payment;
     changes.recurring_payment_amount = payment;
@@ -89,6 +64,24 @@ export async function syncLoanBill(item: LoanBillFields & { id: number; name: st
 export async function setBillPayment(budgetItemId: number, cents: number): Promise<void> {
   const payment = centsToAmount(cents);
   await getDb().updateTable('budget_items').set({ default_budget_amount: payment, recurring_payment_amount: payment }).where('id', '=', budgetItemId).execute();
+}
+
+/** What a loan's bill pays each month, in cents; null without one. */
+export async function paymentOf(budgetItemId: number | null): Promise<number | null> {
+  if (budgetItemId === null) return null;
+  const bill = await getDb()
+    .selectFrom('budget_items')
+    .select(['default_budget_amount', 'recurring_payment_amount'])
+    .where('id', '=', budgetItemId)
+    .executeTakeFirstOrThrow();
+  return loanBillPaymentCents(bill);
+}
+
+/** The loan's plan in use, if any, no longer is, before its bill changes: it keeps the payment the bill makes now. */
+export async function stopPlan(loan: { id: number; budget_item_id: number | null }): Promise<void> {
+  const payment = await paymentOf(loan.budget_item_id);
+  if (payment === null) return;
+  await getDb().updateTable('loan_scenarios').set({ in_use: false, monthly_payment: centsToAmount(payment) }).where('loan_id', '=', loan.id).where('in_use', '=', true).execute();
 }
 
 /** The last payment a loan's bill makes. */
@@ -144,7 +137,8 @@ export async function moveLoanToBill(from: { id: number }, into: { id: number })
   if (other) throw billTaken(other);
   const bill = await getDb().selectFrom('budget_items').selectAll().where('id', '=', into.id).executeTakeFirstOrThrow();
   refuseUnfitBill(bill.name, bill);
-  if (billPaymentCents(bill) <= loan.escrowCents) throw escrowTooHigh();
+  if (loanBillPaymentCents(bill) <= loan.escrowCents) throw escrowTooHigh();
+  await stopPlan({ id: loan.id, budget_item_id: from.id });
   await getDb().updateTable('loans').set({ budget_item_id: into.id }).where('id', '=', loan.id).execute();
-  await setBillPayment(bill.id, billPaymentCents(bill));
+  await setBillPayment(bill.id, loanBillPaymentCents(bill));
 }

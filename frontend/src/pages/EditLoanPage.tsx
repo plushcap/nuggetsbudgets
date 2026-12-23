@@ -5,13 +5,11 @@ import type { Loan } from '@nuggets/shared';
 import { useDeleteLoanImageMutation, useLoanQuery, useUpdateLoanMutation, useUploadLoanImageMutation } from '../hooks/queries';
 import PageContainer from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
-import PageLoader from '../components/PageLoader';
-import LoadError from '../components/LoadError';
 import LoanForm, { type LoanPicture } from '../components/loans/LoanForm';
-import LoanNotFound from '../components/loans/LoanNotFound';
+import LoanUnavailable from '../components/loans/LoanUnavailable';
 import { updateRequestOf, type LoanFormData } from '../components/loans/loanFormData';
 import { useBreadcrumb } from '../components/shell/pageChrome';
-import { apiErrorMessage, errorStatus } from '../utils/errors';
+import { apiErrorMessage } from '../utils/errors';
 
 const EditLoan: React.FC<{ loan: Loan }> = ({ loan }) => {
   const navigate = useNavigate();
@@ -43,31 +41,9 @@ const EditLoan: React.FC<{ loan: Loan }> = ({ loan }) => {
 
 const EditLoanPage: React.FC = () => {
   const { uuid } = useParams<{ uuid: string }>();
-  const { data, isLoading, isError, error, refetch, isFetching } = useLoanQuery(uuid);
-  if (isLoading) {
-    return (
-      <PageContainer width="form">
-        <PageLoader label="Loading loan…" />
-      </PageContainer>
-    );
-  }
-  if (data) return <EditLoan key={data.loan.uuid} loan={data.loan} />;
-  if (isError && errorStatus(error) !== 404) {
-    return (
-      <LoadError
-        title="This loan didn’t load"
-        message="The server couldn’t be reached, or the loan couldn’t be read. Try again in a moment."
-        error={error}
-        onRetry={() => void refetch()}
-        retrying={isFetching}
-      />
-    );
-  }
-  return (
-    <PageContainer width="form">
-      <LoanNotFound />
-    </PageContainer>
-  );
+  const query = useLoanQuery(uuid);
+  if (!query.data) return <LoanUnavailable query={query} width="form" />;
+  return <EditLoan key={query.data.loan.uuid} loan={query.data.loan} />;
 };
 
 export default EditLoanPage;

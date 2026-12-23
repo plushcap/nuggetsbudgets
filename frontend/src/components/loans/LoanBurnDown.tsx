@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Flex, Text } from '@radix-ui/themes';
 import type { Loan, LoanDetail, LoanProjection } from '@nuggets/shared';
 import ChartFigure from '../ChartFigure';
@@ -27,8 +27,13 @@ const endWords = (projection: LoanProjection) => (projection.payoffDate ? `paid 
 const LoanBurnDown: React.FC<LoanBurnDownProps> = ({ today, loan, history, now, tried }) => {
   const chart = useChartTheme();
   const owed = loan.owed ?? 0;
-  const series: TrendSeries[] = [{ id: ACTUAL, data: historyPoints(history) }];
-  if (now && now.months.length > 0) series.push({ id: NOW, data: projectionPoints(today, owed, now.months), dashed: true });
+  // Up to thirty years of months each: only the tried line is worked out again as someone types.
+  const known = useMemo(() => {
+    const lines: TrendSeries[] = [{ id: ACTUAL, data: historyPoints(history) }];
+    if (now && now.months.length > 0) lines.push({ id: NOW, data: projectionPoints(today, owed, now.months), dashed: true });
+    return lines;
+  }, [history, now, today, owed]);
+  const series = [...known];
   if (tried && tried.months.length > 0) series.push({ id: TRIED, data: projectionPoints(today, owed, tried.months), dashed: true });
   // One row a year (each January, and each line's ends) keeps the table readable over thirty years.
   const rows = series.flatMap(({ id, data }) =>
