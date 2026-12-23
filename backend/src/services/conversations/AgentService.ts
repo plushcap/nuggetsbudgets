@@ -38,15 +38,18 @@ export async function chatCaller(req: { user: { userId: number }; patId?: number
 /** A token of the outer query's agent `a` that still works. */
 const workingToken = sql`pat.agent_id = a.id AND pat.tenant_id = ${currentTenant} AND pat.revoked_at IS NULL AND pat.expires_at > now()`;
 
-/** Whether that agent can answer: a token of level 2 or more, counting a raise while it lasts. */
-export const canAnswer = sql<boolean>`EXISTS (SELECT 1 FROM personal_access_tokens pat WHERE ${workingToken}
-  AND CASE WHEN pat.raised_until > now() THEN pat.raised_level ELSE pat.access_level END >= 2)`;
-
 /** Whether user `u` may open the tenant: its members and its organization's admins, unless their account is locked. */
 export const mayOpenTenant = sql<boolean>`(NOT u.is_locked AND (
   EXISTS (SELECT 1 FROM tenant_users tu WHERE tu.user_id = u.id AND tu.tenant_id = ${currentTenant})
   OR EXISTS (SELECT 1 FROM organization_users ou JOIN tenants t ON t.organization_id = ou.organization_id
               WHERE ou.user_id = u.id AND ou.is_admin AND t.id = ${currentTenant})))`;
+
+/** Or as a deployment admin, who belongs to none: whether requests of theirs are let into the tenant. */
+export const letIntoTenant = sql<boolean>`(${mayOpenTenant} OR (NOT u.is_locked AND EXISTS (SELECT 1 FROM deployment_users du WHERE du.user_id = u.id AND du.role = 'admin')))`;
+
+/** Whether agent `a` can answer: a token of level 2 or more, counting a raise while it lasts, whose owner is let in. */
+export const canAnswer = sql<boolean>`EXISTS (SELECT 1 FROM personal_access_tokens pat JOIN users u ON u.id = pat.user_id WHERE ${workingToken}
+  AND CASE WHEN pat.raised_until > now() THEN pat.raised_level ELSE pat.access_level END >= 2 AND ${letIntoTenant})`;
 
 /** The caller of an agent list: their id, and whether they administer the tenant. */
 export interface AgentViewer {

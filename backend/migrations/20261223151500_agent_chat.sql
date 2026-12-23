@@ -340,8 +340,11 @@ BEGIN
         chosen := base;
         n := 1;
         WHILE EXISTS (SELECT 1 FROM public.agents a WHERE a.tenant_id = grp.tenant_id AND lower(a.name) = lower(chosen))
-              OR EXISTS (SELECT 1 FROM public.tenant_users tu JOIN public.users u ON u.id = tu.user_id
-                          WHERE tu.tenant_id = grp.tenant_id AND lower(btrim(concat_ws(' ', u.first_name, u.last_name))) = lower(chosen)) LOOP
+              OR EXISTS (SELECT 1 FROM public.users u
+                          WHERE lower(COALESCE(NULLIF(btrim(concat_ws(' ', u.first_name, u.last_name)), ''), 'Member')) = lower(chosen)
+                            AND (EXISTS (SELECT 1 FROM public.tenant_users tu WHERE tu.user_id = u.id AND tu.tenant_id = grp.tenant_id)
+                                 OR EXISTS (SELECT 1 FROM public.organization_users ou JOIN public.tenants t ON t.organization_id = ou.organization_id
+                                             WHERE ou.user_id = u.id AND ou.is_admin AND t.id = grp.tenant_id))) LOOP
             n := n + 1;
             chosen := base || ' ' || n;
         END LOOP;

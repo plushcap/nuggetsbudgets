@@ -259,7 +259,13 @@ describe('Agent Chat', () => {
       try {
         expect(waiting(await start(josh, 'Anyone there?'))).toEqual(['Ledger bot: message']);
         expect(waiting(await reply(josh, chat, 'Still there?'))).toContain('Ledger bot: message');
+        // Among people too, once an agent took part.
+        const toAna = await start(tenantBot, '@Ana is this yours?');
+        await tenant.pool.query('UPDATE personal_access_tokens SET revoked_at = NULL WHERE id = $1', [penny.pat]);
+        await tenant.pool.query('UPDATE personal_access_tokens SET revoked_at = now() WHERE uuid = $1', [tenantBot.tokenUuid]);
+        expect(waiting(await reply(ana, toAna, 'Yes, file it please'))).toEqual(['Penny: message']);
       } finally {
+        await tenant.pool.query('UPDATE personal_access_tokens SET revoked_at = NULL WHERE uuid = $1', [tenantBot.tokenUuid]);
         await revoked(false);
       }
       expect(waiting(await start(josh, 'Anyone there?'))).toEqual(['Penny: message']);
@@ -285,8 +291,8 @@ describe('Agent Chat', () => {
 
     it('an @name is found inside markup and accents, never in an email or a web address', async () => {
       const waits = async (body: string) => waiting(await start(penny, body));
-      for (const written of ['**@Ana** look', '_@Ana Kay_', '`@Ana`', '—@Ana', '¿@Ana?', '>@Ana', '|@Ana|', '@Ana the İstanbul hotel', '(@Ana)']) expect(await waits(written), written).toEqual(['Ana Kay: mention']);
-      for (const written of ['bills@Ana.example', 'first.last@Ana', 'https://medium.com/@ana/x', '@Anabel']) expect(await waits(written), written).toEqual([]);
+      for (const written of ['**@Ana** look', '_@Ana Kay_', '`@Ana`', '—@Ana', '¿@Ana?', '>@Ana', '|@Ana|', '@Ana the İstanbul hotel', '(@Ana)', 'Thanks.@Ana', 'and/@Ana']) expect(await waits(written), written).toEqual(['Ana Kay: mention']);
+      for (const written of ['bills@Ana.example', 'first.last@Ana', 'https://medium.com/@ana/x', 'medium.com/@Ana/x', '@Anabel']) expect(await waits(written), written).toEqual([]);
       expect((await start(penny, 'cut\ud83d', { cards: [{ title: 'cut\ud83d' }] })).messages[0]!.cards[0]!.title).toBe('cut\ufffd');
       const far = await start(josh, 'Hello');
       expect((await as(josh).send('post', `/api/conversations/${far.uuid}/handled`, { seen_seq: 2 ** 31 })).status).toBe(400);
@@ -305,6 +311,13 @@ describe('Agent Chat', () => {
       expect(waiting(await read(josh, asked))).toEqual([]);
       // Nor does a message to the people of a conversation wait on them any more, and so on its own author.
       expect(waiting(await reply(josh, among, 'Seven, then'))).toEqual(['Ana Kay: message']);
+    });
+
+    it("a reaction answers what the message's author asked, and nobody else's question", async () => {
+      const asked = await start(penny, 'Which budget?', { kind: 'question' });
+      const filed = await reply(tenantBot, asked, 'I filed three.');
+      expect(waiting(await react(josh, filed, 1, '👍'))).toContain('anyone: question');
+      expect(waiting(await react(josh, filed, 0, '👍'))).not.toContain('anyone: question');
     });
 
     it("an agent's reaction leaves a person's later one in its inbox", async () => {
@@ -364,6 +377,7 @@ describe('Agent Chat', () => {
     await close(josh, closed);
     expect(await mine()).toEqual([[closed.uuid], [closed.uuid]]);
     expect((await read(penny, closed)).waiting_on_me).toBe(true);
+    expect((await call(penny, 'get', '/api/conversations/counts', undefined, conversationCountsSchema)).waiting).toBe(1);
     const paused = await start(tenantBot, '@Penny over to you');
     for (let turn = 1; turn < AGENT_TURNS_MAX; turn += 1) await reply(tenantBot, paused, '@Penny again');
     expect(await mine()).toEqual([[closed.uuid], [closed.uuid]]);

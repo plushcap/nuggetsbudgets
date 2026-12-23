@@ -311,24 +311,32 @@ export interface Mentionable {
   name: string;
 }
 
-const LETTER = /[\p{L}\p{N}]/u;
-/** What an email address may have before its `@` besides letters. */
-const EMAIL_MARK = /[._%+*~-]/;
-/** Whether the `@` at `at` may name someone: not one in an email address, where a letter comes before it. Marks alone (`**@Ana**`) are only marks. */
-function mayName(text: string, at: number): boolean {
+const LETTER = /[\p{L}\p{M}\p{N}]/u;
+/** What an email address may have just before its `@` besides letters: not a full stop, which ends a sentence. */
+const EMAIL_MARK = /[_%+~-]/;
+/** A web address typed without its `https://`, up to a page's `/`. */
+const BARE_PAGE = /\.[^\s@]*\/$/;
+/**
+ * Whether the `@` at `at` may name someone: not one in an email address, where a letter comes before
+ * it (marks alone, as in `_@Ana_`, are only marks), or in a web address (`urls`, or one without its scheme).
+ */
+function mayName(text: string, at: number, urls: readonly { start: number; end: number }[]): boolean {
+  if (urls.some((url) => at > url.start && at < url.end)) return false;
+  if (BARE_PAGE.test(text.slice(Math.max(0, at - 100), at))) return false;
   let before = at - 1;
   while (before >= 0 && EMAIL_MARK.test(text.charAt(before))) before--;
   return before < 0 || !LETTER.test(text.charAt(before));
 }
 const NAME_BEING = new RegExp(`@([^@\\n]{0,${AGENT_NAME_MAX}})$`);
 /** The name goes on: letters after it, but not the `_` that ends `_@Ana_`. */
-const NAME_AFTER = /^_*[\p{L}\p{N}]/u;
+const NAME_AFTER = /^_*[\p{L}\p{M}\p{N}]/u;
 
-/** In lower case, each character in its place: one whose lower case is longer (`İ`) stays as it is. */
-const folded = (text: string): string => {
-  const lower = text.toLowerCase();
-  return lower.length === text.length ? lower : text.replace(/[^]/g, (char) => (char.toLowerCase().length === 1 ? char.toLowerCase() : char));
-};
+/** In lower case, each character by itself and in its place: one whose lower case is longer (`İ`) stays as it is. */
+const folded = (text: string): string =>
+  text.replace(/\P{ASCII}|[A-Z]/gu, (char) => {
+    const lower = char.toLowerCase();
+    return lower.length === char.length ? lower : char;
+  });
 
 /**
  * Where `text` names someone with an `@`: the longest name that fits, else a first name only one of
@@ -354,7 +362,7 @@ export function mentionSpans<T extends Mentionable>(text: string, parties: reado
   const lower = folded(text);
   const urls = urlSpans(text);
   for (let at = text.indexOf('@'); at !== -1; at = text.indexOf('@', at + 1)) {
-    if (!mayName(text, at) || urls.some((url) => at > url.start && at < url.end)) continue;
+    if (at < (spans.at(-1)?.end ?? 0) || !mayName(text, at, urls)) continue;
     const found = byLength.find(([handle]) => lower.startsWith(handle, at + 1) && !NAME_AFTER.test(text.slice(at + 1 + handle.length, at + 9 + handle.length)));
     if (found?.[1]) spans.push({ start: at, end: at + 1 + found[0].length, party: found[1] });
   }
@@ -364,7 +372,7 @@ export function mentionSpans<T extends Mentionable>(text: string, parties: reado
 /** The name being typed after an `@` just before `caret`: where it starts, and its letters so far, in lower case. */
 export function mentionBeing(text: string, caret: number): { start: number; query: string } | null {
   const query = NAME_BEING.exec(text.slice(0, caret))?.[1];
-  return query === undefined || !mayName(text, caret - query.length - 1) ? null : { start: caret - query.length - 1, query: query.toLowerCase() };
+  return query === undefined || !mayName(text, caret - query.length - 1, urlSpans(text)) ? null : { start: caret - query.length - 1, query: query.toLowerCase() };
 }
 
 /** Each kind of record's pages: `before` its uuid, `view` after it for the page that shows it, and `also` the others. */
