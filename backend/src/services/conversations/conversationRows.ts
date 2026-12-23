@@ -131,8 +131,9 @@ export async function messagesById(ids: readonly number[], caller: ChatCaller): 
   return byId;
 }
 
-/** That wait `w` is on a person who may still open the tenant. One on somebody who has left is anyone's. */
-const onSomeoneHere = sql<SqlBool>`EXISTS (SELECT 1 FROM users u WHERE u.id = w.user_id AND ${mayOpenTenant})`;
+/** That wait `w` is on a person who may still open the tenant, as a deployment admin may too. One on somebody who has left is anyone's. */
+const onSomeoneHere = sql<SqlBool>`EXISTS (SELECT 1 FROM users u WHERE u.id = w.user_id
+  AND (${mayOpenTenant} OR (NOT u.is_locked AND EXISTS (SELECT 1 FROM deployment_users du WHERE du.user_id = u.id AND du.role = 'admin'))))`;
 
 /** The waits (`w`) that are the caller's: an agent's own, a person's own and anyone's. */
 export const callersWait = (caller: ChatCaller) =>

@@ -14,7 +14,7 @@ import {
 } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { present } from '../../utils/present.js';
-import { tenantPeople, canAnswer, listAgents, type ChatCaller } from './AgentService.js';
+import { tenantPeople, canAnswer, listAgents, mayOpenTenant, type ChatCaller } from './AgentService.js';
 import { agentOnly, agentsPaused, conversationMovedOn, conversationNotFound, keyReused, messageNotFound, waitingOnPerson } from './ConversationError.js';
 import { linkColumn, linkedRecords } from './chatRecords.js';
 import { callersWait, conversationDetail, conversationFields, messagesById, waitsOn } from './conversationRows.js';
@@ -114,9 +114,10 @@ async function unnamedTargets(conversationId: number, caller: ChatCaller): Promi
      ORDER BY can.answers DESC, part.seq DESC NULLS LAST, a.is_default DESC, a.id LIMIT 1`.execute(db);
   if (agents[0]) return [{ agent_id: agents[0].id }];
   const wrote = await db.selectFrom('conversation_messages').select('author_user_id').distinct().where('conversation_id', '=', conversationId).where('author_user_id', 'is not', null).execute();
-  const others = new Set([...named.map((row) => row.user_id), ...wrote.flatMap((row) => row.author_user_id ?? [])]);
-  others.delete(caller.userId);
-  return [...others].map((user_id) => ({ user_id }));
+  const others = [...named.map((row) => row.user_id), ...wrote.flatMap((row) => row.author_user_id ?? [])].filter((id) => id !== caller.userId);
+  if (others.length === 0) return [];
+  const here = await db.selectFrom('users as u').select('u.id').where('u.id', 'in', others).where(mayOpenTenant).orderBy('u.id').execute();
+  return here.map((person) => ({ user_id: person.id }));
 }
 
 /** Write one message in a conversation this transaction holds, and move who it waits on. */
@@ -256,9 +257,10 @@ export async function reactToMessage(uuid: string, input: ConversationReactionIn
     let mine = db.deleteFrom('conversation_message_reactions').where('message_id', '=', message.id).where('emoji', '=', input.emoji);
     mine = caller.kind === 'agent' ? mine.where('agent_id', '=', caller.agentId) : mine.where('user_id', '=', caller.userId);
     await mine.execute();
-    // The agent has nothing to see on it once the last reaction of a person is gone.
+    // The agent has nothing to see on it once the last reaction it hasn't seen is gone.
     await sql`DELETE FROM conversation_waits w WHERE w.message_id = ${message.id} AND w.reason = 'reaction'
-      AND NOT EXISTS (SELECT 1 FROM conversation_message_reactions r WHERE r.message_id = w.message_id AND r.user_id IS NOT NULL)`.execute(db);
+      AND NOT EXISTS (SELECT 1 FROM conversation_message_reactions r
+                       WHERE r.message_id = w.message_id AND r.user_id IS NOT NULL AND r.created_at >= w.created_at)`.execute(db);
     return conversationDetail(conversation.id, caller);
   }
 
@@ -271,13 +273,18 @@ export async function reactToMessage(uuid: string, input: ConversationReactionIn
   if (added.length > 0) {
     const seq = conversation.last_seq + 1;
     await db.updateTable('conversations').set({ last_seq: seq }).where('id', '=', conversation.id).execute();
-    // A reaction answers the message it is on and what came before that, nothing later.
-    await stopWaitingOn(conversation.id, caller, message.seq);
+    // A reaction answers the message it is on, people's reactions to it, and what came before it: nothing later.
+    await db
+      .deleteFrom('conversation_waits as w')
+      .where('w.conversation_id', '=', conversation.id)
+      .where(callersWait(caller))
+      .where((eb) => eb.or([eb('w.seq', '<=', message.seq), eb('w.message_id', '=', message.id)]))
+      .execute();
     if (caller.kind === 'person' && message.agent_id !== null) {
       await db
         .insertInto('conversation_waits')
         .values({ conversation_id: conversation.id, agent_id: message.agent_id, reason: chatWaitReason.enum.reaction, message_id: message.id, seq })
-        .onConflict((oc) => oc.columns(['tenant_id', 'message_id', 'agent_id']).where('agent_id', 'is not', null).doUpdateSet({ seq }))
+        .onConflict((oc) => oc.columns(['tenant_id', 'message_id', 'agent_id']).where('agent_id', 'is not', null).doUpdateSet({ seq, created_at: sql`LEAST(conversation_waits.created_at, excluded.created_at)` }))
         .execute();
     }
   }

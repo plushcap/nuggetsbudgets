@@ -297,11 +297,14 @@ describe('Agent Chat', () => {
       await tenant.pool.query('INSERT INTO tenant_users (tenant_id, user_id) VALUES ($1, $2)', [tenant.tenantId, gone.id]);
       const asked = await start(penny, '@Gone is this yours?', { kind: 'question' });
       expect(waiting(asked)).toEqual(['Gone: question']);
+      const among = await start(josh, '@Ana and @Gone, dinner?');
       await tenant.pool.query('DELETE FROM tenant_users WHERE user_id = $1', [gone.id]);
       const left = await read(josh, asked);
       expect([waiting(left), left.waiting_on_me]).toEqual([['anyone: question'], true]);
       await call(josh, 'post', `/api/conversations/${asked.uuid}/handled`, {});
       expect(waiting(await read(josh, asked))).toEqual([]);
+      // Nor does a message to the people of a conversation wait on them any more, and so on its own author.
+      expect(waiting(await reply(josh, among, 'Seven, then'))).toEqual(['Ana Kay: message']);
     });
 
     it("an agent's reaction leaves a person's later one in its inbox", async () => {
@@ -310,6 +313,14 @@ describe('Agent Chat', () => {
       await react(josh, answered, 0, '👎');
       await react(penny, answered, 1, '👍');
       expect((await inbox(penny)).inbox.map((item) => item.reason)).toEqual(['reaction']);
+      // Its own on the message reacted to says it saw them.
+      await react(penny, answered, 0, '👀');
+      expect(await inboxUuids(penny)).toEqual([]);
+      // A reaction taken back leaves nothing to see, whatever older ones are still there.
+      const again = await react(ana, answered, 0, '❌');
+      expect(await inboxUuids(penny)).toEqual([asked.uuid]);
+      await react(ana, again, 0, '❌', true);
+      expect(await inboxUuids(penny)).toEqual([]);
     });
 
     it("a person closing one where agents had their turns ends their own talk, and leaves them what a person asked", async () => {
@@ -515,12 +526,15 @@ describe('Agent Chat', () => {
       const temp = await mint(ana.id, 'Temp');
       const chat = await start(temp, 'Hello');
       await reply(josh, chat, 'Hi');
+      const shut = await start(josh, '@Temp and this');
+      await close(josh, shut);
       expect((await as(ana).send('delete', `/api/agents/${temp.agent}`)).body.code).toBe('AGENT_HAS_TOKENS');
       await tenant.pool.query('UPDATE personal_access_tokens SET revoked_at = now() WHERE uuid = $1', [temp.tokenUuid]);
       expect((await as(josh).send('delete', `/api/agents/${temp.agent}`)).status).toBe(403);
       await call(ana, 'delete', `/api/agents/${temp.agent}`);
       const after = await read(josh, chat);
       expect(after.messages[0]!.author.name).toBe('Temp');
+      expect((await read(josh, shut)).waiting_on_me).toBe(false);
       // What Josh wrote to it is anyone's now, not lost.
       expect(waiting(after)).toEqual(['anyone: message']);
       expect((await as(temp).send('get', '/api/conversations/inbox')).body.code).toBe('TOKEN_HAS_NO_AGENT');

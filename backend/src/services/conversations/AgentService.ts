@@ -186,8 +186,8 @@ export async function updateAgent(uuid: string, input: AgentUpdateInput, viewer:
 }
 
 /**
- * Retire an agent: its name is free again, what a person wrote to it waits on anyone instead, and
- * its messages stay under its name. Refused while it has a token that still works (409 AGENT_HAS_TOKENS).
+ * Retire an agent: its name is free again, what a person wrote to it in a conversation that is open
+ * waits on anyone instead, and its messages stay under its name. Refused while it has a token that still works (409 AGENT_HAS_TOKENS).
  */
 export async function retireAgent(uuid: string, viewer: AgentViewer): Promise<void> {
   await lockAgentNames(getDb());
@@ -196,8 +196,9 @@ export async function retireAgent(uuid: string, viewer: AgentViewer): Promise<vo
   const { rows } = await sql`SELECT 1 FROM agents a JOIN personal_access_tokens pat ON ${workingToken} WHERE a.id = ${agent.id} LIMIT 1`.execute(getDb());
   if (rows.length > 0) throw agentHasTokens();
   await getDb().updateTable('agents').set({ retired_at: sql<Date>`now()`, is_default: false }).where('id', '=', agent.id).execute();
-  await sql`UPDATE conversation_waits w SET agent_id = NULL FROM conversation_messages m
-     WHERE w.agent_id = ${agent.id} AND m.id = w.message_id AND m.author_kind = 'person'`.execute(getDb());
+  await sql`UPDATE conversation_waits w SET agent_id = NULL FROM conversation_messages m, conversations c
+     WHERE w.agent_id = ${agent.id} AND m.id = w.message_id AND m.author_kind = 'person' AND w.reason <> 'reaction'
+       AND c.id = w.conversation_id AND c.closed_at IS NULL`.execute(getDb());
   await getDb().deleteFrom('conversation_waits').where('agent_id', '=', agent.id).execute();
 }
 

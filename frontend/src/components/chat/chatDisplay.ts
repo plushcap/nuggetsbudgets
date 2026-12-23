@@ -38,11 +38,7 @@ export const MORE_EMOJI = ['👍', '👎', '✅', '❌', '👀', '🎉', '❤️
 /** A piece of a message's text. */
 export type TextPart = { kind: 'text' | 'bold' | 'mention'; text: string } | { kind: 'link'; text: string; href: string };
 
-const boldParts = (text: string): TextPart[] =>
-  text
-    .split(/(\*\*[^*\n]+\*\*)/)
-    .filter(Boolean)
-    .map((piece) => (/^\*\*[^*\n]+\*\*$/.test(piece) ? { kind: 'bold', text: piece.slice(2, -2) } : { kind: 'text', text: piece }));
+const BOLD = /\*\*(?=\S)[^*\n]*[^*\s]\*\*/g;
 
 /**
  * A message's text in pieces: the names it mentions, as it was written, its web addresses (one of a record the
@@ -60,14 +56,31 @@ export function textParts(body: string, mentions: ChatMessage['mentions'], links
     spans.push({ start, end, part: { kind: 'mention', text: body.slice(start, end) } });
   }
   spans.sort((a, b) => a.start - b.start);
+  // Bold around a name or an address loses its `**` too, unless they are part of the address.
+  const bolds = [...body.matchAll(BOLD)]
+    .map((match) => ({ start: match.index, end: match.index + match[0].length }))
+    .filter((bold) => !spans.some(({ start, end }) => (start < bold.start + 2 && end > bold.start) || (start < bold.end && end > bold.end - 2)));
   const parts: TextPart[] = [];
+  const plain = (from: number, to: number) => {
+    const add = (kind: 'text' | 'bold', start: number, end: number) => {
+      if (end > start) parts.push({ kind, text: body.slice(start, end) });
+    };
+    let done = from;
+    for (const bold of bolds) {
+      if (bold.end <= done || bold.start >= to) continue;
+      add('text', done, bold.start);
+      add('bold', Math.max(done, bold.start + 2), Math.min(to, bold.end - 2));
+      done = Math.min(to, bold.end);
+    }
+    add('text', done, to);
+  };
   let at = 0;
   for (const { start, end, part } of spans) {
-    if (start > at) parts.push(...boldParts(body.slice(at, start)));
+    plain(at, start);
     parts.push(part);
     at = end;
   }
-  if (at < body.length) parts.push(...boldParts(body.slice(at)));
+  plain(at, body.length);
   return parts;
 }
 
