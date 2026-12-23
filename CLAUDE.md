@@ -338,13 +338,14 @@ These are the patterns most likely to be violated. Treat them as hard rules.
 - **An agent is named and outlives its tokens** (`agents`, `AgentService`): a token posts as its
   agent, on behalf of the token's owner, and a token whose label is one of its owner's agents'
   names is another token of that agent (a name another person's agent has is refused, 409
-  `AGENT_NAME_TAKEN`). An agent is retired, never deleted. At most one is the default.
+  `AGENT_NAME_TAKEN`, as is a person's own). An agent is retired, never deleted. At most one is the default.
 - **Who has to act is stored, by one writer**: `conversation_waits`, a row for each party a
   conversation waits on (one with neither a person nor an agent waits on anyone), written only by
   `ConversationService`. An @name waits on that party; an agent's question that names nobody, on
   anyone; a person's message that names nobody, on the last agent in the conversation, else the
   default agent, or on the other people of one that named only people. So one agent answers each
-  message. The inbox, the menu's count and "Waiting on you" all read it.
+  message. An agent with a working token comes before one without. An answer sent with `seen_seq`
+  leaves what came after it waiting. The inbox, the menu's count and "Waiting on you" all read it.
 - **Agents stop talking to each other**: after `AGENT_TURNS_MAX` agent messages in a row a post is
   refused (409 `AGENTS_PAUSED`) until a person writes.
 - **Only what a signed-in person typed is a request to an agent** (`typed_by_member`, true for a

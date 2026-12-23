@@ -31,13 +31,15 @@ export const CHAT_CODES = {
   agentsPaused: 'AGENTS_PAUSED',
   /** 409: an agent may not close a conversation that still waits on a person for someone else. */
   waitingOnPerson: 'CONVERSATION_WAITING',
+  /** 409: something came for the caller since they last read what they are closing. */
+  movedOn: 'CONVERSATION_MOVED_ON',
   /** 409: the idempotency key was used for another conversation's message. */
   keyReused: 'IDEMPOTENCY_KEY_REUSED',
   /** 403: only a token, which posts as an agent, has an inbox. */
   agentOnly: 'AGENT_ONLY',
   /** 409: the token belongs to no agent, or to one that was retired. */
   noAgent: 'TOKEN_HAS_NO_AGENT',
-  /** 409: another agent of the ledger has the name. */
+  /** 409: another agent of the ledger, or a person in it, has the name. */
   nameTaken: 'AGENT_NAME_TAKEN',
   /** 409: an agent with a token that still works can't be retired. */
   hasTokens: 'AGENT_HAS_TOKENS',
@@ -124,7 +126,7 @@ export type ConversationCreateInput = z.infer<typeof conversationCreateSchema>;
 
 /**
  * How far the caller has read (`seq`, the conversation's `last_seq` it saw). What came after isn't
- * answered by this call, so the conversation stays in an agent's inbox for it.
+ * answered by this call, so the conversation still waits on them for it.
  */
 const seenSeq = z.number().int().min(0).optional();
 
@@ -141,7 +143,7 @@ export const conversationHandledSchema = z.strictObject({ seen_seq: seenSeq });
 export type ConversationHandledInput = z.infer<typeof conversationHandledSchema>;
 
 /** PUT /api/conversations/:uuid/closed: close it, or open it again. */
-export const conversationClosedSchema = z.strictObject({ closed: z.boolean() });
+export const conversationClosedSchema = z.strictObject({ closed: z.boolean(), seen_seq: seenSeq });
 export type ConversationClosedInput = z.infer<typeof conversationClosedSchema>;
 
 export const CONVERSATION_VIEWS = ['waiting', 'open', 'closed', 'all'] as const;
@@ -310,10 +312,16 @@ const NAME_BEFORE = new RegExp(BEFORE_NAME);
 const NAME_BEING = new RegExp(`(?:^|${BEFORE_NAME})@([^@\\n]{0,${AGENT_NAME_MAX}})$`);
 const NAME_AFTER = /[\p{L}\p{N}_]/u;
 
-/** Where `text` names someone with an `@`: the longest name that fits, else a first name only one of them has. */
+/**
+ * Where `text` names someone with an `@`: the longest name that fits, else a first name only one of
+ * them has. Of two with one name it is the first in `parties`, which so lists people before agents.
+ */
 export function mentionSpans<T extends Mentionable>(text: string, parties: readonly T[]): { start: number; end: number; party: T }[] {
   const handles = new Map<string, T | null>();
-  for (const party of parties) handles.set(party.name.toLowerCase(), party);
+  for (const party of parties) {
+    const name = party.name.toLowerCase();
+    if (!handles.has(name)) handles.set(name, party);
+  }
   const firsts = new Map<string, T | null>();
   for (const party of parties) {
     const first = party.name.split(/\s+/)[0]?.toLowerCase() ?? '';

@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
   getMcpTokens,
   getMcpToolLevels,
@@ -16,6 +16,7 @@ import {
   type McpTool,
 } from '../../services/api';
 import type { McpToolLevel } from '@nuggets/shared';
+import { chatKeys } from './keys';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
 
@@ -32,11 +33,16 @@ export function useMcpTokensQuery(options?: QueryOverrides) {
   return useQuery({ queryKey: mcpKeys.all, queryFn: getMcpTokens, ...options });
 }
 
+/** A token made or revoked: its agent may be new, or connected no more. */
+function tokensChanged(qc: QueryClient): void {
+  for (const queryKey of [mcpKeys.all, chatKeys.agents(), chatKeys.directory()]) void qc.invalidateQueries({ queryKey });
+}
+
 export function useMintMcpTokenMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (args: McpMintRequest) => mintMcpToken(args),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: mcpKeys.all }),
+    onSuccess: () => tokensChanged(qc),
   });
 }
 
@@ -44,7 +50,7 @@ export function useRevokeMcpTokenMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (uuid: string) => revokeMcpToken(uuid),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: mcpKeys.all }),
+    onSuccess: () => tokensChanged(qc),
   });
 }
 

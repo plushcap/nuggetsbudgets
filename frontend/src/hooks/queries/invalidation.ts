@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import type { Query, QueryClient, QueryKey } from '@tanstack/react-query';
 import { setFormatMoneyDefaults } from '@nuggets/shared';
+import { CHAT_DRAFT_PREFIX, removeStoredWithPrefix } from '../../utils/storage';
 import { clearTimezoneCache } from '../../utils/timezone';
 import { authKeys } from './auth';
 import { billKeys } from './bills';
@@ -98,6 +99,7 @@ const isMembershipQuery = (query: Query) =>
  */
 export function removeSessionData(qc: QueryClient): void {
   qc.removeQueries({ predicate: (query) => !isSessionQuery(query) });
+  removeStoredWithPrefix('session', CHAT_DRAFT_PREFIX);
   clearTimezoneCache();
   // The last ledger's currency and locale (LedgerMoneyFormat) go too.
   setFormatMoneyDefaults({});

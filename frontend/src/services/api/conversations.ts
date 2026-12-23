@@ -72,8 +72,8 @@ export const reactToMessage = async (uuid: string, reaction: { message_uuid: str
 export const markConversationHandled = async (uuid: string, seenSeq: number): Promise<ConversationDetail> =>
   detail(await apiPost<unknown>(`/conversations/${uuid}/handled`, { seen_seq: seenSeq }));
 
-export const setConversationClosed = async (uuid: string, closed: boolean): Promise<ConversationDetail> =>
-  detail(await apiPut<unknown>(`/conversations/${uuid}/closed`, { closed }));
+export const setConversationClosed = async (uuid: string, closed: boolean, seenSeq: number): Promise<ConversationDetail> =>
+  detail(await apiPut<unknown>(`/conversations/${uuid}/closed`, { closed, seen_seq: seenSeq }));
 
 export const getAgents = async (): Promise<Agent[]> => parseAnswer(z.array(agentSchema), await apiGet<unknown>('/agents'), 'agents');
 

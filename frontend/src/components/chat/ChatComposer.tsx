@@ -2,9 +2,10 @@ import React, { useId, useRef, useState } from 'react';
 import { Box, Button, Flex, Text, TextArea } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import { CHAT_BODY_MAX, mentionBeing, type ChatDirectory } from '@nuggets/shared';
+import { useAuth } from '../../contexts/AuthContext';
 import { useChatDirectoryQuery } from '../../hooks/queries/conversations';
 import { apiErrorMessage } from '../../utils/errors';
-import { readStored, writeStored } from '../../utils/storage';
+import { CHAT_DRAFT_PREFIX, readStored, writeStored } from '../../utils/storage';
 import { cx } from '../templateStyles';
 import { ownersAgent } from './chatDisplay';
 
@@ -40,17 +41,23 @@ interface ChatComposerProps {
   placeholder: string;
   /** What its unsent words are kept under for this tab: a conversation's uuid, or "new". */
   draftKey: string;
-  /** Posts what was typed; the box empties once it resolves, and keeps the words and says why if it rejects. */
+  /** Posts what was typed; if it rejects, the words come back and it says why. */
   onSend: (body: string) => Promise<unknown>;
 }
 
 /**
  * The box a message is typed in. An `@` lists the people and agents it may name; Enter sends and
- * Shift+Enter starts a line. What wasn't sent stays, for this tab, when the page is left. Give it
- * its draft's key as `key`, so each conversation has a box of its own.
+ * Shift+Enter starts a line. What wasn't sent stays, for this tab, this person and this ledger,
+ * when the page is left, until they sign out (`removeSessionData`).
  */
-const ChatComposer: React.FC<ChatComposerProps> = ({ label, placeholder, draftKey, onSend }) => {
-  const storageKey = `agent-chat-draft:${draftKey}`;
+const ChatComposer: React.FC<ChatComposerProps> = (props) => {
+  const { user, activeTenant } = useAuth();
+  const storageKey = `${CHAT_DRAFT_PREFIX}${user?.uuid ?? ''}:${activeTenant?.uuid ?? ''}:${props.draftKey}`;
+  // A box of its own for each: another conversation's or ledger's words never show in it.
+  return <ComposerBox key={storageKey} {...props} storageKey={storageKey} />;
+};
+
+const ComposerBox: React.FC<ChatComposerProps & { storageKey: string }> = ({ label, placeholder, storageKey, onSend }) => {
   const listId = useId();
   const box = useRef<HTMLTextAreaElement>(null);
   const [text, setTextState] = useState(() => readStored('session', storageKey) ?? '');
@@ -60,7 +67,9 @@ const ChatComposer: React.FC<ChatComposerProps> = ({ label, placeholder, draftKe
   const [sending, setSending] = useState(false);
   const { data: directory } = useChatDirectoryQuery();
 
+  const latest = useRef(text);
   const setText = (next: string) => {
+    latest.current = next;
     setTextState(next);
     writeStored('session', storageKey, next || null);
   };
@@ -86,10 +95,12 @@ const ChatComposer: React.FC<ChatComposerProps> = ({ label, placeholder, draftKe
     const body = text.trim();
     if (!body || sending) return;
     setSending(true);
+    // Emptied at once, so the next message can be typed while this one is on its way.
+    setText('');
     try {
       await onSend(body);
-      setText('');
     } catch (error) {
+      setText(latest.current.trim() ? `${body}\n${latest.current}` : body);
       toast.error(apiErrorMessage(error, 'The message was not sent'));
     } finally {
       setSending(false);

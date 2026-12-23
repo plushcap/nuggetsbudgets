@@ -688,6 +688,10 @@ export interface ConversationWaits {
    * Since when it waits on them.
    */
   created_at: Generated<Timestamp>;
+  /**
+   * The first seq they haven't answered: an agent's inbox shows the messages from it on.
+   */
+  from_seq: number;
   id: Generated<number>;
   /**
    * The latest message that made it wait on them (for a reaction, the message reacted to).

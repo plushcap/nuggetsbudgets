@@ -103,8 +103,9 @@ export function createMcpHttpHandler(opts: CreateMcpHttpHandlerOptions): McpRequ
     });
 
     try {
-      // A client of the 2026-07-28 protocol, which has no handshake and may load the skill.
-      if (!(await isLegacyRequest(await toWebRequest(req, req.body)))) {
+      // A client of the 2026-07-28 protocol, which has no handshake and may load the skill. The parsed
+      // body goes along: read again, one over the SDK's 4 MB (a document) would pass for it.
+      if (!(await isLegacyRequest(await toWebRequest(req, req.body), req.body))) {
         const modern = createMcpHandler(newServer, { legacy: 'reject', responseMode: 'json', onerror: logFailure });
         await toNodeHandler(modern, { onerror: logFailure })(req, res, req.body);
         return;

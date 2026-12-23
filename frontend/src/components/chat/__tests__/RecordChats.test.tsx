@@ -8,6 +8,8 @@ import { mockApi } from '../../../test/apiServer';
 import { chatMessage, conversation, conversationList, emptyChat } from '../../../test/fixtures';
 import RecordChats, { RecordChatBanner } from '../RecordChats';
 
+vi.mock('../../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { uuid: 'josh' }, activeTenant: { uuid: 'home' } }) }));
+
 /** A record's page: a banner to each conversation that waits on the reader, and the card that lists and starts them. */
 
 const TX = '0190a000-0104-7000-8000-000000000001';

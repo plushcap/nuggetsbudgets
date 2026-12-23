@@ -2,7 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
+import { QueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
+import { removeSessionData } from '../../hooks/queries/invalidation';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { apiError, mockApi, type ApiRequest } from '../../test/apiServer';
 import { agent, chatAgent, chatMessage, chatPerson, conversation, conversationList } from '../../test/fixtures';
@@ -16,6 +18,8 @@ import AgentChatPage from '../AgentChatPage';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('react-hot-toast', () => ({ toast, default: toast }));
+const auth = vi.hoisted(() => ({ user: { uuid: 'josh' }, activeTenant: { uuid: 'home' } }));
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => auth }));
 
 // jsdom lacks the pointer-capture APIs Radix Select calls.
 Object.assign(window.HTMLElement.prototype, { hasPointerCapture: () => false, releasePointerCapture: () => {}, scrollIntoView: () => {} });
@@ -143,11 +147,36 @@ describe('AgentChatPage, wide', () => {
 
   it('keeps the words when a reply is refused, and says why', async () => {
     const user = userEvent.setup();
-    show(`/agent-chat?chat=${ASK}`, { 'POST /conversations/:uuid/messages': apiError(500, 'Something went wrong', 'INTERNAL_ERROR') });
+    let answer = () => {};
+    const sent = new Promise<void>((resolve) => (answer = resolve));
+    show(`/agent-chat?chat=${ASK}`, { 'POST /conversations/:uuid/messages': () => sent.then(() => apiError(500, 'Something went wrong', 'INTERNAL_ERROR')) });
     const box = await (await thread()).findByRole('combobox', { name: 'Reply' });
+    // What is typed while it is on its way stays too.
     await user.type(box, 'Home{Enter}');
+    expect(box).toHaveValue('');
+    await user.type(box, 'And');
+    answer();
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
-    expect(box).toHaveValue('Home');
+    expect(box).toHaveValue('Home\nAnd');
+  });
+
+  it('keeps unsent words for the person and ledger they were typed in, until sign-out', async () => {
+    const user = userEvent.setup();
+    const words = async () => (await list()).findByRole('combobox', { name: 'Start a conversation' });
+    const first = show('/agent-chat');
+    await user.type(await words(), 'Not sent');
+    first.unmount();
+    auth.activeTenant = { uuid: 'cabin' };
+    const other = show('/agent-chat');
+    expect(await words()).toHaveValue('');
+    other.unmount();
+    auth.activeTenant = { uuid: 'home' };
+    const again = show('/agent-chat');
+    expect(await words()).toHaveValue('Not sent');
+    again.unmount();
+    removeSessionData(new QueryClient());
+    show('/agent-chat');
+    expect(await words()).toHaveValue('');
   });
 
   it('adds a reaction, marks it handled and closes it', async () => {
@@ -159,7 +188,7 @@ describe('AgentChatPage, wide', () => {
     await user.click(open.getByRole('button', { name: 'Mark as handled' }));
     await waitFor(() => expect(api.calls('POST /conversations/:uuid/handled')[0]?.body).toEqual({ seen_seq: 2 }));
     await user.click(open.getByRole('button', { name: 'Close' }));
-    await waitFor(() => expect(api.calls('PUT /conversations/:uuid/closed')[0]?.body).toEqual({ closed: true }));
+    await waitFor(() => expect(api.calls('PUT /conversations/:uuid/closed')[0]?.body).toEqual({ closed: true, seen_seq: 2 }));
     expect(await open.findByText(/Closed by Sam Doe/)).toBeInTheDocument();
   });
 

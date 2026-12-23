@@ -63,7 +63,6 @@ const RecordChats: React.FC<RecordChatsProps> = ({ type, uuid }) => {
       {...(total > SHOWN ? { aside: <Text color="gray" className="note-text">{`Newest ${SHOWN} of ${total}`}</Text> } : {})}
       footer={
         <ChatComposer
-          key={uuid}
           draftKey={`${type}-${uuid}`}
           label="Start a conversation about this"
           placeholder="Ask about this, or @ someone"

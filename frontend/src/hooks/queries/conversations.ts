@@ -80,7 +80,7 @@ export const useReplyMutation = () => useConversationWrite(({ uuid, ...body }: C
 export const useReactMutation = () =>
   useConversationWrite(({ uuid, ...reaction }: { uuid: string; message_uuid: string; emoji: string; remove: boolean }) => reactToMessage(uuid, reaction));
 export const useHandledMutation = () => useConversationWrite(({ uuid, seenSeq }: { uuid: string; seenSeq: number }) => markConversationHandled(uuid, seenSeq));
-export const useSetClosedMutation = () => useConversationWrite(({ uuid, closed }: { uuid: string; closed: boolean }) => setConversationClosed(uuid, closed));
+export const useSetClosedMutation = () => useConversationWrite(({ uuid, closed, seenSeq }: { uuid: string; closed: boolean; seenSeq: number }) => setConversationClosed(uuid, closed, seenSeq));
 
 export function useAgentsQuery(enabled = true) {
   return useQuery({ queryKey: chatKeys.agents(), queryFn: getAgents, enabled, ...QUIET });

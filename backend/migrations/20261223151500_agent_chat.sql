@@ -279,6 +279,7 @@ CREATE TABLE public.conversation_waits (
     agent_id integer,
     reason character varying(20) NOT NULL,
     message_id integer NOT NULL,
+    from_seq integer NOT NULL,
     seq integer NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT conversation_waits_uuid_key UNIQUE (uuid),
@@ -300,6 +301,7 @@ CREATE INDEX idx_conversation_waits_message ON public.conversation_waits USING b
 
 COMMENT ON TABLE public.conversation_waits IS 'Who a conversation waits on: a person (user_id), an agent (agent_id: its inbox), or any member (neither). The row goes when they answer.';
 COMMENT ON COLUMN public.conversation_waits.message_id IS 'The latest message that made it wait on them (for a reaction, the message reacted to).';
+COMMENT ON COLUMN public.conversation_waits.from_seq IS 'The first seq they haven''t answered: an agent''s inbox shows the messages from it on.';
 COMMENT ON COLUMN public.conversation_waits.seq IS 'The conversation''s last_seq at the latest thing that made it wait: an agent that has read less than this hasn''t answered it.';
 COMMENT ON COLUMN public.conversation_waits.created_at IS 'Since when it waits on them.';
 

@@ -24,6 +24,10 @@ export const agentsPaused = (): ConversationError =>
 export const waitingOnPerson = (): ConversationError =>
   new ConversationError(409, CHAT_CODES.waitingOnPerson, 'This conversation still waits on a person, so an agent can’t close it.');
 
+/** Closing a conversation that got something for the caller since they last read it. */
+export const conversationMovedOn = (): ConversationError =>
+  new ConversationError(409, CHAT_CODES.movedOn, 'Something new came for you in this conversation since you last read it. Read it first.');
+
 export const keyReused = (): ConversationError =>
   new ConversationError(409, CHAT_CODES.keyReused, 'That idempotency_key was used for a message in another conversation. Use a new key.');
 
@@ -35,6 +39,10 @@ export const noAgent = (): ConversationError =>
 
 export const agentNameTaken = (name: string): ConversationError =>
   new ConversationError(409, CHAT_CODES.nameTaken, `There is already an agent called ${name} here. Choose another name.`);
+
+/** An `@` with it would mean the person. */
+export const agentNamedAsPerson = (name: string): ConversationError =>
+  new ConversationError(409, CHAT_CODES.nameTaken, `${name} is the name of a person here. Choose another name for the agent.`);
 
 export const agentsBusy = (): ConversationError =>
   new ConversationError(409, 'RECORD_BUSY', 'Another agent was being changed at the same time, so nothing was saved. Try again.');

@@ -1353,7 +1353,7 @@ const CASES: Record<string, ToolCase[]> = {
     { args: { uuid: THREAD, seenSeq: 4 }, responses: [CHAT_CONVERSATION], calls: [send('POST', `/api/conversations/${THREAD}/handled`, { seen_seq: 4 })] },
   ],
   close_conversation: [
-    { args: { uuid: THREAD }, responses: [CHAT_CONVERSATION], calls: [send('PUT', `/api/conversations/${THREAD}/closed`, { closed: true })] },
+    { args: { uuid: THREAD, seenSeq: 4 }, responses: [CHAT_CONVERSATION], calls: [send('PUT', `/api/conversations/${THREAD}/closed`, { closed: true, seen_seq: 4 })] },
     { label: 'opened again', args: { uuid: THREAD, reopen: true }, responses: [CHAT_CONVERSATION], calls: [send('PUT', `/api/conversations/${THREAD}/closed`, { closed: false })] },
   ],
 

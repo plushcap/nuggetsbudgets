@@ -92,9 +92,9 @@ export function createConversationRoutes(): Router {
 
   /** PUT /api/conversations/:uuid/closed: close it, or open it again. */
   router.put('/:uuid/closed', validateBody(conversationClosedSchema), tenantHandler(async (req, res: Response) => {
-    const { closed } = req.body as ConversationClosedInput;
-    const conversation = await setClosed(uuidOf(req), closed, await chatCaller(req));
-    logger.info({ conversation: conversation.uuid, closed }, 'Closed or opened a conversation');
+    const input = req.body as ConversationClosedInput;
+    const conversation = await setClosed(uuidOf(req), input, await chatCaller(req));
+    logger.info({ conversation: conversation.uuid, closed: input.closed }, 'Closed or opened a conversation');
     res.json(conversation);
   }));
 

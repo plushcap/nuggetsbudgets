@@ -3,7 +3,7 @@ import { AGENT_NAME_MAX, type Agent, type AgentUpdateInput, type ChatDirectory }
 import type { DB } from '../../db/schema.generated.js';
 import { currentTenant, getDb } from '../../db/withTenant.js';
 import { refuseIfBusy } from '../../utils/apiError.js';
-import { agentForbidden, agentHasTokens, agentNameTaken, agentNotFound, agentsBusy, noAgent } from './ConversationError.js';
+import { agentForbidden, agentHasTokens, agentNamedAsPerson, agentNameTaken, agentNotFound, agentsBusy, noAgent } from './ConversationError.js';
 
 /**
  * A ledger's named agents: who its MCP tokens post as in Agent Chat, and the people beside them.
@@ -36,7 +36,7 @@ export async function chatCaller(req: { user: { userId: number }; patId?: number
 }
 
 /** A token of the outer query's agent `a` that still works. */
-const workingToken = sql`pat.agent_id = a.id AND pat.tenant_id = ${currentTenant} AND pat.revoked_at IS NULL AND pat.expires_at > now()`;
+export const workingToken = sql`pat.agent_id = a.id AND pat.tenant_id = ${currentTenant} AND pat.revoked_at IS NULL AND pat.expires_at > now()`;
 
 /** The caller of an agent list: their id, and whether they administer the tenant. */
 export interface AgentViewer {
@@ -77,10 +77,11 @@ export interface TenantPerson {
 
 /**
  * The people who may open the tenant and be named in it: its members, its organization's admins,
- * and `userId` (a deployment admin has no membership row). Nobody whose account is locked.
+ * and `userId` (a deployment admin has no membership row). Nobody whose account is locked. Two of
+ * one name are told apart by a number ("Member", "Member 2"), so an `@` names one of them.
  */
-export async function tenantPeople(userId: number): Promise<TenantPerson[]> {
-  return getDb()
+export async function tenantPeople(userId: number, db: Kysely<DB> = getDb()): Promise<TenantPerson[]> {
+  const people = await db
     .selectFrom('users as u')
     .select(['u.id', 'u.uuid', personName('u').as('name')])
     .where((eb) =>
@@ -92,9 +93,26 @@ export async function tenantPeople(userId: number): Promise<TenantPerson[]> {
       ])
     )
     .where('u.is_locked', '=', false)
-    .orderBy('name')
     .orderBy('u.id')
     .execute();
+  const taken = new Set(people.map((person) => person.name.toLowerCase()));
+  const given = new Set<string>();
+  const told = people.map((person) => {
+    let name = person.name;
+    if (given.has(name.toLowerCase())) {
+      for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${person.name} ${n}`;
+      taken.add(name.toLowerCase());
+    }
+    given.add(name.toLowerCase());
+    return { ...person, name };
+  });
+  return told.sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
+}
+
+/** Refuse an agent a person's name: `@` and that name is the person. */
+async function assertNoPersonNamed(db: Kysely<DB>, name: string, userId: number): Promise<void> {
+  const people = await tenantPeople(userId, db);
+  if (people.some((person) => person.name.toLowerCase() === name.toLowerCase())) throw agentNamedAsPerson(name);
 }
 
 /** Whom an `@` may name: the people, and the agents. */
@@ -151,6 +169,7 @@ export async function updateAgent(uuid: string, input: AgentUpdateInput, viewer:
   if (own.name !== undefined) {
     const other = await agentNamed(getDb(), own.name);
     if (other && other.id !== agent.id) throw agentNameTaken(own.name);
+    await assertNoPersonNamed(getDb(), own.name, viewer.userId);
   }
   if (isDefault === true) await getDb().updateTable('agents').set({ is_default: false }).where('is_default', '=', true).where('id', '<>', agent.id).execute();
   if (Object.keys(input).length > 0) await getDb().updateTable('agents').set(input).where('id', '=', agent.id).execute();
@@ -183,7 +202,7 @@ const UNLABELLED = 'mcp';
 /**
  * The agent a new token of `userId` posts as, in `trx`, whose tenant is set: their own agent called
  * `label` when there is one (a token's replacement keeps its agent), else a new one of that name.
- * Another person's agent of that name is a 409 AGENT_NAME_TAKEN, but for a token minted without a
+ * Another person's agent of that name, or a person's own, is a 409 AGENT_NAME_TAKEN, but for a token minted without a
  * label, whose agent is "mcp", or "mcp 2" where that is someone else's. The tenant's first is its
  * default. The token's own label is the name answered.
  */
@@ -201,6 +220,7 @@ export async function agentForNewToken(trx: Kysely<DB>, userId: number, label: s
     if (existing.user_id !== userId) throw agentNameTaken(name);
     return { id: existing.id, name: existing.name };
   }
+  await assertNoPersonNamed(trx, name, userId);
   const created = await trx
     .insertInto('agents')
     .values({ user_id: userId, name, is_default: sql<boolean>`NOT EXISTS (SELECT 1 FROM agents WHERE is_default)` })

@@ -101,7 +101,7 @@ const ChatThread: React.FC<ChatThreadProps> = ({ uuid, fill, onBack }) => {
             waiting && (
               <Flex align="center" gap="2" wrap="wrap">
                 <Badge color={conversation.waiting_on_me ? 'amber' : 'gray'}>{waiting}</Badge>
-                {conversation.waiting_on_me && (
+                {conversation.waiting_on_me && !paused && (
                   <Button
                     type="button"
                     size="1"
@@ -124,7 +124,18 @@ const ChatThread: React.FC<ChatThreadProps> = ({ uuid, fill, onBack }) => {
           variant="soft"
           color="gray"
           loading={setClosed.isPending}
-          onClick={() => setClosed.mutate({ uuid, closed: !closed }, { onError: failed(closed ? 'The conversation was not reopened' : 'The conversation was not closed') })}
+          onClick={() =>
+            setClosed.mutate(
+              { uuid, closed: !closed, seenSeq: conversation.last_seq },
+              {
+                onError: (error) => {
+                  failed(closed ? 'The conversation was not reopened' : 'The conversation was not closed')(error);
+                  // Refused for something newer: show it.
+                  void query.refetch();
+                },
+              },
+            )
+          }
         >
           {closed ? <RotateCcw size={13} aria-hidden="true" /> : <CheckCircle2 size={13} aria-hidden="true" />}
           {closed ? 'Reopen' : 'Close'}
@@ -164,7 +175,6 @@ const ChatThread: React.FC<ChatThreadProps> = ({ uuid, fill, onBack }) => {
           </Text>
         )}
         <ChatComposer
-          key={uuid}
           draftKey={uuid}
           label="Reply"
           placeholder={closed ? 'Reply to open it again' : 'Reply, or @ someone'}

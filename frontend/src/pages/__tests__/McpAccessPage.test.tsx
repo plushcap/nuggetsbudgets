@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
+import { useAgentsQuery } from '../../hooks/queries/conversations';
 import McpAccessPage from '../McpAccessPage';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
@@ -16,6 +17,9 @@ vi.mock('../../contexts/AuthContext', () => ({
     isDeploymentAdmin: auth.isDeploymentAdmin,
   }),
 }));
+
+const getAgents = vi.hoisted(() => vi.fn(() => Promise.resolve([])));
+vi.mock('../../services/api/conversations', async (importOriginal) => ({ ...(await importOriginal<object>()), getAgents }));
 
 const api = vi.hoisted(() => ({
   getMcpTokens: vi.fn(),
@@ -95,8 +99,13 @@ const tool = (name: string, title: string, area: string, level: number, more: Re
   ...more,
 });
 
-// The ledger's agents, under their own test (AgentsCard.test.tsx).
-vi.mock('../../components/chat/AgentsCard', () => ({ default: () => null }));
+// The ledger's agents, under their own test (AgentsCard.test.tsx): here only when they are asked for.
+vi.mock('../../components/chat/AgentsCard', () => ({
+  default: function AgentsCard() {
+    useAgentsQuery();
+    return null;
+  },
+}));
 
 const renderPage = () => renderWithProviders(<Theme><McpAccessPage /></Theme>, { route: '/settings/mcp' });
 
@@ -541,10 +550,13 @@ describe('McpAccessPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Actions for reader' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Revoke' }));
     const dialog = await screen.findByRole('alertdialog', { name: 'Revoke token "reader"?' });
+    const asked = getAgents.mock.calls.length;
     expect(api.revokeMcpToken).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Revoke token' }));
     await waitFor(() => expect(api.revokeMcpToken).toHaveBeenCalledWith('a'));
     expect(toast.success).toHaveBeenCalledWith('Revoked "reader"');
+    // Its agent may be connected no more.
+    await waitFor(() => expect(getAgents.mock.calls.length).toBeGreaterThan(asked));
   });
 
   it('says the tokens did not load, and loads them on Try again', async () => {

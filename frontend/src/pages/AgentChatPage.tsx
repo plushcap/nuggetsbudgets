@@ -115,7 +115,7 @@ const AgentChatPage: React.FC = () => {
                       react.mutate({ uuid: conversation.uuid, message_uuid: conversation.first_message.uuid, emoji, remove }, { onError: failed('The reaction was not saved') })
                     }
                     onSetClosed={(closed) =>
-                      setClosed.mutate({ uuid: conversation.uuid, closed }, { onError: failed(closed ? 'The conversation was not closed' : 'The conversation was not reopened') })
+                      setClosed.mutate({ uuid: conversation.uuid, closed, seenSeq: conversation.last_seq }, { onError: failed(closed ? 'The conversation was not closed' : 'The conversation was not reopened') })
                     }
                   />
                 ))}

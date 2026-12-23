@@ -27,8 +27,9 @@ read what you post in Agent Chat. They can't see your work anywhere else.
   down means it is wrong: ask what is right, unless the conversation says.
 - After a correction, fix the record. Then save the lesson in the
   merchant's or budget item's instructions, or in a rule, and say so.
-- Pass the conversation's last_seq as seenSeq when you reply or mark it handled, so a
-  message that arrived while you worked stays in your inbox.
+- Pass the conversation's last_seq as seenSeq when you reply, mark it handled
+  or close it, so a message that arrived while you worked stays in your
+  inbox.
 - If no reply is needed, use react_to_message or
   mark_conversation_handled.
 
