@@ -30,7 +30,8 @@ import { BudgetItemArchiveError, remainingCents } from './BudgetItemArchiveServi
  *   3. an envelope's money left, its balance in the current open period;
  *   4. an attachment on it (the database refuses deleting an item with one);
  *   5. a budget move between it and an item outside the delete: deleting it would take the
- *      other item's side too.
+ *      other item's side too;
+ *   6. the loan it pays, whose payment it is (the loan takes another bill, or none, first).
  *
  * Everything else of the item's goes with it, and the report counts it (`warnings`).
  *
@@ -304,6 +305,7 @@ export async function deletionFacts(
     touchedClosed.set(item.id, new Set(touched));
   }
 
+  const loans = await db.selectFrom('loans').select(['budget_item_id', 'uuid', 'name']).where((eb) => eb('budget_item_id', '=', eb.fn.any(eb.val(ids)))).execute();
   const { rows: attachments } = await sql<AttachmentRow>`
     SELECT a.uuid, a.name, a.original_filename, a.file_size, a.mime_type, a.date_uploaded, l.budget_item_id,
            EXISTS (SELECT 1 FROM attachment_links o WHERE o.attachment_id = a.id AND o.id <> l.id) AS also_linked
@@ -556,13 +558,15 @@ export async function deletionFacts(
     }
     const plans = spending.filter((row) => row.budget_item_id === item.id);
 
-    const blockers = { transactions, closed_months: closedMonths, envelope, attachments: ownAttachments, moves };
+    const paid = loans.find((loan) => loan.budget_item_id === item.id);
+    const loan = paid ? { uuid: paid.uuid, name: paid.name } : null;
+    const blockers = { transactions, closed_months: closedMonths, envelope, attachments: ownAttachments, moves, loan };
     reportItems.push({
       uuid: item.uuid,
       name: item.name,
       archived: item.status === budgetItemStatus.enum.archived,
       kind: { expense_type: item.expense_type, type: item.type, rollover: item.rollover },
-      safe: transactions === null && closedMonths.length === 0 && envelope === null && ownAttachments.length === 0 && moves.length === 0,
+      safe: transactions === null && closedMonths.length === 0 && envelope === null && ownAttachments.length === 0 && moves.length === 0 && loan === null,
       blockers,
       warnings: {
         lines: { count: ownLines.length, in_closed_months: ownLines.filter((line) => periodById.get(line.budget_period_id)?.closed === true).length },

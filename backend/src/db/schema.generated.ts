@@ -240,6 +240,7 @@ export interface AttachmentLinks {
   goal_id: number | null;
   holding_event_id: number | null;
   id: Generated<number>;
+  loan_id: number | null;
   merchant_id: number | null;
   paycheck_id: number | null;
   tenant_id: Generated<number>;
@@ -875,6 +876,74 @@ export interface ImportSyncLog {
   transactions_updated: Generated<number | null>;
   user_id: number | null;
   uuid: Generated<string>;
+}
+
+export interface LoanRates {
+  created_at: Generated<Timestamp>;
+  effective_date: string;
+  id: Generated<number>;
+  loan_id: number;
+  /**
+   * Percent a year: 6.5 is 6.5%.
+   */
+  rate: Numeric;
+  tenant_id: Generated<number>;
+  uuid: Generated<string>;
+}
+
+export interface Loans {
+  account_id: number;
+  /**
+   * The bill that pays it; its default monthly amount is the loan's payment (escrow included). NULL while none is linked. A bill pays one loan.
+   */
+  budget_item_id: number | null;
+  created_at: Generated<Timestamp>;
+  /**
+   * The part of each payment that isn't the loan's (taxes, insurance, fees).
+   */
+  escrow_amount: Generated<Numeric>;
+  id: Generated<number>;
+  /**
+   * The loan's picture: an /api/images/<uuid> URL.
+   */
+  image_path: string | null;
+  /**
+   * Free-form instructions/context for AI agents. Distinct from user-facing notes.
+   */
+  instructions: string | null;
+  kind: Generated<string>;
+  name: string;
+  notes: string | null;
+  original_amount: Numeric | null;
+  start_date: string | null;
+  status: Generated<string>;
+  tenant_id: Generated<number>;
+  term_months: number | null;
+  updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+  /**
+   * The lender's website, to open from the loan.
+   */
+  website: string | null;
+}
+
+export interface LoanScenarios {
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  in_use: Generated<boolean>;
+  loan_id: number;
+  /**
+   * What it pays each month, escrow included. NULL for the plan in use: the bill's default monthly amount.
+   */
+  monthly_payment: Numeric | null;
+  name: string;
+  one_time_amount: Numeric | null;
+  one_time_date: string | null;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+  yearly_amount: Numeric | null;
+  yearly_month: number | null;
 }
 
 export interface LoginThrottles {
@@ -2383,6 +2452,9 @@ export interface DB {
   holding_events: HoldingEvents;
   household_people: HouseholdPeople;
   import_sync_log: ImportSyncLog;
+  loan_rates: LoanRates;
+  loan_scenarios: LoanScenarios;
+  loans: Loans;
   login_throttles: LoginThrottles;
   lot_consumptions: LotConsumptions;
   mcp_tool_level_overrides: McpToolLevelOverrides;

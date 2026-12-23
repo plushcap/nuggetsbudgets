@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { missingNextMonth, monthName, nextPeriodMonth } from '../CreatePeriodDialog';
+import { missingNextMonth, nextPeriodMonth } from '../CreatePeriodDialog';
+import { monthName } from '../../../utils/dateUtils';
 
 const period = (year: number, month_number: number) => ({ year, month_number });
 

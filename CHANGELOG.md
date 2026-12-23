@@ -112,6 +112,23 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **Loans.** A new **Loans** page in the Planning menu shows each loan as a card with its own
+  picture: how much is paid off, what is owed, the rate, the next payment and when it is paid
+  off, with a link to the lender's website. Add one with an account and a bill you already have,
+  or make both on the same form. What is owed is the account's balance, and the payment is the
+  bill's monthly amount, so the loan follows both; the bill links to its loan on the Bills page,
+  where a payment on top of the month's is listed as **Extra principal**.
+- **See what a different payment does to a loan.** A loan's page draws its balance down to zero,
+  as it is paid now and as you try it: more each month, a one-time payment, an extra one each
+  year, or the payment that has it paid off by a date. Save up to three plans to compare;
+  **Use this plan** makes its payment the bill's monthly amount. The page also has interest and
+  principal by year, each payment split into its parts, milestones, how far ahead of the
+  original schedule it is, whether a refinance would pay, and its documents.
+- **Pay off faster.** One extra amount a month across every loan, highest rate first or smallest
+  balance first, beside paying them as now.
+- A loan can send a notification at a milestone, when it is paid off, and when its payment
+  doesn't cover the interest. A retirement plan ends a loan's payments when the loan is paid
+  off. Loans have a CSV export, and MCP tools to read them, try payments and keep them.
 - **Documents.** A new **Documents** page in the Ledger menu lists every document uploaded, in
   folders you can make, nest and drag documents between. New ledgers start with Receipts,
   Paychecks, W2s, Bank Statements, Insurance, Bills, and Taxes holding Tax Returns, 1099s and

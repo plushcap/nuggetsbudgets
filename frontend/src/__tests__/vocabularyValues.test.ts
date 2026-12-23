@@ -96,7 +96,7 @@ const NOT_VOCABULARY: Record<string, { values: string[]; why: string }> = {
   // Tabs and choices named for what they show, not a tag rule's kind (tag_rules.applies_to).
   [join('components', 'accounts', 'InvestmentAccountView.tsx')]: { values: ['transactions'], why: "the investment account page's tab" },
   [join('pages', 'ViewBudgetItemPage.tsx')]: { values: ['transactions'], why: "the budget item's activity view (?view=)" },
-  [join('pages', 'DataExportPage.tsx')]: { values: ['transactions', 'budget-items'], why: 'which file the export makes, not a value it sends' },
+  [join('pages', 'DataExportPage.tsx')]: { values: ['transactions', 'budget-items', 'loans'], why: 'which file the export makes, not a value it sends' },
 };
 
 const walk = (dir: string): string[] =>

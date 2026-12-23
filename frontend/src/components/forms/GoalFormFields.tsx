@@ -1,15 +1,14 @@
-import React, { useId, useState } from 'react';
+import React, { useId } from 'react';
 import { type UseFormReturn, Controller } from 'react-hook-form';
-import { Box, Button, Flex, Select, Text, TextField, TextArea } from '@radix-ui/themes';
+import { Select, TextField, TextArea } from '@radix-ui/themes';
 import FormSelectRoot from './FormSelectRoot';
 import CurrencyInput from '../CurrencyInput';
 import RadixDatePicker from '../RadixDatePicker';
 import FormSection, { FormField, fieldHintId } from '../FormSection';
 import MonthlySuggestion, { useMonthlyToTarget } from '../MonthlySuggestion';
-import FieldError, { fieldErrorProps, fieldErrorDescribedBy } from './FieldError';
+import { fieldErrorProps, fieldErrorDescribedBy } from './FieldError';
 import { optionalAmountInput } from './optionalAmount';
-import FilePickerButton from './FilePickerButton';
-import { IMAGE_UPLOAD_TYPES, imageUploadProblem } from '../../utils/imageUploads';
+import PhotoField from './PhotoField';
 import { BUDGET_ITEM_STATUS_LABELS, GOAL_STATUSES, type GoalStatus } from '@nuggets/shared';
 
 /**
@@ -63,14 +62,6 @@ const GoalFormFields: React.FC<GoalFormFieldsProps> = ({ form, imagePreview, onI
   const { register, control, watch, setValue, formState: { errors } } = form;
   const fieldId = useId();
   const id = (name: string) => `${fieldId}-${name}`;
-  // Why a picked picture wasn't taken, beside its button: the pages toasted it, and
-  // took any image type the server then refused.
-  const [imageProblem, setImageProblem] = useState<string | null>(null);
-  const pickImage = (file: File) => {
-    const problem = imageUploadProblem(file);
-    setImageProblem(problem);
-    if (!problem) onImageChange(file);
-  };
 
   // What reaches the target by its date, from what is saved so far: worked out again as the
   // target or the date changes, and offered, never applied by itself.
@@ -105,41 +96,7 @@ const GoalFormFields: React.FC<GoalFormFieldsProps> = ({ form, imagePreview, onI
     <>
       <FormSection>
         {/* The photo: what the goal's card shows. */}
-        <Flex direction="column" gap="6px" gridColumn="1 / -1">
-          <Text as="div" weight="medium" className="note-text">Photo</Text>
-          <Flex align="center" gap="3" wrap="wrap">
-            <Box
-              width="56px"
-              height="56px"
-              flexShrink="0"
-              overflow="hidden"
-              className="rounded-[var(--radius-2)] border border-[var(--hairline)] bg-[repeating-linear-gradient(135deg,var(--gray-3)_0_6px,var(--gray-2)_6px_12px)]"
-            >
-              {imagePreview && <img src={imagePreview} alt="Goal preview" className="size-full object-cover" />}
-            </Box>
-            <FilePickerButton
-              accept={IMAGE_UPLOAD_TYPES.join(',')}
-              onFiles={([file]) => file && pickImage(file)}
-              aria-describedby={fieldErrorDescribedBy('goal-image', imageProblem, 'goal-image-hint')}
-              size="2"
-              color="gray"
-            >
-              {imagePreview ? 'Replace image' : 'Choose image'}
-            </FilePickerButton>
-            {imagePreview && (
-              <Button type="button" size="2" variant="ghost" color="gray" onClick={onRemoveImage} aria-label="Remove image">
-                Remove
-              </Button>
-            )}
-          </Flex>
-          <Text as="p" id="goal-image-hint" size="1" color="gray">
-            PNG, JPG, GIF or WebP up to 5MB
-          </Text>
-          {/* Said as it appears: the chooser leaves the focus on the button. */}
-          <Box aria-live="polite">
-            <FieldError fieldId="goal-image" message={imageProblem} />
-          </Box>
-        </Flex>
+        <PhotoField id="goal-image" preview={imagePreview} alt="Goal preview" onPick={onImageChange} onRemove={onRemoveImage} />
 
         <FormField label="Name" htmlFor={id('name')} required error={errors.name?.message}>
           <TextField.Root

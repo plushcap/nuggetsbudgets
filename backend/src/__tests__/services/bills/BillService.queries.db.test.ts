@@ -35,11 +35,13 @@ describe('BillService queries: Kysely and the raw SQL they replaced give the sam
       await sql`
         SELECT o.id, o.uuid, o.budget_item_id, bi.uuid AS bill_uuid, bi.name AS bill_name,
                bi.recurring_amount_varies AS bill_varies, c.name AS category,
+               ln.uuid AS loan_uuid, ln.name AS loan_name,
                to_char(o.due_date, 'YYYY-MM-DD') AS due_date, o.expected_amount, o.resolution,
                to_char(o.manual_paid_date, 'YYYY-MM-DD') AS manual_paid_date, o.manual_paid_amount, o.note
           FROM bill_occurrences o
           JOIN budget_items bi ON bi.id = o.budget_item_id
           LEFT JOIN categories c ON c.id = bi.category_id
+          LEFT JOIN loans ln ON ln.budget_item_id = bi.id
          WHERE o.tenant_id = ${currentTenant} ${fragment}
          ORDER BY o.due_date, bi.name
       `.execute(getDb())

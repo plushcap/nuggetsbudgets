@@ -7,6 +7,7 @@ import { DOCUMENT_RECORD_KINDS } from '@nuggets/shared';
 import pool from '../../db.js';
 import { createAccountsRoutes } from '../accounts.js';
 import { createDataManagementRoutes } from '../data-management.js';
+import { createLoanRoutes } from '../loans.js';
 import { createPaychecksRoutes } from '../paychecks.js';
 import { createTransactionsRoutes } from '../transactions.js';
 import { createTransferRoutes } from '../transfer.js';
@@ -32,10 +33,11 @@ describe('documents and the records they are on', () => {
   let merchantId: number;
   let budgetItemId: number;
   let goalId: number;
+  let loan: Row;
   const stored: string[] = [];
   type Row = { id: number; uuid: string };
   type Owners = Partial<Record<(typeof OWNER_COLUMNS)[number], number>>;
-  const OWNER_COLUMNS = ['transaction_id', 'budget_item_id', 'merchant_id', 'holding_event_id', 'paycheck_id', 'goal_id', 'w2_id', 'account_id'] as const;
+  const OWNER_COLUMNS = ['transaction_id', 'budget_item_id', 'merchant_id', 'holding_event_id', 'paycheck_id', 'goal_id', 'w2_id', 'account_id', 'loan_id'] as const;
 
   const one = async <T = Row>(text: string, params: unknown[] = []) => (await tenant.pool.query(text, params)).rows[0] as T;
 
@@ -50,6 +52,7 @@ describe('documents and the records they are on', () => {
     });
     app.use('/api/accounts', createAccountsRoutes());
     app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool) }));
+    app.use('/api/loans', createLoanRoutes());
     app.use('/api/paychecks', createPaychecksRoutes());
     app.use('/api/transactions', createTransactionsRoutes());
     app.use('/api/transfer', createTransferRoutes());
@@ -58,6 +61,8 @@ describe('documents and the records they are on', () => {
     merchantId = (await one(`INSERT INTO merchants (name) VALUES ('Contractor') RETURNING id`)).id;
     budgetItemId = (await one(`INSERT INTO budget_items (name, expense_type, type) VALUES ('Repairs', 'Expense', 'Monthly') RETURNING id`)).id;
     goalId = (await one(`INSERT INTO goals (name, target_amount) VALUES ('House', 1000) RETURNING id`)).id;
+    const mortgage = await newAccount('Mortgage', 'mortgage', 'loans');
+    loan = await one(`INSERT INTO loans (account_id, name) VALUES ($1, 'House loan') RETURNING id, uuid`, [mortgage.id]);
   });
 
   afterAll(async () => {
@@ -254,6 +259,12 @@ describe('documents and the records they are on', () => {
       expect(res.status).toBe(400);
       expect(await listed(parent.uuid)).toEqual([attachments.parents.uuid]);
     });
+  });
+
+  it('takes a deleted loan off its documents, which stay', async () => {
+    const note = await attach('loan note', { loan_id: loan.id, merchant_id: merchantId });
+    await request(app).delete(`/api/loans/${loan.uuid}`).expect(200);
+    expect(await ownersOf(note.id)).toEqual({ merchant_id: merchantId });
   });
 
   // A new kind of record is a column of attachment_links with a foreign key: this fails until the

@@ -1822,9 +1822,9 @@ const PAGE_WRAPPER_MSG =
 const PAGE_RETURN_MSG =
   'A page component that renders without <PageContainer> — every state of a page (loading, error, empty) renders inside it, so the page keeps its width as it loads (CLAUDE.md "Layout & width").';
 // What a page may render in place of PageContainer: a component that renders one itself (LoadError,
-// and SetupStatusError, which is a LoadError), a redirect or the router's outlet, or nothing. A
+// SetupStatusError, which is a LoadError, and LoanUnavailable), a redirect or the router's outlet, or nothing. A
 // component of the same file counts when what it returns does; another page counts as itself.
-const PAGE_ROOTS = new Set(['PageContainer', 'LoadError', 'SetupStatusError', 'Navigate', 'Routes', 'Outlet']);
+const PAGE_ROOTS = new Set(['PageContainer', 'LoadError', 'SetupStatusError', 'LoanUnavailable', 'Navigate', 'Routes', 'Outlet']);
 // A width at page scale: 768px (Radix's `sm`, Tailwind's max-w-3xl) or more.
 const PAGE_SCALE_PX = 768;
 // Text's max-width is a reading measure (`max-w-3xl` on a paragraph) while it's narrower than a

@@ -944,6 +944,11 @@ export interface RetirementModelSpendingMeta {
   loan_account_uuid: string | null;
   /** The month the loan is paid off ('YYYY-MM-DD', its first), as derived; null when it can't be. */
   loan_payoff_date: string | null;
+  /**
+   * What the item's default fate changes it by then, in percent, when its payment has escrow in it
+   * (taxes and insurance go on once the loan is paid off); null when it ends.
+   */
+  loan_change_percent: number | null;
 }
 
 /** A one-off month is more than this multiple of the item's median month … */

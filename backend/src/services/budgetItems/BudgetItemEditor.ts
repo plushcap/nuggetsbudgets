@@ -10,6 +10,7 @@ import { BudgetItemTypeChange } from './BudgetItemTypeChange.js';
 import { definitionLocked, definitionLockedSql, refuseLockedDefinitionChange } from './definitionLock.js';
 import { asId, firstMissingReference, missingReferenceError, type TenantReferenceField } from '../tenantReferences.js';
 import { refuseIfBusy } from '../../utils/apiError.js';
+import { syncLoanBill } from '../loans/loanBills.js';
 import { addPeriodRows, lockedOpenPeriodIds } from '../budgetPeriods/periodRows.js';
 
 const logger = createLogger({ service: 'BudgetItemEditor' });
@@ -246,6 +247,8 @@ export async function createBudgetItem(fields: BudgetItemCreateFields, userId: n
  *   value the item already holds (an older item may hold a legacy one);
  * - a changed starting balance appends the difference to the log;
  * - a new starting-balance date moves the starting balance to its period;
+ * - a bill that pays a loan keeps its default monthly amount and its due amount the same, and
+ *   stays a bill due every month (loans/loanBills.ts);
  * - a new category is noted for the tag rules (tag_rule_queue), which look at the item and its
  *   transactions again before the request commits.
  *
@@ -323,6 +326,8 @@ async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, u
 
   // Its kind and whether it rolls over are fixed once it has history; the same values sent back are no change.
   await refuseLockedDefinitionChange(currentItem, updateValues);
+  // One that pays a loan stays a monthly bill, its default and due amounts the same.
+  await syncLoanBill(currentItem, updateValues);
   const typeChange = await BudgetItemTypeChange.before(currentItem, updateValues);
 
   logger.debug({ uuid, fieldsToUpdate: Object.keys(updateValues).length }, 'Executing budget item UPDATE query');

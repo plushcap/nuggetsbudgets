@@ -39,6 +39,7 @@ const NOV = period(11);
 const VACATION = uuidFor(3, 1);
 const TRIP = uuidFor(3, 2);
 const HOLIDAY = uuidFor(3, 5);
+const LOAN = uuidFor(9, 1);
 const CAMPING = uuidFor(3, 6);
 const RECEIPT = uuidFor(7, 1);
 const SHARED_FILE = uuidFor(7, 2);
@@ -81,7 +82,7 @@ const safeItem = (uuid: string, name: string, warnings: Partial<BudgetItemDeleti
   archived: false,
   kind: envelope,
   safe: true,
-  blockers: { transactions: null, closed_months: [], envelope: null, attachments: [], moves: [] },
+  blockers: { transactions: null, closed_months: [], envelope: null, attachments: [], moves: [], loan: null },
   warnings: { ...noWarnings(), lines: { count: 14, in_closed_months: 3 }, ...warnings },
 });
 
@@ -109,6 +110,7 @@ const blockedVacation = (): BudgetItemDeletionReportItem => ({
       { event_uuid: OPEN_MOVE, period: { ...NOV, closed: false }, amount: 50, direction: 'in', other_item: { uuid: HOLIDAY, name: 'Holiday fund' }, description: 'Top up', created_at: STAMP },
       { event_uuid: CLOSED_MOVE, period: { ...SEP, closed: true }, amount: 20, direction: 'out', other_item: { uuid: HOLIDAY, name: 'Holiday fund' }, description: null, created_at: STAMP },
     ],
+    loan: { uuid: LOAN, name: 'Cabin mortgage' },
   },
 });
 
@@ -258,6 +260,7 @@ describe('DeleteBudgetItemsPage: the lists', () => {
     expect(links[1]).toHaveTextContent('Holds their history');
 
     const blockers = within(fixing).getByRole('list', { name: 'What keeps Vacation from being deleted' });
+    expect(within(blockers).getByRole('link', { name: 'Edit the loan…' })).toHaveAttribute('href', `/loans/${LOAN}/edit`);
     expect(within(blockers).getByText('5 transactions are filed under it')).toBeInTheDocument();
     expect(within(blockers).getByText('3 can be moved to another item of its kind or unfiled now; 2 are in closed months.')).toBeInTheDocument();
     expect(within(blockers).getByRole('link', { name: 'See them' })).toHaveAttribute('href', '/transactions?budgetItemId=1');

@@ -60,7 +60,7 @@ import {
 } from '@nuggets/shared';
 import { statementRecordsByPerson } from './SocialSecurityStatementService.js';
 import { paycheckHintsOf } from './paycheckHints.js';
-import { loansOf } from './loans.js';
+import { itemLoansOf, loansOf } from './loans.js';
 import { readTenantMoneyFormat } from '../tenantMoneyFormat.js';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { CATEGORY_NAME_BELOW_TOP, CATEGORY_TOP_NAME, CATEGORY_TOP_UUID } from '../categories/categoryTop.js';
@@ -419,7 +419,8 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
   const rowsOf = <T extends { plan_id: number }>(rows: T[], planId: number) => rows.filter((r) => r.plan_id === planId);
   const accountByUuid = new Map(accounts.map((a) => [a.uuid, a]));
   const categoryOfItem = new Map(budgetItems.map((i) => [i.uuid, i]));
-  const loanIdOfItem = new Map(budgetItems.flatMap((i) => { const loan = loans.loanOfItem.get(i.id); return loan ? [[i.uuid, loan.id] as const] : []; }));
+  const itemLoans = itemLoansOf(loans, budgetItems.map((i) => i.id));
+  const itemLoanOf = (uuid: string) => itemLoans.get(categoryOfItem.get(uuid)?.id ?? 0) ?? null;
   const merged = mergeScenario(
     {
       settings: baseSettings,
@@ -445,7 +446,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
         const account = accountByUuid.get(row.account_uuid);
         return account ? (defaultAccountSettings({ ...account, tax_treatment: account.tax_treatment as TaxTreatment | null }) as Partial<typeof row>) : {};
       },
-      spending: (row) => defaultSpendingValues(categoryOfItem.get(row.budget_item_uuid) ?? null, loanIdOfItem.get(row.budget_item_uuid) ?? null) as Partial<typeof row>,
+      spending: (row) => defaultSpendingValues(categoryOfItem.get(row.budget_item_uuid) ?? null, itemLoanOf(row.budget_item_uuid)) as Partial<typeof row>,
     },
   );
   const warnings: RetirementModelAnswer['warnings'] = [];
@@ -644,7 +645,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
     }
     // The row as merged, else the defaults (an item that pays a loan ends at its payoff).
     const row = spendingRowOf.get(item.uuid) ?? null;
-    const values = row ?? defaultSpendingValues(item, loanIdOfItem.get(item.uuid) ?? null);
+    const values = row ?? defaultSpendingValues(item, itemLoanOf(item.uuid));
     const basis = values.amount_basis as SpendingAmountBasis;
     const actual = values.include_one_offs ? baseline.withOneOffsCents : baseline.actualCents;
     const monthly =
@@ -700,6 +701,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
       short_history: baseline.source === 'history' && baseline.months < 12,
       loan_account_uuid: itemLoan?.uuid ?? null,
       loan_payoff_date: itemLoan?.payoff_date ?? null,
+      loan_change_percent: itemLoans.get(item.id)?.changePercent ?? null,
     });
   }
 

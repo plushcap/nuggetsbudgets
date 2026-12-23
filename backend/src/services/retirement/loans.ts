@@ -1,8 +1,9 @@
 import { sql } from 'kysely';
-import { budgetExpenseType, transactionType } from '@nuggets/shared';
+import { LOAN_ACCOUNT_TYPES, budgetExpenseType, transactionType } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { addDays, addMonths, firstOfMonth } from '../../utils/calendarDate.js';
-import { numericToCents } from '../../utils/money.js';
+import { numericToCents, toCents } from '../../utils/money.js';
+import { type LoanRow, readLoans } from '../loans/loanRows.js';
 
 /**
  * The loans a retirement plan's spending pays (the Spending tab's debts): a loan, mortgage or line
@@ -17,13 +18,13 @@ import { numericToCents } from '../../utils/money.js';
  *   month, so the interest charged is in it: the first month owed ÷ that pace is past. Null when
  *   the balance didn't fall (a new loan, or one only charged). A credit card isn't a loan here: its
  *   payments pay for spending its own transactions already count.
+ * - **A loan the Loans page has** (loans, with its rate and the bill that pays it) says more than the
+ *   pace: its payment is the bill's, its payoff the month after the last payment of its projection
+ *   (never, when its payment doesn't pay it off), and its bill pays it, whatever the window holds.
  * - **The items that pay it:** the budget items (an Expense or a Transfer: Payment item) of the
  *   other side of the transfers into it over the window. A payment into it with no such item (no
  *   item, or a Savings or Transfer one) is a loan payment booked as a transfer: in no spending.
  */
-
-/** The account kinds a plan treats as loans. */
-export const LOAN_ACCOUNT_TYPES = ['loan', 'mortgage', 'line_of_credit'] as const;
 
 /** The budget item kinds whose payments to a loan are spending. */
 const PAYING_TYPES: readonly string[] = [budgetExpenseType.enum.Expense, budgetExpenseType.enum['Transfer: Payment']];
@@ -50,9 +51,18 @@ export interface LoansAnswer {
   paidOff: LoanFacts[];
   /** Each paying item's loan: the one it paid most into over the window. */
   loanOfItem: Map<number, LoanFacts>;
+  /**
+   * The items whose payment has escrow in it, a loan's own bill: how much less they cost once it is
+   * paid off, in percent (below 0). The taxes and insurance go on; the rest of the items end.
+   */
+  changeOfItem: Map<number, number>;
   /** Payments into the loans with no paying item: how many, and their total, in cents. */
   unfiled: { count: number; cents: number };
 }
+
+/** The first month a loan takes no payment any more, by its own projection; null when it is never paid off. */
+const monthAfterPayoff = (outlook: NonNullable<LoanRow['loan']['outlook']>): string | null =>
+  outlook.payoff_date === null ? null : addMonths(firstOfMonth(outlook.payoff_date), 1);
 
 /** The loans the ledger owes on today, what pays them, and when each is paid off (see the header). */
 export async function loansOf(today: string): Promise<LoansAnswer> {
@@ -66,7 +76,7 @@ export async function loansOf(today: string): Promise<LoansAnswer> {
     .orderBy('name')
     .orderBy('id')
     .execute();
-  const empty: LoansAnswer = { loans: [], paidOff: [], loanOfItem: new Map(), unfiled: { count: 0, cents: 0 } };
+  const empty: LoansAnswer = { loans: [], paidOff: [], loanOfItem: new Map(), changeOfItem: new Map(), unfiled: { count: 0, cents: 0 } };
   if (accounts.length === 0) return empty;
   const ids = accounts.map((a) => a.id);
   // Owed today, and at each end of the window (the pace is over its 12 whole months).
@@ -97,6 +107,7 @@ export async function loansOf(today: string): Promise<LoansAnswer> {
 
   const balanceOf = new Map(balances.map((b) => [b.id, b]));
   const paidOf = new Map(paid.map((p) => [p.account_id, numericToCents(p.total)]));
+  const recordOf = new Map((await readLoans(today, { activeOnly: true })).map((row) => [row.account_id, row]));
   const loans: LoanFacts[] = [];
   /** Loans paid off already (nothing owed, or the account closed): an item that pays one ends this month. */
   const paidOff: LoanFacts[] = [];
@@ -111,14 +122,15 @@ export async function loansOf(today: string): Promise<LoansAnswer> {
     const owedAfter = Math.max(0, -numericToCents(b?.after ?? null));
     const pace = (owedBefore - owedAfter) / 12;
     const months = pace > 0 ? Math.ceil(owed / pace) : null;
+    const outlook = recordOf.get(account.id)?.loan.outlook;
     loans.push({
       id: account.id,
       uuid: account.uuid,
       name: account.name,
       account_type: account.account_type,
       owed_cents: owed,
-      monthly_payment_cents: Math.round((paidOf.get(account.id) ?? 0) / 12),
-      payoff_date: months !== null && months <= PAYOFF_MAX_MONTHS ? addMonths(monthStart, months) : null,
+      monthly_payment_cents: outlook ? (toCents(outlook.monthly_payment) ?? 0) : Math.round((paidOf.get(account.id) ?? 0) / 12),
+      payoff_date: outlook ? monthAfterPayoff(outlook) : months !== null && months <= PAYOFF_MAX_MONTHS ? addMonths(monthStart, months) : null,
       item_ids: [],
     });
   }
@@ -145,15 +157,42 @@ export async function loansOf(today: string): Promise<LoansAnswer> {
     const knownOwed = (known?.loan.owed_cents ?? 0) > 0;
     if (!known || (owed && !knownOwed) || (owed === knownOwed && cents > known.cents)) best.set(pair.budget_item_id, { loan, cents });
   }
-  return { loans, paidOff, loanOfItem: new Map([...best].map(([item, { loan }]) => [item, loan])), unfiled };
+  const loanOfItem = new Map([...best].map(([item, { loan }]) => [item, loan]));
+  // A loan's own bill pays it.
+  const changeOfItem = new Map<number, number>();
+  for (const [accountId, { budget_item_id, loan: record }] of recordOf) {
+    const loan = loanById.get(accountId);
+    if (!loan || budget_item_id === null) continue;
+    loanOfItem.set(budget_item_id, loan);
+    if (!loan.item_ids.includes(budget_item_id)) loan.item_ids.push(budget_item_id);
+    const [payment, escrow] = [toCents(record.bill?.monthly_amount ?? 0) ?? 0, toCents(record.escrow_amount) ?? 0];
+    if (loan.owed_cents > 0 && escrow > 0 && payment > escrow) changeOfItem.set(budget_item_id, Math.round((escrow / payment - 1) * 10_000) / 100);
+  }
+  return { loans, paidOff, loanOfItem, changeOfItem, unfiled };
 }
 
 /**
- * The loan account an item pays (its default fate ends when that loan is paid off), by id, for the
- * items given: the one it paid most into over the window; absent for an item that pays none.
+ * The loan account an item pays, by id, for the items given: the one it paid most into over the
+ * window; absent for an item that pays none. Its default fate ends when that loan is paid off, or
+ * changes then by `changePercent` when its payment has escrow in it.
  */
-export async function loanAccountsOfItems(itemIds: readonly number[], today: string): Promise<Map<number, number>> {
-  if (itemIds.length === 0) return new Map();
-  const { loanOfItem } = await loansOf(today);
-  return new Map(itemIds.filter((id) => loanOfItem.has(id)).map((id) => [id, loanOfItem.get(id)?.id ?? 0]));
+export async function loanAccountsOfItems(itemIds: readonly number[], today: string): Promise<Map<number, ItemLoan>> {
+  return itemIds.length === 0 ? new Map() : itemLoansOf(await loansOf(today), itemIds);
+}
+
+/** The loan an item pays, as its default fate reads it. */
+export interface ItemLoan {
+  accountId: number;
+  /** What the item changes by once the loan is paid off; null when it ends. */
+  changePercent: number | null;
+}
+
+/** {@link loanAccountsOfItems}, of loans already read. */
+export function itemLoansOf({ loanOfItem, changeOfItem }: LoansAnswer, itemIds: readonly number[]): Map<number, ItemLoan> {
+  return new Map(
+    itemIds.flatMap((id) => {
+      const loan = loanOfItem.get(id);
+      return loan ? [[id, { accountId: loan.id, changePercent: changeOfItem.get(id) ?? null }] as const] : [];
+    }),
+  );
 }

@@ -19,6 +19,7 @@ import { accountIdByUuid } from './AccountQueries.js';
 import { firstMissingReference, missingReferenceError } from '../tenantReferences.js';
 import { holdDayRangesShared } from '../goalDayRanges.js';
 import { tenantMoneyText } from '../tenantMoneyFormat.js';
+import { refuseLoanAccountDelete, refuseLoanAccountRetype } from '../loans/loanAccounts.js';
 import { allPlans, guardAccountLimit, lockAccountLimit } from '../retirement/accountLimit.js';
 
 const logger = createLogger({ service: 'AccountService' });
@@ -288,6 +289,7 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     logger.warn({ uuid, details }, 'Request body validation failed');
     throw validationRefusal(details);
   }
+  await refuseLoanAccountRetype(stored, parsed.data.account_type);
   const {
     name,
     type,
@@ -520,6 +522,7 @@ export async function deleteAccount(uuid: string): Promise<{ name: string }> {
     .select('name')
     .where('id', '=', accountId)
     .executeTakeFirstOrThrow();
+  await refuseLoanAccountDelete(accountId, account.name);
 
   // The opening balance is a 'starting balance' transaction; an account
   // with nothing else can still be deleted.

@@ -54,6 +54,7 @@ const kindIntro: Record<NotificationRuleKind, string> = {
   review_reminder: 'A reminder to each person with transactions assigned to them that need review, while this holds:',
   digest: 'A summary of the week: money in and out, budget items over budget, and what’s waiting for review.',
   bill: 'When a bill payment due matches this — once for each due date:',
+  loan: 'When a loan matches this — once for each milestone, or at most once a month for each loan:',
 };
 
 const weekdays = [
@@ -144,6 +145,11 @@ const newRules: readonly { kind: string; menu: string; make: () => RulesValues['
       kind: 'bill',
       when: { all: [{ fact: 'paid', is: false }, { fact: 'skipped', is: false }, { fact: 'days_until_due', gte: 0 }, { fact: 'days_until_due', lte: 3 }] },
     }),
+  },
+  {
+    kind: 'loan',
+    menu: 'Loan rule',
+    make: () => ({ key: newKey('loan'), label: 'A loan milestone', enabled: true, sendBy: 'both', kind: 'loan', when: { fact: 'new_milestone', gt: 0 } }),
   },
 ];
 

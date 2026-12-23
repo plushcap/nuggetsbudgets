@@ -280,6 +280,8 @@ export const budgetItemUsageResponseSchema = z.object({
   budget_periods: z.number().int(),
   /** Receipts and documents attached to it: they keep it from being deleted. */
   attachments: z.number().int(),
+  /** The loan it pays: it keeps it from being deleted, and from being archived while it is owed on. */
+  loan: z.object({ uuid: z.uuid(), name: z.string() }).nullable(),
   /** An envelope's balance now; 0 for an item that doesn't roll over. Archiving needs 0. */
   balance: responseAmount,
   archived: z.boolean(),

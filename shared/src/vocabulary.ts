@@ -133,6 +133,16 @@ export const GOAL_STATUSES = ['active', 'completed', 'paused', 'archived'] as co
 export const goalStatus = z.enum(GOAL_STATUSES);
 export type GoalStatus = z.infer<typeof goalStatus>;
 
+/** loans.kind: what the loan is for. A credit card isn't a loan. */
+export const LOAN_KINDS = ['mortgage', 'home_equity', 'auto', 'student', 'personal', 'other'] as const;
+export const loanKind = z.enum(LOAN_KINDS);
+export type LoanKind = z.infer<typeof loanKind>;
+
+/** loans.status: shown with the loans, or archived. Paid off isn't one: it is read from the account's balance. */
+export const LOAN_STATUSES = ['active', 'archived'] as const;
+export const loanStatus = z.enum(LOAN_STATUSES);
+export type LoanStatus = z.infer<typeof loanStatus>;
+
 /** bill_occurrences.resolution (or NULL, when it's neither): skipped, or paid without a transaction. */
 export const BILL_RESOLUTIONS = ['skipped', 'paid_manually'] as const;
 export const billResolution = z.enum(BILL_RESOLUTIONS);
@@ -224,6 +234,8 @@ export const TENANT_VOCABULARIES = {
   'budget_period_transactions.source_system': BUDGET_EVENT_SOURCES,
   'budget_items.status': BUDGET_ITEM_STATUSES,
   'goals.status': GOAL_STATUSES,
+  'loans.kind': LOAN_KINDS,
+  'loans.status': LOAN_STATUSES,
   'bill_occurrences.resolution': BILL_RESOLUTIONS,
   'bill_occurrence_transactions.matched_by': BILL_PAYMENT_MATCHES,
   'securities.security_type': SECURITY_TYPES,
@@ -404,6 +416,15 @@ export const BUDGET_ITEM_STATUS_LABELS: VocabularyLabels<typeof BUDGET_ITEM_STAT
   completed: 'Completed',
   paused: 'Paused',
   archived: 'Archived',
+};
+
+export const LOAN_KIND_LABELS: VocabularyLabels<typeof LOAN_KINDS> = {
+  mortgage: 'Mortgage',
+  home_equity: 'Home equity',
+  auto: 'Auto',
+  student: 'Student',
+  personal: 'Personal',
+  other: 'Other',
 };
 
 export const ANNOTATION_KIND_LABELS: VocabularyLabels<typeof ANNOTATION_KINDS> = {

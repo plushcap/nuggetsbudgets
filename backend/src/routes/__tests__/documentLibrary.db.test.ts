@@ -99,7 +99,7 @@ describe('the documents library', () => {
   it('starts a ledger with the default folders, the tax ones under Taxes', async () => {
     const list = await folders();
     const byKey = new Map(list.folders.map((f) => [f.default_key, f]));
-    expect([...byKey.keys()].sort()).toEqual(['1099s', 'bank_statements', 'bills', 'insurance', 'paychecks', 'receipts', 'tax_returns', 'taxes', 'w2s'].sort());
+    expect([...byKey.keys()].sort()).toEqual(['1099s', 'bank_statements', 'bills', 'insurance', 'loans', 'paychecks', 'receipts', 'tax_returns', 'taxes', 'w2s'].sort());
     const taxes = byKey.get('taxes')!;
     for (const key of ['w2s', '1099s', 'tax_returns']) expect(byKey.get(key)!.parent_uuid, key).toBe(taxes.uuid);
     expect(byKey.get('receipts')!.parent_uuid).toBeNull();

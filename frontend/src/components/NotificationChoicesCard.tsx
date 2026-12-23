@@ -13,6 +13,7 @@ const ruleHints: Record<NotificationRuleKind, string> = {
   review_reminder: 'When transactions assigned to you are waiting for review.',
   digest: 'A summary, once a week.',
   bill: 'When a bill payment matches this rule, once for each due date.',
+  loan: 'When a loan matches this rule, at most once a month.',
 };
 
 const sendByHints: Record<Exclude<NotificationSendBy, 'both'>, string> = {

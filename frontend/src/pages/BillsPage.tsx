@@ -199,6 +199,14 @@ const BillName: React.FC<{ occurrence: BillOccurrence }> = ({ occurrence }) => (
         {' · varies'}
       </Text>
     )}
+    {occurrence.bill.loan && (
+      <Text as="div" color="gray" className="note-text">
+        Pays{' '}
+        <Link asChild underline="always" color="gray">
+          <RouterLink to={`/loans/${occurrence.bill.loan.uuid}`}>{occurrence.bill.loan.name}</RouterLink>
+        </Link>
+      </Text>
+    )}
   </>
 );
 
@@ -320,6 +328,51 @@ const Totals: React.FC<{ view: BillMonthView }> = ({ view }) => {
   );
 };
 
+/** Bill payments that pay no due date, a row each with a way to say which one it pays. */
+const UnplacedPayments: React.FC<{
+  title: string;
+  description: string;
+  payments: readonly UnplacedBillPayment[];
+  month: string;
+  onAssign: (payment: UnplacedBillPayment) => void;
+}> = ({ title, description, payments, month, onAssign }) =>
+  payments.length === 0 ? null : (
+    <SectionCard title={title} description={description}>
+      {payments.map((payment, index) => (
+        <Flex
+          key={payment.transaction_uuid}
+          justify="between"
+          align="center"
+          gap="3"
+          wrap="wrap"
+          px="20px"
+          py="14px"
+          className={cx(index < payments.length - 1 && 'border-b border-[var(--hairline-soft)]')}
+        >
+          <Flex direction="column" minWidth="0">
+            <Text size="2" weight="medium">
+              {payment.bill.name}
+            </Text>
+            <Text color="gray" className="note-text">
+              {shortDate(payment.date, month)} · {ledgerMoney(payment.amount)}
+              {payment.description ? ` · ${payment.description}` : ''}
+            </Text>
+          </Flex>
+          <Button
+            size="2"
+            variant="soft"
+            color="gray"
+            className={ASSIGN_BUTTON}
+            aria-label={`Assign the ${shortDate(payment.date, month)} ${payment.bill.name} payment`}
+            onClick={() => onAssign(payment)}
+          >
+            Assign
+          </Button>
+        </Flex>
+      ))}
+    </SectionCard>
+  );
+
 /** One month of bills: its totals, its due dates, and the bill payments no due date took. */
 const BillMonth: React.FC<{ month: string }> = ({ month }) => {
   const view = useBillMonthQuery(month);
@@ -364,6 +417,9 @@ const BillMonth: React.FC<{ month: string }> = ({ month }) => {
   }
 
   const data = view.data;
+  // A loan's payment once its month's is made is extra, all of it off the balance; before that it may be the month's own.
+  const paidBills = new Set(data.occurrences.filter((occurrence) => occurrence.status === 'paid').map((occurrence) => occurrence.bill.uuid));
+  const isExtra = (payment: UnplacedBillPayment) => payment.bill.loan !== null && paidBills.has(payment.bill.uuid);
   return (
     <>
       {data.occurrences.length === 0 ? (
@@ -383,45 +439,20 @@ const BillMonth: React.FC<{ month: string }> = ({ month }) => {
         </>
       )}
 
-      {data.unplaced.length > 0 && (
-        <SectionCard
-          title="Payments without a due date"
-          description="Paid more than 10 days from any due date of their bill. Assign each to the due date it pays."
-        >
-          {data.unplaced.map((payment, index) => (
-            <Flex
-              key={payment.transaction_uuid}
-              justify="between"
-              align="center"
-              gap="3"
-              wrap="wrap"
-              px="20px"
-              py="14px"
-              className={cx(index < data.unplaced.length - 1 && 'border-b border-[var(--hairline-soft)]')}
-            >
-              <Flex direction="column" minWidth="0">
-                <Text size="2" weight="medium">
-                  {payment.bill.name}
-                </Text>
-                <Text color="gray" className="note-text">
-                  {shortDate(payment.date, month)} · {ledgerMoney(payment.amount)}
-                  {payment.description ? ` · ${payment.description}` : ''}
-                </Text>
-              </Flex>
-              <Button
-                size="2"
-                variant="soft"
-                color="gray"
-                className={ASSIGN_BUTTON}
-                aria-label={`Assign the ${shortDate(payment.date, month)} ${payment.bill.name} payment`}
-                onClick={() => setDialog({ kind: 'place', payment })}
-              >
-                Assign
-              </Button>
-            </Flex>
-          ))}
-        </SectionCard>
-      )}
+      <UnplacedPayments
+        title="Extra principal"
+        description="Paid toward a loan on top of the month’s payment, so all of it comes off what is owed."
+        payments={data.unplaced.filter(isExtra)}
+        month={month}
+        onAssign={(payment) => setDialog({ kind: 'place', payment })}
+      />
+      <UnplacedPayments
+        title="Payments without a due date"
+        description="Paid more than 10 days from any due date of their bill. Assign each to the due date it pays."
+        payments={data.unplaced.filter((payment) => !isExtra(payment))}
+        month={month}
+        onAssign={(payment) => setDialog({ kind: 'place', payment })}
+      />
 
       <LinkPaymentDialog occurrence={dialog?.kind === 'link' ? dialog.occurrence : null} onClose={() => setDialog(null)} />
       <MarkPaidDialog occurrence={dialog?.kind === 'paid' ? dialog.occurrence : null} onClose={() => setDialog(null)} today={data.today} />

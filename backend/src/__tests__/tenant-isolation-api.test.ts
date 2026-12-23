@@ -127,6 +127,10 @@ describeDb('Tenant isolation through the API', () => {
     | 'budgetItem'
     | 'bill'
     | 'goal'
+    | 'loanAccount'
+    | 'loanBill'
+    | 'loan'
+    | 'loanPlan'
     | 'budgetItemRule'
     | 'period'
     | 'periodItem'
@@ -282,6 +286,16 @@ describeDb('Tenant isolation through the API', () => {
        VALUES ($1, 'active', 1000, '2030-01-01')`,
       [m('goal')]
     );
+    seed.loanAccount = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ($1, 'loan', 'loans', 'Liability')`, [m('loan-account')]);
+    // A bill of its own: this loan owes nothing, so its bill is due no more.
+    seed.loanBill = await one(
+      `INSERT INTO budget_items (name, status, isbill, recurring_payment_frequency, recurring_next_payment_date, recurring_payment_amount)
+       VALUES ($1, 'active', true, 1, $2, 900)`,
+      [m('loan-bill'), today]
+    );
+    seed.loan = await one(`INSERT INTO loans (account_id, budget_item_id, name) VALUES ($1, $2, $3)`, [seed.loanAccount.id, seed.loanBill.id, m('loan')]);
+    await a.pool.query(`INSERT INTO loan_rates (loan_id, effective_date, rate) VALUES ($1, '2024-01-01', 6.5)`, [seed.loan.id]);
+    seed.loanPlan = await one(`INSERT INTO loan_scenarios (loan_id, name, monthly_payment) VALUES ($1, $2, 900)`, [seed.loan.id, m('loan-plan')]);
     seed.budgetItemRule = await one(
       `INSERT INTO budget_item_matching_rules (budget_item_id, method, matching_text) VALUES ($1, 'contains', $2)`,
       [seed.budgetItem.id, m('budget-item-rule')]
@@ -493,6 +507,7 @@ describeDb('Tenant isolation through the API', () => {
       credentialId: ids.credentialId,
       flowUuid: seed.cashFlow.uuid,
       personUuid: seed.person.uuid,
+      planUuid: seed.loanPlan.uuid,
       invitationUuid: ids.invitationUuid,
       memberUuid: ids.orgMemberUuid,
       merchantUuid: seed.merchant.uuid,
@@ -525,6 +540,7 @@ describeDb('Tenant isolation through the API', () => {
       institutions: seed.institution.uuid,
       'item-matching-rules': seed.budgetItemRule.uuid,
       items: seed.budgetItem.uuid,
+      loans: seed.loan.uuid,
       lots: seed.lot.uuid,
       'mcp-tokens': ids.tokenUuid,
       'merchant-spending': seed.merchant.uuid,
@@ -639,6 +655,7 @@ describeDb('Tenant isolation through the API', () => {
     { name: 'transaction', base: '/api/transactions', ref: seed.transaction, body: { description: `${marker}-transaction` } },
     { name: 'budget item', base: '/api/budgets/items', ref: seed.budgetItem, body: { name: `${marker}-budget-item` }, noGet: true },
     { name: 'goal', base: '/api/goals', ref: seed.goal, body: { name: `${marker}-goal` } },
+    { name: 'loan', base: '/api/loans', ref: seed.loan, body: { name: `${marker}-loan` } },
     { name: 'merchant', base: '/api/merchants', ref: seed.merchant, body: { name: `${marker}-merchant` } },
     { name: 'tag', base: '/api/tags', ref: seed.tag, body: { name: `${marker}-tag` } },
     { name: 'category', base: '/api/categories', ref: seed.category, body: { name: `${marker}-category`, icon: 'Tag' }, noGet: true },

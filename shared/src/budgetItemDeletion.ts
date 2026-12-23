@@ -12,7 +12,7 @@ import { dayText, instant, nullableInstant, responseAmount } from './responses.j
  *
  * A delete takes one or several items. It runs only while nothing blocks it: no transaction
  * is filed under them, none of their history is in a closed month, no envelope among them has
- * money left, no attachment is on them, and no budget move links them to an item outside the
+ * money left, no attachment is on them, none pays a loan, and no budget move links them to an item outside the
  * delete. Everything else of theirs goes with them (`warnings`). Money is in amounts (numbers
  * with at most two decimals), as the other budget answers.
  */
@@ -268,6 +268,8 @@ const deletionItemSchema = z.object({
     envelope: envelopeBlockerSchema.nullable(),
     attachments: z.array(attachmentSchema),
     moves: z.array(moveSchema),
+    /** Blocker 6: the loan it pays. The loan takes another bill, or none, first. */
+    loan: itemRef.nullable(),
   }),
   warnings: itemWarningsSchema,
 });

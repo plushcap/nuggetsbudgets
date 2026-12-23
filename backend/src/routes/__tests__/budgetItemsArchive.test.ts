@@ -96,6 +96,7 @@ describe('Budget items: archive, restore, delete, merge', () => {
     expect(coffee).toEqual({
       transactions: 2, first_transaction_date: `${year}-01-05`, last_transaction_date: `${year}-01-06`,
       rules: 1, budget_periods: 0, attachments: 0, balance: 0, archived: false, can_delete: false, definition_locked: true, starting_balance_filing: null, starting_balance_date: null,
+      loan: null,
       kind: { expense_type: 'Expense', type: 'Monthly', rollover: false },
     });
     // Exactly what the frontend's shared schema reads.

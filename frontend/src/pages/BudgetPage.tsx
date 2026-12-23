@@ -15,7 +15,7 @@ import { periodLabel, useBudgetPeriodSelection } from '../hooks/useBudgetPeriodS
 import RetireBudgetItemDialog, { type RetiringItem } from '../components/budget/RetireBudgetItemDialog';
 import BudgetTransferModal from '../components/BudgetTransferModal';
 import BudgetItemActivityModal from '../components/BudgetItemActivityModal';
-import CreatePeriodDialog, { missingNextMonth, monthName } from '../components/budget/CreatePeriodDialog';
+import CreatePeriodDialog, { missingNextMonth } from '../components/budget/CreatePeriodDialog';
 import BudgetTransferPopover from '../components/budget/BudgetTransferPopover';
 import ArchivedBudgetItemsCard from '../components/budget/ArchivedBudgetItemsCard';
 import ClosedPeriodNotice from '../components/closeout/ClosedPeriodNotice';
@@ -39,6 +39,7 @@ import LoadError from '../components/LoadError';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
+import { monthName } from '../utils/dateUtils';
 import { CARD_FLUSH, ROOMY_GAP, cx } from '../components/templateStyles';
 import {
   BUDGET_FILTER_KINDS,

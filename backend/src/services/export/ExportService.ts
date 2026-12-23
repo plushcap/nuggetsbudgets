@@ -3,6 +3,7 @@ import { isUuid } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { appToday } from '../../utils/appDate.js';
 import { accountNotFound } from '../accounts/AccountError.js';
+import { readLoans } from '../loans/loanRows.js';
 import { centsToAmount, numericToCents } from '../../utils/money.js';
 
 /**
@@ -93,6 +94,11 @@ async function* batchesOf(
     yield rows;
     from = to;
   } while (from < ids.length);
+}
+
+/** Rows read already (an export of a few), as its one batch. */
+async function* oneBatch(rows: Record<string, unknown>[]): AsyncGenerator<Record<string, unknown>[], void, undefined> {
+  yield rows;
 }
 
 /** A row of an account's export as its batch reads it: its columns, and what its balance needs. */
@@ -282,6 +288,29 @@ const GOAL_HEADERS = [
   'target_date',
   'monthly_amount',
   'accounts',
+  'created_at',
+  'updated_at',
+] as const;
+
+const LOAN_HEADERS = [
+  'uuid',
+  'name',
+  'kind',
+  'status',
+  'owed',
+  'rate',
+  'monthly_payment',
+  'escrow_amount',
+  'payoff_date',
+  'original_amount',
+  'start_date',
+  'term_months',
+  'account',
+  'account_uuid',
+  'bill',
+  'bill_uuid',
+  'website',
+  'notes',
   'created_at',
   'updated_at',
 ] as const;
@@ -481,6 +510,41 @@ export class ExportService {
     `;
 
     return { filename: `goals_${today}.csv`, headers: GOAL_HEADERS, rowCount: ids.length, batches: batchesOf(tenantId, ids, query) };
+  }
+
+  /**
+   * Every loan (archived ones too), by name, as the Loans page shows it: what is owed is its
+   * account's balance, and `monthly_payment` its bill's amount.
+   */
+  async loans(tenantId: number): Promise<CsvExport> {
+    const { today, loans } = await withTenant(tenantId, async () => {
+      const day = await appToday();
+      return { today: day, loans: (await readLoans(day)).map((row) => row.loan) };
+    });
+    const money = (value: number | null) => value?.toFixed(2) ?? null;
+    const rows = loans.map((loan) => ({
+      uuid: loan.uuid,
+      name: loan.name,
+      kind: loan.kind,
+      status: loan.status,
+      owed: money(loan.owed),
+      rate: loan.rate,
+      monthly_payment: money(loan.bill?.monthly_amount ?? null),
+      escrow_amount: money(loan.escrow_amount),
+      payoff_date: loan.outlook?.payoff_date ?? null,
+      original_amount: money(loan.original_amount),
+      start_date: loan.start_date,
+      term_months: loan.term_months,
+      account: loan.account.name,
+      account_uuid: loan.account.uuid,
+      bill: loan.bill?.name ?? null,
+      bill_uuid: loan.bill?.uuid ?? null,
+      website: loan.website,
+      notes: loan.notes,
+      created_at: loan.created_at,
+      updated_at: loan.updated_at,
+    }));
+    return { filename: `loans_${today}.csv`, headers: LOAN_HEADERS, rowCount: rows.length, batches: oneBatch(rows) };
   }
 
   /**

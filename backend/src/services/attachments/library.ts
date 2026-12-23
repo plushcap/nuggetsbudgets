@@ -345,6 +345,7 @@ const LINK_LABELS: Readonly<Record<DocumentRecordKind, { joins?: RawBuilder<unkn
   budget_item: { label: sql`r.name` },
   merchant: { label: sql`r.name` },
   goal: { label: sql`r.name` },
+  loan: { label: sql`r.name` },
   holding_event: { label: sql`concat_ws(' · ', r.event_date::text, r.event_type)` },
 };
 

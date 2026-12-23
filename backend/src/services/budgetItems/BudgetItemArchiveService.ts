@@ -1,5 +1,6 @@
 import { sql } from 'kysely';
 import type { BudgetItemUsage } from '@nuggets/shared';
+import { loanOfBill, moveLoanToBill, refuseOwedLoanBill } from '../loans/loanBills.js';
 import { currentTenant, getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { centsToAmount, centsToNumber, numericToCents } from '../../utils/money.js';
@@ -225,6 +226,7 @@ export class BudgetItemArchiveService {
     const transactions = Number(counts.transactions);
     const budgetPeriods = Number(counts.budget_periods);
     const attachments = Number(counts.attachments);
+    const loan = await loanOfBill(item.id);
     return {
       transactions,
       first_transaction_date: counts.first_date,
@@ -234,8 +236,10 @@ export class BudgetItemArchiveService {
       balance: await this.balance(item),
       attachments,
       archived: item.status === budgetItemStatus.enum.archived,
+      // The loan it pays, if any: it isn't archived while the loan is owed on, nor deleted.
+      loan: loan ? { uuid: loan.uuid, name: loan.name } : null,
       // Its attachments keep it too: the database refuses deleting an item with receipts.
-      can_delete: transactions === 0 && budgetPeriods === 0 && attachments === 0,
+      can_delete: transactions === 0 && budgetPeriods === 0 && attachments === 0 && loan === undefined,
       // Its kind and whether it rolls over can't change once it has history: the edit pages say so.
       definition_locked: await definitionLocked(item.id),
       // Where a change of its starting balance would be recorded: the edit pages say so by the field.
@@ -312,6 +316,7 @@ export class BudgetItemArchiveService {
       `.execute(getDb());
     }, 'archived');
     await this.refuseBalance(item);
+    await refuseOwedLoanBill(item.id, item.name);
     await this.markArchived(item);
     logger.info({ userId, budgetItem: uuid }, 'Archived a budget item');
   }
@@ -357,6 +362,7 @@ export class BudgetItemArchiveService {
         usage.transactions > 0 && plural(usage.transactions, 'transaction', 'transactions'),
         usage.budget_periods > 0 && `budgets in ${plural(usage.budget_periods, 'period', 'periods')}`,
         usage.attachments > 0 && plural(usage.attachments, 'attachment', 'attachments'),
+        usage.loan && `the loan ${usage.loan.name} to pay`,
       ].filter(Boolean).join(' and ');
       throw new BudgetItemArchiveError(`This budget item has ${what}. Archive it instead, merge it into another item, or review its delete, which lists what to fix first.`, 409);
     }
@@ -422,6 +428,8 @@ export class BudgetItemArchiveService {
     // fields), always: the moved history would be counted the target's way. Read under the two
     // rows' locks above, which an edit of either's kind (FOR UPDATE) waits on.
     if (!sameBudgetItemKind(item, into)) throw new BudgetItemKindMismatchError(item, into);
+    // The loan the merged item pays, the target pays from now on (refused when it can't).
+    await moveLoanToBill(item, into);
     // The merged item's transactions are locked first, in id order, before anything is
     // written, as every write of several transactions locks them: a period delete
     // locks them, then its period items. Moving the budget events first took their rows and

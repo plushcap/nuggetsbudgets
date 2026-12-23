@@ -46,6 +46,7 @@ const PERIOD = U(11);
 const TAG = U(12);
 const TAG2 = U(13);
 const GOAL = U(14);
+const LOAN = U(71);
 const THREAD = U(15);
 const CATEGORY = U(16);
 const PARENT_CATEGORY = U(22);
@@ -566,6 +567,32 @@ const CASES: Record<string, ToolCase[]> = {
     },
   ],
   get_goal_balance_history: [{ args: { uuid: GOAL }, calls: [get(`/api/goals/${GOAL}/balance-history`)] }],
+
+  // -------------------------------------------------------------------- loans
+  list_loans: [{ args: {}, calls: [get('/api/loans')] }],
+  get_loan: [{ args: { uuid: LOAN }, calls: [get(`/api/loans/${LOAN}`)] }],
+  list_loan_payments: [
+    { args: { uuid: LOAN }, calls: [get(`/api/loans/${LOAN}/payments`)] },
+    { args: { uuid: LOAN, limit: 12 }, calls: [get(`/api/loans/${LOAN}/payments`, { limit: '12' })], rejects: [{ limit: 0 }, { limit: 'all' }] },
+  ],
+  try_loan_payments: [
+    { args: { uuid: LOAN }, calls: [get(`/api/loans/${LOAN}/what-if`)] },
+    {
+      args: {
+        uuid: LOAN, monthlyPayment: 2272.62, oneTimeAmount: 5000, oneTimeDate: DATE, yearlyAmount: 1000, yearlyMonth: 4,
+        payoffDate: '2040-06-01', refinanceRate: 5.25, refinanceMonths: 240, refinanceCosts: 4200,
+      },
+      calls: [get(`/api/loans/${LOAN}/what-if`, {
+        monthly_payment: '2272.62', one_time_amount: '5000', one_time_date: DATE, yearly_amount: '1000', yearly_month: '4',
+        payoff_date: '2040-06-01', refinance_rate: '5.25', refinance_months: '240', refinance_costs: '4200',
+      })],
+      rejects: [{ yearlyMonth: 13 }, { payoffDate: 'June 2040' }, { refinanceRate: 101 }],
+    },
+  ],
+  compare_loan_payoff_orders: [
+    { args: {}, calls: [get('/api/loans/payoff-order')] },
+    { args: { extraMonthly: 200 }, calls: [get('/api/loans/payoff-order', { extra_monthly: '200' })], rejects: [{ extraMonthly: 'some' }] },
+  ],
 
   // --------------------------------------------------------------------- tags
   list_tags: [{ args: {}, calls: [get('/api/tags')] }],

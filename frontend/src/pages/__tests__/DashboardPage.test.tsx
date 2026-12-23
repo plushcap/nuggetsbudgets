@@ -41,7 +41,7 @@ const novemberItems = [
 
 const occurrence = (n: number, name: string, status: string, expected: number, paid = 0) => ({
   uuid: uuidFor(9, n),
-  bill: { uuid: uuidFor(3, n), name, varies: false },
+  bill: { uuid: uuidFor(3, n), name, varies: false, loan: null },
   due_date: `2026-11-${String(n).padStart(2, '0')}`,
   expected,
   paid,

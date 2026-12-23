@@ -1,5 +1,6 @@
 import type { BudgetItemSubject, TransactionSubject, WeekSummary } from './facts.js';
 import type { Occurrence } from '../bills/BillService.js';
+import type { LoanSubject } from '../loans/loanNotices.js';
 import { daysBetween } from './schedule.js';
 import type { Facts } from './conditions.js';
 import { DEFAULT_CURRENCY, DEFAULT_LOCALE, budgetItemFactKind, plural, type MoneyFormat } from '@nuggets/shared';
@@ -35,6 +36,11 @@ function dayWords(day: string): string {
     day: 'numeric',
     timeZone: 'UTC',
   });
+}
+
+/** "April 2041" for a 'YYYY-MM-DD' day. */
+function monthWords(day: string): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 }
 
 function greeting(firstName: string | null): string {
@@ -195,6 +201,41 @@ export function billMessage(
       title: `${ruleLabel}: ${name}`,
       body: `${amount} ${days < 0 ? 'was due' : 'due'} ${whenDue(days)}. ${standing}`,
     },
+  };
+}
+
+/** A loan: how much is paid and owed, and where its payments take it. */
+export function loanMessage(
+  ruleLabel: string,
+  { loan, facts }: Pick<LoanSubject, 'loan' | 'facts'>,
+  firstName: string | null,
+  money: MoneyFormat = DEFAULT_MONEY
+): MessageContent {
+  const dollars = moneyIn(money);
+  const milestone = Number(facts.new_milestone);
+  const owed = loan.owed === null ? 'What is owed on it isn’t known.' : `${dollars(loan.owed)} is still owed.`;
+  const standing = loan.paid_off
+    ? `${loan.name} is paid off.`
+    : milestone > 0
+      ? `${loan.name} is ${milestone}% paid off. ${owed}`
+      : owed;
+  const { outlook } = loan;
+  const ahead = !outlook
+    ? null
+    : !outlook.covers_interest
+      ? `Its ${dollars(outlook.monthly_payment)} payment doesn’t cover the interest, so what you owe isn’t going down.`
+      : outlook.payoff_date === null
+        ? 'At this payment it is never paid off.'
+        : `At ${dollars(outlook.monthly_payment)} a month it is paid off in ${monthWords(outlook.payoff_date)}.`;
+  const body = ahead ? `${standing} ${ahead}` : standing;
+
+  return {
+    subject: `${ruleLabel}: ${loan.name}`,
+    heading: loan.name,
+    paragraphs: [greeting(firstName), body],
+    buttonText: 'Open the loan',
+    path: `/loans/${loan.uuid}`,
+    push: { title: `${ruleLabel}: ${loan.name}`, body },
   };
 }
 

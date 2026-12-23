@@ -19,7 +19,7 @@ const meta = (over: Partial<RetirementModelSpendingMeta> & { budget_item_uuid: s
   actual_with_one_offs_monthly_cents: 0,
   short_history: false,
   loan_account_uuid: null,
-  loan_payoff_date: null,
+  loan_payoff_date: null, loan_change_percent: null,
   ...over,
 });
 
