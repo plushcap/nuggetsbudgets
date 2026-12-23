@@ -395,6 +395,13 @@ const PATHS = CHAT_RECORD_TYPES.map((type): [ChatRecordType, RegExp] => {
   return [type, new RegExp(`^${before}(${UUID})(?:${['', ...(view ? [view] : []), ...also].join('|')})$`)];
 });
 
+/** `text` without the characters of `marks` at its end: a loop, since a regex would look again from each of them. */
+function withoutEnding(text: string, marks: string): string {
+  let end = text.length;
+  while (end > 0 && marks.includes(text.charAt(end - 1))) end--;
+  return text.slice(0, end);
+}
+
 /** The record a link to one of the app's pages opens, whatever host it names, or null. */
 export function recordOfUrl(link: string): { type: ChatRecordType; uuid: string } | null {
   let url: URL;
@@ -403,7 +410,7 @@ export function recordOfUrl(link: string): { type: ChatRecordType; uuid: string 
   } catch {
     return null;
   }
-  const path = url.pathname.replace(/\/+$/, '');
+  const path = withoutEnding(url.pathname, '/');
   for (const [type, pattern] of PATHS) {
     const uuid = pattern.exec(path)?.[1];
     if (uuid) return { type, uuid: uuid.toLowerCase() };
@@ -414,7 +421,7 @@ export function recordOfUrl(link: string): { type: ChatRecordType; uuid: string 
 /** Every web address in `text`, without the punctuation that ends a sentence. */
 export function urlSpans(text: string): { start: number; end: number; url: string }[] {
   return [...text.matchAll(/https?:\/\/[^\s<>"]+/gi)].map((match) => {
-    const url = match[0].replace(/[.,;:!?)\]}'”’]+$/, '');
+    const url = withoutEnding(match[0], '.,;:!?)]}\'”’');
     return { start: match.index, end: match.index + url.length, url };
   });
 }
