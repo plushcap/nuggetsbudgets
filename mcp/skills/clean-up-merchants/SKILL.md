@@ -16,7 +16,7 @@ Signs of a messy name: a store number, a city or state, a phone number, a proces
 
 ## Choose the smallest fix
 
-1. **The business already has a clean merchant**: move the transactions to it (`classify_transaction` or `bulk_classify` with `merchantId`), or merge if the messy one is plainly a duplicate.
+1. **The business already has a clean merchant**: move the transactions to it (`classify_transaction` with `merchantId`, one at a time; `bulk_classify` doesn't change merchants), or merge if the messy one is plainly a duplicate.
 2. **The messy merchant is the only one**: rename it with `update_merchant`. Its history and rules stay.
 3. **There is no merchant yet**: `create_merchant` with the clean name.
 

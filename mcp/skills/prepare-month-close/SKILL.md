@@ -17,15 +17,17 @@ Card charges can post several days after the month ends. For each account that s
 
 ## Run the checks
 
-1. **Queue**: `list_tasks` has nothing left from this period.
+1. **Queue**: `list_tasks` has nothing left from this period. It leaves out the parts of split transactions, and those block the close too: for each row of the period with `is_split_parent`, check `review_status` on its `split_children` in `get_transaction`.
 2. **Unfiled transactions**: `list_transactions` over the period's dates. Look for rows with no budget item, no period or no merchant. Transfers, payments, balance adjustments and split parents normally have no budget item.
 3. **Wrong period**: rows dated in the month but filed in another, and the reverse. Some are on purpose, such as pay received on the last day for the next month. Read the item's `instructions` before you call it an error.
 4. **Open questions**: `list_conversations` with `view: "open"` for questions about this month's transactions that nobody has answered.
 5. **Income**: the expected paychecks arrived and are filed.
-6. **Bills**: each monthly bill was paid. Confirm with its transactions. `recurring_next_payment_date` is where its schedule starts, and doesn't move when it is paid.
+6. **Bills**: each monthly bill was paid. Confirm with its transactions, split parts included. `recurring_next_payment_date` is where its schedule starts, and doesn't move when it is paid.
 7. **Duplicates**: the same amount, merchant and account within a few days. Ask, because two equal purchases can be real.
 8. **Refunds and reimbursements**: money expected back that hasn't arrived. It doesn't have to block the close, but the user should know which month it will land in.
 9. **Balances**: for each account, compare `calculated_balance` with `import_balance`, and explain any difference.
+10. **Overspent items**: a `Monthly` expense or an `Envelope` with `calculated_remaining` below zero blocks the close, by a cent or more. The person decides how to cover it.
+11. **Envelope accounts**: if any account has `is_envelope_account` set, the close needs those accounts to hold what the envelopes say, to the cent. No tool makes that comparison, so ask the user to check Reconcile envelopes on the Close-Out page.
 
 Get every page, and check `pagination.total`.
 
@@ -51,7 +53,7 @@ After the close, that month's amounts, dates, filing and review status can't cha
 
 ## Report
 
-Say first whether the month is ready to close. Then list:
+Say first whether the month is ready to close, as far as the tools can show. The Close-Out page makes the final checks. Then list:
 
 - What blocks it, with the date, merchant and amount of each item.
 - What you fixed.

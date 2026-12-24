@@ -11,7 +11,7 @@ Goal: tell the person what the number is made of, and find the cause if it is wr
 
 1. Find the period with `list_budget_periods`. "This month" follows the ledger's time zone.
 2. `get_budget_period_summary` with the period's uuid gives one small row for each budget item. `list_budget_period_items` has the same rows in more detail, plus the period's `totals` and `subtotals` as the Budget page shows them. Use those totals rather than adding up your own.
-3. For one item, pull its transactions: `list_transactions` with `budgetItemUuid` and `budgetPeriodId`. Get every page.
+3. For one item, pull its transactions: `list_transactions` with `budgetItemUuid` and `budgetPeriodId`. Get every page. It leaves out the parts of split transactions, which do count in the item. To find those, list the period's transactions, and for each row with `is_split_parent` read `split_children` from `get_transaction`.
 
 ## How the numbers work
 

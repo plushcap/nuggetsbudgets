@@ -25,7 +25,7 @@ const DEFINED = new Set(
 const FROM_THE_API = new Set(
   `CONTRIBUTION_CAPPED NO_ACTIVE_TENANT SPENDING_UNDERSTATED assigned_to budget_matching_confidence budget_matching_method
   calculated_balance calculated_remaining close_first external_link external_transaction_id holdings_value import_balance
-  import_balance_date import_last_error_code import_last_sync imported_balance is_held market_value netWorthPct never_recorded
+  import_balance_date import_last_error_code import_last_sync imported_balance is_envelope_account is_held is_split_parent market_value netWorthPct never_recorded
   parent_transaction_id portfolioPct price_age_days record_ recurring_amount_varies require_zero_balance rolloverEnabled
   rollover_target_ startingAmount unpriced_securities`.split(/\s+/)
 );

@@ -26,7 +26,7 @@ What is in an envelope now is `calculated_remaining` in `list_budget_period_item
 1. List the items with `isbill` true.
 2. Work out each one's due dates from its start date and frequency. For each one that looks due, `list_transactions` with its `budgetItemUuid` over the last two cycles.
 3. A payment within about 10 days of a due date pays it. If payments keep landing further away than that, the schedule itself may be wrong: tell the user what you see.
-4. If there is no payment, look for one filed elsewhere: search by `merchantUuid`, or by the amount and dates. Also check that the account's import is current.
+4. If there is no payment, look for one filed elsewhere: search by `merchantUuid`, or by the amount and dates. It may also be one part of a split, which `list_transactions` leaves out: check `split_children` in `get_transaction` for rows near the due date with `is_split_parent`. Also check that the account's import is current.
 5. Only then report it as unpaid, and say what you checked. Some bills are paid from accounts that Nuggets doesn't track, and a person can mark one paid or skipped on the Bills page, which no tool shows.
 
 If `recurring_amount_varies` is true, use recent payments as the estimate and give a range.

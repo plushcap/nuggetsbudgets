@@ -35,7 +35,7 @@ Skip rows that already have an open question. `list_conversations` with `recordT
 
 Work through these in order:
 
-1. **Is it spending or income at all?** Card payments and moves between the household's own accounts are not. Leave their budget item empty, and when you are sure, mark them reviewed with `bulk_classify`, sending only `reviewStatus`. A savings move is the exception: see the special cases below. Investment activity, such as reinvested dividends, usually has none either. Check the account's `instructions`.
+1. **Is it spending or income at all?** Card payments and moves between the household's own accounts are not. They take no budget item. When you are sure, mark them reviewed with `bulk_classify`, sending `budgetItemId: null` with `reviewStatus`, because the import may have filled one in. If one's type is `expense` or `income`, tell the user: it should be a `payment` or a `transfer`. A savings move is the exception: see the special cases below. Investment activity, such as reinvested dividends, usually has none either. Check the account's `instructions`.
 2. **Who is the merchant?** Match the real business. If the merchant name is messy or a duplicate, fix that too.
 3. **Does one budget item clearly fit?** Compare with the `instructions`, then with how the same merchant was filed before (`list_transactions` with `merchantUuid`). If one item fits, classify it.
 4. **Does it cover several budget items?** Split it.
@@ -51,7 +51,7 @@ Read [references/special-cases.md](references/special-cases.md) for online order
 
 - **One transaction, confident**: `accept_task` with `budgetItemId`, `budgetPeriodId` and `merchantId`. It classifies and marks reviewed in one call.
 - **Classified, but a person will review**: `classify_transaction`. It leaves the review status alone. Use it when the user wants to do their own reviewing.
-- **Many with the same answer**: `bulk_classify` with `reviewStatus`. If any one is in a closed period, none change.
+- **Many with the same answer**: `bulk_classify` with `reviewStatus`. It doesn't change the merchant. If any one is in a closed period, none change.
 - **Mixed purchase**: `split_transaction`.
 
 Give the period along with the budget item. Normally it is the open period that contains the transaction date. Keep the period the import assigned unless it is wrong.

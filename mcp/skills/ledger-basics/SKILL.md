@@ -60,7 +60,7 @@ Only name a budget item, merchant, account or tag that you have seen in a tool r
 
 ## Ids
 
-Some tools take the numeric `id` and others the `uuid`. For example, `classify_transaction`, `accept_task` and `bulk_classify` take numeric `budgetItemId`, `budgetPeriodId` and `merchantId`, while `split_transaction` and `create_transaction` take uuids. Keep both when you look something up.
+Some tools take the numeric `id` and others the `uuid`. For example, `classify_transaction`, `accept_task` and `bulk_classify` take numeric `budgetItemId` and `budgetPeriodId`, while `split_transaction` and `create_transaction` take uuids. Keep both when you look something up.
 
 ## Closed periods and pay years
 
@@ -84,7 +84,7 @@ Get the user's explicit approval for the specific change. With nobody present, a
 
 ## Large results
 
-`list_budget_items` and `list_budget_period_items` return a lot of data. If you can process the result with code, keep only the name, id, uuid and `instructions`. For budget figures, `get_budget_period_summary` is much smaller. Page through `list_transactions` and `list_merchants`, and check `pagination.total` before you say you have seen everything.
+`list_budget_items` and `list_budget_period_items` return a lot of data. If you can process the result with code, keep only the name, id, uuid and `instructions`. For budget figures, `get_budget_period_summary` is much smaller. `list_transactions` and `list_tasks` leave out the parts of a split transaction: read them in `split_children` from `get_transaction` on each row with `is_split_parent`. Page through `list_transactions` and `list_merchants`, and check `pagination.total` before you say you have seen everything.
 
 ## Mark your work
 
