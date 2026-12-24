@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { NuggetsApiClient } from './client.js';
-import { agentSkills } from './skill.js';
+import { skills } from './skill.js';
 import { registerAllTools } from './tools/index.js';
 import type { McpLogger, ToolAccess } from './tools/helpers.js';
 
@@ -50,7 +50,7 @@ export function createMcpServer(opts: CreateServerOptions): McpServer {
       capabilities: {
         tools: {},
       },
-      extensions: [agentSkills],
+      extensions: [skills],
       instructions: SERVER_INSTRUCTIONS,
     }
   );

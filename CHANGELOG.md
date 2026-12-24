@@ -138,6 +138,11 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   `apply_annotation_learning`), so a scheduled prompt that names one needs changing: the hourly
   prompt in Settings → MCP Access does the same work. Choose which agent is the default there.
   Rolling back the migration brings the old activity back as it was, without what was said since.
+- **Nuggets teaches agents its jobs.** Beside the skill on how to work and report, the MCP server
+  now serves twelve more: the ledger's basics, classifying transactions, cleaning up merchants,
+  explaining a budget figure, reconciling an account, bills and envelopes, preparing a month to
+  close, importing a paycheck, checking a W-2, reviewing and recording investments, and retirement
+  plans. A client that takes skills over MCP lists them by itself and loads the one it needs.
 - **Loans.** A new **Loans** page in the Planning menu shows each loan as a card with its own
   picture: how much is paid off, what is owed, the rate, the next payment and when it is paid
   off, with a link to the lender's website. Add one with an account and a bill you already have,
