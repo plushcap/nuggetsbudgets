@@ -13,7 +13,7 @@ export const SKILL_TOOLS = defineTools({ untrustedFields: [] }, (tool) => {
     title: 'List the skills Nuggets has for agents',
     description:
       'List the skills that ship with Nuggets: short guides to doing one job well with these tools, such as classifying transactions, reconciling an account or preparing a month to close. ' +
-      'Each has its name and when to use it. Read the one that fits with get_skill before you start that job. If your client already gave you these skills, you don’t need this.',
+      'Each has its name and when to use it. Read the one that fits with get_skill before you start that job. If your client already gave you these skills, you don’t need this. How to work and report as an agent is in get_agent_guide.',
     inputSchema: {},
     readOnly: true,
     routes: [],

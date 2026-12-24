@@ -37,8 +37,13 @@ export interface SkillText {
   readonly files: readonly { readonly path: string; readonly text: string }[];
 }
 
-/** The same skills as text, for the tools that give them to a client that takes no skills over MCP. */
-export const SKILL_TEXTS: readonly SkillText[] = skills.entries.map(({ frontmatter: { name, description } }) => ({
+const JOB_SKILLS = skills.entries.filter(({ frontmatter }) => frontmatter.name !== AGENT_SKILL_NAME);
+
+/**
+ * The other skills as text, for the tools that give them to a client that takes no skills over MCP.
+ * The agent's own is left out: get_agent_guide gives it, and a listing would have it read twice.
+ */
+export const SKILL_TEXTS: readonly SkillText[] = JOB_SKILLS.map(({ frontmatter: { name, description } }) => ({
   name,
   description,
   text: withoutFrontMatter(readFileSync(join(SKILLS, name, 'SKILL.md'), 'utf8')),

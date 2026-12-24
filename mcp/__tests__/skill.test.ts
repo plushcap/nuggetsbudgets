@@ -53,6 +53,12 @@ describe('the skills that ship with the app', () => {
     }
   });
 
+  it('are Markdown throughout, which is all get_skill returns', () => {
+    const files = globSync('**/*', { cwd: FOLDER, withFileTypes: true }).filter((entry) => entry.isFile());
+    expect(files.map(({ name }) => name).filter((name) => !name.endsWith('.md'))).toEqual([]);
+    expect(files).toHaveLength(FILES.length);
+  });
+
   it.each(FILES)('name only tools, arguments and fields there are: $path', ({ text }) => {
     const code = [...text.matchAll(/`([^`\n]+)`/g)].map((match) => match[1]!).join(' ');
     const named = code.match(/[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]*)+|[a-z]+[A-Z][A-Za-z]*/g) ?? [];
@@ -68,14 +74,16 @@ describe('the skills that ship with the app', () => {
 describe('the skills as tools, for a client that takes none over MCP', () => {
   const api = makeFetchStub().fetchImpl;
   const front = /^---\n[\s\S]*?\n---\n/;
+  // get_agent_guide gives the agent's own.
+  const jobs = skills.entries.map((entry) => entry.frontmatter).filter(({ name }) => name !== AGENT_SKILL_NAME);
 
-  it('list every skill served, with when to use it in plain text', async () => {
+  it('list every other skill served, with when to use it in plain text', async () => {
     expect(resultJson(await callTool(api, 'list_skills', {}))).toEqual({
-      skills: skills.entries.map(({ frontmatter: { name, description } }) => ({ name, when_to_use: description })),
+      skills: jobs.map(({ name, description }) => ({ name, when_to_use: description })),
     });
   });
 
-  it.each(skills.entries.map((entry) => entry.frontmatter.name))('give the whole text and files of %s', async (name) => {
+  it.each(jobs.map(({ name }) => name))('give the whole text and files of %s', async (name) => {
     const own = FILES.filter(({ path }) => path.startsWith(`${name}/`)).map(({ path, text }) => ({ path: path.slice(name.length + 1), text }));
     expect(resultJson(await callTool(api, 'get_skill', { name }))).toEqual({
       name,
