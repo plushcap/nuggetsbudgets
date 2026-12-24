@@ -173,6 +173,9 @@ hundred tools. They cover:
   read. For example: "Split Costco between Groceries and Household; anything over $300 is
   probably the yearly membership, so ask." When you tell the agent something worth keeping, it
   writes it there.
+- **Knows how the job is done.** Nuggets serves agents its own skills, one for each job:
+  classifying transactions, reconciling an account, importing a paycheck, preparing a month to
+  close and more. A client that takes skills over MCP loads the one it needs.
 - **Answers questions.** How much is left in the holiday envelope? What did we spend on eating
   out this quarter? Which envelopes are overspent?
 

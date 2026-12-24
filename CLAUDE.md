@@ -884,6 +884,12 @@ Components:
   `tool-coverage.test.ts`** (its args and the exact requests), or that file fails; from the
   case it also checks numbers sent as strings and a path in place of each uuid.
   `httpHandler.test.ts` drives the HTTP transport with the SDK's own client.
+- **Skills** (`mcp/skills/<name>/SKILL.md`, served over MCP by `mcp/src/skill.ts`) teach an agent
+  the order, judgement and traps of one job. They go to every household's agent: no names,
+  accounts or rules of one ledger, and no permission a tool's description doesn't give. What a
+  tool does is its description's to say, so a skill repeats it only where getting it wrong does
+  harm. A change to a tool, or to a figure or date a skill explains, is checked against the
+  skills that name it; `skill.test.ts` fails on a tool that isn't there.
 
 ---
 

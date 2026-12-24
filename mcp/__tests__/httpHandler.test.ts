@@ -3,7 +3,7 @@ import http from 'http';
 import express from 'express';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills';
-import { AGENT_SKILL } from '../src/skill.js';
+import { AGENT_SKILL, skills } from '../src/skill.js';
 import { createMcpHttpHandler } from '../src/httpHandler.js';
 import { makeFetchStub, registeredTools } from './harness.js';
 import type { McpAccessLevel, McpToolLevel } from '@nuggets/shared';
@@ -136,7 +136,7 @@ describe('the HTTP transport', () => {
     }
   });
 
-  it('serves a client of the 2026-07-28 protocol the same tools, and the skill', async () => {
+  it('serves a client of the 2026-07-28 protocol the same tools, and the skills', async () => {
     api = makeFetchStub([{ uuid: '019a3b2c-1d2e-7f00-8a00-000000000001', name: 'Checking' }]);
     const client = new Client({ name: 'nuggets-modern-test', version: '1.0.0' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
     await client.connect(new StreamableHTTPClientTransport(new URL(base), { requestInit: { headers: { Authorization: 'Bearer pat', 'X-Test-Level': '1' } } }));
@@ -148,10 +148,14 @@ describe('the HTTP transport', () => {
       const refused = await client.callTool({ name: 'create_category', arguments: { name: 'Food', icon: 'Utensils' } });
       expect(JSON.parse(text(refused))).toMatchObject({ code: 'TOKEN_LEVEL_TOO_LOW' });
 
-      const skills = new SkillsClient(client);
-      const { skills: entries } = await skills.list();
-      expect(entries).toHaveLength(1);
-      expect(await skills.read(entries[0]!)).toMatchObject({ text: AGENT_SKILL, verified: true, frontmatter: { name: 'nuggets-agent' } });
+      const skillsClient = new SkillsClient(client);
+      const { skills: entries } = await skillsClient.list();
+      expect(entries.map((entry) => entry.uri)).toEqual(skills.entries.map((entry) => entry.uri));
+      for (const entry of entries) expect(await skillsClient.read(entry)).toMatchObject({ verified: true, frontmatter: entry.frontmatter });
+      const agent = entries.find((entry) => entry.frontmatter.name === 'nuggets-agent');
+      expect(await skillsClient.read(agent!)).toMatchObject({ text: AGENT_SKILL });
+      const special = await client.readResource({ uri: 'skill://classify-transactions/references/special-cases.md' });
+      expect(special.contents[0]).toMatchObject({ text: expect.stringContaining('# Special cases') });
       expect(logger.error).not.toHaveBeenCalled();
     } finally {
       await client.close();

@@ -1,13 +1,72 @@
+import { existsSync, globSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { AGENT_HOURLY_PROMPT } from '@nuggets/shared';
 import { describe, expect, it } from 'vitest';
-import { AGENT_GUIDE, AGENT_SKILL, AGENT_SKILL_NAME, agentSkills } from '../src/skill.js';
+import { z } from 'zod';
+import { AGENT_GUIDE, AGENT_SKILL, AGENT_SKILL_NAME, skills } from '../src/skill.js';
 import { ALL_TOOLS } from '../src/tools/index.js';
 import { CHAT_INBOX } from './chatFixture.js';
 import { callTool, makeFetchStub, resultJson } from './harness.js';
 
-describe('the skill that ships with the app', () => {
-  it('is one valid skill, named as its folder, with a description a client can choose it by', () => {
-    expect(agentSkills.entries).toHaveLength(1);
+const FOLDER = fileURLToPath(new URL('../skills/', import.meta.url));
+const FILES = globSync('**/*.md', { cwd: FOLDER }).map((path) => ({ path: path.replaceAll('\\', '/'), text: readFileSync(join(FOLDER, path), 'utf8') }));
+/** Every word of the tools' definitions: their names, arguments, and what their descriptions name. */
+const DEFINED = new Set(
+  JSON.stringify(
+    ALL_TOOLS.map(({ name, config: { description, inputSchema } }) => [
+      name,
+      description,
+      z.toJSONSchema(inputSchema instanceof z.ZodType ? inputSchema : z.object(inputSchema), { unrepresentable: 'any', io: 'input' }),
+    ])
+  ).match(/\w+/g)
+);
+/** What the skills name that no definition does: the API's own fields and codes, each looked up in its code. */
+const FROM_THE_API = new Set(
+  `CONTRIBUTION_CAPPED NO_ACTIVE_TENANT SPENDING_UNDERSTATED assigned_to budget_matching_confidence budget_matching_method
+  calculated_balance calculated_remaining close_first external_link external_transaction_id holdings_value import_balance
+  import_balance_date import_last_error_code import_last_sync imported_balance is_envelope_account is_held is_split_parent market_value netWorthPct never_recorded
+  parent_transaction_id portfolioPct price_age_days record_ recurring_amount_varies require_zero_balance rolloverEnabled
+  rollover_target_ startingAmount unpriced_securities`.split(/\s+/)
+);
+
+describe('the skills that ship with the app', () => {
+  it('are each served, with a description a client can choose it by', () => {
+    expect(skills.entries.map((entry) => entry.frontmatter.name).sort()).toEqual([
+      'check-w2-against-paystubs',
+      'classify-transactions',
+      'clean-up-merchants',
+      'explain-budget-numbers',
+      'import-paycheck',
+      'ledger-basics',
+      'manage-bills-and-envelopes',
+      'nuggets-agent',
+      'plan-retirement',
+      'prepare-month-close',
+      'reconcile-account',
+      'record-investments',
+      'review-investments',
+    ]);
+    for (const { frontmatter } of skills.entries) {
+      expect(frontmatter.description.length, frontmatter.name).toBeLessThanOrEqual(1024);
+      expect(frontmatter.description, frontmatter.name).toMatch(/\bUse (when|at|before|for)\b/);
+    }
+  });
+
+  it.each(FILES)('name only tools, arguments and fields there are: $path', ({ text }) => {
+    const code = [...text.matchAll(/`([^`\n]+)`/g)].map((match) => match[1]!).join(' ');
+    const named = code.match(/[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]*)+|[a-z]+[A-Z][A-Za-z]*/g) ?? [];
+    expect(named.filter((name) => !DEFINED.has(name) && !FROM_THE_API.has(name))).toEqual([]);
+  });
+
+  it.each(FILES)('link only files there are: $path', ({ path, text }) => {
+    const links = [...text.matchAll(/\]\(([^)#]+)\)/g)].map((match) => match[1]!);
+    expect(links.filter((link) => !existsSync(join(FOLDER, dirname(path), link)))).toEqual([]);
+  });
+});
+
+describe('the skill that says how to work as an agent', () => {
+  it('is named as its folder, with a description a client can choose it by', () => {
     const front = /^---\nname: (.+)\ndescription: (.+)\n---\n/.exec(AGENT_SKILL);
     expect(front?.[1]).toBe(AGENT_SKILL_NAME);
     expect(front?.[2]?.length).toBeLessThanOrEqual(1024);
