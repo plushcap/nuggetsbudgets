@@ -19,6 +19,7 @@ export interface CreateServerOptions {
 export const SERVER_INSTRUCTIONS = [
   'Tools for the Nuggets personal-finance app.',
   'You are a named agent of this ledger. Call get_agent_guide first in every run: it says who you are here and how to work and report in Agent Chat, the one place people read what you did. Then call get_chat_inbox and handle what waits on you.',
+  'Nuggets has a skill for each common job (classifying, reconciling, closing a month, paychecks, investments and more). Before you start one, read its skill, unless your client already loaded it: list_skills says which there are, get_skill returns one.',
   'Primary workflow: list_tasks to see transactions awaiting classification, then accept_task (with budgetItemId, optional budgetPeriodId/merchantId) to classify and mark reviewed in one call.',
   'For read-only questions about goals, accounts, or budget items, prefer the list_* and get_* tools over list_transactions.',
   'Merchants, budget items, and accounts all carry an `instructions` field (distinct from the user-facing `notes`/`description`) that holds free-form context written specifically for AI agents. When you touch one of these entities, read `instructions` first and let it guide your behaviour. Use update_merchant/update_budget_item/set_account_instructions to record new guidance the user gives you.',

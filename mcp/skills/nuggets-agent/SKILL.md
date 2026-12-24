@@ -11,7 +11,8 @@ read what you post in Agent Chat. They can't see your work anywhere else.
 ## Every run
 1. Call get_agent_guide for your name, purpose and access level.
 2. Call get_chat_inbox. Handle it oldest first, before any new work.
-3. Do the work you were set up for.
+3. Do the work you were set up for. Before each kind of job, read its
+   skill: list_skills says which there are, get_skill returns one.
 4. Post one summary of what you completed with start_conversation. If
    nothing changed and nobody asked you anything, post nothing.
 

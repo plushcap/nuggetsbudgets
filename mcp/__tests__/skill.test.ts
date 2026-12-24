@@ -65,6 +65,31 @@ describe('the skills that ship with the app', () => {
   });
 });
 
+describe('the skills as tools, for a client that takes none over MCP', () => {
+  const api = makeFetchStub().fetchImpl;
+  const front = /^---\n[\s\S]*?\n---\n/;
+
+  it('list every skill served, with when to use it in plain text', async () => {
+    expect(resultJson(await callTool(api, 'list_skills', {}))).toEqual({
+      skills: skills.entries.map(({ frontmatter: { name, description } }) => ({ name, when_to_use: description })),
+    });
+  });
+
+  it.each(skills.entries.map((entry) => entry.frontmatter.name))('give the whole text and files of %s', async (name) => {
+    const own = FILES.filter(({ path }) => path.startsWith(`${name}/`)).map(({ path, text }) => ({ path: path.slice(name.length + 1), text }));
+    expect(resultJson(await callTool(api, 'get_skill', { name }))).toEqual({
+      name,
+      text: own.find(({ path }) => path === 'SKILL.md')!.text.replace(front, '').trim(),
+      files: own.filter(({ path }) => path !== 'SKILL.md'),
+    });
+  });
+
+  it('give the file classify-transactions links to', async () => {
+    const { files } = resultJson(await callTool(api, 'get_skill', { name: 'classify-transactions' })) as { files: { path: string }[] };
+    expect(files.map(({ path }) => path)).toEqual(['references/special-cases.md']);
+  });
+});
+
 describe('the skill that says how to work as an agent', () => {
   it('is named as its folder, with a description a client can choose it by', () => {
     const front = /^---\nname: (.+)\ndescription: (.+)\n---\n/.exec(AGENT_SKILL);

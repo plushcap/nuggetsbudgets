@@ -143,6 +143,8 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   explaining a budget figure, reconciling an account, bills and envelopes, preparing a month to
   close, importing a paycheck, checking a W-2, reviewing and recording investments, and retirement
   plans. A client that takes skills over MCP lists them by itself and loads the one it needs.
+  An agent in any other client, such as Claude Desktop or a scheduled run, reads the same text with
+  two new tools, `list_skills` and `get_skill` (level 1).
 - **Loans.** A new **Loans** page in the Planning menu shows each loan as a card with its own
   picture: how much is paid off, what is owed, the rate, the next payment and when it is paid
   off, with a link to the lender's website. Add one with an account and a bill you already have,
