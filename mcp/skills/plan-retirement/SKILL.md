@@ -18,7 +18,7 @@ Goal: give an answer the user can rely on, with the assumptions behind it. The p
 - **Lead with `confidence`.** Its `earliest` date holds in the target share of simulated markets (`target_success_percent`). Its `steady` date assumes the same return every year and can be years earlier. Give it second, and never alone.
 - **`summary.success: true` isn't the headline.** It is the steady-return result. The same plan can have a `success_rate` well below its target.
 - **`basis: steady_returns`** means the plan wasn't simulated. Say so.
-- **Ages are in months.** Divide by 12.
+- **Ages are in months** unless the field's name says years. Divide by 12.
 - **Amounts are in today's money.**
 - For how much they can spend at the target confidence, run it with `simulate: true` and read `spending_supported`. `sustainable_spending` is the steady-return figure.
 
@@ -41,8 +41,8 @@ Never change the base plan to answer a question.
 1. Check whether a scenario for this already exists.
 2. `create_retirement_plan` with `parent_plan_uuid` set to the base plan. Use a clear name, such as "Retire at 60". This needs level 3 and adds something the user will see, so tell them.
 3. Change one thing, on the scenario's uuid: `set_retirement_plan_person` for ages and pay, `set_retirement_spending_fate` for a budget item, `create_retirement_cash_flow` for a one-time or recurring amount, `set_retirement_account_settings` for contributions, or `update_retirement_plan` for the assumptions. Send only the fields that change.
-4. Run the projection for the base and the scenario with the same seed, and compare the same fields.
-5. If the difference in success is within `noise_points`, say there is no real difference.
+4. Run the projection for the base and the scenario with `simulate: true` and the same `seed`, and compare the same fields.
+5. `success_rate` is a share from 0 to 1, and `noise_points` is in percentage points. Multiply the difference in success by 100, and if it is within `noise_points`, say there is no real difference.
 
 Take care with `set_account_retirement_facts`: it belongs to the account, so it changes every plan. On `STALE_WRITE`, read the plan again before you retry. Ask before `delete_retirement_plan`, even for a scenario you made.
 

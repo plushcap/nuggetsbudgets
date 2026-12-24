@@ -19,7 +19,7 @@ Goal: tell the person what the number is made of, and find the cause if it is wr
 - **Actual** is negative for spending. Refunds and reimbursements raise it, so an expense item can have a positive actual.
 - **Budget already includes money moved** to or from other budget items. The transfers figure shows how much of it was moved, so don't add it again.
 - **Remaining**, for an expense item, is budget + actual, plus anything carried over.
-- **Carry-over is not shown separately.** An item with rollover on (`rolloverEnabled`) brings its balance from earlier periods. `startingAmount` can read 0 even so. Work it out: remaining − budget − actual.
+- **Carry-over is not shown separately.** An item with rollover on (`rolloverEnabled`) brings its balance from earlier periods. `startingAmount` can read 0 even so. Work it out: remaining − budget − actual, or for an income item, remaining − actual + budget.
 - **Income items**: remaining is actual − budget, so a negative figure is income that hasn't arrived.
 - **Transfers and payments don't count** as spending. A savings move counts only on the side filed under a budget item.
 

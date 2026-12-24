@@ -71,7 +71,7 @@ Some tools take the numeric `id` and others the `uuid`. For example, `classify_t
 Get the user's explicit approval for the specific change. With nobody present, ask in Agent Chat (`start_conversation` with `kind: "question"`) and leave the record as it is until a person answers:
 
 - Deleting anything. `delete_transaction` also removes its splits, its links and the other side of a transfer.
-- `merge_merchants`, unless the user has already told you to merge clear duplicates.
+- `merge_merchants`. It deletes the source merchant for good.
 - `adjust_account_balance` or a `balance adjustment` transaction. These hide a discrepancy rather than explain it.
 - Creating or restructuring budget items, or changing planned amounts.
 

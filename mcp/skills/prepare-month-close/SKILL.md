@@ -47,7 +47,7 @@ Also check that the next period exists and that its planned amounts look right.
 
 File what is clear, following the user's rules, and group the rest into a few questions. Get approval for a batch before you write it. Never enter an adjustment to force a zero.
 
-After the close, only notes, assignee and links can change on that month's transactions. If a write returns `BUDGET_PERIOD_CLOSED`, don't retry it or file the transaction in another month.
+After the close, that month's amounts, dates, filing and review status can't change. Notes, assignee, links, tags and documents still can. If a write returns `BUDGET_PERIOD_CLOSED`, don't retry it or file the transaction in another month.
 
 ## Report
 

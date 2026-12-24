@@ -12,7 +12,7 @@ Goal: answer the question with figures the ledger can support, and say how old a
 Nuggets values a holding at its latest stored price. It doesn't warn you in every answer when that price is months old. So before you quote a figure:
 
 1. `get_account_allocation` for the accounts in question. Read `prices_as_of`, the holdings' `gaps` (`no_price`, `stale_price`, `no_composition`) and `reconciliation`.
-2. For the whole portfolio, `get_data_freshness_report` with `minHoldingValue` set. The full report is long and mostly lists securities nobody holds now. Keep the rows where `is_held` is true, and look at `price_age_days` and `never_recorded`.
+2. For the whole portfolio, `get_data_freshness_report`. Leave `minHoldingValue` out: it also drops holdings that have no price. The report is long and mostly lists securities nobody holds now. Keep the rows where `is_held` is true, and look at `price_age_days` and `never_recorded`.
 
 If a holding that matters is stale or unpriced, say so before the answer. Offer to update it: `update_security_prices_bulk` for prices, `update_fund_composition` for what a fund holds, `update_expense_ratio` for its fee. Use a published source, name it and its date, and get the user's approval. Never estimate a price.
 
@@ -42,7 +42,7 @@ If a holding that matters is stale or unpriced, say so before the answer. Offer 
 2. Ask the user for the current price, or use a published one, and pass it as `pricePerShare`. The default is the stored price.
 3. Ask for their short-term and long-term tax rates. Don't guess them. Include state tax only if they give it.
 4. `suggest_lot_selection` ranks lots by goal, such as `minimize_gain` or `longest_held`.
-5. `preview_sell_tax_impact` shows the lots used, the gain and the estimated tax. It saves nothing. Without a `method` it uses the holding's own setting, or first in, first out.
+5. `preview_sell_tax_impact` shows the lots used, the gain and the estimated tax. It saves nothing. Without a `method` it uses the holding's setting, then the account's, then first in, first out. A holding set to specific lots needs a `method`.
 
 Point out lots that turn long-term soon: waiting may lower the tax. Check that the broker will sell the same lots. The person has to choose them at the broker, because Nuggets places no trades.
 

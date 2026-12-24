@@ -46,7 +46,7 @@ To find the cause, use `get_paycheck_summary` for the year, then `get_paycheck` 
 
 ## Fix with approval
 
-Show the cause and the evidence. Then import the missing stub, or correct a line with `replace_paycheck_line_items`, or change how a label is filed. A category or its rule can affect many paychecks and closed years, so say how many before you change it.
+Show the cause and the evidence. Then import the missing stub, or correct a line with `replace_paycheck_line_items`. It replaces every line, so start from `get_paycheck` and send them all. Changing a rule affects only later imports, never the lines already saved. Changing a category can affect many paychecks, so say how many before you do.
 
 If the W-2 itself looks wrong, tell the user which box and why. Only the employer can correct it, with a W-2c.
 

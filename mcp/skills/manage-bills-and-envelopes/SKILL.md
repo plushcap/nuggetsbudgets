@@ -36,7 +36,7 @@ If `recurring_amount_varies` is true, use recent payments as the estimate and gi
 For each rollover bill:
 
 - **Needed each month** = (next bill − `calculated_remaining`) ÷ months left before it is due.
-- `calculated_remaining` already includes this month's amount, so count only the months after this one.
+- `calculated_remaining` already includes this month's amount, so count only the months after this one. If the bill is due this month, there are none: what is short is the bill − `calculated_remaining`.
 - Compare that with `default_budget_amount`.
 
 Use what was last paid, not only `recurring_payment_amount`: prices rise. Common problems are a monthly amount times the frequency that is less than the bill, a bill due before the envelope can fill, and a `rollover_target_amount` that holds the monthly amount by mistake.

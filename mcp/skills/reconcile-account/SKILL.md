@@ -52,7 +52,7 @@ Add up each group and show that together they equal the difference. A gap equal 
 
 Show the list first, then make the changes the user approves:
 
-- **Missing from an account with no bank feed, or older than the feed covers**: `create_transactions` with `dryRun: true`, then for real. Give every row an `externalTransactionId` from the statement so that a second run skips it.
+- **Missing from an account with no bank feed, or older than the feed covers**: `create_transactions` with `dryRun: true`, then for real. Give every row an `externalTransactionId` from the statement so that a second run skips it. A refund on a card can't be entered this way: an `expense` is always saved as a charge, and a card takes no `income`. Report it.
 - **Missing from a synced account**: wait for the next sync before adding anything recent.
 - **Duplicate**: ask which copy to keep. If the bank's copy is deleted, the next sync links to the hand-entered one when the amounts match and the dates are close; otherwise the bank's copy comes back. Deleting one side of a transfer deletes the other. `delete_transaction` can't be undone.
 - **Unexplained remainder**: report it. Use `adjust_account_balance` only if the user asks for it knowing the amount is unexplained.

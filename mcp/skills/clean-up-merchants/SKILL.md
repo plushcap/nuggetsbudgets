@@ -34,7 +34,7 @@ Before merging, be sure of both of these:
 Then:
 
 1. `get_merchant` on both, and read their `instructions` and `notes`. Copy anything worth keeping onto the target.
-2. Show the user the pairs, source → target, with their transaction counts. Merge once they agree. In an unattended run, merge only if you were told you may, and only clear duplicates.
+2. Show the user the pairs, source → target, with their transaction counts. Merge once they agree. In an unattended run, propose the pairs in Agent Chat (`start_conversation` with `kind: "question"`) and merge only after a person says yes.
 3. `merge_merchants` with `sourceUuid` (deleted) and `targetUuid` (kept). Check the direction twice.
 4. If the target needs the cleaner name, rename it with `update_merchant` after the merge. Names must be unique, so the name isn't free until the duplicate is gone.
 

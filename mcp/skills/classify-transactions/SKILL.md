@@ -19,7 +19,7 @@ In both modes, stay within the scope you were given. `assigned_to` shows whose t
 1. `list_budget_periods` with `openOnly: true`.
 2. `list_budget_items`. Read each item's `instructions`: they are the source of truth for what belongs there. Skip archived items.
 3. `list_tags`. Note any tag that marks agent work (such as "Agent") and any that asks for a person's review (such as "Needs Human Review").
-4. `get_chat_inbox`. If people have answered earlier questions, act on those answers first, then reply in each conversation and close the ones that are done.
+4. `get_chat_inbox`. If people have answered earlier questions, act on those answers first, then reply in each conversation. Close the ones an agent started once they are done, never one a person started.
 
 ## 2. Pull the queue
 
@@ -35,7 +35,7 @@ Skip rows that already have an open question. `list_conversations` with `recordT
 
 Work through these in order:
 
-1. **Is it spending or income at all?** Card payments and moves between the household's own accounts are not. Leave their budget item empty. Investment activity, such as reinvested dividends, usually has none either. Check the account's `instructions`.
+1. **Is it spending or income at all?** Card payments and moves between the household's own accounts are not. Leave their budget item empty, and when you are sure, mark them reviewed with `bulk_classify`, sending only `reviewStatus`. A savings move is the exception: see the special cases below. Investment activity, such as reinvested dividends, usually has none either. Check the account's `instructions`.
 2. **Who is the merchant?** Match the real business. If the merchant name is messy or a duplicate, fix that too.
 3. **Does one budget item clearly fit?** Compare with the `instructions`, then with how the same merchant was filed before (`list_transactions` with `merchantUuid`). If one item fits, classify it.
 4. **Does it cover several budget items?** Split it.

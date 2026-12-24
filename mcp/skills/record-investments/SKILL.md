@@ -30,7 +30,7 @@ Transferred shares keep their original date and cost. Recording the transfer as 
 ## Record in date order
 
 1. Sort the events oldest first. A sale can only use lots bought on or before its date.
-2. Give every event an `externalReference`: the broker's transaction id, or a stable one built from date, action and shares.
+2. Give every buy, sell, dividend and fee an `externalReference`, and every imported lot an `external_reference`: the broker's transaction id, or a stable one built from date, action and shares. Splits, spinoffs, mergers and returns of capital take none, so check `list_holding_events` right before you record one.
 3. Run each with `dryRun: true`. `record_fee_event` has no dry run.
 4. Show the user the list and what the dry run says: shares, realized gain, and any `wash_sale` effect. Get approval for the batch.
 5. Record them for real. Get it right the first time: there is no tool to delete an event once it is recorded.
