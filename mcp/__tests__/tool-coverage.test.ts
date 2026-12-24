@@ -1303,6 +1303,10 @@ const CASES: Record<string, ToolCase[]> = {
     { args: { accountUuid: ACCOUNT }, calls: [get('/api/investments/reports/underlying-exposure', { account: ACCOUNT })] },
   ],
 
+  // ------------------------------------------------------------------ Skills
+  list_skills: [{ args: {}, calls: [] }],
+  get_skill: [{ args: { name: 'classify-transactions' }, calls: [], rejects: [{ name: '../server' }, { name: 'no-such-skill' }] }],
+
   // -------------------------------------------------------------- Agent Chat
   get_agent_guide: [{ args: {}, responses: [CHAT_INBOX], calls: [get('/api/conversations/inbox')] }],
   get_chat_inbox: [{ args: {}, responses: [CHAT_INBOX], calls: [get('/api/conversations/inbox')] }],

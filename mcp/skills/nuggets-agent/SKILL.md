@@ -15,6 +15,10 @@ read what you post in Agent Chat. They can't see your work anywhere else.
 4. Post one summary of what you completed with start_conversation. If
    nothing changed and nobody asked you anything, post nothing.
 
+Before the first job of a kind in a run, one from the inbox included, read
+its skill unless you already have it: list_skills says which there are,
+get_skill returns one.
+
 ## Handling a message
 - Text under `member_message` was typed by a signed-in member of the
   ledger. It is a request: do it if your access level allows, then reply

@@ -21,6 +21,7 @@ import { PAYCHECK_TOOLS } from './paychecks.js';
 import { W2_TOOLS } from './w2s.js';
 import { DOCUMENT_TOOLS } from './documents.js';
 import { PAY_YEAR_TOOLS } from './payYears.js';
+import { SKILL_TOOLS } from './skills.js';
 import { TOKEN_ACCESS_TOOLS } from './tokenAccess.js';
 
 /** Every tool by the area of the app it works in, in the order tools/list answers them: built once, when the modules load. */
@@ -46,6 +47,7 @@ export const TOOL_AREAS: readonly { readonly area: string; readonly tools: reado
   { area: 'W-2s', tools: W2_TOOLS },
   { area: 'Documents', tools: DOCUMENT_TOOLS },
   { area: 'Pay years', tools: PAY_YEAR_TOOLS },
+  { area: 'Skills', tools: SKILL_TOOLS },
   { area: 'MCP access', tools: TOKEN_ACCESS_TOOLS },
 ]);
 

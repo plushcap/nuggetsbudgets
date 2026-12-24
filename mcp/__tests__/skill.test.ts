@@ -53,6 +53,12 @@ describe('the skills that ship with the app', () => {
     }
   });
 
+  it('are Markdown throughout, which is all get_skill returns', () => {
+    const files = globSync('**/*', { cwd: FOLDER, withFileTypes: true }).filter((entry) => entry.isFile());
+    expect(files.map(({ name }) => name).filter((name) => !name.endsWith('.md'))).toEqual([]);
+    expect(files).toHaveLength(FILES.length);
+  });
+
   it.each(FILES)('name only tools, arguments and fields there are: $path', ({ text }) => {
     const code = [...text.matchAll(/`([^`\n]+)`/g)].map((match) => match[1]!).join(' ');
     const named = code.match(/[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]*)+|[a-z]+[A-Z][A-Za-z]*/g) ?? [];
@@ -62,6 +68,33 @@ describe('the skills that ship with the app', () => {
   it.each(FILES)('link only files there are: $path', ({ path, text }) => {
     const links = [...text.matchAll(/\]\(([^)#]+)\)/g)].map((match) => match[1]!);
     expect(links.filter((link) => !existsSync(join(FOLDER, dirname(path), link)))).toEqual([]);
+  });
+});
+
+describe('the skills as tools, for a client that takes none over MCP', () => {
+  const api = makeFetchStub().fetchImpl;
+  const front = /^---\n[\s\S]*?\n---\n/;
+  // get_agent_guide gives the agent's own.
+  const jobs = skills.entries.map((entry) => entry.frontmatter).filter(({ name }) => name !== AGENT_SKILL_NAME);
+
+  it('list every other skill served, with when to use it in plain text', async () => {
+    expect(resultJson(await callTool(api, 'list_skills', {}))).toEqual({
+      skills: jobs.map(({ name, description }) => ({ name, when_to_use: description })),
+    });
+  });
+
+  it.each(jobs.map(({ name }) => name))('give the whole text and files of %s', async (name) => {
+    const own = FILES.filter(({ path }) => path.startsWith(`${name}/`)).map(({ path, text }) => ({ path: path.slice(name.length + 1), text }));
+    expect(resultJson(await callTool(api, 'get_skill', { name }))).toEqual({
+      name,
+      text: own.find(({ path }) => path === 'SKILL.md')!.text.replace(front, '').trim(),
+      files: own.filter(({ path }) => path !== 'SKILL.md'),
+    });
+  });
+
+  it('give the file classify-transactions links to', async () => {
+    const { files } = resultJson(await callTool(api, 'get_skill', { name: 'classify-transactions' })) as { files: { path: string }[] };
+    expect(files.map(({ path }) => path)).toEqual(['references/special-cases.md']);
   });
 });
 

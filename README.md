@@ -175,7 +175,8 @@ hundred tools. They cover:
   writes it there.
 - **Knows how the job is done.** Nuggets serves agents its own skills, one for each job:
   classifying transactions, reconciling an account, importing a paycheck, preparing a month to
-  close and more. A client that takes skills over MCP loads the one it needs.
+  close and more. A client that takes skills over MCP loads the one it needs; any other
+  agent reads it with a tool.
 - **Answers questions.** How much is left in the holiday envelope? What did we spend on eating
   out this quarter? Which envelopes are overspent?
 
