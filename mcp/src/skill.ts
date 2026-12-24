@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { globSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node';
@@ -42,8 +42,8 @@ export const SKILL_TEXTS: readonly SkillText[] = skills.entries.map(({ frontmatt
   name,
   description,
   text: withoutFrontMatter(readFileSync(join(SKILLS, name, 'SKILL.md'), 'utf8')),
-  files: readdirSync(join(SKILLS, name), { recursive: true, withFileTypes: true })
-    .filter((file) => file.isFile() && file.name !== 'SKILL.md')
-    .map((file) => join(file.parentPath, file.name))
-    .map((path) => ({ path: relative(join(SKILLS, name), path).replaceAll('\\', '/'), text: readFileSync(path, 'utf8') })),
+  files: globSync('**/*.md', { cwd: join(SKILLS, name) })
+    .filter((path) => path !== 'SKILL.md')
+    .sort()
+    .map((path) => ({ path: path.replaceAll('\\', '/'), text: readFileSync(join(SKILLS, name, path), 'utf8') })),
 }));
