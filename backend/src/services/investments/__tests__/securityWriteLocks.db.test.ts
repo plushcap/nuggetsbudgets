@@ -174,7 +174,7 @@ describe('security writes and the locks they take', () => {
         deleted: 1,
         deletedUuids: [free.uuid],
         skipped: [
-          { uuid: held.uuid, reason: 'held: has positions, transaction history or stock grants' },
+          { uuid: held.uuid, reason: 'held: has positions, transaction history, stock grants or dividends' },
           { uuid: '00000000-0000-7000-8000-000000000000', reason: 'not found' },
         ],
       });
@@ -200,7 +200,7 @@ describe('security writes and the locks they take', () => {
       expect(await deleting).toEqual({
         deleted: 0,
         deletedUuids: [],
-        skipped: [{ uuid: sec.uuid, reason: 'held: has positions, transaction history or stock grants' }],
+        skipped: [{ uuid: sec.uuid, reason: 'held: has positions, transaction history, stock grants or dividends' }],
       });
     } finally {
       await end(buyer.client);

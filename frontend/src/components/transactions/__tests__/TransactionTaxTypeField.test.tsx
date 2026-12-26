@@ -16,7 +16,7 @@ const none: TransactionTaxTypeResponse = { tax_type: null, tax_type_source: null
 const found: TransactionTaxTypeResponse = { ...none, tax_type: 'dividend', tax_type_source: 'found', dividend_ticker: 'AAA', dividend_security_uuid: FUND, dividend_pair_uuid: uuidFor(141, 3) };
 const PUT = 'PUT /transactions/:uuid/tax-type';
 
-const show = (fields: TransactionTaxTypeResponse, answer: TransactionTaxTypeResponse = found) => {
+const show = (fields: TransactionTaxTypeResponse & { import_description?: string }, answer: TransactionTaxTypeResponse = found) => {
   const api = mockApi({ [PUT]: answer, 'GET /investments/securities': [security({ id: 1, uuid: FUND, ticker: 'AAA', name: 'Made-up ETF' })] });
   renderWithProviders(
     <Theme>
@@ -37,8 +37,14 @@ describe('TransactionTaxTypeField', () => {
     await waitFor(() => expect(api.calls(PUT).map((call) => call.body)).toEqual([{ tax_type: 'none' }]));
   });
 
+  it('asks for no fund where the bank’s text is any fund’s', () => {
+    show({ ...found, dividend_ticker: null, dividend_security_uuid: null, import_description: 'Dividend Received' });
+    expect(screen.getByRole('combobox', { name: 'Tax type' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Paid by/ })).toBeNull();
+  });
+
   it('goes back to automatic, and names who paid', async () => {
-    const api = show({ ...found, tax_type_source: 'manual', dividend_ticker: null, dividend_security_uuid: null });
+    const api = show({ ...found, tax_type_source: 'manual', dividend_ticker: null, dividend_security_uuid: null, import_description: 'SOME OTHER FUND' });
     await userEvent.click(screen.getByRole('button', { name: /Paid by/ }));
     await userEvent.click(await screen.findByRole('option', { name: 'AAA · Made-up ETF' }));
     await waitFor(() => expect(api.calls(PUT)[0]?.body).toEqual({ tax_type: 'dividend', security_uuid: FUND }));

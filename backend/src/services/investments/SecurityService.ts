@@ -93,11 +93,12 @@ async function writeUnlessTickerTaken<T>(key: { ticker: string; exchange: string
   }
 }
 
-/** Securities a delete may remove: not held (no tax lots, no holding events), nor a stock grant's. */
+/** Securities a delete may remove: not held (no tax lots, no holding events), nor a stock grant's, nor one a person said pays a dividend. */
 const notHeld = sql`
   NOT EXISTS (SELECT 1 FROM tax_lots tl WHERE tl.security_id = s.id)
   AND NOT EXISTS (SELECT 1 FROM holding_events he WHERE he.security_id = s.id)
-  AND NOT EXISTS (SELECT 1 FROM stock_grants sg WHERE sg.security_id = s.id)`;
+  AND NOT EXISTS (SELECT 1 FROM stock_grants sg WHERE sg.security_id = s.id)
+  AND NOT EXISTS (SELECT 1 FROM dividend_fund_names dn WHERE dn.security_id = s.id)`;
 
 /** Pass-through funds nothing uses: not held, and not an underlying of another fund. */
 const passThroughUnused = sql`
@@ -282,7 +283,7 @@ export class SecurityService {
     const present = new Set([...found.filter((r) => !r.free).map((r) => r.uuid), ...locked.map((r) => r.uuid)]);
     const skipped = uuids
       .filter((u) => !deletedUuids.has(keyOf(u)))
-      .map((u) => ({ uuid: u, reason: present.has(keyOf(u)) ? 'held: has positions, transaction history or stock grants' : 'not found' }));
+      .map((u) => ({ uuid: u, reason: present.has(keyOf(u)) ? 'held: has positions, transaction history, stock grants or dividends' : 'not found' }));
     return { deleted: deleted.length, deletedUuids: wanted.filter((u) => deletedUuids.has(u)), skipped };
   }
 

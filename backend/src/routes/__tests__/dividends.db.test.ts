@@ -14,6 +14,7 @@ import { loadWeekSummary } from '../../services/notifications/facts.js';
 import { MoneyFlowService } from '../../services/reports/MoneyFlowService.js';
 import { SankeyReportService } from '../../services/reports/SankeyReportService.js';
 import { spendingByMerchant } from '../../services/reports/merchantRanking.js';
+import { SecurityService } from '../../services/investments/SecurityService.js';
 import { recordedLines } from '../../services/taxFilings/records.js';
 
 /**
@@ -113,7 +114,13 @@ describe('dividends', () => {
       { kind: 'dividend', transaction_uuid: cash[1]!.uuid, account_uuid: brokerage.uuid, account_name: 'Brokerage', name: 'MADE-UP INFLATION BOND ETF', date: '2026-04-05', amount: 14, count: 2, security: { uuid: cashFund.uuid, ticker: 'MADC', name: 'Made-up Inflation Bond ETF' } },
     ]);
     expect((await year(2025)).counted.ordinary_dividends).toBe(30);
-    expect(await year(2020)).toMatchObject({ counted: { ordinary_dividends: 0 }, accounts: [], funds: [], questions: [] });
+    expect(await year(2020)).toMatchObject({
+      counted: { ordinary_dividends: 0 },
+      // A taxable account is there for its 1099-DIV with nothing found.
+      accounts: [{ name: 'Brokerage', payments: 0, statement: null }],
+      funds: [],
+      questions: [],
+    });
     for (const wrong of ['1969', '2101', 'soon', '02026']) expect(refusal(await request(app).get(`/api/dividends/${wrong}`))).toEqual([400, 'INVALID_YEAR']);
   });
 
@@ -152,6 +159,15 @@ describe('dividends', () => {
     const answer = await year();
     expect(answer.questions.filter((q) => q.kind === 'security')).toEqual([]);
     expect(answer.funds[0]).toMatchObject({ security: { ticker: 'MADF' }, ordinary_dividends: 55.01 });
+    // Words every fund's payment has name none of them.
+    const nameless = await row(brokerage, '2026-09-21', 6, 'Dividend Received');
+    expect(refusal(await request(app).put(`/api/transactions/${nameless.uuid}/tax-type`).send({ tax_type: 'dividend', security_uuid: fund.uuid }))).toEqual([409, 'DIVIDEND_NAMELESS']);
+    await tenant.pool.query('DELETE FROM transactions WHERE id = $1', [nameless.id]);
+    // A security held nowhere but named as a payer is in use.
+    const payer = await one(`INSERT INTO securities (ticker, name, security_type) VALUES ('MADP', 'Made-up Payer ETF', 'etf') RETURNING id, uuid`);
+    await setType(later[0]!, { tax_type: 'dividend', security_uuid: payer.uuid });
+    const deleted = await withTenant(tenant.tenantId, () => new SecurityService().delete(payer.uuid)).catch((err: { code?: string }) => err.code);
+    expect(deleted).toBe('CONFLICT');
     await setType(later[0]!, { tax_type: 'dividend', security_uuid: null });
     expect((await year()).questions.filter((q) => q.kind === 'security')).toHaveLength(1);
     await tenant.pool.query('DELETE FROM transactions WHERE id = ANY ($1)', [[...renamed, ...later].map((r) => r.id)]);
@@ -198,6 +214,7 @@ describe('dividends', () => {
       qualified: 45.01,
       ordinary: 0,
     });
+    await expect(withTenant(tenant.tenantId, () => dividendHistory({ accountUuid: missing }))).rejects.toMatchObject({ status: 404 });
     await tenant.pool.query('DELETE FROM holding_events WHERE id = $1', [event.id]);
   });
 
@@ -218,6 +235,7 @@ describe('dividends', () => {
     const [out, into] = [await row(checking, '2026-08-01', -60, 'MADE-UP BROAD MARKET ETF'), await row(brokerage, '2026-08-01', 60, 'MADE-UP BROAD MARKET ETF')];
     expect((await year()).counted.ordinary_dividends).toBe(105.01);
     await tenant.pool.query(`UPDATE transactions SET type = 'transfer', transfer_transaction_id = CASE id WHEN $1 THEN $2::int ELSE $1 END WHERE id IN ($1, $2)`, [out.id, into.id]);
+    expect(refusal(await request(app).put(`/api/transactions/${into.uuid}/tax-type`).send({ tax_type: 'dividend' }))).toEqual([409, 'TAX_TYPE_NOT_TAKEN']);
     expect((await year()).counted.ordinary_dividends).toBe(45.01);
   });
 

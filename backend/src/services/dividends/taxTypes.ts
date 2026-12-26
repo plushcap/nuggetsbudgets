@@ -1,7 +1,6 @@
-import { TAX_TYPES, fundNameKey, taxType, type TransactionTaxTypeResponse, type TransactionTaxTypeSetInput } from '@nuggets/shared';
+import { TAX_TYPES, fundNameKey, namesPayer, taxType, type TransactionTaxTypeResponse, type TransactionTaxTypeSetInput } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
-import { numericToCents } from '../../utils/money.js';
 import { lockTransactionsForReference } from '../transactions/locks.js';
 import { notFound } from '../transactions/refusal.js';
 import { dividendNameless, invalidSecurityReference, notTaxTypeTransaction } from './dividendErrors.js';
@@ -69,14 +68,15 @@ export async function setTransactionTaxType(uuid: string, input: TransactionTaxT
   if (!transactionId) throw notFound('Transaction not found');
   const transaction = await getDb()
     .selectFrom('transactions as t')
-    .select(['t.account_id', 't.amount', 't.parent_transaction_id', dividendText.as('text')])
+    .select(['t.account_id', dividendText.as('text')])
     .where('t.id', '=', transactionId)
     .executeTakeFirstOrThrow();
   const accounts = await investmentAccounts([transaction.account_id]);
   if (input.tax_type === null) {
     await getDb().deleteFrom('transaction_tax_types').where('transaction_id', '=', transactionId).execute();
   } else {
-    if (accounts.length === 0 || transaction.parent_transaction_id !== null || numericToCents(transaction.amount) <= 0) throw notTaxTypeTransaction();
+    // Money out, a split, a starting balance and money from another account take none.
+    if (!(await taxTypesIn(accounts)).get(transactionId)?.takes_tax_type) throw notTaxTypeTransaction();
     const answer = { tax_type: input.tax_type, user_id: userId };
     await getDb()
       .insertInto('transaction_tax_types')
@@ -92,11 +92,11 @@ export async function setTransactionTaxType(uuid: string, input: TransactionTaxT
 /** Which security `text` is in the account from now on, or with null no longer. */
 async function nameSecurity(accountId: number, text: string, securityUuid: string | null, userId: number): Promise<void> {
   const key = fundNameKey(text);
-  if (key === '') throw dividendNameless();
   if (securityUuid === null) {
     await getDb().deleteFrom('dividend_fund_names').where('account_id', '=', accountId).where('name_key', '=', key).execute();
     return;
   }
+  if (!namesPayer(text)) throw dividendNameless();
   const security = await getDb().selectFrom('securities').select('id').where('uuid', '=', securityUuid).forKeyShare().executeTakeFirst();
   if (!security) throw invalidSecurityReference();
   await getDb()

@@ -23,17 +23,19 @@ What isn't a dividend, though it may look like one:
 |---|---|
 | A fund's name with a large, irregular amount in | A sale of shares |
 | The same amount out of another account that day | A transfer or a contribution |
+| A fund's name with a large amount in and the same out that day, far above its other payments | A purchase the bank took back |
+| Money out called a dividend | A dividend the bank took back: neither it nor the payment counts |
 | Interest on cash, or a bank sweep's interest | Interest, which the estimate counts on its own line |
 | "Return of capital" | Mostly not taxed now: it lowers the cost basis |
 | "Long-term capital gain" from a fund | A capital gain distribution: box 2a of the 1099-DIV |
 
 ## Check a year
 
-1. `get_dividend_year` with the year. Look at `accounts` first: an investment account that should be there and isn't has no imported transactions, or none that match. Compare with `list_accounts`.
+1. `get_dividend_year` with the year. Look at `accounts` first: every taxable investment account is there, and one with `payments` 0 has no imported dividends that year, or none that match. If the account paid some, ask for its 1099-DIV. A retirement account shows only when something was found.
 2. Go through `questions`, largest first. Each is one name in one account, and `count` says how many payments it stands for.
    - `kind: "dividend"`: is this money a dividend? Look at the rows around it with `list_transactions` for that account, and at what the account holds with `list_holdings`. Then ask the user, giving the name, the amount, the day and how many there are.
    - `kind: "security"`: it is a dividend, but which fund paid it? The answer decides how much is qualified.
-3. Record the answer with `set_transaction_tax_type` on the question's `transaction_uuid`: `taxType` `dividend` or `none`, with `securityUuid` once the fund is known. With the fund given, one yes about the largest payment settles the others like it in that account, so read the year again before you go on. A yes without a fund, and a `none`, are about that one payment only.
+3. Record the answer with `set_transaction_tax_type` on the question's `transaction_uuid`: `taxType` `dividend` or `none`, with `securityUuid` once the fund is known (not when the text only says "dividend": it names no fund, so the call is refused). With the fund given, one yes about the largest payment settles the others like it in that account, so read the year again before you go on. A yes without a fund, and a `none`, are about that one payment only.
 4. Look for what was counted and shouldn't be: `list_transactions` with `taxType: "dividend"` and the year's dates. Two rows for one payment, such as a payout and its move to cash, count twice. Ask, then set `none` on the one that only moves money.
 
 `list_transactions` with `taxType: "unsure"` lists every row that still needs an answer.

@@ -787,8 +787,8 @@ exports[`Investments routes: whole answers > deletes securities, one or several,
 {
   "body": {
     "code": "CONFLICT",
-    "error": "Cannot delete: this security has positions, transaction history or stock grants. Remove those first.",
-    "message": "Cannot delete: this security has positions, transaction history or stock grants. Remove those first.",
+    "error": "Cannot delete: this security has positions, transaction history, stock grants or dividends. Remove those first.",
+    "message": "Cannot delete: this security has positions, transaction history, stock grants or dividends. Remove those first.",
     "requestId": "<requestId>",
   },
   "status": 409,
@@ -895,7 +895,7 @@ exports[`Investments routes: whole answers > deletes securities, one or several,
     ],
     "skipped": [
       {
-        "reason": "held: has positions, transaction history or stock grants",
+        "reason": "held: has positions, transaction history, stock grants or dividends",
         "uuid": "<uuid:1>",
       },
       {
@@ -907,7 +907,7 @@ exports[`Investments routes: whole answers > deletes securities, one or several,
         "uuid": "not-a-uuid",
       },
       {
-        "reason": "held: has positions, transaction history or stock grants",
+        "reason": "held: has positions, transaction history, stock grants or dividends",
         "uuid": "<uuid:1>",
       },
     ],

@@ -2,6 +2,7 @@ import { fundNameKey, type DividendHistory, type DividendQuestion, type Dividend
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
+import { accountIdByUuid } from '../accounts/AccountQueries.js';
 import { statementAccountMissing } from './dividendErrors.js';
 import { dividendsIn, investmentAccounts, paidDividends, payingSecurities, qualifiedPercentOf, type AccountDividends, type PaidDividend, type PayingSecurity } from './found.js';
 
@@ -119,7 +120,8 @@ export async function dividendYear(year: number): Promise<DividendYear> {
     accounts: accounts.flatMap((account) => {
       const own = paid.filter((one) => one.account.id === account.id);
       const statement = statements.get(account.id);
-      if (own.length === 0 && !statement) return [];
+      // A taxable one with nothing found is listed: its 1099-DIV may say otherwise.
+      if (own.length === 0 && !statement && !account.taxable) return [];
       return [
         {
           uuid: account.uuid,
@@ -183,6 +185,7 @@ export async function deleteDividendStatement(year: number, accountUuid: string)
 
 /** GET /api/investments/reports/dividend-history: every payout of the range, newest first, from every account. */
 export async function dividendHistory(opts: { startDate?: string; endDate?: string; accountUuid?: string } = {}): Promise<DividendHistory> {
+  if (opts.accountUuid) await accountIdByUuid(opts.accountUuid);
   const { paid: every } = await read();
   const paid = every.filter(
     (one) => (!opts.startDate || one.date >= opts.startDate) && (!opts.endDate || one.date <= opts.endDate) && (!opts.accountUuid || one.account.uuid === opts.accountUuid.toLowerCase())

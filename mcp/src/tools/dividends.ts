@@ -42,7 +42,7 @@ export const DIVIDEND_TOOLS = defineTools({ untrustedFields: DIVIDEND_UNTRUSTED_
     description:
       'Say what money that came into an investment account is for taxes: dividend, none (not a dividend, or not for taxes) or null, which takes the answer back so that Nuggets decides again. It is recorded as a person’s answer and wins over what Nuggets finds, so set it only from what the user or a statement says, and never change one whose tax_type_source is manual unless the user asks. ' +
       'securityUuid, with dividend, also says which security the transaction’s name stands for in that account from now on (null forgets it). With the security known, a yes about one payment settles the others like it in the account, up to 3 times its amount; without it, and with none, the answer is about this one only. It changes no amount, category or budget, and may be set in a closed budget period. ' +
-      `Answers the transaction’s ${TAX_TYPE_FIELDS}. Refused 409 TAX_TYPE_NOT_TAKEN for money out, a split, or another kind of account; 400 INVALID_REFERENCE for a security that isn’t this ledger’s.`,
+      `Answers the transaction’s ${TAX_TYPE_FIELDS}. Refused 409 TAX_TYPE_NOT_TAKEN for money out, a split, money from another of the ledger’s accounts, or another kind of account; 409 DIVIDEND_NAMELESS for a security where the text names no fund (“Dividend received”); 400 INVALID_REFERENCE for a security that isn’t this ledger’s.`,
     inputSchema: {
       uuid: uuid.describe('The transaction: the money in, not the purchase beside it.'),
       taxType: z.enum(TAX_TYPES).nullable().describe('null takes back the answer a person gave.'),

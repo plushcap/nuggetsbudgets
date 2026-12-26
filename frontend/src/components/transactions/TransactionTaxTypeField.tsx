@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Badge, Box, Flex, Link, Select, Text } from '@radix-ui/themes';
 import { Link as RouterLink } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
-import { TAX_TYPES, TAX_TYPE_LABELS, taxType, type TransactionTaxTypeResponse, type TransactionTaxTypeSetInput } from '@nuggets/shared';
+import { TAX_TYPES, TAX_TYPE_LABELS, namesPayer, taxType, type TransactionTaxTypeResponse, type TransactionTaxTypeSetInput } from '@nuggets/shared';
 import { useSetTransactionTaxTypeMutation } from '../../hooks/queries';
 import { logger } from '../../utils/logger';
 import { KeyValueRow } from '../KeyValueList';
@@ -59,7 +59,7 @@ export const TaxTypeFact: React.FC<{ transaction: TaxTypeFields }> = ({ transact
   );
 };
 
-type FieldProps = { transaction: { uuid: string } & TaxTypeFields };
+type FieldProps = { transaction: { uuid: string; description?: string | null | undefined; import_description?: string | null | undefined } & TaxTypeFields };
 
 /**
  * What the transaction is for taxes, while the page is in edit mode: a dividend, not for taxes, or
@@ -108,7 +108,8 @@ const TaxTypePicker: React.FC<FieldProps> = ({ transaction }) => {
             </Select.Content>
           </Select.Root>
         </Box>
-        {transaction.tax_type === taxType.enum.dividend && (
+        {/* Text that only says "dividend" can't stand for one fund. */}
+        {transaction.tax_type === taxType.enum.dividend && (transaction.dividend_security_uuid || namesPayer(transaction.import_description || transaction.description || '')) && (
           <Box flexGrow="1" flexBasis="200px">
             <FieldCaption id={PAYER_ID}>Paid by</FieldCaption>
             <SecurityPicker value={transaction.dividend_security_uuid ?? null} aria-labelledby={PAYER_ID} disabled={setTaxType.isPending} onChange={(uuid) => void save({ tax_type: taxType.enum.dividend, security_uuid: uuid })} />

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findDividends, fundNameKey, securityNamed, type DividendCandidate, type DividendSecurity } from '@nuggets/shared';
+import { findDividends, fundNameKey, namesPayer, securityNamed, type DividendCandidate, type DividendSecurity } from '@nuggets/shared';
 
 const STOCKS: DividendSecurity = { id: 1, ticker: 'AAAX', name: 'Vanguard Total Stock Market ETF', isFund: true };
 const LARGE: DividendSecurity = { id: 2, ticker: 'BBBX', name: 'Schwab Fundamental U.S. Large Company ETF', isFund: true };
@@ -58,6 +58,29 @@ describe('findDividends', () => {
     expect(dividends.map((dividend) => [dividend.reason, dividend.purchaseId])).toEqual([['purchase', rows[2]!.id], ['fund', null]]);
   });
 
+  it('asks about a purchase taken back the same day, far above what the fund pays', () => {
+    const name = 'VANGUARD TOTAL STOCK MARKET ETF';
+    const [paid, yearEnd, cancelled] = [row('2026-03-02', 5000, name), row('2026-12-20', 20_000, name), row('2026-06-02', 500_000, name)];
+    const rows = [paid, yearEnd, cancelled].flatMap((one) => [one, row(one.date, -one.cents, name)]);
+    const found = findDividends(rows, HELD);
+    expect(found.dividends.map((dividend) => dividend.transactionId)).toEqual([paid.id, yearEnd.id]);
+    expect(found.possible).toEqual([{ transactionId: cancelled.id, securityId: 1 }]);
+    expect(findDividends(rows.map((one) => (one === cancelled ? { ...one, choice: true } : one)), HELD).dividends).toHaveLength(3);
+  });
+
+  it('drops a dividend the bank took back, and never pairs it as a purchase', () => {
+    const text = 'DIVIDEND RECEIVED AAAX';
+    const [first, second, back] = [row('2026-03-02', 5000, text), row('2026-06-02', 5000, text), row('2026-06-04', -5000, text)];
+    expect(findDividends([first, second, back], HELD)).toEqual({ dividends: [{ transactionId: first.id, reason: 'text', purchaseId: null, securityId: 1 }], possible: [] });
+    const reinvested = [row('2026-03-02', 5000, 'REINVESTED DIVIDEND AAAX'), row('2026-03-02', -5000, 'REINVESTED DIVIDEND AAAX')];
+    expect(findDividends(reinvested, HELD).dividends).toMatchObject([{ purchaseId: reinvested[1]!.id }]);
+  });
+
+  it('knows text that names no one fund', () => {
+    for (const text of ['Dividend Received', 'QUALIFIED DIVIDEND 03/02', 'Dividend Allocation', '']) expect(namesPayer(text)).toBe(false);
+    for (const text of ['DIVIDEND RECEIVED AAAX', 'SCHWAB US TIPS ETF']) expect(namesPayer(text)).toBe(true);
+  });
+
   it('takes the word dividend, with no fund named', () => {
     const paid = row('2026-03-02', 1234, 'Dividend Allocation');
     expect(findDividends([paid], []).dividends).toEqual([{ transactionId: paid.id, reason: 'text', purchaseId: null, securityId: null }]);
@@ -114,6 +137,7 @@ describe('findDividends', () => {
     // The same of one not held any more.
     expect(findDividends([sale], []).dividends).toEqual([]);
     const called = ['QUALIFIED DIVIDEND MADE-UP US DIVIDEND EQUITY ETF', 'Dividend Received', 'Cash dividend: DDDX'].map((text) => row('2026-06-20', 100, text));
+    expect(findDividends([row('2026-01-05', 2_500_000, 'YOU SOLD MADE-UP HIGH DIVIDEND YIELD')], [])).toEqual({ dividends: [], possible: [] });
     expect(findDividends(called, [equity]).dividends.map((found) => [found.reason, found.securityId])).toEqual([['text', 7], ['text', null], ['text', 7]]);
   });
 });

@@ -54,6 +54,8 @@ export interface DividendMatches {
 
 /** A cash payment up to this many times the fund's largest settled dividend reads as one more; above, it may be a sale. */
 export const DIVIDEND_IN_LINE_TIMES = 3;
+/** The same for one with a purchase beside it, which a year's last payment may well exceed 3 times; above, the purchase may be one taken back. */
+export const REINVESTED_IN_LINE_TIMES = 10;
 
 /** The words of a fund's name that say what it is, not which: a bank adds and drops them. */
 const FILLER = new Set(['ETF', 'ETFS', 'FUND', 'INDEX', 'INDEXFUND', 'SHARES', 'SHARE', 'CLASS', 'THE', 'INC', 'TRUST']);
@@ -62,7 +64,9 @@ const DIVIDEND_WORD = /\bdividends?\b/i;
 /** Text that calls the payment a dividend, whatever else it names: "Qualified dividend", "DIVIDEND RECEIVED". */
 const CALLED_DIVIDEND = /^\W*(?:(?:qualified|ordinary|cash|reinvested)\s+)?dividends?\b|\bdividends?\s+(?:received|paid|payment|payout|reinvest\w*|allocation)\b/i;
 /** The words such text adds around the payer's name. */
-const DIVIDEND_WORDS = /\b(?:qualified|ordinary|cash|reinvest\w*|dividends?|received|paid|payment|payout|on|from)\b/gi;
+const DIVIDEND_WORDS = /\b(?:qualified|ordinary|cash|reinvest\w*|dividends?|received|paid|payments?|payouts?|allocation|sweep|of|on|from)\b/gi;
+/** Text of money out that bought shares, so isn't a dividend taken back. */
+const BOUGHT_WORDS = /\b(?:reinvest\w*|bought|buy|purchased?)\b/i;
 /** Text that says money moved for another reason: a sale, a transfer, interest. */
 const OTHER_WORDS = /\b(sold|sale|sell|redemption|redeemed|transfer(?:red)?|journal(?:ed)?|interest|deposit|withdrawal|fee|acat)\b/i;
 
@@ -111,10 +115,15 @@ function payerOf(text: string, securities: readonly DividendSecurity[], names: R
   return named === null && DIVIDEND_WORD.test(text) ? securityNamed(text.replace(DIVIDEND_WORDS, ' '), securities) : named;
 }
 
-/** Whether the text says the payment is a dividend. A fund may have the word in its name ("US Dividend Equity ETF"), and its sales then say it too. */
+/** Whether `text` says more than that it is a dividend, so it can stand for one fund: "DIVIDEND RECEIVED" is every fund's. */
+export function namesPayer(text: string): boolean {
+  return words(text.replace(DIVIDEND_WORDS, ' ')).some((word) => /[A-Z]/.test(word));
+}
+
+/** Whether the text says the payment is a dividend. A fund may have the word in its name ("US Dividend Equity ETF"), and its sales then say it too: text that names another reason goes by its opening words alone. */
 function saysDividend(text: string, payer: DividendSecurity | undefined): boolean {
   if (CALLED_DIVIDEND.test(text)) return true;
-  return DIVIDEND_WORD.test(text) && !(payer ? DIVIDEND_WORD.test(payer.name) : FUND_WORDS.test(text));
+  return DIVIDEND_WORD.test(text) && !OTHER_WORDS.test(text) && !(payer ? DIVIDEND_WORD.test(payer.name) : FUND_WORDS.test(text));
 }
 
 /**
@@ -140,10 +149,18 @@ export function findDividends(
   };
 
   // Money out by day, amount and name: what a reinvested dividend's purchase is looked up in.
-  const matchKey = (row: DividendCandidate): string => `${row.date}|${Math.abs(row.cents)}|${fundNameKey(row.text)}`;
+  const matchKey = (row: DividendCandidate): string => `${row.date}|${nameKey(row)}`;
   const purchases = new Map<string, number[]>();
+  // Money out called a dividend is one the bank took back: neither it nor the last such payment before it counts.
+  const nameKey = (row: DividendCandidate): string => `${Math.abs(row.cents)}|${fundNameKey(row.text)}`;
+  const takenBack = new Set<number>();
   for (const row of inOrder) {
     if (row.cents >= 0) continue;
+    if (CALLED_DIVIDEND.test(row.text) && !BOUGHT_WORDS.test(row.text)) {
+      const payment = inOrder.filter((one) => one.cents === -row.cents && one.date <= row.date && one.choice === null && !takenBack.has(one.id) && nameKey(one) === nameKey(row)).at(-1);
+      if (payment) takenBack.add(payment.id);
+      continue;
+    }
     const ids = purchases.get(matchKey(row));
     if (ids) ids.push(row.id);
     else purchases.set(matchKey(row), [row.id]);
@@ -153,27 +170,43 @@ export function findDividends(
   const unsettled: { row: DividendCandidate; securityId: number | null; isFund: boolean }[] = [];
   /** The largest settled dividend of each security, in cents, whenever it was paid. */
   const largest = new Map<number, number>();
+  const settle = (row: DividendCandidate, reason: DividendReason, securityId: number | null) => {
+    // Each purchase is one dividend's.
+    dividends.push({ transactionId: row.id, reason, purchaseId: purchases.get(matchKey(row))?.shift() ?? null, securityId });
+    if (securityId !== null) largest.set(securityId, Math.max(largest.get(securityId) ?? 0, row.cents));
+  };
+  /** The rows with a purchase beside them, by fund. */
+  const paired = new Map<string, { row: DividendCandidate; securityId: number | null; isFund: boolean }[]>();
 
   for (const row of inOrder) {
-    if (row.cents <= 0 || row.choice === false) continue;
+    if (row.cents <= 0 || row.choice === false || takenBack.has(row.id)) continue;
     const securityId = payerIdOf(row.text);
     const payer = securityId === null ? undefined : byId.get(securityId);
-    const matching = purchases.get(matchKey(row));
     const isFund = payer ? payer.isFund : FUND_WORDS.test(row.text);
 
-    let reason: DividendReason | null = null;
-    if (row.choice) reason = 'person';
-    else if (saysDividend(row.text, payer)) reason = 'text';
+    if (row.choice) settle(row, 'person', securityId);
+    else if (saysDividend(row.text, payer)) settle(row, 'text', securityId);
     else if (OTHER_WORDS.test(row.text)) continue;
-    else if (matching !== undefined && matching.length > 0 && (securityId !== null || isFund)) reason = 'purchase';
+    else if (purchases.has(matchKey(row)) && (securityId !== null || isFund)) {
+      const fund = String(securityId ?? fundNameKey(row.text));
+      paired.set(fund, [...(paired.get(fund) ?? []), { row, securityId, isFund }]);
+    } else unsettled.push({ row, securityId, isFund });
+  }
 
-    if (reason === null) {
-      unsettled.push({ row, securityId, isFund });
-      continue;
+  // A purchase the bank took back looks the same as a reinvested dividend, but for its size: one far
+  // above the fund's other dividends is asked about, the largest first, and one alone is taken.
+  for (const rowsOfFund of paired.values()) {
+    rowsOfFund.sort((a, b) => b.row.cents - a.row.cents);
+    const settled = largest.get(rowsOfFund[0]?.securityId ?? NaN) ?? 0;
+    const outOfLine = rowsOfFund.findIndex(({ row }, at) => {
+      const next = Math.max(settled, rowsOfFund[at + 1]?.row.cents ?? 0);
+      return next === 0 || row.cents <= next * REINVESTED_IN_LINE_TIMES;
+    });
+    unsettled.push(...rowsOfFund.slice(0, outOfLine));
+    for (const one of rowsOfFund.slice(outOfLine).sort((a, b) => a.row.id - b.row.id)) {
+      if (purchases.get(matchKey(one.row))?.length) settle(one.row, 'purchase', one.securityId);
+      else unsettled.push(one);
     }
-    // Each purchase is one dividend's.
-    dividends.push({ transactionId: row.id, reason, purchaseId: matching?.shift() ?? null, securityId });
-    if (securityId !== null) largest.set(securityId, Math.max(largest.get(securityId) ?? 0, row.cents));
   }
 
   // What is left is a dividend when its fund has paid about as much before (or since).

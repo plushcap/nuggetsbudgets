@@ -10,6 +10,7 @@ import QualifiedShareDialog from './QualifiedShareDialog';
 const accountNote = (account: DividendYearAccount): string => {
   if (!account.taxable) return 'Retirement account: not taxed as it’s paid';
   if (account.statement) return 'From its 1099-DIV';
+  if (account.payments === 0) return 'No dividends found';
   return `${counted(account.payments, 'payment', 'payments')} found`;
 };
 const shareText = (fund: DividendYearFund): string => (fund.qualified_percent === null && fund.counted_percent === 0 ? 'Not set' : `${fund.counted_percent}%${fund.qualified_percent === null ? ' assumed' : ''}`);

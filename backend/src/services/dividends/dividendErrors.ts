@@ -4,10 +4,10 @@ import { DomainError } from '../domainErrors.js';
 export class DividendError extends DomainError {}
 
 export const notTaxTypeTransaction = (): DividendError =>
-  new DividendError(409, 'TAX_TYPE_NOT_TAKEN', 'Only money that came into an investment account can be marked as a dividend or not, and not one split of a transaction.');
+  new DividendError(409, 'TAX_TYPE_NOT_TAKEN', 'Only money that came into an investment account from outside your accounts can be marked as a dividend or not, and not one split of a transaction.');
 
 export const dividendNameless = (): DividendError =>
-  new DividendError(409, 'DIVIDEND_NAMELESS', 'This transaction has no name to remember a security by.');
+  new DividendError(409, 'DIVIDEND_NAMELESS', 'The bank’s text for this transaction names no fund, so a fund chosen for it would be every such payment’s in the account.');
 
 export const statementAccountMissing = (): DividendError => new DividendError(404, 'ACCOUNT_NOT_FOUND', 'There is no investment account with this uuid.');
 
