@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { accountType, isTaxAdvantaged, loanKind, loanTermsOf, loanYears, projectLoan, type StockPrice, type TaxForm } from '@nuggets/shared';
+import { accountType, isTaxAdvantaged, loanKind, loanTermsOf, loanYears, paycheckCountsAs, projectLoan, type TaxForm } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { PER_SHARE, SHARES, numericUnits, shareValueToCents } from '../../utils/decimal.js';
 import { numericToCents, toCents } from '../../utils/money.js';
@@ -9,7 +9,7 @@ import { stockPricesOf } from '../stockGrants/stockPrices.js';
 
 /**
  * What the ledger's own records say of a tax year, besides pay (pay.ts): dividends and sales in
- * taxable accounts, mortgage interest, the vests still to come, and the accounts that send a form.
+ * taxable accounts, mortgage interest, the vests its pay doesn't have, and the accounts that send a form.
  */
 
 /** The estimate's lines the investment records and the loans have a figure for, in cents; one with none is left out. */
@@ -73,32 +73,51 @@ export async function recordedLines(year: number, today: string): Promise<Record
   return { ...(await investmentLines(year)), ...(interest === undefined ? {} : { mortgage_interest: interest }) };
 }
 
-/** A vest still to come in a year, at the lower of the stock's latest price and its year's median; no value without a price. */
-export interface VestToCome {
-  personId: number;
-  employerUuid: string;
+/** How long before and after a vest the paystub that pays it is dated. */
+const VEST_STUB_DAYS = { before: 7, after: 45 };
+
+/**
+ * A year's vest that its pay on file doesn't have: one still to come, or one that has happened with no
+ * paystub (nor W-2) in yet. At its own price once recorded, else at the lower of the stock's latest
+ * price and its year's median; no value without a price.
+ */
+export interface VestOutsidePay {
+  person: { id: number; uuid: string; name: string };
+  employer: { uuid: string; name: string };
+  happened: boolean;
   cents: number | null;
 }
 
-export async function vestsToCome(year: number, today: string): Promise<VestToCome[]> {
-  const vests = await getDb()
-    .selectFrom('stock_vests as v')
-    .innerJoin('stock_grants as g', 'g.id', 'v.grant_id')
-    .innerJoin('employers as e', 'e.id', 'g.employer_id')
-    .where('v.vest_date', '>', today)
-    .where('v.vest_date', '>=', `${year}-01-01`)
-    .where('v.vest_date', '<=', `${year}-12-31`)
-    .where('v.forfeited_on', 'is', null)
-    .select(['g.person_id', 'g.security_id', 'e.uuid as employer_uuid', 'v.shares'])
-    .orderBy('v.vest_date')
-    .orderBy('v.id')
-    .execute();
-  const prices = await stockPricesOf([...new Set(vests.map((vest) => vest.security_id))], today);
-  const valueOf = (shares: string, price: StockPrice): number =>
-    Number(shareValueToCents(numericUnits(shares, SHARES.scale) * numericUnits(Math.min(price.latest, price.median), PER_SHARE.scale)));
-  return vests.map((vest) => {
-    const price = prices.get(vest.security_id);
-    return { personId: vest.person_id, employerUuid: vest.employer_uuid, cents: price ? valueOf(vest.shares, price) : null };
+export async function vestsOutsidePay(year: number, today: string): Promise<VestOutsidePay[]> {
+  const { rows } = await sql<{ person_id: number; person_uuid: string; person_name: string; employer_uuid: string; employer_name: string; security_id: number; vest_date: string; shares: string; price_per_share: string | null }>`
+    SELECT h.id AS person_id, h.uuid AS person_uuid, h.name AS person_name, e.uuid AS employer_uuid, e.name AS employer_name,
+           g.security_id, v.vest_date, v.shares, v.price_per_share
+      FROM stock_vests v
+      JOIN stock_grants g ON g.id = v.grant_id
+      JOIN household_people h ON h.id = g.person_id
+      JOIN employers e ON e.id = g.employer_id
+     WHERE v.vest_date BETWEEN ${`${year}-01-01`}::date AND ${`${year}-12-31`}::date
+       AND v.forfeited_on IS NULL
+       AND (v.vest_date > ${today}::date
+            OR (v.paycheck_id IS NULL
+                AND NOT EXISTS (SELECT 1 FROM w2s w WHERE w.person_id = g.person_id AND w.employer_id = g.employer_id AND w.tax_year = ${year})
+                AND NOT EXISTS (SELECT 1 FROM paychecks p
+                                  JOIN paycheck_line_items l ON l.paycheck_id = p.id
+                                  JOIN paycheck_categories c ON c.id = l.category_id
+                                 WHERE p.person_id = g.person_id AND p.employer_id = g.employer_id AND c.counts_as = ${paycheckCountsAs.enum.stock_vest_pay}
+                                   AND p.pay_date BETWEEN v.vest_date - ${VEST_STUB_DAYS.before}::int AND v.vest_date + ${VEST_STUB_DAYS.after}::int)))
+     ORDER BY v.vest_date, v.id
+  `.execute(getDb());
+  const prices = await stockPricesOf([...new Set(rows.map((row) => row.security_id))], today);
+  return rows.map((row) => {
+    const price = prices.get(row.security_id);
+    const share = row.price_per_share ?? (price ? Math.min(price.latest, price.median) : null);
+    return {
+      person: { id: row.person_id, uuid: row.person_uuid, name: row.person_name },
+      employer: { uuid: row.employer_uuid, name: row.employer_name },
+      happened: row.vest_date <= today,
+      cents: share === null ? null : Number(shareValueToCents(numericUnits(row.shares, SHARES.scale) * numericUnits(share, PER_SHARE.scale))),
+    };
   });
 }
 

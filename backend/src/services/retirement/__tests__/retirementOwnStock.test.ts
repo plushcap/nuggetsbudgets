@@ -77,8 +77,7 @@ describe('a single stock’s own swings', () => {
     expect(ownSwingStocks(household(holding(4_900_000)))).toEqual([]);
     expect(ownSwingStocks(household(holding(5_000_000))).map((s) => s.share)).toEqual([0.05]);
     // Halved, its 60 of 100 is 30 of 70.
-    const grants = { securities: [{ uuid: ACME, ticker: 'ACME', name: 'Acme Corp', price: null }], vests: [], holdings: [{ account_uuid: 'brokerage', security_uuid: ACME, value_cents: 60_000_000 }] };
-    const [fallen] = ownSwingStocks(household([stock()], { stock_grants: { price_drops: { [ACME]: 50 } } }, { stock_grants: grants }));
+    const [fallen] = ownSwingStocks(household([stock()], { stock_grants: { price_drops: { [ACME]: 50 } } }));
     expect(fallen?.share).toBeCloseTo(30 / 70, 10);
   });
 
@@ -113,7 +112,7 @@ describe('a single stock’s own swings', () => {
   it('draw the first, part year for its months', () => {
     const pathOf = pathsOf(household([stock()]), PATHS, 2, 3);
     const quarter: number[] = [];
-    for (let p = 0; p < PATHS; p += 1) quarter.push((1 + (pathOf(p).own_swings?.[0]?.swings[0] ?? 0)) ** (3 / 12));
+    for (let p = 0; p < PATHS; p += 1) quarter.push(1 + (pathOf(p).own_swings?.[0]?.swings[0] ?? 0));
     expect(mean(quarter)).toBeGreaterThan(0.99);
     expect(mean(quarter)).toBeLessThan(1.01);
     expect(sd(quarter.map(Math.log))).toBeLessThan(0.2);
@@ -156,16 +155,28 @@ describe('a single stock’s own swings', () => {
     expect(taxable(up, 3)).toBeGreaterThan(taxable(alone, 3) * 1.5);
   });
 
+  it('of a part year move the stock’s own part, up and down, whatever share of the account it is', () => {
+    // One month of 2026, 20% of the account in the stock: a swing of 30% is 6% of the account, once.
+    const m = household([stock()], {}, { start_date: '2026-12-01', spending: [] });
+    const path = { stock: [0, 0], bond: [0, 0], cash: [0, 0] };
+    const end = (swing: number) => projectRetirement(m, { returns_path: { ...path, own_swings: [{ weights: new Map([['brokerage', 0.2]]), swings: [swing, 0] }] } }).years[0]?.balances.taxable ?? 0;
+    expect((end(0.3) - end(0)) / 60_000_000).toBeCloseTo(0.06, 5);
+    expect((end(-0.3) - end(0)) / 60_000_000).toBeCloseTo(-0.06, 5);
+  });
+
   it('move the shares a plan keeps from its vests, by each stock’s part', () => {
     const price = (cents: number) => ({ latest_cents: cents, latest_date: '2026-12-31', median_cents: cents, average_cents: cents, closes: 250, since: '2025-12-31' });
     const grants = {
       securities: [{ uuid: ACME, ticker: 'ACME', name: 'Acme Corp', price: price(10_000) }, { uuid: GLOBEX, ticker: 'GLBX', name: 'Globex', price: price(30_000) }],
-      vests: [{ person_uuid: ALEX, security_uuid: ACME, vest_date: '2028-05-15', shares: 10 }, { person_uuid: ALEX, security_uuid: GLOBEX, vest_date: '2028-05-15', shares: 10 }],
-      holdings: [],
+      vests: [{ person_uuid: ALEX, security_uuid: ACME, vest_date: '2028-05-15', shares: 10 }, { person_uuid: ALEX, security_uuid: ACME, vest_date: '2029-05-15', shares: 50 }, { person_uuid: ALEX, security_uuid: GLOBEX, vest_date: '2028-05-15', shares: 10 }],
     };
     const both = [stock({ holdings: [] }), stock({ uuid: GLOBEX, ticker: 'GLBX', holdings: [] })];
-    const kept = (settings: RetirementPlanSettingsPatch) => pathsOf(household(both, settings, { stock_grants: grants }))(0).own_swings?.map((s) => s.weights.get(KEPT_STOCK_UUID));
-    expect(kept({ stock_grants: { count: 'all', after_vest: 'keep' } })).toEqual([0.25, 0.75]);
+    const working = [person({ uuid: ALEX, birth_date: '1980-01-10', retirement_age_months: 60 * 12, annual_salary_cents: 10_000_000, planning_age_years: 90 })];
+    const kept = (settings: RetirementPlanSettingsPatch) => pathsOf(household(both, settings, { people: working, stock_grants: grants }))(0).own_swings?.map((s) => s.weights.get(KEPT_STOCK_UUID));
+    // $6,000 of Acme and $3,000 of Globex; without the vest the plan doesn’t count, $1,000 of Acme.
+    const share = (settings: RetirementPlanSettingsPatch) => kept(settings)?.map((part) => Number(part?.toFixed(6)));
+    expect(share({ stock_grants: { count: 'all', after_vest: 'keep' } })).toEqual([0.666667, 0.333333]);
+    expect(share({ stock_grants: { count: 'until', count_until: '2028-12-31', after_vest: 'keep' } })).toEqual([0.25, 0.75]);
     expect(kept({ stock_grants: { count: 'all', after_vest: 'sell' } })).toBeUndefined();
     expect(kept({ stock_grants: { count: 'none', after_vest: 'keep' } })).toBeUndefined();
   });

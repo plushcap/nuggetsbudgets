@@ -139,10 +139,10 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   prompt in Settings → MCP Access does the same work. Choose which agent is the default there.
   Rolling back the migration brings the old activity back as it was, without what was said since.
 - **Nuggets teaches agents its jobs.** Beside the skill on how to work and report, the MCP server
-  now serves twelve more: the ledger's basics, classifying transactions, cleaning up merchants,
+  now serves fifteen more: the ledger's basics, classifying transactions, cleaning up merchants,
   explaining a budget figure, reconciling an account, bills and envelopes, preparing a month to
-  close, importing a paycheck, checking a W-2, reviewing and recording investments, and retirement
-  plans. A client that takes skills over MCP lists them by itself and loads the one it needs.
+  close, importing a paycheck, checking a W-2, stock grants and their vests, keeping a tax year
+  complete, filing documents, reviewing and recording investments, and retirement plans. A client that takes skills over MCP lists them by itself and loads the one it needs.
   An agent in any other client, such as Claude Desktop or a scheduled run, reads the same text with
   two new tools, `list_skills` and `get_skill` (level 1).
 - **Stock grants (RSUs).** Paychecks in the menu is now **Pay & Taxes**, with tabs for Paychecks,
@@ -152,6 +152,7 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   vest, record its price and the shares withheld for tax, and link its paystub and the shares
   received. A grant's and its vests' documents go in **RSUs**, in a folder for the grant named by
   its year and month (RSUs › 2025.05). Leaving a job stops its vests: enter your last day once.
+  A stock split you record changes the shares still to vest too.
   The daily price sync also keeps a year of prices for a granted stock you don't hold yet.
 - **Vests, a layoff and a stock's fall in the retirement plan.** The new **Job & stock** tab says
   whether the plan counts shares still to vest: it leaves them out unless you choose otherwise, and

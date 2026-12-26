@@ -3,7 +3,8 @@ import { KEPT_STOCK_UUID } from './retirementEngine.js';
 import type { RetirementModel, RetirementModelSingleStock } from './retirementModel.js';
 import { settingsReturns } from './retirementSettings.js';
 import { createNormal, createPathRandom, lognormalSigma, simulateReturns, type RetirementReturnRisk } from './retirementSimulation.js';
-import { accountsAfterDrops, afterDrop, planStockPriceCents } from './retirementStock.js';
+import { accountsAfterDrops, afterDrop, stockVestPlan } from './retirementStock.js';
+import { modelTiming } from './retirementTiming.js';
 
 /**
  * One company's stock moves with the market and on its own. A market simulation that treats a large
@@ -18,7 +19,7 @@ import { accountsAfterDrops, afterDrop, planStockPriceCents } from './retirement
  *   `volatility_percent`), else {@link SINGLE_STOCK_VOLATILITY_FALLBACK}. It is taken to move one for
  *   one with the market (a beta of 1), so its own swing is what is left of its variance after the
  *   market's; none when it is no more volatile than the market.
- * - **Centred on the mean:** each year's own factor is exp(σZ − σ²/2), whose average is 1. The stock
+ * - **Centred on the mean:** each year's own factor is exp(σZ − σ²/2), whose average is 1 (a part year's by its months, σ√t). The stock
  *   is expected to earn what the market does, no more, so the extra risk isn't paid for and its
  *   middle outcome is lower.
  * - **Held at its share:** the money an account starts with keeps its share of the stock, as it
@@ -103,15 +104,13 @@ function weightedStocks(model: RetirementModel): WeightedStock[] {
     .sort((a, b) => b.share - a.share);
 }
 
-/** What part of the shares a plan keeps from its vests is each stock's, by the vests' value; empty for a plan that sells them. */
+/** What part of the shares a plan keeps from its vests is each stock's, by the value of the vests it counts; empty for a plan that sells them. */
 function keptShares(model: RetirementModel): Map<string, number> {
   const { settings, stock_grants: grants } = model;
   if (!grants || settings.stock_grants.after_vest !== 'keep' || settings.stock_grants.count === 'none') return new Map();
-  const prices = new Map(grants.securities.map((s) => [s.uuid, planStockPriceCents(settings, s.uuid, s.price) ?? 0]));
   const cents = new Map<string, number>();
-  for (const vest of grants.vests) {
-    const value = vest.shares * (prices.get(vest.security_uuid) ?? 0) * afterDrop(settings, vest.security_uuid);
-    if (value > 0) cents.set(vest.security_uuid, (cents.get(vest.security_uuid) ?? 0) + value);
+  for (const { vest, counted } of stockVestPlan(model, modelTiming(model))) {
+    if (counted && counted.cents > 0) cents.set(vest.security_uuid, (cents.get(vest.security_uuid) ?? 0) + counted.cents);
   }
   const total = [...cents.values()].reduce((sum, value) => sum + value, 0);
   return new Map([...cents].map(([uuid, value]) => [uuid, value / total]));
@@ -158,9 +157,9 @@ export function marketPaths(model: RetirementModel, risk: RetirementReturnRisk, 
     for (let p = 0; p < paths; p += 1) {
       const normal = createNormal(createPathRandom(seed ^ stream, p));
       for (let y = 0; y < years; y += 1) {
-        // The first, part year's swing is for its months, as the annual rate the engine compounds for them.
+        // The first, part year's swing is over its own months.
         const t = y === 0 ? Math.min(12, Math.max(1, firstYearMonths)) / 12 : 1;
-        swings[p * years + y] = Math.exp((sigma * normal()) / Math.sqrt(t) - (sigma * sigma) / 2) - 1;
+        swings[p * years + y] = Math.exp(sigma * normal() * Math.sqrt(t) - (sigma * sigma * t) / 2) - 1;
       }
     }
     return [{ weights: stock.weights, swings }];

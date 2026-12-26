@@ -483,7 +483,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     name: 'record_split_event',
     title: 'Record stock split',
     description:
-      'Apply a stock split (or reverse split) to a security across all open lots, expressed as newShares:oldShares (e.g. numerator 4, denominator 1 for a 4:1 split). Set reverse=true for a reverse split. Preserves total cost basis. Supports dryRun.',
+      'Apply a stock split (or reverse split) to a security across all open lots, expressed as newShares:oldShares (e.g. numerator 4, denominator 1 for a 4:1 split). Set reverse=true for a reverse split. Preserves total cost basis. The shares still to vest of the stock’s grants entered before the split change by the same ratio: don’t change them by hand too. Supports dryRun.',
     inputSchema: {
       securityUuid: z.string().uuid(),
       actionDate: calendarDay.describe('YYYY-MM-DD'),

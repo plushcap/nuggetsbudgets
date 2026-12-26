@@ -192,7 +192,8 @@ export interface RetirementReturnsPath {
   cash: ArrayLike<number>;
   /**
    * The swings of single stocks on top of the stock class's (retirementOwnStock.ts): each year's, as
-   * a fraction of the stock's value, and the stock's share of each account that holds it.
+   * a fraction of the stock's value (the first, part year's over its own months, not a rate a year),
+   * and the stock's share of each account that holds it.
    */
   own_swings?: readonly { weights: ReadonlyMap<string, number>; swings: ArrayLike<number> }[];
 }
@@ -284,7 +285,7 @@ interface PersonState {
    * person's stored retirement age counts); null when it doesn't apply.
    */
   ruleOf55Index: number | null;
-  /** The plan's layoff of them, when it comes before their retirement. */
+  /** The plan's layoff of them, when it comes before their retirement, or as they retire (its severance is still paid). */
   job: JobChange | null;
 }
 
@@ -308,18 +309,16 @@ function accountRealRate(account: RetirementModelAccount, settings: RetirementPl
  * account with a return override keeps its override as the mean and moves with its allocation's
  * classes: the override plus the year's allocation-weighted nominal return less the allocation's
  * expected one. So a path at the return set's own returns gives the constant rate (to rounding).
- * `ownSwing` is what single stocks' own swings add that year, as a fraction of the account (ownSwingOf).
  */
-function accountPathRate(account: RetirementModelAccount, settings: RetirementPlanSettings, path: RetirementReturnsPath, elapsed: number, ownSwing = 0): number {
+function accountPathRate(account: RetirementModelAccount, settings: RetirementPlanSettings, path: RetirementReturnsPath, elapsed: number): number {
   const i = settings.inflation_percent / 100;
   const real = (list: ArrayLike<number>, fallback: number): number => (elapsed < list.length ? (list[elapsed] ?? fallback) : fallback);
   const returns = settingsReturns(settings);
   const expected = { stock: (1 + returns.stock_percent / 100) / (1 + i) - 1, bond: (1 + returns.bond_percent / 100) / (1 + i) - 1, cash: (1 + returns.cash_percent / 100) / (1 + i) - 1 };
   const nominalOf = (r: number): number => ((1 + r) * (1 + i) - 1) * 100;
   const { allocation } = account;
-  const stockNominal = nominalOf(real(path.stock, expected.stock));
   const pathNominal =
-    ownSwing * (100 + stockNominal) + allocation.stock * stockNominal + allocation.bond * nominalOf(real(path.bond, expected.bond)) + allocation.cash * nominalOf(real(path.cash, expected.cash));
+    allocation.stock * nominalOf(real(path.stock, expected.stock)) + allocation.bond * nominalOf(real(path.bond, expected.bond)) + allocation.cash * nominalOf(real(path.cash, expected.cash));
   const nominal =
     account.expected_return_percent === null
       ? pathNominal
@@ -493,7 +492,7 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
     const job = t.works ? jobChangeOf(settings, person.uuid) : null;
     states.set(person.uuid, {
       person,
-      job: job !== null && job.left_index < t.retireIndex ? job : null,
+      job: job !== null && job.left_index <= t.retireIndex ? job : null,
       birthIndex: t.birthIndex,
       birthYear: Math.floor(t.birthIndex / 12),
       retireIndex: t.retireIndex,
@@ -777,7 +776,9 @@ export function projectRetirement(model: RetirementModel, options: ProjectionOpt
         const last = swinging.get(bucket);
         // Withdrawals come out of both parts alike; the shares of kept vests are the stock itself.
         const first = !last || bucket.account.uuid === KEPT_STOCK_UUID ? bucket.balance : bucket.balance < last.grown ? last.first * (bucket.balance / last.grown) : last.first;
-        const grownFirst = Math.round(first * (1 + accountPathRate(bucket.account, settings, path, elapsed, swing)) ** (months / 12));
+        // The swing is of the stock's own part, grown with the stock class: the rest grows as it would.
+        const grownStock = (1 + (path.stock[elapsed] ?? (1 + settingsReturns(settings).stock_percent / 100) / (1 + settings.inflation_percent / 100) - 1)) ** (months / 12);
+        const grownFirst = Math.round(first * Math.max(0, (1 + rate) ** (months / 12) + swing * grownStock));
         bucket.balance = grownFirst + Math.round((bucket.balance - first) * (1 + rate) ** (months / 12));
         swinging.set(bucket, { first: grownFirst, grown: bucket.balance });
         continue;

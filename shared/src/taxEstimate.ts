@@ -152,6 +152,8 @@ export interface TaxEstimateInput {
   state_withheld: number;
   /** Paid in during the year on top of withholding. */
   federal_payments: number;
+  /** Paid by the April deadline, with an extension: toward the tax, but too late for the penalty check. */
+  federal_late_payments: number;
   state_payments: number;
   /** Last year's total tax and adjusted gross income; null when unknown. */
   prior_year_tax: number | null;
@@ -221,7 +223,7 @@ export function estimateTax(input: TaxEstimateInput): TaxEstimate {
 
   // An employer holds the additional Medicare tax back over $200,000 of its own pay, whoever files how.
   const medicareWithheld = sum(input.jobs.map((job) => additionalMedicareTax(job.medicare_wages, { additional_medicare_threshold: dollars(200_000) })));
-  const paid = input.federal_withheld + medicareWithheld + input.federal_payments;
+  const paid = input.federal_withheld + medicareWithheld + input.federal_payments + input.federal_late_payments;
 
   return {
     wages,
@@ -249,12 +251,12 @@ export function estimateTax(input: TaxEstimateInput): TaxEstimate {
     refund: paid - total,
     marginal_rate_percent: taxable > 0 ? Math.round(marginalRate(ordinaryTaxable, params.brackets) * 1000) / 10 : 0,
     effective_rate_percent: percent(total, totalIncome),
-    underpayment: underpaymentOf(total, paid, input),
+    underpayment: underpaymentOf(total, paid - input.federal_late_payments, input),
     state: stateEstimate(input, agi, longTerm, taxable),
   };
 }
 
-/** Whether what was paid in avoids the underpayment penalty: 90% of this year's tax, or all of last year's (110% over $150,000). */
+/** Whether what was `paid` in during the year avoids the underpayment penalty: 90% of this year's tax, or all of last year's (110% over $150,000). */
 function underpaymentOf(total: number, paid: number, input: TaxEstimateInput): TaxEstimate['underpayment'] {
   const p = RULES.penalty;
   const thisYear = Math.round(total * p.this_year);

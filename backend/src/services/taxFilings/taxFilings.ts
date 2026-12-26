@@ -166,6 +166,7 @@ export async function getTaxFiling(uuid: string): Promise<TaxFilingDetail> {
       filers_65: filing.filers_65,
       children: filing.children,
       notes: filing.notes,
+      amounts: Object.fromEntries([...filing.amounts].map(([line, cents]) => [line, centsToNumber(cents)])),
       created_at: filing.created_at.toISOString(),
       updated_at: filing.updated_at.toISOString(),
     },
