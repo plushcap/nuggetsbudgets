@@ -835,6 +835,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     description: 'Every dividend paid over a period, newest first, with its qualified and ordinary parts, from all investment accounts or one: those found in the imported transactions and those recorded by hand. It counts retirement accounts too and ignores any 1099-DIV recorded, so for taxes use get_dividend_year.',
     inputSchema: { startDate: calendarDay.optional(), endDate: calendarDay.optional(), accountUuid: z.string().uuid().optional() },
     readOnly: true,
+    untrustedFields: ['account_name'],
     routes: ['GET /api/investments/reports/dividend-history'],
     handler: async (args, { client }) => client.get('/api/investments/reports/dividend-history', queryString(investmentRangeQuery, { start_date: args.startDate, end_date: args.endDate, account: args.accountUuid })),
   });

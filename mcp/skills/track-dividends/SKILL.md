@@ -12,7 +12,7 @@ An answer you set counts as the user's own and beats anything Nuggets finds, so 
 ## What a dividend looks like
 
 - **Often it never says "dividend".** Many brokerages send only the fund's name, shortened, and change it from year to year.
-- **A reinvested dividend is two rows**: money in, and the same amount out for the shares, on the same day with the same fund's name. The money in is the dividend. The purchase isn't an expense, and it isn't another dividend. `dividend_pair_uuid` on each row names the other. A purchase made days later isn't linked, which changes nothing for taxes.
+- **A reinvested dividend is two rows**: money in, and the same amount out for the shares, on the same day with the same fund's name. The money in is the dividend. The purchase isn't an expense, and it isn't another dividend. `dividend_pair_uuid` on each row names the other. The first such pair in an account, with no other dividend to compare it with, is asked about. A purchase made days later isn't linked, which changes nothing for taxes.
 - **A cash dividend is one row**, a small amount every month or quarter.
 - Reinvesting doesn't change the tax: in a taxable account the dividend counts either way.
 - In a retirement account no dividend is taxed as it is paid. Those accounts show `taxable: false` and count for nothing.

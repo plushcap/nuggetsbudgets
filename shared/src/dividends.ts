@@ -61,12 +61,14 @@ export const REINVESTED_IN_LINE_TIMES = 10;
 const FILLER = new Set(['ETF', 'ETFS', 'FUND', 'INDEX', 'INDEXFUND', 'SHARES', 'SHARE', 'CLASS', 'THE', 'INC', 'TRUST']);
 const FUND_WORDS = /\b(ETFS?|FUND|INDEXFUND)\b/i;
 const DIVIDEND_WORD = /\bdividends?\b/i;
-/** Text that calls the payment a dividend, whatever else it names: "Qualified dividend", "DIVIDEND RECEIVED". */
-const CALLED_DIVIDEND = /^\W*(?:(?:qualified|ordinary|cash|reinvested)\s+)?dividends?\b|\bdividends?\s+(?:received|paid|payment|payout|reinvest\w*|allocation)\b/i;
+/** Text that calls the payment a dividend, whatever else it names: "Qualified dividend", "DIVIDEND RECEIVED", or that word alone. */
+const CALLED_DIVIDEND = /\b(?:qualified|ordinary|cash|reinvested)\s+dividends?\b|\bdividends?\s+(?:received|paid|payments?|payouts?|reinv\w*|allocation)\b|^[^a-z]*dividends?[^a-z]*$/i;
 /** The words such text adds around the payer's name. */
-const DIVIDEND_WORDS = /\b(?:qualified|ordinary|cash|reinvest\w*|dividends?|received|paid|payments?|payouts?|allocation|sweep|of|on|from)\b/gi;
+const DIVIDEND_WORDS = /\b(?:qualified|ordinary|cash|reinv\w*|dividends?|received|paid|payments?|payouts?|allocation|sweep|of|on|from|revers\w*|cancel\w*|correct\w*|adjust\w*)\b/gi;
+/** Money out that takes something back. */
+const TAKEN_BACK_WORDS = /\b(?:revers\w*|cancel\w*|correct\w*|adjust\w*)\b/i;
 /** Text of money out that bought shares, so isn't a dividend taken back. */
-const BOUGHT_WORDS = /\b(?:reinvest\w*|bought|buy|purchased?)\b/i;
+const BOUGHT_WORDS = /\b(?:reinv\w*|bought|buy|purchased?)\b/i;
 /** Text that says money moved for another reason: a sale, a transfer, interest. */
 const OTHER_WORDS = /\b(sold|sale|sell|redemption|redeemed|transfer(?:red)?|journal(?:ed)?|interest|deposit|withdrawal|fee|acat)\b/i;
 
@@ -120,10 +122,26 @@ export function namesPayer(text: string): boolean {
   return words(text.replace(DIVIDEND_WORDS, ' ')).some((word) => /[A-Z]/.test(word));
 }
 
-/** Whether the text says the payment is a dividend. A fund may have the word in its name ("US Dividend Equity ETF"), and its sales then say it too: text that names another reason goes by its opening words alone. */
-function saysDividend(text: string, payer: DividendSecurity | undefined): boolean {
-  if (CALLED_DIVIDEND.test(text)) return true;
-  return DIVIDEND_WORD.test(text) && !OTHER_WORDS.test(text) && !(payer ? DIVIDEND_WORD.test(payer.name) : FUND_WORDS.test(text));
+/**
+ * Whether the text says the payment is a dividend; `maybe` when it has the word but may only name a
+ * fund that does ("US Dividend Equity ETF", whose sales say it too), or names another reason as well.
+ */
+function saysDividend(text: string, payer: DividendSecurity | undefined): boolean | 'maybe' {
+  if (!DIVIDEND_WORD.test(text)) return false;
+  const other = OTHER_WORDS.test(text);
+  if (CALLED_DIVIDEND.test(text)) return other ? 'maybe' : true;
+  if (other) return false;
+  if (!payer) return 'maybe';
+  return DIVIDEND_WORD.test(payer.name) ? false : true;
+}
+
+/** A row money came in by, with who paid it. */
+interface PaidRow {
+  row: DividendCandidate;
+  securityId: number | null;
+  /** The security, or the name when none fits: what its payments are compared under. */
+  fund: string;
+  isFund: boolean;
 }
 
 /**
@@ -147,77 +165,124 @@ export function findDividends(
     }
     return payerId;
   };
+  const payerOfRow = (row: DividendCandidate): DividendSecurity | undefined => byId.get(payerIdOf(row.text) ?? NaN);
+  const { gone, doubtful } = takenBack(inOrder, payerOfRow);
 
   // Money out by day, amount and name: what a reinvested dividend's purchase is looked up in.
-  const matchKey = (row: DividendCandidate): string => `${row.date}|${nameKey(row)}`;
+  const matchKey = (row: DividendCandidate): string => `${row.date}|${Math.abs(row.cents)}|${fundNameKey(row.text)}`;
   const purchases = new Map<string, number[]>();
-  // Money out called a dividend is one the bank took back: neither it nor the last such payment before it counts.
-  const nameKey = (row: DividendCandidate): string => `${Math.abs(row.cents)}|${fundNameKey(row.text)}`;
-  const takenBack = new Set<number>();
   for (const row of inOrder) {
-    if (row.cents >= 0) continue;
-    if (CALLED_DIVIDEND.test(row.text) && !BOUGHT_WORDS.test(row.text)) {
-      const payment = inOrder.filter((one) => one.cents === -row.cents && one.date <= row.date && one.choice === null && !takenBack.has(one.id) && nameKey(one) === nameKey(row)).at(-1);
-      if (payment) takenBack.add(payment.id);
-      continue;
-    }
+    if (row.cents >= 0 || gone.has(row.id)) continue;
     const ids = purchases.get(matchKey(row));
     if (ids) ids.push(row.id);
     else purchases.set(matchKey(row), [row.id]);
   }
 
   const dividends: FoundDividend[] = [];
-  const unsettled: { row: DividendCandidate; securityId: number | null; isFund: boolean }[] = [];
-  /** The largest settled dividend of each security, in cents, whenever it was paid. */
-  const largest = new Map<number, number>();
-  const settle = (row: DividendCandidate, reason: DividendReason, securityId: number | null) => {
+  const possible: PossibleDividend[] = [];
+  /** The largest settled dividend of each fund, in cents, whenever it was paid. */
+  const largest = new Map<string, number>();
+  const settle = ({ row, securityId, fund }: PaidRow, reason: DividendReason) => {
     // Each purchase is one dividend's.
     dividends.push({ transactionId: row.id, reason, purchaseId: purchases.get(matchKey(row))?.shift() ?? null, securityId });
-    if (securityId !== null) largest.set(securityId, Math.max(largest.get(securityId) ?? 0, row.cents));
+    largest.set(fund, Math.max(largest.get(fund) ?? 0, row.cents));
   };
-  /** The rows with a purchase beside them, by fund. */
-  const paired = new Map<string, { row: DividendCandidate; securityId: number | null; isFund: boolean }[]>();
+  const ask = ({ row, securityId }: PaidRow) => possible.push({ transactionId: row.id, securityId });
 
+  const paired = new Map<string, PaidRow[]>();
+  const unsettled: PaidRow[] = [];
   for (const row of inOrder) {
-    if (row.cents <= 0 || row.choice === false || takenBack.has(row.id)) continue;
+    if (row.cents <= 0 || row.choice === false) continue;
     const securityId = payerIdOf(row.text);
-    const payer = securityId === null ? undefined : byId.get(securityId);
-    const isFund = payer ? payer.isFund : FUND_WORDS.test(row.text);
-
-    if (row.choice) settle(row, 'person', securityId);
-    else if (saysDividend(row.text, payer)) settle(row, 'text', securityId);
-    else if (OTHER_WORDS.test(row.text)) continue;
-    else if (purchases.has(matchKey(row)) && (securityId !== null || isFund)) {
-      const fund = String(securityId ?? fundNameKey(row.text));
-      paired.set(fund, [...(paired.get(fund) ?? []), { row, securityId, isFund }]);
-    } else unsettled.push({ row, securityId, isFund });
+    const payer = payerOfRow(row);
+    const paid: PaidRow = { row, securityId, fund: securityId === null ? fundNameKey(row.text) : `#${securityId}`, isFund: payer ? payer.isFund : FUND_WORDS.test(row.text) };
+    const says = saysDividend(row.text, payer);
+    if (row.choice) settle(paid, 'person');
+    else if (gone.has(row.id)) continue;
+    else if (doubtful.has(row.id)) ask(paid);
+    else if (says === true) settle(paid, 'text');
+    else if (OTHER_WORDS.test(row.text)) {
+      if (says === 'maybe') ask(paid);
+    } else if (purchases.has(matchKey(row)) && (securityId !== null || paid.isFund || says === 'maybe')) {
+      const others = paired.get(paid.fund);
+      if (others) others.push(paid);
+      else paired.set(paid.fund, [paid]);
+    } else unsettled.push({ ...paid, isFund: paid.isFund || says === 'maybe' });
   }
 
-  // A purchase the bank took back looks the same as a reinvested dividend, but for its size: one far
-  // above the fund's other dividends is asked about, the largest first, and one alone is taken.
-  for (const rowsOfFund of paired.values()) {
-    rowsOfFund.sort((a, b) => b.row.cents - a.row.cents);
-    const settled = largest.get(rowsOfFund[0]?.securityId ?? NaN) ?? 0;
-    const outOfLine = rowsOfFund.findIndex(({ row }, at) => {
-      const next = Math.max(settled, rowsOfFund[at + 1]?.row.cents ?? 0);
-      return next === 0 || row.cents <= next * REINVESTED_IN_LINE_TIMES;
-    });
-    unsettled.push(...rowsOfFund.slice(0, outOfLine));
-    for (const one of rowsOfFund.slice(outOfLine).sort((a, b) => a.row.id - b.row.id)) {
-      if (purchases.get(matchKey(one.row))?.length) settle(one.row, 'purchase', one.securityId);
-      else unsettled.push(one);
+  // A purchase the bank took back looks the same as a reinvested dividend, but for its size. So each
+  // is compared with the fund's next largest, and the last one left with the account's other funds:
+  // one far above, or with nothing to compare, is asked about.
+  const settlePaired = (some: readonly PaidRow[]) => {
+    for (const paid of [...some].sort((a, b) => a.row.id - b.row.id)) {
+      if (purchases.get(matchKey(paid.row))?.length) settle(paid, 'purchase');
+      else unsettled.push(paid);
+    }
+  };
+  const alone: PaidRow[] = [];
+  for (const [fund, ofFund] of paired) {
+    ofFund.sort((a, b) => b.row.cents - a.row.cents);
+    const settled = largest.get(fund) ?? 0;
+    const inLine = ofFund.findIndex(({ row }, at) => row.cents <= Math.max(settled, ofFund[at + 1]?.row.cents ?? 0) * REINVESTED_IN_LINE_TIMES);
+    const last = ofFund.at(-1);
+    if (inLine >= 0) {
+      ofFund.slice(0, inLine).forEach(ask);
+      settlePaired(ofFund.slice(inLine));
+    } else if (last) {
+      ofFund.slice(0, -1).forEach(ask);
+      alone.push(last);
     }
   }
+  const ofAccount = Math.max(0, ...largest.values());
+  for (const paid of alone) {
+    if (paid.row.cents <= ofAccount * REINVESTED_IN_LINE_TIMES) settlePaired([paid]);
+    else ask(paid);
+  }
 
-  // What is left is a dividend when its fund has paid about as much before (or since).
-  const possible: PossibleDividend[] = [];
-  for (const { row, securityId, isFund } of unsettled) {
-    const paid = securityId === null ? undefined : largest.get(securityId);
-    if (paid !== undefined && row.cents <= paid * DIVIDEND_IN_LINE_TIMES) {
-      dividends.push({ transactionId: row.id, reason: 'fund', purchaseId: null, securityId });
-    } else if (isFund || paid !== undefined) {
-      possible.push({ transactionId: row.id, securityId });
-    }
+  // What is left is a dividend when its fund has paid about as much before (or since). A company's
+  // stock named alone is as likely sold.
+  const compared = new Map(largest);
+  for (const paid of unsettled) {
+    const before = compared.get(paid.fund);
+    if (before !== undefined && paid.isFund && paid.row.cents <= before * DIVIDEND_IN_LINE_TIMES) settle(paid, 'fund');
+    else if (paid.isFund || before !== undefined) ask(paid);
   }
   return { dividends, possible };
+}
+
+/**
+ * The dividends the bank took back, with the rows that did: `gone` count for nothing. Money out
+ * called a dividend is one, for the last payment of its amount by the same payer. On the payment's
+ * own day, with no word for it, it may as well be the shares it bought: `doubtful`.
+ */
+function takenBack(inOrder: readonly DividendCandidate[], payerOfRow: (row: DividendCandidate) => DividendSecurity | undefined): { gone: Set<number>; doubtful: Set<number> } {
+  const gone = new Set<number>();
+  const doubtful = new Set<number>();
+  /** The payments called a dividend so far, by amount, oldest first. */
+  const payments = new Map<number, DividendCandidate[]>();
+  // Of one day's rows the payments go first, whatever order the bank sent them in.
+  const byDay = [...inOrder].sort((a, b) => (a.date === b.date ? Number(a.cents < 0) - Number(b.cents < 0) || a.id - b.id : a.date < b.date ? -1 : 1));
+  for (const row of byDay) {
+    const payer = payerOfRow(row);
+    const reversal = row.cents < 0 && DIVIDEND_WORD.test(row.text) && TAKEN_BACK_WORDS.test(row.text);
+    if (!reversal && saysDividend(row.text, payer) !== true) continue;
+    if (row.cents > 0) {
+      const same = payments.get(row.cents);
+      if (same) same.push(row);
+      else payments.set(row.cents, [row]);
+      continue;
+    }
+    if (BOUGHT_WORDS.test(row.text) && !reversal) continue;
+    const same = payments.get(-row.cents) ?? [];
+    let at = same.length - 1;
+    while (at >= 0 && !(fundNameKey(same[at]?.text ?? '') === fundNameKey(row.text) || (payer ? payerOfRow(same[at] ?? row)?.id === payer.id : reversal && !namesPayer(row.text)))) at -= 1;
+    const [payment] = at < 0 ? [] : same.splice(at, 1);
+    if (payment && payment.date === row.date && !reversal) {
+      doubtful.add(payment.id);
+      continue;
+    }
+    gone.add(row.id);
+    if (payment) gone.add(payment.id);
+  }
+  return { gone, doubtful };
 }

@@ -18,7 +18,7 @@ const labelOf = (security: { ticker: string; name: string }): string => `${secur
 /** Picks one of the ledger's securities, inactive ones too, by its ticker or name. Built on Combobox. */
 const SecurityPicker: React.FC<SecurityPickerProps> = ({ value, onChange, disabled = false, 'aria-labelledby': labelledBy }) => {
   const [search, setSearch] = useState('');
-  const { data: securities = EMPTY_LIST } = useSecuritiesQuery(true);
+  const { data: securities = EMPTY_LIST, isError } = useSecuritiesQuery(true);
   const chosen = securities.find((security) => security.uuid === value);
   const matching = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -42,7 +42,7 @@ const SecurityPicker: React.FC<SecurityPickerProps> = ({ value, onChange, disabl
       searchPlaceholder="Search securities..."
       listLabel="Securities"
       options={options}
-      emptyMessage={search ? 'No security matches' : 'No securities yet: add them in Investments › Data'}
+      emptyMessage={isError ? 'Couldn’t load the securities. Reload the page to try again.' : search ? 'No security matches' : 'No securities yet: add them in Investments › Data'}
     />
   );
 };

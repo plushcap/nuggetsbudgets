@@ -165,14 +165,14 @@ export async function paidDividends(found: readonly AccountDividends[], securiti
     const left = dividends.flatMap((dividend) => {
       const transaction = transactions.get(dividend.transactionId);
       return transaction ? [{ dividend, transaction }] : [];
-    });
+    }).sort((a, b) => (a.transaction.date < b.transaction.date ? -1 : a.transaction.date > b.transaction.date ? 1 : 0));
     for (const record of records) {
       if (record.account_id !== account.id) continue;
       const cents = numericToCents(record.amount);
       const same = left
         .map(({ dividend, transaction }, at) => ({ at, days: Math.abs(daysBetween(transaction.date, record.date)), fits: transaction.cents === cents && (dividend.securityId === null || dividend.securityId === record.security_id) }))
-        .filter(({ days, fits }) => fits && days <= SAME_DIVIDEND_DAYS)
-        .sort((a, b) => a.days - b.days)[0];
+        // The earliest that fits: taking the nearest could leave a later record without its own.
+        .filter(({ days, fits }) => fits && days <= SAME_DIVIDEND_DAYS)[0];
       const [matched] = same ? left.splice(same.at, 1) : [];
       paid.push({
         account,
@@ -209,9 +209,9 @@ async function reinvestmentIds(): Promise<number[]> {
 /**
  * Leaves the reinvested dividends' purchases out of a money report, as a condition on `t`
  * (transactions): the money never left the account. One that a person filed as spending (a budget
- * item, a category) counts.
+ * item, a category by hand) counts, and so does such a split of one.
  */
 export async function notReinvestment(): Promise<RawBuilder<boolean>> {
-  return sql<boolean>`(t.id <> ALL (${await reinvestmentIds()}::int[]) OR t.budget_item_id IS NOT NULL
-    OR EXISTS (SELECT 1 FROM transaction_categories filed WHERE filed.transaction_id = t.id))`;
+  return sql<boolean>`(COALESCE(t.parent_transaction_id, t.id) <> ALL (${await reinvestmentIds()}::int[]) OR t.budget_item_id IS NOT NULL
+    OR EXISTS (SELECT 1 FROM transaction_categories filed WHERE filed.transaction_id = t.id AND filed.type = 'manual'))`;
 }

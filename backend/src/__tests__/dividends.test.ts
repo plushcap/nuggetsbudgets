@@ -39,17 +39,24 @@ describe('findDividends', () => {
   it('pairs a dividend with the same amount out, the same day, under the same name', () => {
     const paid = row('2026-03-02', 5000, 'VANGUARD TOTAL STOCK MARKET ETF');
     const bought = row('2026-03-02', -5000, 'VANGUARD TOTAL STOCK MARKET ETF');
-    expect(findDividends([bought, paid], HELD)).toEqual({
-      dividends: [{ transactionId: paid.id, reason: 'purchase', purchaseId: bought.id, securityId: 1 }],
-      possible: [],
-    });
+    // Alone it may be a purchase the bank took back.
+    expect(findDividends([bought, paid], HELD)).toEqual({ dividends: [], possible: [{ transactionId: paid.id, securityId: 1 }] });
+    const settled = [{ transactionId: paid.id, reason: 'purchase', purchaseId: bought.id, securityId: 1 }];
+    // Another payment of the fund's, or of the account's, is what it is compared with.
+    for (const name of ['VANGUARD TOTAL STOCK MARKET ETF', 'CASH DIVIDEND CCCX']) {
+      const other = [row('2026-06-02', 5200, name), row('2026-06-02', -5200, 'VANGUARD TOTAL STOCK MARKET ETF')];
+      const found = findDividends([bought, paid, ...other], HELD);
+      expect(found.dividends).toEqual(expect.arrayContaining(settled));
+      expect([found.dividends.length, found.possible]).toEqual([2, []]);
+    }
   });
 
   it('pairs a fund whose name fits none held, and leaves which one open', () => {
     const paid = row('2026-03-02', 5000, 'SOME OTHER TOTAL MARKET ETF');
     const bought = row('2026-03-02', -5000, 'SOME OTHER TOTAL MARKET ETF');
-    expect(findDividends([paid, bought], HELD).dividends).toEqual([{ transactionId: paid.id, reason: 'purchase', purchaseId: bought.id, securityId: null }]);
-    expect(findDividends([paid, bought], HELD, new Map([[fundNameKey(paid.text), 1]])).dividends[0]?.securityId).toBe(1);
+    const other = [row('2026-06-02', 4000, 'SOME OTHER TOTAL MARKET ETF'), row('2026-06-02', -4000, 'SOME OTHER TOTAL MARKET ETF')];
+    expect(findDividends([paid, bought, ...other], HELD).dividends[0]).toEqual({ transactionId: paid.id, reason: 'purchase', purchaseId: bought.id, securityId: null });
+    expect(findDividends([paid, bought, ...other], HELD, new Map([[fundNameKey(paid.text), 1]])).dividends[0]?.securityId).toBe(1);
   });
 
   it('gives each purchase to one dividend', () => {
@@ -74,6 +81,39 @@ describe('findDividends', () => {
     expect(findDividends([first, second, back], HELD)).toEqual({ dividends: [{ transactionId: first.id, reason: 'text', purchaseId: null, securityId: 1 }], possible: [] });
     const reinvested = [row('2026-03-02', 5000, 'REINVESTED DIVIDEND AAAX'), row('2026-03-02', -5000, 'REINVESTED DIVIDEND AAAX')];
     expect(findDividends(reinvested, HELD).dividends).toMatchObject([{ purchaseId: reinvested[1]!.id }]);
+  });
+
+  it('knows a dividend taken back in other words, and asks about one paid and bought back alike', () => {
+    const paid = row('2026-03-02', 5000, 'DIVIDEND RECEIVED AAAX');
+    for (const text of ['DIVIDEND REVERSAL AAAX', 'DIVIDEND REVERSAL']) expect(findDividends([row('2026-03-02', -5000, text), paid], HELD)).toEqual({ dividends: [], possible: [] });
+    // Another fund's, or another amount, takes nothing back.
+    for (const back of [row('2026-03-05', -5000, 'DIVIDEND REVERSAL CCCX'), row('2026-03-05', -4000, 'DIVIDEND REVERSAL AAAX')]) expect(findDividends([paid, back], HELD).dividends).toHaveLength(1);
+    // A person's answer stands, and the reversal takes back that payment, not an earlier one.
+    const earlier = row('2026-01-02', 5000, 'DIVIDEND RECEIVED AAAX');
+    const refused = { ...paid, choice: false };
+    expect(findDividends([earlier, refused, row('2026-03-03', -5000, 'DIVIDEND REVERSAL AAAX')], HELD).dividends.map((one) => one.transactionId)).toEqual([earlier.id]);
+    const alike = [row('2026-05-02', 5000, 'DIVIDEND AAAX'), row('2026-05-02', -5000, 'DIVIDEND AAAX')];
+    expect(findDividends(alike, HELD)).toEqual({ dividends: [], possible: [{ transactionId: alike[0]!.id, securityId: 1 }] });
+    expect(findDividends([{ ...alike[0]!, choice: true }, alike[1]!], HELD).dividends).toMatchObject([{ purchaseId: alike[1]!.id }]);
+    const short = [row('2026-05-02', 5000, 'DIVIDEND REINV AAAX'), row('2026-05-02', -5000, 'DIVIDEND REINV AAAX')];
+    expect(findDividends(short, HELD).dividends).toMatchObject([{ purchaseId: short[1]!.id }]);
+  });
+
+  it('asks where the word dividend may be in a fund’s name, or beside another reason', () => {
+    for (const text of ['VANGUARD HIGH DIVIDEND YIELD', 'SCHWAB US DIVIDEND EQUITY', 'DIVIDEND PAYMENT TRANSFER FROM CHECKING']) {
+      const sale = row('2026-03-02', 2_500_000, text);
+      expect(findDividends([sale], HELD)).toEqual({ dividends: [], possible: [{ transactionId: sale.id, securityId: null }] });
+    }
+    const growth = { id: 9, ticker: 'EEEX', name: 'Dividend Growth Fund', isFund: true };
+    expect(findDividends([row('2026-03-02', 2_500_000, 'DIVIDEND GROWTH FUND SOLD')], [growth]).dividends).toEqual([]);
+    // A company's stock that has paid one isn't assumed to pay another when only its name is there.
+    const stock = [row('2026-03-02', 5000, 'ACME.COM INC DIVIDEND'), row('2026-06-02', 15_000, 'ACME.COM INC')];
+    expect(findDividends(stock, HELD)).toMatchObject({ dividends: [{ reason: 'text' }], possible: [{ transactionId: stock[1]!.id }] });
+  });
+
+  it('settles the same name’s payments from one yes, with no fund known', () => {
+    const rows = [row('2026-03-02', 900, 'ODD WORDS ETF', true), row('2026-06-02', 800, 'ODD WORDS ETF')];
+    expect(findDividends(rows, HELD).dividends).toHaveLength(2);
   });
 
   it('knows text that names no one fund', () => {
@@ -130,8 +170,12 @@ describe('findDividends', () => {
     const equity = { id: 7, ticker: 'DDDX', name: 'Made-up US Dividend Equity ETF', isFund: true };
     // A sale of the fund names it as its dividend does: only a purchase, or a person, settles it.
     const [sale, paid, bought] = [row('2026-01-05', 500_000, 'MADE-UP US DIVIDEND EQUITY ETF'), row('2026-03-20', 4000, 'MADE-UP US DIVIDEND EQUITY ETF'), row('2026-03-20', -4000, 'MADE-UP US DIVIDEND EQUITY ETF')];
-    expect(findDividends([sale, paid, bought], [equity])).toEqual({
-      dividends: [{ transactionId: paid.id, reason: 'purchase', purchaseId: bought.id, securityId: 7 }],
+    const known = row('2026-06-20', 1000, 'Dividend received', true);
+    expect(findDividends([sale, paid, bought, known], [equity])).toEqual({
+      dividends: [
+        { transactionId: known.id, reason: 'person', purchaseId: null, securityId: null },
+        { transactionId: paid.id, reason: 'purchase', purchaseId: bought.id, securityId: 7 },
+      ],
       possible: [{ transactionId: sale.id, securityId: 7 }],
     });
     // The same of one not held any more.

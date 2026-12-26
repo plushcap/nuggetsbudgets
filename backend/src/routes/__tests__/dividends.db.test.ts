@@ -89,6 +89,8 @@ describe('dividends', () => {
     await row(brokerage, '2026-05-10', 5, 'MADE-UP WORKS INC DIVIDEND');
     await row(roth, '2026-03-20', 100, 'MADE-UP BROAD MARKET ETF');
     await row(roth, '2026-03-20', -100, 'MADE-UP BROAD MARKET ETF');
+    await row(roth, '2025-12-20', 80, 'MADE-UP BROAD MARKET ETF');
+    await row(roth, '2025-12-20', -80, 'MADE-UP BROAD MARKET ETF');
     // The same words elsewhere are no dividend.
     await row(checking, '2026-03-21', 9, 'DIVIDEND');
   });
@@ -130,7 +132,7 @@ describe('dividends', () => {
     expect(await detail(bought)).toMatchObject({ tax_type: null, dividend_pair_uuid: paid.uuid, dividend_ticker: 'MADF', takes_tax_type: false });
     expect(await detail(cash[0]!)).toMatchObject({ tax_type: null, tax_type_unsure: true, takes_tax_type: true });
     expect(await listed('tax_type=unsure')).toEqual(uuids(...cash));
-    expect((await listed('tax_type=dividend&limit=50')).length).toBe(4);
+    expect((await listed('tax_type=dividend&limit=50')).length).toBe(5);
     expect(await listed('tax_type=dividend&startDate=2026-03-01&endDate=2026-04-30')).toContain(paid.uuid);
     expect(await listed('tax_type=wages')).toEqual([]);
   });
@@ -216,6 +218,15 @@ describe('dividends', () => {
     });
     await expect(withTenant(tenant.tenantId, () => dividendHistory({ accountUuid: missing }))).rejects.toMatchObject({ status: 404 });
     await tenant.pool.query('DELETE FROM holding_events WHERE id = $1', [event.id]);
+    // Two alike, days apart: each record has its own transaction.
+    for (const day of ['2024-03-06', '2024-03-12']) await row(brokerage, day, 10, 'CASH DIVIDEND MADF');
+    for (const day of ['2024-03-10', '2024-03-14']) {
+      const by = await one(`INSERT INTO holding_events (account_id, security_id, event_type, event_date, total_amount) VALUES ($1, $2, 'dividend', $3, 10) RETURNING id, uuid`, [brokerage.id, fund.id, day]);
+      await tenant.pool.query(`INSERT INTO dividend_records (event_id, account_id, security_id, pay_date, total_amount, is_qualified, is_reinvested) VALUES ($1, $2, $3, $4, 10, false, false)`, [by.id, brokerage.id, fund.id, day]);
+    }
+    expect((await year(2024)).counted.ordinary_dividends).toBe(20);
+    await tenant.pool.query(`DELETE FROM holding_events WHERE event_type = 'dividend'`);
+    await tenant.pool.query(`DELETE FROM transactions WHERE description = 'CASH DIVIDEND MADF'`);
   });
 
   it('refuses a tax type where one means nothing', async () => {
@@ -254,5 +265,14 @@ describe('dividends', () => {
     await tenant.pool.query('UPDATE transactions SET budget_item_id = $2 WHERE id = $1', [bought.id, item.id]);
     expect(await spent()).toEqual({ flow: 40.01, tags: 40.01, merchants: -40.01, week: 40.01 });
     await tenant.pool.query('UPDATE transactions SET budget_item_id = NULL WHERE id = $1', [bought.id]);
+    // A rule's category isn't a person's; and its splits are as little spent as it is.
+    const category = await one(`INSERT INTO categories (name, designation) VALUES ('Shares', 'expense') RETURNING id, uuid`);
+    await tenant.pool.query(`INSERT INTO transaction_categories (transaction_id, category_id, type) VALUES ($1, $2, 'auto')`, [bought.id, category.id]);
+    expect(await spent()).toEqual({ flow: 0, tags: 0, merchants: 0, week: 0 });
+    await tenant.pool.query('DELETE FROM transaction_categories');
+    await tenant.pool.query(`UPDATE transactions SET is_split_parent = true WHERE id = ${bought.id};
+      INSERT INTO transactions (account_id, transaction_date, amount, description, type, status, parent_transaction_id) SELECT account_id, transaction_date, part, 'part', type, status, id FROM transactions, (VALUES (-40), (-0.01)) AS parts (part) WHERE id = ${bought.id}`);
+    expect(await spent()).toEqual({ flow: 0, tags: 0, merchants: 0, week: 0 });
+    await tenant.pool.query(`DELETE FROM transactions WHERE parent_transaction_id = ${bought.id}; UPDATE transactions SET is_split_parent = false WHERE id = ${bought.id}`);
   });
 });
