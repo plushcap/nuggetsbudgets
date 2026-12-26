@@ -290,7 +290,7 @@ describe('Account routes: Adjust Balance, hide, close, delete and import setting
       expect(await linkOf(account)).toBeNull();
       expect((await save(account, { statements_url: ' bank.example/documents?tab=statements ' })).status).toBe(200);
       expect(await linkOf(account)).toBe('https://bank.example/documents?tab=statements');
-      const listed = (await request(app).get('/api/accounts')).body.find((row: Account) => row.uuid === account.uuid);
+      const listed = (await request(app).get('/api/accounts')).body.accounts.find((row: Account) => row.uuid === account.uuid);
       expect(listed.statements_url).toBe('https://bank.example/documents?tab=statements');
 
       expect((await save(account, {})).status).toBe(200);
