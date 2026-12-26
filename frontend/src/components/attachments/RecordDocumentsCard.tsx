@@ -149,7 +149,7 @@ const RecordCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, conf
               <Select.Root size="1" value={shown} onValueChange={(value) => setPicked(value === NEW_FOLDER ? undefined : value)}>
                 {/* A long folder path is cut to the card's width. */}
                 <Flex minWidth="0">
-                  <Select.Trigger id={folderId} variant="ghost" />
+                  <Select.Trigger id={folderId} variant="ghost" className="box-border! max-w-full" />
                 </Flex>
                 <Select.Content>
                   {newFolder !== null && (
