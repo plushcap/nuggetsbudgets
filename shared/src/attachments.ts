@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { instant, nullableDayText, nullableInstant, responseCount } from './responses.js';
+import { dayText, instant, nullableDayText, nullableInstant, responseCount } from './responses.js';
 
 /**
  * An attachment as the API answers it: the fields every attachment answer has,
@@ -27,8 +27,33 @@ export const attachmentResponseSchema = z.object({
 });
 export type AttachmentResponse = z.infer<typeof attachmentResponseSchema>;
 
-/** GET /api/transactions/:uuid/attachments: the transaction's attachments, newest first. */
-export const attachmentListResponseSchema = z.object({ attachments: z.array(attachmentResponseSchema) });
+/** A transaction a budget item's document is on: its day, and what the pages call it (its merchant, else its description; none for neither). */
+export const documentTransactionSchema = z.object({
+  uuid: z.uuid(),
+  transaction_date: dayText,
+  name: z.string().nullable(),
+});
+export type DocumentTransaction = z.infer<typeof documentTransactionSchema>;
+
+/**
+ * A document in a record's list. A budget item's list is a history: it has the documents on the
+ * item and those on the transactions filed under it, each once, with the three fields here;
+ * another record's leaves them out.
+ */
+export const recordAttachmentResponseSchema = attachmentResponseSchema.extend({
+  /** The day it is listed by: its latest transaction's, else its bill's, else the day it was uploaded. */
+  day: dayText.optional(),
+  /** Whether it is on the item itself; false for one only on the item's transactions. */
+  on_record: z.boolean().default(true),
+  /** The item's transactions it is on, latest first (a split's receipt is on the transaction that was split). */
+  transactions: z.array(documentTransactionSchema).default([]),
+});
+export type RecordAttachmentResponse = z.infer<typeof recordAttachmentResponseSchema>;
+/** As the server sends one. */
+export type RecordAttachmentAnswer = z.input<typeof recordAttachmentResponseSchema>;
+
+/** GET /api/transactions/:uuid/attachments and the other records': the record's documents, newest first. */
+export const attachmentListResponseSchema = z.object({ attachments: z.array(recordAttachmentResponseSchema) });
 export type AttachmentListResponse = z.infer<typeof attachmentListResponseSchema>;
 
 /** POST /api/attachments/upload: the attachments written, each the whole row. */

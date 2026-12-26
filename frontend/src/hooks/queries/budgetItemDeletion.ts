@@ -10,6 +10,7 @@ import {
   unfileDeletionTransactions,
 } from '../../services/api';
 import { billKeys } from './bills';
+import { invalidateDocuments } from './documents';
 import { chatKeys, budgetKeys, categoryKeys, dashboardKeys, merchantKeys, reportKeys, tagKeys, transactionKeys } from './keys';
 import { invalidateRetirementModels, invalidateTransactionData, useKeepPreviousLedgerData } from './invalidation';
 
@@ -105,22 +106,30 @@ export function useMoveDeletionTransfersMutation() {
   });
 }
 
-// An attachment counts in no figure: only the report (under the budget keys) changes.
-export function useMoveDeletionAttachmentsMutation() {
+// An attachment counts in no figure: only the report (under the budget keys) and the documents change.
+function useInvalidateAfterAttachmentFix() {
   const qc = useQueryClient();
+  return () => {
+    void qc.invalidateQueries({ queryKey: budgetKeys.all });
+    invalidateDocuments(qc);
+  };
+}
+
+export function useMoveDeletionAttachmentsMutation() {
+  const invalidate = useInvalidateAfterAttachmentFix();
   return useMutation({
     mutationFn: ({ uuid, intoUuid, attachmentUuids }: { uuid: string; intoUuid: string; attachmentUuids: string[] }) =>
       moveDeletionAttachments(uuid, { into_uuid: intoUuid, attachment_uuids: attachmentUuids }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: budgetKeys.all }),
+    onSuccess: invalidate,
   });
 }
 
 export function useDeleteDeletionAttachmentsMutation() {
-  const qc = useQueryClient();
+  const invalidate = useInvalidateAfterAttachmentFix();
   return useMutation({
     mutationFn: ({ uuid, attachmentUuids }: { uuid: string; attachmentUuids: string[] }) =>
       deleteDeletionAttachments(uuid, { attachment_uuids: attachmentUuids }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: budgetKeys.all }),
+    onSuccess: invalidate,
   });
 }
 

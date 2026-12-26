@@ -29,6 +29,11 @@ const CARDS: Record<RecordDocumentKind, { title: string; description: string; ex
   transaction: { title: 'Attachments', description: 'Drop a receipt or photo here.', extensions: ANY_DOCUMENT },
   account: { title: 'Documents', description: 'Drop a statement here.', extensions: ANY_DOCUMENT },
   paycheck: { title: 'Documents', description: 'Drop the paystub here: a PDF, or a photo of it.', extensions: PDF_OR_PICTURE },
+  budget_item: {
+    title: 'Documents',
+    description: 'Drop a receipt or a bill here. Those on this item’s transactions are listed too.',
+    extensions: ANY_DOCUMENT,
+  },
   loan: { title: 'Documents', description: 'Drop the loan agreement or a statement here.', extensions: ANY_DOCUMENT },
   w2: { title: 'Documents', description: 'Drop the W-2 here: its PDF, or a photo of it.', extensions: PDF_OR_PICTURE },
 };
@@ -42,13 +47,16 @@ interface RecordDocumentsCardProps {
 
 /**
  * The one card a record's page has for its documents (a transaction's receipts, an account's
- * statements, a paycheck's stub, a W-2, a loan's agreement): dropped on the card or picked, into a folder of the
+ * statements, a budget item's receipts with its transactions', a paycheck's stub, a W-2, a loan's agreement): dropped on the card or picked, into a folder of the
  * documents library (the record's kind's folder unless another is chosen), or picked from the
  * library; opened; taken off the record (it stays in the library); or deleted everywhere. Each
  * change is toasted. It reads the record's documents itself; a list that didn't load shows in the
  * card, with a retry, not as a toast.
  */
-const RecordDocumentsCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, confirmAsync }) => {
+const RecordDocumentsCard: React.FC<RecordDocumentsCardProps> = (props) => <RecordCard key={`${props.kind}:${props.recordUuid}`} {...props} />;
+
+/** One record's card: keyed by it, so another record's page starts with its own folder choice and list. */
+const RecordCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, confirmAsync }) => {
   const { title, description, extensions } = CARDS[kind];
   const documents = useRecordDocumentsQuery(kind, recordUuid, { meta: { suppressErrorToast: true } });
   const attachments = documents.data?.attachments ?? EMPTY_LIST;
@@ -155,7 +163,7 @@ const RecordDocumentsCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordU
         onOpenChange={setLibraryOpen}
         kind={kind}
         recordUuid={recordUuid}
-        linked={new Set(attachments.map((attachment) => attachment.uuid))}
+        linked={new Set(attachments.filter((attachment) => attachment.on_record).map((attachment) => attachment.uuid))}
       />
     </>
   );

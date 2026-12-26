@@ -123,6 +123,9 @@ member          GET    /api/bills/occurrences/:uuid/candidates
 member          POST   /api/bills/occurrences/:uuid/payments
 member          DELETE /api/bills/occurrences/:uuid/payments/:transactionUuid
 member          PUT    /api/bills/occurrences/:uuid/resolution
+member          GET    /api/budget-items/:uuid/attachments
+member          POST   /api/budget-items/:uuid/attachments
+member          POST   /api/budget-items/:uuid/attachments/base64
 member          GET    /api/budget-items/:uuid/history
 member          POST   /api/budget-periods
 member          POST   /api/budget-periods/:periodUuid/transfer

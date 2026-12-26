@@ -175,6 +175,10 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
   **Upgrading:** each existing attachment becomes a document on the records it was on, outside
   any folder.
+- **Documents on budget items.** A budget item's page has a Documents card: drop a receipt or a bill
+  on it, pick one from Documents, and see the item's history, latest first. The documents on the
+  item's transactions are listed there too, each with a link to its transaction; one on both the
+  item and a transaction is listed once. Merging an item into another moves its documents too.
 - **Arrange the document folders.** Drag a folder by its row on the Documents page: drop it on
   another folder's top or bottom edge to put it above or below, on its middle to put it inside,
   or on **Not in a folder** to bring it to the top level. Each folder's menu also has **Move up**,

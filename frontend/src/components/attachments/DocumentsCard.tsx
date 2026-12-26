@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Box, Button, Flex, IconButton, Text } from '@radix-ui/themes';
+import { Link, useLocation } from 'react-router-dom';
+import { Box, Button, Flex, IconButton, Link as TextLink, Text } from '@radix-ui/themes';
 import { Eye, Trash2, Unlink } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { API_BASE_URL, type Attachment } from '../../services/api';
-import { formatInstantDate, MEDIUM_DATE } from '../../utils/dateUtils';
+import { API_BASE_URL, type Attachment, type RecordAttachment } from '../../services/api';
+import { formatInstantDate, MEDIUM_DATE, mediumDate } from '../../utils/dateUtils';
 import { eyebrowText } from '../Eyebrow';
 import FilePickerButton from '../forms/FilePickerButton';
 import LinkCard from '../LinkCard';
@@ -14,14 +15,17 @@ import { fileSize } from '../../utils/documentFolders';
 /** The largest file the attachment routes take (ATTACHMENT_UPLOAD_LIMITS). */
 export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
+/** The files listed before "Show all". */
+const FIRST_SHOWN = 10;
+
 
 export interface DocumentsCardProps {
   /** The card's title ("Attachments", "Documents"). */
   title: string;
   /** The line under it ("Drop a receipt or photo here."). */
   description: string;
-  /** The record's files, newest first. */
-  attachments: readonly Attachment[];
+  /** The record's files, newest first. One only on the record's transactions is opened here, and changed there. */
+  attachments: readonly RecordAttachment[];
   /** The extensions it takes, with their dot (".pdf"). */
   allowedExtensions: readonly string[];
   /** Sends the files that passed the checks; the card shows it is uploading until it settles. */
@@ -59,6 +63,10 @@ const DocumentsCard: React.FC<DocumentsCardProps> = ({
   loadError,
 }) => {
   const [uploading, setUploading] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const shown = showAll ? attachments : attachments.slice(0, FIRST_SHOWN);
+  const location = useLocation();
+  const returnTo = encodeURIComponent(location.pathname + location.search);
 
   const upload = async (files: readonly File[]) => {
     if (!files.length) return;
@@ -150,8 +158,9 @@ const DocumentsCard: React.FC<DocumentsCardProps> = ({
         {!loadError && attachments.length > 0 && (
           <Flex asChild direction="column">
             <ul aria-label={title}>
-              {attachments.map((attachment) => {
+              {shown.map((attachment) => {
                 const name = attachment.name || attachment.original_filename;
+                const { on_record: here, transactions } = attachment;
                 return (
                   <Flex asChild key={attachment.uuid} align="center" justify="between" gap="2" py="2" className="border-b border-[var(--hairline-soft)] last:border-b-0">
                     <li>
@@ -162,10 +171,25 @@ const DocumentsCard: React.FC<DocumentsCardProps> = ({
                         <Text as="div" color="gray" className="note-text">
                           {eyebrowText(
                             attachment.file_extension?.toUpperCase(),
-                            formatInstantDate(attachment.date_uploaded, 'en-US', MEDIUM_DATE),
+                            attachment.day ? mediumDate(attachment.day) : formatInstantDate(attachment.date_uploaded, 'en-US', MEDIUM_DATE),
                             attachment.file_size ? fileSize(attachment.file_size) : null,
                           )}
                         </Text>
+                        {transactions.length > 0 && (
+                          <Text as="div" color="gray" className="note-text">
+                            On{' '}
+                            {transactions.map((transaction, i) => (
+                              <React.Fragment key={transaction.uuid}>
+                                {i > 0 && ', '}
+                                <TextLink asChild underline="always">
+                                  <Link to={`/transactions/${transaction.uuid}?returnTo=${returnTo}`}>
+                                    {transaction.name ?? 'Transaction'}, {mediumDate(transaction.transaction_date)}
+                                  </Link>
+                                </TextLink>
+                              </React.Fragment>
+                            ))}
+                          </Text>
+                        )}
                       </Flex>
                       <Flex align="center" gap="3" flexShrink="0" pr="1">
                         <IconButton
@@ -176,20 +200,29 @@ const DocumentsCard: React.FC<DocumentsCardProps> = ({
                         >
                           <Eye size={15} />
                         </IconButton>
-                        {onUnlink && (
+                        {onUnlink && here && (
                           <IconButton variant="ghost" color="gray" onClick={() => onUnlink(attachment)} aria-label={`Remove ${name} from this record`} title="Remove from this record">
                             <Unlink size={15} />
                           </IconButton>
                         )}
-                        <IconButton variant="ghost" color="gray" onClick={() => onDelete(attachment)} aria-label={`Delete ${name}`} title="Delete">
-                          <Trash2 size={15} />
-                        </IconButton>
+                        {here && (
+                          <IconButton variant="ghost" color="gray" onClick={() => onDelete(attachment)} aria-label={`Delete ${name}`} title="Delete">
+                            <Trash2 size={15} />
+                          </IconButton>
+                        )}
                       </Flex>
                     </li>
                   </Flex>
                 );
               })}
             </ul>
+          </Flex>
+        )}
+        {!loadError && attachments.length > FIRST_SHOWN && (
+          <Flex>
+            <Button size="1" variant="ghost" color="gray" onClick={() => setShowAll((all) => !all)} aria-expanded={showAll}>
+              {showAll ? `Show the first ${FIRST_SHOWN}` : `Show all ${attachments.length}`}
+            </Button>
           </Flex>
         )}
       </LinkCard>

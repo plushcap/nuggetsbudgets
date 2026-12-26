@@ -9,6 +9,7 @@ import {
   accountKeys,
   budgetKeys,
   dashboardKeys,
+  documentKeys,
   goalKeys,
   investmentKeys,
   loanKeys,
@@ -46,6 +47,8 @@ const TRANSACTION_DERIVED = [
   reportKeys.all,
   investmentKeys.all,
   retirementKeys.models(),
+  // A budget item lists the documents of the transactions filed under it.
+  documentKeys.records('budget_item'),
 ];
 
 /**
