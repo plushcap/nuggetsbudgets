@@ -27,8 +27,15 @@ export const attachmentResponseSchema = z.object({
 });
 export type AttachmentResponse = z.infer<typeof attachmentResponseSchema>;
 
-/** GET /api/transactions/:uuid/attachments: the transaction's attachments, newest first. */
-export const attachmentListResponseSchema = z.object({ attachments: z.array(attachmentResponseSchema) });
+/**
+ * Where a record's upload goes when it names no folder: `folder_uuid` (null: the library's top), or,
+ * for a record that gets a folder of its own and has none yet, the one the upload makes there,
+ * `new_folder_name`.
+ */
+export const uploadFolderResponseSchema = z.object({ folder_uuid: z.uuid().nullable(), new_folder_name: z.string().nullable() });
+
+/** GET /api/transactions/:uuid/attachments: the transaction's attachments, newest first (and each other record's). */
+export const attachmentListResponseSchema = z.object({ attachments: z.array(attachmentResponseSchema), upload_folder: uploadFolderResponseSchema });
 export type AttachmentListResponse = z.infer<typeof attachmentListResponseSchema>;
 
 /** POST /api/attachments/upload: the attachments written, each the whole row. */
@@ -58,7 +65,7 @@ export const documentBase64Schema = z.object({
     .transform((text) => (text === '' ? null : text))
     .nullable()
     .optional(),
-  /** The folder it goes in; left out, the record's kind's default folder. */
+  /** The folder it goes in; left out, the record's default folder. */
   folder_uuid: z.uuid().nullable().optional(),
 });
 export type DocumentBase64Body = z.infer<typeof documentBase64Schema>;

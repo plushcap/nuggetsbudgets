@@ -467,6 +467,11 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   (`services/attachments/fileEncryption.ts`), read through `readStoredFile`, and goes into a
   backup decrypted, inside the age file. A new record kind gets a column in `attachment_links`
   and its CHECK, `KIND_FIELDS` and `DOCUMENT_RECORD_KINDS` (`attachmentOwners.db.test.ts`).
+  An upload that names no folder goes in its kind's default one, or, for the kinds in
+  `RECORD_FOLDERS` (`services/attachments/recordFolders.ts`: accounts), in the record's own under
+  it, made at its first upload and known by its column in `document_folders` (`account_id`),
+  never by its name: a rename or a move keeps it. A page reads where from `upload_folder` in the
+  record's documents answer, never works it out.
 
 ### Security (financial app)
 - Parameterized queries only (Kysely / `sql` templates). Never interpolate input into

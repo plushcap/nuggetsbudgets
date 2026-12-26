@@ -26,10 +26,11 @@ const uuidParam = (req: Request): string => String(req.params.uuid);
  * A record's documents (services/attachments/documents.ts), added to its router, which is mounted
  * behind the ledger's guards (a member's) and `ids()`:
  *
- *   GET  /:uuid/attachments          its documents, newest first
+ *   GET  /:uuid/attachments          its documents, newest first, and the folder its
+ *                                    next upload goes in
  *   POST /:uuid/attachments          added as a form (files in `attachments`, with `name` and `notes`),
  *                                    in the folder `?folder=` names (`none`: the top), else the
- *                                    record's kind's default folder
+ *                                    record's default folder
  *   POST /:uuid/attachments/base64   one added as base64 (an agent's tool)
  *
  * The routes' log lines go on `logger`, the router's own.
@@ -54,7 +55,7 @@ export function addDocumentRoutes(router: Router, record: DocumentRecord, logger
   }
 
   router.get('/:uuid/attachments', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    res.json({ attachments: await listRecordDocuments(record, uuidParam(req)) });
+    res.json(await listRecordDocuments(record, uuidParam(req)));
   }));
 
   // The record is found before multer writes any file; each file's bytes are checked against its

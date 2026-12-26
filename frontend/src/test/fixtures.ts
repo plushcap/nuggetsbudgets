@@ -959,6 +959,9 @@ export const agent = (overrides: Partial<AgentWire> & { uuid: string; name: stri
     ...overrides,
   });
 
+/** A record's documents answer's `upload_folder`: the library's top. */
+export const UPLOADS_TO_TOP = { folder_uuid: null, new_folder_name: null };
+
 /** What a record's page asks of Agent Chat, with nothing said yet. */
 export const emptyChat = {
   'GET /conversations': conversationList([]),

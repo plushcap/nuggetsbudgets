@@ -6,7 +6,7 @@ import { Theme } from '@radix-ui/themes';
 import type { Loan } from '@nuggets/shared';
 import { apiError, mockApi, type ApiRequest } from '../../test/apiServer';
 import { loan } from '../../test/loanFixtures';
-import { uuidFor } from '../../test/fixtures';
+import { UPLOADS_TO_TOP, uuidFor } from '../../test/fixtures';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import AddLoanPage from '../AddLoanPage';
 import EditLoanPage from '../EditLoanPage';
@@ -54,7 +54,7 @@ const detailRoutes = (shown: Loan): Api => ({
     payments: [{ transaction_uuid: uuidFor(74, 1), date: '2026-11-01', description: 'EXAMPLE BANK', account: 'Checking', type: 'expense', amount: 1700, interest: 1003.5, escrow: 200, principal: 496.5, extra: 0 }],
     total: 1,
   },
-  'GET /loans/:uuid/attachments': { attachments: [] },
+  'GET /loans/:uuid/attachments': { attachments: [], upload_folder: UPLOADS_TO_TOP },
 });
 
 beforeEach(() => sessionStorage.clear());

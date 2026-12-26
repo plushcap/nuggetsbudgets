@@ -6,7 +6,7 @@ import { Route, Routes } from 'react-router-dom';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { apiError, mockApi, type ApiRoute } from '../../test/apiServer';
 import { pinTimeZone } from '../../test/timeZone';
-import { uuidFor } from '../../test/fixtures';
+import { UPLOADS_TO_TOP, uuidFor } from '../../test/fixtures';
 import { employer, person } from '../../test/paycheckFixtures';
 import { box12, box14, stateLine, w2 } from '../../test/w2Fixtures';
 import { closedPayYearOf, openPayYearRoute, payYearClosedAnswer } from '../../test/payYearFixtures';
@@ -61,7 +61,7 @@ const show = (routes: Record<string, ApiRoute> = {}) => {
     'GET /documents/folders': { folders: [], unfiled: 0, total: 0 },
     'GET /settings/general': [],
     'GET /w2s/:uuid': record,
-    'GET /w2s/:uuid/attachments': { attachments: [doc] },
+    'GET /w2s/:uuid/attachments': { attachments: [doc], upload_folder: UPLOADS_TO_TOP },
     'GET /pay-years/:personUuid/:year': openPayYearRoute(robin),
     ...routes,
   });
@@ -121,7 +121,7 @@ describe('A W-2', () => {
     show({
       // Once deleted, it is gone: a read of it would be a 404.
       'GET /w2s/:uuid': () => (deleted ? apiError(404, 'W-2 not found', 'W2_NOT_FOUND') : record),
-      'GET /w2s/:uuid/attachments': () => (deleted ? apiError(404, 'W-2 not found', 'W2_NOT_FOUND') : { attachments: [doc] }),
+      'GET /w2s/:uuid/attachments': () => (deleted ? apiError(404, 'W-2 not found', 'W2_NOT_FOUND') : { attachments: [doc], upload_folder: UPLOADS_TO_TOP }),
       'DELETE /w2s/:uuid': () => {
         deleted = true;
         return { deleted: true, uuid: record.uuid };
@@ -197,7 +197,7 @@ describe('A W-2', () => {
   });
 
   it('says it isn’t there for a 404', async () => {
-    show({ 'GET /w2s/:uuid': apiError(404, 'W-2 not found', 'W2_NOT_FOUND'), 'GET /w2s/:uuid/attachments': { attachments: [] } });
+    show({ 'GET /w2s/:uuid': apiError(404, 'W-2 not found', 'W2_NOT_FOUND'), 'GET /w2s/:uuid/attachments': { attachments: [], upload_folder: UPLOADS_TO_TOP } });
     expect(await screen.findByRole('heading', { level: 1, name: 'W-2 not found' })).toBeInTheDocument();
   });
 });

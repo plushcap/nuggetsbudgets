@@ -34,7 +34,7 @@ export const DOCUMENT_TOOLS = defineTools({ untrustedFields: DOCUMENT_UNTRUSTED_
     name: 'list_document_folders',
     title: 'List document folders',
     description:
-      'List the documents library’s folders: each with uuid, parent_uuid (null at the top), name, default_key (the default folders’: receipts, paychecks, taxes, w2s, 1099s, tax_returns, bank_statements, insurance, bills) and document_count (its own documents, not its folders’); unfiled counts the documents at the top, total every document.',
+      'List the documents library’s folders: each with uuid, parent_uuid (null at the top), name, default_key (the default folders’: receipts, paychecks, taxes, w2s, 1099s, tax_returns, bank_statements, insurance, bills, loans, accounts, which holds a folder for each account) and document_count (its own documents, not its folders’); unfiled counts the documents at the top, total every document.',
     inputSchema: {},
     readOnly: true,
     routes: ['GET /api/documents/folders'],

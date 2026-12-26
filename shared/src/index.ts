@@ -1,6 +1,7 @@
 export * from './primitives.js';
 export * from './responses.js';
 export * from './accounts.js';
+export * from './accountNumber.js';
 export * from './transactions.js';
 export * from './goals.js';
 export * from './loanSchedule.js';
