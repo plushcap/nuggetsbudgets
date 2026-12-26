@@ -221,6 +221,21 @@ describe('the documents library', () => {
     expect(top.body.attachments[0].folder_uuid).toBeNull();
   });
 
+  /** Runs `during` while another connection holds `hold` uncommitted, then commits it: a request racing that write. */
+  const racing = async <T>(hold: string, params: unknown[], during: () => Promise<T>): Promise<T> => {
+    const client = await tenant.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(hold, params);
+      const pending = during();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await client.query('COMMIT');
+      return await pending;
+    } finally {
+      client.release();
+    }
+  };
+
   describe('an account’s own folder', () => {
     const account = async (name: string, number: string | null = null) =>
       (
@@ -264,12 +279,16 @@ describe('the documents library', () => {
       const made = await Promise.all([drop(a.uuid), drop(a.uuid), drop(a.uuid)]);
       expect(new Set(made).size).toBe(1);
       expect((await folder(made[0]!))?.name).toBe('Made-up Twin');
+      // The page says the name it will really get.
+      expect((await uploadFolder(b.uuid)).new_folder_name).toBe('Made-up Twin (2)');
       expect((await folder(await drop(b.uuid)))?.name).toBe('Made-up Twin (2)');
     });
 
     it('is a folder of its name someone made there already', async () => {
       const mine = await make('Made-up Savings', (await folderKeyed('accounts')).uuid);
-      expect(await drop((await account('Made-up Savings')).uuid)).toBe(mine.uuid);
+      const savings = await account('Made-up Savings');
+      expect(await uploadFolder(savings.uuid)).toEqual({ folder_uuid: mine.uuid, new_folder_name: null });
+      expect(await drop(savings.uuid)).toBe(mine.uuid);
     });
 
     it('is a budget item’s too, in Bills, and never another record’s', async () => {
@@ -301,6 +320,14 @@ describe('the documents library', () => {
       expect(await folder(own)).toMatchObject({ name: 'Made-up Closed', document_count: 1 });
     });
 
+    it('is made again when it is deleted while a file is uploaded to it', async () => {
+      const racy = await account('Made-up Racy');
+      const own = await drop(racy.uuid);
+      const next = await racing('DELETE FROM document_folders WHERE uuid = $1', [own], () => drop(racy.uuid));
+      expect(next).not.toBe(own);
+      expect(await folder(next)).toMatchObject({ name: 'Made-up Racy', document_count: 1 });
+    });
+
     // Last: they change the Accounts folder itself.
     it('is the Accounts folder when that is too deep to hold one, and the top when it is gone', async () => {
       const accounts = await folderKeyed('accounts');
@@ -325,21 +352,6 @@ describe('the documents library', () => {
     expect((await request(app).get(`/api/documents/${document!.uuid}`)).status).toBe(404);
     expect((await tenant.pool.query('SELECT 1 FROM attachment_links WHERE paycheck_id = $1 AND attachment_id IN (SELECT id FROM attachments WHERE uuid = $2)', [paycheck.id, document!.uuid])).rowCount).toBe(0);
   });
-
-  /** Runs `during` while another connection holds `hold` uncommitted, then commits it: a request racing that write. */
-  const racing = async <T>(hold: string, params: unknown[], during: () => Promise<T>): Promise<T> => {
-    const client = await tenant.pool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query(hold, params);
-      const pending = during();
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      await client.query('COMMIT');
-      return await pending;
-    } finally {
-      client.release();
-    }
-  };
 
   it('moves a merged record’s documents onto one that is getting the same document meanwhile', async () => {
     const [document] = await upload(['race-merge.pdf']);

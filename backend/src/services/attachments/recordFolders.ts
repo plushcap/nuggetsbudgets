@@ -52,10 +52,14 @@ interface Folder {
 /** The columns that name a folder's record: a folder with none of them is no one's. */
 const RECORD_COLUMNS = Object.values(RECORD_FOLDERS).map((own) => own.column);
 
-/** The folder an upload goes in (null: the library's top), and the name of the record's own still to be made in it, if any. */
+/** Where an upload goes. */
 interface DefaultFolder {
+  /** The folder it goes in, or, with `newName`, the one that folder is made in; null for the library's top. */
   folder: Folder | null;
+  /** The name of the record's own folder, still to be made. */
   newName: string | null;
+  /** `folder` has the record's name and is no one's yet: the upload makes it the record's. */
+  adopt: boolean;
 }
 
 /** `text` as a folder's name (documentFolderCreateSchema's rules): control characters out, `suffix` after it, and no longer than a name may be. */
@@ -68,45 +72,51 @@ const folders = () => getDb().selectFrom('document_folders').select(['id', 'uuid
 
 /** Where record `id` of `kind`'s documents go by default; nothing is written. On the caller's transaction (getDb()). */
 async function findDefaultFolder(kind: DocumentRecordKind, id: number): Promise<DefaultFolder> {
+  const existing = (folder: Folder | null): DefaultFolder => ({ folder, newName: null, adopt: false });
   const own = RECORD_FOLDERS[kind];
   const mine = own && (await folders().where(own.column, '=', id).executeTakeFirst());
-  if (mine) return { folder: mine, newName: null };
+  if (mine) return existing(mine);
   const key = DOCUMENT_DEFAULT_FOLDER_KEYS[kind];
-  const folder = key === null ? null : ((await folders().where('default_key', '=', key).executeTakeFirst()) ?? null);
+  const parent = key === null ? null : ((await folders().where('default_key', '=', key).executeTakeFirst()) ?? null);
   // A kind's folder moved to the deepest level can't hold any: its records share it.
-  if (!own || !folder || (await ancestry(folder.id)).length >= DOCUMENT_FOLDER_MAX_DEPTH) return { folder, newName: null };
-  const name = await own.name(id);
-  return { folder, newName: name === null ? null : folderName(name) };
-}
+  if (!own || !parent || (await ancestry(parent.id)).length >= DOCUMENT_FOLDER_MAX_DEPTH) return existing(parent);
+  const recordName = await own.name(id);
+  if (recordName === null) return existing(parent);
 
-/** The record's folder, made in `parent`: a folder of its name there that is no one's becomes it; one that is another's gets this one a number. */
-async function makeRecordFolder(parent: Folder, column: RecordFolder['column'], name: string, id: number): Promise<Folder> {
-  const siblings = await getDb().selectFrom('document_folders').select(['id', 'uuid', 'name', 'default_key', ...RECORD_COLUMNS]).where('parent_id', '=', parent.id).execute();
+  // A folder of its name there that is no one's becomes it; one that is another's gives this one a number.
+  const name = folderName(recordName);
+  const siblings = await folders().select(['name', 'default_key', ...RECORD_COLUMNS]).where('parent_id', '=', parent.id).execute();
   const byName = new Map(siblings.map((folder) => [folder.name, folder]));
   const same = byName.get(name);
-  if (same && same.default_key === null && RECORD_COLUMNS.every((other) => same[other] === null)) {
-    await getDb().updateTable('document_folders').set({ [column]: id }).where('id', '=', same.id).execute();
-    return { id: same.id, uuid: same.uuid };
+  if (same && same.default_key === null && RECORD_COLUMNS.every((column) => same[column] === null)) {
+    return { folder: { id: same.id, uuid: same.uuid }, newName: null, adopt: true };
   }
   let free = name;
   for (let n = 2; byName.has(free); n++) free = folderName(name, ` (${n})`);
-  return getDb()
-    .insertInto('document_folders')
-    .values({ name: free, parent_id: parent.id, sort_order: nextPlaceIn(parent.id), [column]: id })
-    .returning(['id', 'uuid'])
-    .executeTakeFirstOrThrow();
+  return { folder: parent, newName: free, adopt: false };
 }
 
 /** The folder record `id` of `kind`'s upload goes in, its own made now if it has none yet. On the upload's transaction. */
 export async function defaultUploadFolder(kind: DocumentRecordKind, id: number): Promise<Folder | null> {
   const found = await findDefaultFolder(kind, id);
-  const own = RECORD_FOLDERS[kind];
-  if (!own || found.newName === null) return found.folder;
+  if (found.newName === null && !found.adopt) {
+    if (!found.folder) return null;
+    // Held to the end of the upload, so it can't be deleted under it; one deleted just now is looked for again.
+    if (await folders().where('id', '=', found.folder.id).forKeyShare().executeTakeFirst()) return found.folder;
+  }
   // Two first uploads at once: the second finds the first one's folder. The lock lasts while the
   // upload's files are written: a failed one leaves no empty folder.
   await lockFolderTree();
-  const { folder, newName } = await findDefaultFolder(kind, id);
-  return folder && newName !== null ? makeRecordFolder(folder, own.column, newName, id) : folder;
+  const { folder, newName, adopt } = await findDefaultFolder(kind, id);
+  const own = RECORD_FOLDERS[kind];
+  if (!own || !folder) return folder;
+  if (adopt) await getDb().updateTable('document_folders').set({ [own.column]: id }).where('id', '=', folder.id).execute();
+  if (newName === null) return folder;
+  return getDb()
+    .insertInto('document_folders')
+    .values({ name: newName, parent_id: folder.id, sort_order: nextPlaceIn(folder.id), [own.column]: id })
+    .returning(['id', 'uuid'])
+    .executeTakeFirstOrThrow();
 }
 
 /** Where record `id` of `kind`'s next upload goes, for its page to say (uploadFolderResponseSchema). */

@@ -114,8 +114,10 @@ export const accountFormData = (formData: AccountFormData, image: File | null): 
   if (formData.routing_number) {
     body.append('routing_number', formData.routing_number);
   }
-  // Always sent, so an emptied field clears the link.
-  body.append('statements_url', formData.statements_url ?? '');
+  // Sent empty too, which clears the link; left out where it is undefined, which keeps it.
+  if (formData.statements_url !== undefined) {
+    body.append('statements_url', formData.statements_url ?? '');
+  }
   if (image) {
     body.append('account_image', image);
   }

@@ -306,6 +306,8 @@ describe('EditAccountPage (react-hook-form)', () => {
     await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
     const { formData } = updateAccount.mock.calls[0][0] as { formData: FormData };
     expect(formData.get('hide_account')).toBe('true');
+    // Not the page's copy of the link: one saved elsewhere meanwhile stays.
+    expect(formData.has('statements_url')).toBe(false);
     expect(formData.get('is_active')).toBe('true');
     expect(await screen.findByRole('button', { name: 'Show account' })).toBeInTheDocument();
   });

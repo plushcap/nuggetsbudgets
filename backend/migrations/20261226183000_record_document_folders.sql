@@ -23,19 +23,22 @@ COMMENT ON COLUMN public.document_folders.budget_item_id IS 'The budget item who
 COMMENT ON COLUMN public.document_folders.account_id IS 'The account whose folder it is: where its documents go when an upload names no folder. Stays with the folder when it is renamed or moved; nulled when the account is deleted.';
 
 -- The Accounts folder, last among the top folders. A folder already called Accounts becomes it;
--- where another default folder has been renamed to that, the new one is Accounts 2.
+-- where another default folder has been renamed to that, the new one is Accounts 2, or the first
+-- number free.
 UPDATE public.document_folders
    SET default_key = 'accounts'
  WHERE parent_id IS NULL AND name = 'Accounts' AND default_key IS NULL;
 INSERT INTO public.document_folders (tenant_id, name, default_key, sort_order)
 SELECT t.id,
-       CASE WHEN EXISTS (SELECT 1 FROM public.document_folders f WHERE f.tenant_id = t.id AND f.parent_id IS NULL AND f.name = 'Accounts')
-            THEN 'Accounts 2' ELSE 'Accounts' END,
+       (SELECT names.name
+          FROM (SELECT n, CASE n WHEN 1 THEN 'Accounts' ELSE 'Accounts ' || n END AS name
+                  FROM generate_series(1, 1 + (SELECT count(*) FROM public.document_folders f WHERE f.tenant_id = t.id)) AS n) names
+         WHERE NOT EXISTS (SELECT 1 FROM public.document_folders f WHERE f.tenant_id = t.id AND f.parent_id IS NULL AND f.name = names.name)
+         ORDER BY names.n LIMIT 1),
        'accounts',
        COALESCE((SELECT max(f.sort_order) + 1 FROM public.document_folders f WHERE f.tenant_id = t.id AND f.parent_id IS NULL), 0)
   FROM public.tenants t
- WHERE NOT EXISTS (SELECT 1 FROM public.document_folders f WHERE f.tenant_id = t.id AND f.default_key = 'accounts')
-ON CONFLICT ON CONSTRAINT document_folders_name_key DO NOTHING;
+ WHERE NOT EXISTS (SELECT 1 FROM public.document_folders f WHERE f.tenant_id = t.id AND f.default_key = 'accounts');
 
 -- === DOWN ===
 
