@@ -416,6 +416,14 @@ async function withFacts(state: VestState, facts: StockVestUpdateBody, at: strin
   return next;
 }
 
+/** Holds the paychecks and events a body names before the grant's vests: deleting one takes it, then the vests that name it. */
+async function lockNamed(facts: readonly StockVestUpdateBody[]): Promise<void> {
+  const paychecks = facts.flatMap((vest) => vest.paycheck_uuid ?? []);
+  if (paychecks.length > 0) await getDb().selectFrom('paychecks').select('id').where('uuid', 'in', paychecks).orderBy('id').forKeyShare().execute();
+  const events = facts.flatMap((vest) => vest.holding_event_uuid ?? []);
+  if (events.length > 0) await getDb().selectFrom('holding_events').select('id').where('uuid', 'in', events).orderBy('id').forKeyShare().execute();
+}
+
 const isRecorded = (vest: VestState): boolean => vest.price !== null || vest.withheld !== null || vest.paycheck_id !== null || vest.holding_event_id !== null;
 
 /** Refuses vests the tables or the household's day don't allow: recorded before they happened or though forfeited, more withheld than vested, or linked to another person's paycheck or another stock's event. */
@@ -602,6 +610,7 @@ async function lockedGrant(uuid: string): Promise<{ id: number; person_id: numbe
  */
 export async function updateStockGrant(uuid: string, body: StockGrantBody, actor: StockGrantActor): Promise<StockGrantDetail> {
   const { id } = await lockedGrant(uuid);
+  await lockNamed(body.vests);
   const { columns, vests } = await prepareGrant(body, { id, vests: await storedVests(id) });
   const kept = vests.flatMap((vest) => vest.kept?.id ?? []);
   await getDb()
@@ -631,6 +640,7 @@ export async function updateStockVest(uuid: string, body: StockVestUpdateBody, a
   const found = await getDb().selectFrom('stock_vests as v').innerJoin('stock_grants as g', 'g.id', 'v.grant_id').select('g.uuid').where('v.uuid', '=', uuid).executeTakeFirst();
   if (!found) throw stockVestNotFound();
   const grant = await lockedGrant(found.uuid);
+  await lockNamed([body]);
   const vest = (await storedVests(grant.id)).find((candidate) => candidate.uuid === uuid.toLowerCase());
   if (!vest) throw stockVestNotFound();
   const state = await withFacts(vest.state, body, '');

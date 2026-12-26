@@ -11,7 +11,7 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import type { TenantRequest } from '../../middleware/tenant.js';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { TaxEstimator } from '../../services/taxFilings/estimate.js';
-import { paydaysToCome } from '../../services/taxFilings/pay.js';
+import { paydaysOf, paydaysToCome } from '../../services/taxFilings/pay.js';
 import { paidVestDays } from '../../services/taxFilings/records.js';
 import { readFilings } from '../../services/taxFilings/filingRows.js';
 
@@ -212,6 +212,20 @@ describe('paydaysToCome', () => {
     expect([left(12, 2026, '2026-01-01', '2026-12-01'), left(24, 2026, '2026-01-01', '2026-12-01', '2026-12-15')]).toEqual([0, 0]);
   });
 
+  it('doesn’t take the 3rd, moved back to the 1st, or a month’s end moved on for a job paid on the 1st', () => {
+    expect(left(12, 2026, '2026-05-01', '2026-11-03', '2026-12-03')).toBe(0);
+    expect(left(12, 2026, '2026-06-01', '2026-10-30', '2026-11-30')).toBe(1);
+    expect(left(12, 2026, '2026-01-02', '2026-12-01')).toBe(0);
+  });
+
+  it('keeps the larger of two checks closer than the job pays, and paydays that got smaller', () => {
+    const days = (perYear: number, ...checks: [string, number][]) => paydaysOf(checks.map(([day, cents]) => ({ day, cents })), perYear);
+    expect(days(24, ['2026-11-30', 5000], ['2026-12-02', 200], ['2026-12-15', 5000], ['2026-12-23', 1])).toEqual(['2026-11-30', '2026-12-15']);
+    expect(days(24, ['2026-11-30', 5000], ['2026-12-11', 4000], ['2026-12-15', 5000])).toEqual(['2026-11-30', '2026-12-15']);
+    expect(days(26, ['2026-10-09', 4000], ['2026-10-23', 1500], ['2026-11-06', 1500])).toEqual(['2026-10-09', '2026-10-23', '2026-11-06']);
+    expect(days(52, ['2026-12-10', 900], ['2026-12-17', 900])).toEqual(['2026-12-10', '2026-12-17']);
+  });
+
   it('counts a weekly or two-weekly year by its days', () => {
     // January 1, 2027 is a payday: paid the day before.
     expect([left(26, 2026, '2026-11-20', '2026-12-04'), left(26, 2026, '2026-12-18'), left(26, 2027, '2026-12-18')]).toEqual([2, 1, 26]);
@@ -221,7 +235,7 @@ describe('paydaysToCome', () => {
 });
 
 describe('paidVestDays', () => {
-  const paid = (vestDays: string[], stubDays: string[], linkedDays: string[] = []) => [...paidVestDays({ vestDays: new Set(vestDays), linkedDays: new Set(linkedDays), stubDays })].sort();
+  const paid = (vestDays: string[], stubDays: string[], linkedDays: string[] = []) => [...paidVestDays({ vestDays: new Set(vestDays), linkedDays: new Set(linkedDays), stubDays, today: '2026-10-01' })].sort();
 
   it('gives each stub the latest vest before it no other has', () => {
     // Paid at the month's end, a day before the next vest.
@@ -236,6 +250,9 @@ describe('paidVestDays', () => {
     expect(paid(['2026-05-15', '2026-05-21'], ['2026-05-29'])).toEqual(['2026-05-15', '2026-05-21']);
     expect(paid(['2026-05-15'], ['2026-05-14'])).toEqual(['2026-05-15']);
     expect(paid(['2026-05-15'], ['2026-05-01', '2026-07-01'])).toEqual([]);
+    // Still to come: only a stub of its day or after.
+    expect(paid(['2026-12-30'], ['2026-12-24'])).toEqual([]);
+    expect(paid(['2026-12-30'], ['2026-12-31'])).toEqual(['2026-12-30']);
   });
 });
 

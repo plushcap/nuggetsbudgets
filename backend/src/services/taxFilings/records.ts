@@ -85,19 +85,21 @@ interface JobVests {
   /** Those with a vest that names its paystub. */
   linkedDays: ReadonlySet<string>;
   stubDays: readonly string[];
+  today: string;
 }
 
 /**
  * The vest days of a job that a paystub on file pays: those linked to one, and for each other stub of
- * vest pay the latest day before it no stub has yet, with any just before that; with none, one just after it.
+ * vest pay the latest day before it no stub has yet, with any just before that; with none, one that
+ * has happened just after it.
  */
-export function paidVestDays({ vestDays, linkedDays, stubDays }: JobVests): Set<string> {
+export function paidVestDays({ vestDays, linkedDays, stubDays, today }: JobVests): Set<string> {
   const days = [...vestDays].sort();
   const paid = new Set(linkedDays);
   for (const stub of [...stubDays].sort()) {
     const open = days.filter((day) => !paid.has(day) && day >= addDays(stub, -VEST_STUB_DAYS.after));
     const latest = open.filter((day) => day <= stub).pop();
-    const after = open.find((day) => day > stub && day <= addDays(stub, VEST_STUB_DAYS.before));
+    const after = open.find((day) => day > stub && day <= today && day <= addDays(stub, VEST_STUB_DAYS.before));
     const pays = latest === undefined ? open.filter((day) => day === after) : open.filter((day) => day <= latest && day >= addDays(latest, -SAME_STUB_DAYS));
     for (const day of pays) paid.add(day);
   }
@@ -143,7 +145,7 @@ export async function vestsOutsidePay(year: number, today: string): Promise<Vest
     [...new Set(inYear.map(jobOf))].map((job) => {
       const vests = all.filter((row) => jobOf(row) === job);
       const linked = vests.filter((row) => row.linked);
-      return [job, paidVestDays({ vestDays: new Set(vests.map((row) => row.vest_date)), linkedDays: new Set(linked.map((row) => row.vest_date)), stubDays: stubs.filter((row) => jobOf(row) === job).map((row) => row.pay_date) })];
+      return [job, paidVestDays({ vestDays: new Set(vests.map((row) => row.vest_date)), linkedDays: new Set(linked.map((row) => row.vest_date)), stubDays: stubs.filter((row) => jobOf(row) === job).map((row) => row.pay_date), today })];
     }),
   );
   const rows = inYear.filter((row) => !paid.get(jobOf(row))?.has(row.vest_date));
