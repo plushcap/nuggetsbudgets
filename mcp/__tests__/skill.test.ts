@@ -24,10 +24,10 @@ const DEFINED = new Set(
 /** What the skills name that no definition does: the API's own fields and codes, each looked up in its code. */
 const FROM_THE_API = new Set(
   `CONTRIBUTION_CAPPED NO_ACTIVE_TENANT SPENDING_UNDERSTATED assigned_to budget_matching_confidence budget_matching_method
-  calculated_balance calculated_remaining close_first external_link external_transaction_id holdings_value import_balance
+  calculated_balance calculated_remaining close_first external_link external_transaction_id federal_rules_year holdings_value import_balance
   import_balance_date import_last_error_code import_last_sync imported_balance is_envelope_account is_held is_split_parent market_value netWorthPct never_recorded
   parent_transaction_id portfolioPct price_age_days record_ recurring_amount_varies require_zero_balance rolloverEnabled
-  rollover_target_ startingAmount unpriced_securities`.split(/\s+/)
+  rollover_target_ startingAmount state_rules_year unpriced_securities`.split(/\s+/)
 );
 
 describe('the skills that ship with the app', () => {
@@ -37,14 +37,17 @@ describe('the skills that ship with the app', () => {
       'classify-transactions',
       'clean-up-merchants',
       'explain-budget-numbers',
+      'file-documents',
       'import-paycheck',
       'ledger-basics',
       'manage-bills-and-envelopes',
       'nuggets-agent',
       'plan-retirement',
       'prepare-month-close',
+      'prepare-tax-filing',
       'reconcile-account',
       'record-investments',
+      'record-stock-grants',
       'review-investments',
     ]);
     for (const { frontmatter } of skills.entries) {

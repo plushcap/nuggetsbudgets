@@ -17,6 +17,7 @@ import {
 import type { z } from 'zod';
 import { createStockGrantRoutes, createStockVestRoutes } from '../stockGrants.js';
 import { createEmployersRoutes } from '../paychecks.js';
+import { createInvestmentsRoutes } from '../investments.js';
 import { createHouseholdPeopleRoutes } from '../retirement.js';
 import { rejectMalformedIds as ids } from '../../middleware/routeParams.js';
 import { answerError } from '../../utils/apiError.js';
@@ -105,6 +106,7 @@ describe('stock grant routes', () => {
     });
     app.use('/api/stock-grants', ids(createStockGrantRoutes()));
     app.use('/api/stock-vests', ids(createStockVestRoutes()));
+    app.use('/api/investments', createInvestmentsRoutes());
     app.use('/api/employers', ids(createEmployersRoutes()));
     app.use('/api/household-people', ids(createHouseholdPeopleRoutes()));
     app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => answerError(err, res));
@@ -254,6 +256,42 @@ describe('stock grant routes', () => {
       expect(refusal(await request(app).post('/api/stock-grants/last-day').send({ person_uuid: worker.uuid, employer_uuid: employer.uuid, last_day: day(-40) }))).toEqual([409, 'VEST_RECORDED']);
       expect(refusal(await request(app).post('/api/stock-grants/last-day').send({ person_uuid: missing, employer_uuid: employer.uuid, last_day: today }))).toEqual([400, 'INVALID_REFERENCE']);
     });
+  });
+
+  it('of another job once moved there, forfeits by that job’s last day', async () => {
+    const worker = await newPerson('Mover');
+    const at = { person_uuid: worker.uuid, vests: form().vests };
+    const { grant } = await create(at);
+    await create({ ...at, employer_uuid: elsewhere.uuid });
+    const lastDay = (employer_uuid: string, last_day: string) => request(app).post('/api/stock-grants/last-day').send({ person_uuid: worker.uuid, employer_uuid, last_day }).expect(200);
+    const put = async (over: object) => {
+      const vests = grant.vests.map(({ uuid, vest_date, shares }) => ({ uuid, vest_date, shares }));
+      const res = await request(app).put(`/api/stock-grants/${grant.uuid}`).send(form({ ...at, vests, ...over }));
+      return parsed(stockGrantDetailSchema, res).grant.vests.map((v) => v.status);
+    };
+    await lastDay(employer.uuid, day(10));
+    expect(await put({ employer_uuid: elsewhere.uuid })).toEqual(['vested', 'upcoming', 'upcoming']);
+    await lastDay(elsewhere.uuid, day(200));
+    expect(await put({ employer_uuid: elsewhere.uuid })).toEqual(['vested', 'upcoming', 'forfeited']);
+    expect(await put({ person_uuid: spouse.uuid })).toEqual(['vested', 'upcoming', 'upcoming']);
+  });
+
+  it('has the shares still to vest changed by a split of its stock', async () => {
+    const security = await newStock();
+    const { grant } = await create({ security_uuid: security.uuid, shares: '100' });
+    const split = (body: object) => request(app).post('/api/investments/corporate-actions/split').send({ security_uuid: security.uuid, ...body });
+    const now = async () => {
+      const { shares, vests } = (await read(grant.uuid)).grant;
+      return [shares, ...vests.map((v) => v.shares)];
+    };
+    // Entered today: a split of today or before is already in its statement’s shares.
+    await split({ action_date: day(-1), numerator: 2, denominator: 1 }).expect(201);
+    expect(await now()).toEqual([100, 10, 40, 30.5]);
+    await tenant.pool.query(`UPDATE stock_grants SET created_at = now() - interval '60 days' WHERE uuid = $1`, [grant.uuid]);
+    await split({ action_date: day(0), numerator: 4, denominator: 1, dry_run: true }).expect(200);
+    expect(await now()).toEqual([100, 10, 40, 30.5]);
+    await split({ action_date: day(0), numerator: 4, denominator: 1 }).expect(201);
+    expect(await now()).toEqual([100 + 3 * 70.5, 10, 160, 122]);
   });
 
   describe('what the estimates read', () => {

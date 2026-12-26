@@ -32,8 +32,8 @@ const NOT_ADVICE = 'The estimate is for planning: say so, never call it a return
 const CENTS = 'The estimate’s own figures (without_vests, with_vests) are whole cents; every other amount is written in full, 1250.00. ';
 
 const DETAIL =
-  'Answers the year: filing (how it files), returns (the federal and state ones recorded: extension or filed, with their main figures), payments, forms (status expected, received or not_needed; from_records: worked out from the paychecks, accounts and loans), estimate, attachments and suggested_documents (documents in the Taxes folders that look like the year’s: link_document puts one on it, kind tax_filing). ' +
-  'estimate (null for a year before the app’s tax tables): without_vests counts pay and the vests that have happened, and is the answer to lead with; with_vests adds the year’s vests still to come (null with none), which aren’t the household’s until they happen; vests says how much of their federal tax withholding won’t cover (federal_gap); jobs each job’s pay and where it is from; lines every other figure with its source (entered: typed for the year; records; last_year; none: counted as 0) and instead_of, what the records come to where a typed one is used. A refund below 0 is owed. underpayment short means a penalty is likely. ' +
+  'Answers the year: filing (how it files, and amounts, the figures typed for it by line), returns (the federal and state ones recorded: extension or filed, with their main figures), payments, forms (status expected, received or not_needed; from_records: worked out from the paychecks, accounts and loans), estimate, attachments and suggested_documents (documents in the Taxes folders that look like the year’s: link_document puts one on it, kind tax_filing). ' +
+  'estimate (null for a year before the app’s tax tables): without_vests counts pay and the vests that have happened (one whose paystub isn’t in yet too, at its price), and is the answer to lead with; with_vests adds the year’s vests still to come (null with none), which aren’t the household’s until they happen; vests says how much of their federal tax withholding won’t cover (federal_gap); jobs each job’s pay and where it is from; lines every other figure with its source (entered: typed for the year; records; last_year; none: counted as 0) and instead_of, what the records come to where a typed one is used. A refund below 0 is owed. underpayment short means a penalty is likely. ' +
   CENTS;
 
 const amounts = z
@@ -91,7 +91,7 @@ export const TAX_FILING_TOOLS = defineTools({ untrustedFields: TAX_FILING_UNTRUS
     name: 'update_tax_filing',
     title: 'Replace a tax filing’s figures',
     description:
-      'Replace how a tax year files and every figure typed for it, by its uuid: send all of them, from get_tax_filing with your changes. The typed figures are the estimate’s lines whose source is entered; one left out goes back to what the records show. Its returns, payments, forms and documents aren’t touched. ' + DETAIL,
+      'Replace how a tax year files and every figure typed for it, by its uuid: send all of them, from get_tax_filing with your changes. The typed figures are filing.amounts; one left out goes back to what the records show. Its returns, payments, forms and documents aren’t touched. ' + DETAIL,
     inputSchema: { uuid, ...settings },
     destructive: true,
     level: 3,

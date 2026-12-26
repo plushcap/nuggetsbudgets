@@ -4,6 +4,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { answerProblem, taxFilingDeletedSchema, taxFilingDetailSchema, taxFilingListSchema, taxPaymentCandidatesSchema, type TaxFilingDetail, type TaxLine } from '@nuggets/shared';
 import type { z } from 'zod';
 import { createTaxFilingRoutes } from '../taxFilings.js';
+import { createHouseholdPeopleRoutes } from '../retirement.js';
 import { rejectMalformedIds as ids } from '../../middleware/routeParams.js';
 import { answerError } from '../../utils/apiError.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
@@ -36,6 +37,7 @@ const appFor = (tenant: TestTenant): Express => {
     next();
   });
   app.use('/api/tax-filings', ids(createTaxFilingRoutes()));
+  app.use('/api/household-people', ids(createHouseholdPeopleRoutes()));
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => answerError(err, res));
   return app;
 };
@@ -82,8 +84,9 @@ describe('tax filing routes', () => {
   it('begins a year once, changes it whole and deletes it', async () => {
     const made = await create({ filing_status: 'single', person_uuid: person.uuid, state: 'sc', children: 2, notes: ' ask about the credit ', amounts: { interest: '12.50', long_term_gains: -300 } });
     expect(made.filing).toMatchObject({ filing_status: 'single', person: { uuid: person.uuid, name: 'Alex' }, state: 'SC', children: 2, notes: 'ask about the credit' });
-    // A year before the app's tax tables has no estimate.
+    // A year before the app's tax tables has no estimate, but still its typed figures.
     expect(made.estimate).toBeNull();
+    expect(made.filing.amounts).toEqual({ interest: 12.5, long_term_gains: -300 });
     const again = await request(app).post('/api/tax-filings').send({ tax_year: made.filing.tax_year, filing_status: 'married' });
     expect([...refusal(again), again.body.uuid]).toEqual([409, 'TAX_YEAR_EXISTS', made.filing.uuid]);
 
@@ -149,6 +152,14 @@ describe('tax filing routes', () => {
     await send('put', `${filing.uuid}/forms`, { uuid: plan.uuid, form: '1095', issuer: 'Health plan', status: 'not_needed' });
     await send('delete', `${filing.uuid}/forms/${marked.forms.find((f) => f.form === '1099-INT')!.uuid}`);
     expect(await forms()).toEqual([['W-2', 'Made-up Co', 'received', true], ['1099-INT', 'Rainy day', 'expected', true], ['1095', 'Health plan', 'not_needed', false]]);
+  });
+
+  it('keeps its person from being deleted', async () => {
+    const alone = await one(tenant, `INSERT INTO household_people (name, birth_date, relationship) VALUES ('Robin', '1990-01-01', 'other') RETURNING id, uuid`);
+    const { filing } = await create({ filing_status: 'single', person_uuid: alone.uuid });
+    expect(refusal(await request(app).delete(`/api/household-people/${alone.uuid}`))).toEqual([409, 'PERSON_HAS_TAX_FILINGS']);
+    await request(app).delete(`/api/tax-filings/${filing.uuid}`).expect(200);
+    await request(app).delete(`/api/household-people/${alone.uuid}`).expect(200);
   });
 
   it('suggests the year’s documents in Taxes that aren’t on it', async () => {
@@ -220,7 +231,7 @@ describe('the estimate, on 2026-12-26', () => {
       await one(tenant, `INSERT INTO tax_filings (tax_year, filing_status, state) VALUES (2027, 'married', 'SC') RETURNING id, uuid`),
     ];
     await tenant.pool.query(`INSERT INTO tax_filing_amounts (tax_filing_id, line, amount) VALUES ($1, 'property_taxes', 3000), ($1, 'dividends', 900)`, [filings[0]!.id]);
-    await tenant.pool.query(`INSERT INTO tax_payments (tax_filing_id, jurisdiction, kind, paid_on, amount) VALUES ($1, 'federal', 'estimated', '2026-09-15', 100), ($1, 'federal', 'balance', '2027-04-10', 77)`, [filings[0]!.id]);
+    await tenant.pool.query(`INSERT INTO tax_payments (tax_filing_id, jurisdiction, kind, paid_on, amount) VALUES ($1, 'federal', 'estimated', '2026-09-15', 100), ($1, 'federal', 'balance', '2027-04-10', 77), ($1, 'federal', 'extension', '2027-04-10', 50)`, [filings[0]!.id]);
     const brokerage = await one(tenant, `INSERT INTO accounts (name, type, account_type, account_group) VALUES ('Brokerage', 'Asset', 'investment', 'other') RETURNING id, uuid`);
     const roth = await one(tenant, `INSERT INTO accounts (name, type, account_type, account_group, tax_treatment) VALUES ('Roth', 'Asset', 'investment', 'other', 'roth') RETURNING id, uuid`);
     const stock = await one(tenant, `INSERT INTO securities (ticker, name) VALUES ('MADE', 'Made-up Co') RETURNING id, uuid`);
@@ -240,7 +251,8 @@ describe('the estimate, on 2026-12-26', () => {
     expect(answer.jobs).toEqual([
       { person: { uuid: person.uuid, name: 'Alex' }, employer: { uuid: employer.uuid, name: 'Made-up Co' }, source: 'paychecks', wages: 37000.01, federal_withheld: 5800, state_withheld: 1200, paychecks_to_come: 1 },
     ]);
-    expect(answer.without_vests.paid).toBe(590000);
+    // The $100 estimated and the $50 with the extension; not the balance.
+    expect(answer.without_vests.paid).toBe(595000);
     expect([answer.vests, answer.with_vests]).toEqual([null, null]);
   });
 
@@ -260,6 +272,35 @@ describe('the estimate, on 2026-12-26', () => {
     expect(line(answer, 'property_taxes')).toMatchObject({ amount: 3000, source: 'last_year' });
     expect(line(answer, 'prior_year_tax')).toMatchObject({ source: 'last_year', amount: (await estimate(2026)).without_vests.total_tax / 100 });
     expect(answer).toMatchObject({ federal_rules_year: 2027, state_rules_year: 2026 });
+  });
+
+  it('counts a vest that has happened before its paystub is in, at its price', async () => {
+    // Nine weeks before the paystub that has a vest: its own isn’t in.
+    const vest = await one(tenant, `INSERT INTO stock_vests (grant_id, vest_date, shares) SELECT id, '2026-10-12', 10 FROM stock_grants RETURNING id, uuid`);
+    const counted = async () => {
+      const answer = await estimate(2026);
+      expect(answer.vests).toBeNull();
+      return [answer.without_vests.wages / 100, answer.jobs[0]!.federal_withheld];
+    };
+    // At $90, the lower of the latest and the median, then at the price recorded; 22% of it withheld.
+    expect(await counted()).toEqual([37900.01, 5998]);
+    await tenant.pool.query('UPDATE stock_vests SET price_per_share = 95 WHERE id = $1', [vest.id]);
+    expect(await counted()).toEqual([37950.01, 6009]);
+    await tenant.pool.query(`UPDATE stock_vests SET paycheck_id = (SELECT id FROM paychecks WHERE pay_date = '2026-10-15') WHERE id = $1`, [vest.id]);
+    expect(await counted()).toEqual([37000.01, 5800]);
+    await tenant.pool.query('DELETE FROM stock_vests WHERE id = $1', [vest.id]);
+  });
+
+  it('counts a paystub entered before its payday once', async () => {
+    const before = await estimate(2026);
+    await pay('2026-12-31', regular);
+    const after = await estimate(2026);
+    expect(after.jobs[0]).toMatchObject({ wages: before.jobs[0]!.wages, paychecks_to_come: 0 });
+    await tenant.pool.query(`DELETE FROM paychecks WHERE pay_date = '2026-12-31'`);
+    await pay('2027-01-15', regular);
+    const next = await estimate(2027);
+    expect(next.jobs[0]).toMatchObject({ wages: 108000, paychecks_to_come: 23 });
+    await tenant.pool.query(`DELETE FROM paychecks WHERE pay_date = '2027-01-15'`);
   });
 
   it('counts a W-2 instead of the paychecks once it is in', async () => {

@@ -14,9 +14,9 @@ import {
   type StockWithholding,
 } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
-import { appToday } from '../../utils/appDate.js';
+import { appTimezone, appToday } from '../../utils/appDate.js';
 import { addDays } from '../../utils/calendarDate.js';
-import { PER_SHARE, SHARES, numericUnits, perShareText, requestUnits, shareText, shareValueToCents, unitsToNumber } from '../../utils/decimal.js';
+import { PER_SHARE, SHARES, assertFits, divRound, numericUnits, perShareText, requestUnits, shareText, shareValueToCents, unitsToNumber } from '../../utils/decimal.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
 import { violates } from '../../utils/errors.js';
 import { createLogger } from '../../utils/logger.js';
@@ -500,9 +500,9 @@ async function prepareVests(body: StockGrantBody, stored: readonly StoredVest[],
     const kept = vest.uuid === undefined ? undefined : byUuid.get(vest.uuid.toLowerCase());
     if (vest.uuid !== undefined && !kept) throw invalidReference(`${at}uuid`, 'vest of this grant');
     if (kept) byUuid.delete(kept.uuid);
-    const before: VestState = kept?.state ?? { vest_date: vest.vest_date, shares: 0n, price: null, withheld: null, forfeited_on: lastDay, paycheck_id: null, holding_event_id: null };
-    // Moved to the last day worked or before, it did vest.
-    const forfeited = before.forfeited_on !== null && before.forfeited_on < vest.vest_date ? before.forfeited_on : null;
+    const before: VestState = kept?.state ?? { vest_date: vest.vest_date, shares: 0n, price: null, withheld: null, forfeited_on: null, paycheck_id: null, holding_event_id: null };
+    // By the last day at the job the grant is of now: one moved to that day or before did vest.
+    const forfeited = lastDay !== null && lastDay < vest.vest_date ? lastDay : null;
     const state = { ...before, vest_date: vest.vest_date, shares: requestUnits(vest.shares, `${at}shares`, SHARES), forfeited_on: forfeited };
     prepared.push({ kept: kept ?? null, state: await withFacts(state, vest, at) });
   }
@@ -658,4 +658,42 @@ export async function setLastDay(body: { person_uuid: string; employer_uuid: str
   const forfeited = Number(result.numUpdatedRows);
   logger.info({ personId: person.id, employerId: employer.id, forfeited }, 'Stock vests forfeited by a last day');
   return { forfeited };
+}
+
+/** Holds a stock's grants to split them (splitUpcomingVests), before its own row: a grant's write takes its grant, then its stock. */
+export async function lockGrantsOf(securityUuid: string): Promise<void> {
+  await sql`SELECT g.id FROM stock_grants g JOIN securities s ON s.id = g.security_id WHERE s.uuid = ${securityUuid} ORDER BY g.id FOR UPDATE OF g`.execute(getDb());
+}
+
+/**
+ * A stock split of a security, dated `date`, applied to the shares still to vest on or after it in
+ * the grants entered before it: the employer changes them by the same ratio, and the closes since are
+ * of the new shares. One entered on that day or later has the shares its statement shows then. A vest
+ * recorded as having happened keeps what was recorded. The caller holds the security's row.
+ */
+export async function splitUpcomingVests(securityId: number, date: string, numerator: bigint, denominator: bigint): Promise<number> {
+  const zone = await appTimezone();
+  const { rows } = await sql<{ id: number; shares: string }>`
+    SELECT id, shares FROM stock_grants
+     WHERE security_id = ${securityId} AND (created_at AT TIME ZONE ${zone})::date < ${date}::date
+     ORDER BY id FOR UPDATE
+  `.execute(getDb());
+  let changed = 0;
+  for (const grant of rows) {
+    const vests = (await storedVests(grant.id)).filter((vest) => vest.state.vest_date >= date && !isRecorded(vest.state));
+    let added = 0n;
+    for (const vest of vests) {
+      const after = divRound(vest.state.shares * numerator, denominator);
+      const next = after > 0n ? after : 1n; // a vest has some shares, however small a reverse split leaves it
+      assertFits(next, SHARES, 'A vest\'s shares after the split');
+      added += next - vest.state.shares;
+      await getDb().updateTable('stock_vests').set({ shares: shareText(next) }).where('id', '=', vest.id).execute();
+    }
+    if (vests.length === 0) continue;
+    const total = shares(grant.shares) + added;
+    assertFits(total, SHARES, 'A grant\'s shares after the split');
+    await getDb().updateTable('stock_grants').set({ shares: shareText(total) }).where('id', '=', grant.id).execute();
+    changed += vests.length;
+  }
+  return changed;
 }

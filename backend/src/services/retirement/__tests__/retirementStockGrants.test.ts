@@ -204,6 +204,13 @@ describe('a layoff in a plan', () => {
     expect(yearOf(laidOff({ next_salary: '0' }), 2028).income.salary_cents).toBe(6_000_000);
   });
 
+  it('pays the severance of someone laid off as they retire', () => {
+    // Alex retires at 48, in January 2028, and is laid off on the last day of 2027.
+    const people = [alex({ retirement_age_months: 48 * 12 }), sam()];
+    const pay = (m: RetirementModel) => yearOf(m, 2027).income.salary_cents + yearOf(m, 2028).income.salary_cents;
+    expect(pay(laidOff({ last_day: '2027-12-31', severance: '10000', next_salary: '0' }, { people })) - pay(household({}, { people }))).toBe(1_000_000);
+  });
+
   it('is nothing while it is off, or without a person or a day', () => {
     const as = projectRetirement(household());
     expect(projectRetirement(laidOff({ enabled: false }))).toEqual(as);

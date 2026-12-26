@@ -380,6 +380,8 @@ export const taxFilingDetailSchema = z.object({
     filers_65: z.number().int(),
     children: z.number().int(),
     notes: z.string().nullable(),
+    /** The figures typed for the year, by line. */
+    amounts: z.partialRecord(taxLine, responseAmount),
     created_at: instant,
     updated_at: instant,
   }),

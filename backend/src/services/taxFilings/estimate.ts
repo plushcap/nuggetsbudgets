@@ -15,7 +15,7 @@ import {
 import { centsToNumber } from '../../utils/money.js';
 import type { FilingRow } from './filingRows.js';
 import { emptyJobYear, payOfYears, peopleOn, type JobYear, type TaxPerson } from './pay.js';
-import { recordedLines, vestsToCome, type VestToCome } from './records.js';
+import { recordedLines, vestsOutsidePay, type VestOutsidePay } from './records.js';
 
 /**
  * A filing's tax estimate: its input gathered from what was typed for the year, the ledger's records
@@ -30,7 +30,8 @@ type Line = { cents: number; source: TaxEstimateLine['source']; insteadOf: numbe
 interface YearInputs {
   filing: FilingRow;
   jobs: JobYear[];
-  vests: VestToCome[];
+  /** Still to come. */
+  vests: VestOutsidePay[];
   lines: Record<TaxLine, Line>;
 }
 
@@ -59,8 +60,11 @@ export class TaxEstimator {
   private async read(filing: FilingRow): Promise<YearInputs> {
     const year = filing.tax_year;
     const counted = peopleOn(this.people, filing.person?.id ?? null);
-    const jobs = (await payOfYears([year], counted, this.today)).get(year) ?? [];
-    const vests = (await vestsToCome(year, this.today)).filter((vest) => counted.some((person) => person.id === vest.personId));
+    const paid = (await payOfYears([year], counted, this.today)).get(year) ?? [];
+    const uncounted = (await vestsOutsidePay(year, this.today)).filter((vest) => counted.some((person) => person.id === vest.person.id));
+    // One that has happened is pay already, though its paystub isn't in yet.
+    const { jobs } = vestPay({ filing, jobs: paid }, uncounted.filter((vest) => vest.happened).flatMap(pricedVest));
+    const vests = uncounted.filter((vest) => !vest.happened);
     const recorded = await recordedLines(year, this.today);
     const before = this.filingOf(year - 1);
     const carried = before && year > Number(this.today.slice(0, 4)) ? (await this.inputsOf(before)).lines : null;
@@ -93,7 +97,7 @@ export class TaxEstimator {
     if (filing.tax_year < TAX_ESTIMATE_FIRST_YEAR) return null;
     const inputs = await this.inputsOf(filing);
     const without = estimateTax(inputFor(inputs));
-    const priced = inputs.vests.flatMap((vest) => (vest.cents === null ? [] : [{ ...vest, cents: vest.cents }]));
+    const priced = inputs.vests.flatMap(pricedVest);
     let withVests: TaxEstimate | null = null;
     let vests: TaxEstimateAnswer['vests'] = null;
     if (inputs.vests.length > 0) {
@@ -135,18 +139,20 @@ export class TaxEstimator {
   }
 }
 
-/** The jobs with the year's vests to come paid by them, and what their employers hold back of it. */
-function vestPay(inputs: YearInputs, vests: readonly (VestToCome & { cents: number })[]): { jobs: JobYear[]; federal: number; state: number } {
+type PricedVest = VestOutsidePay & { cents: number };
+const pricedVest = (vest: VestOutsidePay): PricedVest[] => (vest.cents === null ? [] : [{ ...vest, cents: vest.cents }]);
+
+/** The jobs with `vests` paid by them, and what their employers hold back of it. */
+function vestPay(inputs: Pick<YearInputs, 'filing' | 'jobs'>, vests: readonly PricedVest[]): { jobs: JobYear[]; federal: number; state: number } {
   const { filing } = inputs;
   const method = stateMethod(filing.state, filing.state_rate_percent);
   const stateRate = method === 'rules' ? (STATE_TAX_RULES[filing.state ?? '']?.supplemental_rate ?? 0) : method === 'rate' ? (filing.state_rate_percent ?? 0) / 100 : 0;
   const jobs = inputs.jobs.map((job) => ({ ...job }));
   const totals = { federal: 0, state: 0 };
   for (const vest of vests) {
-    let job = jobs.find((one) => one.person.id === vest.personId && one.employer.uuid === vest.employerUuid);
+    let job = jobs.find((one) => one.person.id === vest.person.id && one.employer.uuid === vest.employer.uuid);
     if (!job) {
-      // An employer with no pay in the year yet. The answer's jobs don't list it: only the figures are used.
-      job = emptyJobYear({ id: vest.personId, uuid: '', name: '' }, { uuid: vest.employerUuid, name: '' });
+      job = emptyJobYear(vest.person, vest.employer);
       jobs.push(job);
     }
     const federal = supplementalWithholding(vest.cents, job.supplemental);
@@ -165,9 +171,8 @@ function vestPay(inputs: YearInputs, vests: readonly (VestToCome & { cents: numb
 function inputFor({ filing, jobs, lines }: Pick<YearInputs, 'filing' | 'jobs' | 'lines'>): TaxEstimateInput {
   const amount = (line: TaxLine): number => lines[line].cents;
   const known = (line: TaxLine): number | null => (lines[line].source === 'none' ? null : lines[line].cents);
-  /** Paid in before the return: not the balance sent with it, nor a refund. */
-  const paidIn = (jurisdiction: 'federal' | 'state'): number =>
-    sum(filing.payments.filter((payment) => payment.jurisdiction === jurisdiction && (payment.kind === 'estimated' || payment.kind === 'extension')).map((payment) => payment.cents));
+  const paid = (jurisdiction: 'federal' | 'state', kind: 'estimated' | 'extension'): number =>
+    sum(filing.payments.filter((payment) => payment.jurisdiction === jurisdiction && payment.kind === kind).map((payment) => payment.cents));
   return {
     year: filing.tax_year,
     status: filing.filing_status,
@@ -193,8 +198,10 @@ function inputFor({ filing, jobs, lines }: Pick<YearInputs, 'filing' | 'jobs' | 
     state_credits: amount('state_credits'),
     federal_withheld: sum(jobs.map((job) => job.federalWithheld)) + amount('other_federal_withheld'),
     state_withheld: sum(jobs.map((job) => job.stateWithheld)) + amount('other_state_withheld'),
-    federal_payments: paidIn('federal'),
-    state_payments: paidIn('state'),
+    // Paid before the return: not the balance sent with it, nor a refund.
+    federal_payments: paid('federal', 'estimated'),
+    federal_late_payments: paid('federal', 'extension'),
+    state_payments: paid('state', 'estimated') + paid('state', 'extension'),
     prior_year_tax: known('prior_year_tax'),
     prior_year_agi: known('prior_year_agi'),
   };

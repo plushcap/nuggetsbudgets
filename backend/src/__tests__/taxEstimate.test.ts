@@ -30,6 +30,7 @@ const input = (overrides: Partial<TaxEstimateInput> = {}): TaxEstimateInput => (
   federal_withheld: 0,
   state_withheld: 0,
   federal_payments: 0,
+  federal_late_payments: 0,
   state_payments: 0,
   prior_year_tax: null,
   prior_year_agi: null,
@@ -100,6 +101,9 @@ describe('estimateTax', () => {
     expect(check(12_000, null, null)).toMatchObject({ status: 'unknown', needed: $(13_806) });
     expect(check(12_000, 11_500, 140_000)).toMatchObject({ status: 'safe', needed: $(11_500) });
     expect(check(12_000, 11_500, 160_000)).toMatchObject({ status: 'short', needed: $(12_650) });
+    // Sent with an extension: toward the tax, but after the year the check is of.
+    const late = estimateTax(input({ jobs, federal_withheld: $(12_000), federal_late_payments: $(5_000) }));
+    expect(late).toMatchObject({ paid: $(17_000), underpayment: { status: 'unknown', needed: $(13_806) } });
   });
 });
 

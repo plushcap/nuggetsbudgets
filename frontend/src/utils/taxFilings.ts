@@ -131,13 +131,10 @@ const settingsBoxes = (settings: Omit<TaxFilingList['defaults'], 'person_uuid'>,
 /** The form of a year not begun: the household's settings, no figures typed. */
 export const newFilingForm = (defaults: TaxFilingList['defaults']): TaxFilingFormData => ({ ...createDefaultTaxFilingForm(), ...settingsBoxes(defaults, defaults.person_uuid) });
 
-export const filingFormFrom = ({ filing, estimate }: TaxFilingDetail): TaxFilingFormData => ({
+export const filingFormFrom = ({ filing }: TaxFilingDetail): TaxFilingFormData => ({
   ...settingsBoxes(filing, filing.person?.uuid ?? null),
   notes: filing.notes ?? '',
-  amounts: {
-    ...createDefaultTaxFilingForm().amounts,
-    ...Object.fromEntries((estimate?.lines ?? []).filter((line) => line.source === 'entered').map((line) => [line.line, line.amount])),
-  },
+  amounts: { ...createDefaultTaxFilingForm().amounts, ...filing.amounts },
 });
 
 /** The request a form makes: a box left empty isn't sent, so the records' figure counts. */

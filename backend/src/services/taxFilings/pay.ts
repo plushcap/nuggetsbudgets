@@ -50,7 +50,7 @@ export const emptyJobYear = (person: JobYear['person'], employer: JobYear['emplo
 const RECENT_PAYDAYS = 3;
 
 interface Payday {
-  /** The job's latest regular payday. */
+  /** The job's latest regular payday on file: one entered ahead of its day too, so it isn't counted again as one to come. */
   last: string;
   wages: number;
   medicareWages: number;
@@ -75,7 +75,7 @@ async function typicalPaydays(today: string): Promise<Map<string, Payday>> {
         JOIN paycheck_line_items l ON l.paycheck_id = p.id
         JOIN paycheck_categories c ON c.id = l.category_id
         JOIN paycheck_categories g ON g.id = c.parent_id
-       WHERE p.pay_date > ${addMonths(today, -12)}::date AND p.pay_date <= ${today}::date
+       WHERE p.pay_date > ${addMonths(today, -12)}::date
        GROUP BY p.id, e.uuid
       HAVING bool_or(c.counts_as = ${counts.regular_pay})
     ), ranked AS (
@@ -158,7 +158,7 @@ export async function payOfYears(years: readonly number[], people: readonly TaxP
           const payday = typical.get(key);
           const had = jobs.get(key);
           if (!job.current || job.paychecks_a_year === null || !payday || had?.source === 'w2') continue;
-          const toCome = year === thisYear ? paydaysToCome(payday.last, job.paychecks_a_year, year) : job.paychecks_a_year;
+          const toCome = year === thisYear || payday.last >= `${year}-01-01` ? paydaysToCome(payday.last, job.paychecks_a_year, year) : job.paychecks_a_year;
           const start = had ?? emptyJobYear({ id: person.id, uuid: person.uuid, name: person.name }, { uuid: job.employer.uuid, name: job.employer.name });
           jobs.set(key, {
             ...start,
