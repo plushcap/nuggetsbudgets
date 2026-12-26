@@ -38,6 +38,10 @@ export function websiteUrlProblem(text: string): WebsiteUrlResult {
   if (url.username || url.password) {
     return { url: null, problem: 'A website address can’t have a user name or password in it.' };
   }
+  // What is stored is the parsed address, longer than the text: the scheme added, letters encoded.
+  if (url.href.length > MAX_WEBSITE_URL_LENGTH) {
+    return { url: null, problem: `A website can be up to ${MAX_WEBSITE_URL_LENGTH} characters.` };
+  }
   const bareOrigin = url.pathname === '/' && !url.search && !url.hash && !trimmed.endsWith('/');
   return { url: bareOrigin ? url.href.slice(0, -1) : url.href, problem: null };
 }
