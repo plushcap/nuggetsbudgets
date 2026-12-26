@@ -6,7 +6,7 @@ import { Route, Routes } from 'react-router-dom';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { apiError, mockApi, type ApiRoute } from '../../test/apiServer';
 import { pinTimeZone } from '../../test/timeZone';
-import { uuidFor } from '../../test/fixtures';
+import { UPLOADS_TO_TOP, uuidFor } from '../../test/fixtures';
 import { category, categoryAt, defaultTree, employer, groupOf, lineItem, paycheck, person } from '../../test/paycheckFixtures';
 import { closedPayYearOf, openPayYearRoute, payYearClosedAnswer, payYearSummary } from '../../test/payYearFixtures';
 import PaycheckDetailPage from '../PaycheckDetailPage';
@@ -62,7 +62,7 @@ const show = (routes: Record<string, ApiRoute> = {}) => {
     'GET /documents/folders': { folders: [], unfiled: 0, total: 0 },
     'GET /settings/general': [],
     'GET /paychecks/:uuid': record,
-    'GET /paychecks/:uuid/attachments': { attachments: [doc] },
+    'GET /paychecks/:uuid/attachments': { attachments: [doc], upload_folder: UPLOADS_TO_TOP },
     'GET /pay-years/:personUuid/:year': openPayYearRoute(robin),
     ...routes,
   });
@@ -152,7 +152,7 @@ describe('A paycheck', () => {
   it('says when its documents didn’t load, rather than that it has none, and tries again', async () => {
     const user = userEvent.setup();
     let failing = true;
-    show({ 'GET /paychecks/:uuid/attachments': () => (failing ? apiError(500, 'Internal server error', 'INTERNAL_ERROR') : { attachments: [doc] }) });
+    show({ 'GET /paychecks/:uuid/attachments': () => (failing ? apiError(500, 'Internal server error', 'INTERNAL_ERROR') : { attachments: [doc], upload_folder: UPLOADS_TO_TOP }) });
     const card = within((await screen.findByRole('heading', { level: 3, name: 'Documents' })).closest('.rt-Card') as HTMLElement);
     expect(await card.findByText('The documents didn’t load')).toBeInTheDocument();
     expect(card.getByText('Unavailable')).toBeInTheDocument();
@@ -216,7 +216,7 @@ describe('A paycheck', () => {
   });
 
   it('says it isn’t there for a 404', async () => {
-    show({ 'GET /paychecks/:uuid': apiError(404, 'Paycheck not found', 'PAYCHECK_NOT_FOUND'), 'GET /paychecks/:uuid/attachments': { attachments: [] } });
+    show({ 'GET /paychecks/:uuid': apiError(404, 'Paycheck not found', 'PAYCHECK_NOT_FOUND'), 'GET /paychecks/:uuid/attachments': { attachments: [], upload_folder: UPLOADS_TO_TOP } });
     expect(await screen.findByRole('heading', { level: 1, name: 'Paycheck not found' })).toBeInTheDocument();
   });
 });

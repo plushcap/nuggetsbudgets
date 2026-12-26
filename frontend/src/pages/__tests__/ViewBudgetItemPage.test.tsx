@@ -6,7 +6,7 @@ import { Theme } from '@radix-ui/themes';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { makeTestQueryClient } from '../../test/renderWithProviders';
 import { mockApi } from '../../test/apiServer';
-import { uuidFor } from '../../test/fixtures';
+import { UPLOADS_TO_TOP, uuidFor } from '../../test/fixtures';
 import { formatCalendarDate, todayLocal } from '../../utils/dateUtils';
 import ViewBudgetItemPage from '../ViewBudgetItemPage';
 
@@ -77,7 +77,7 @@ vi.mock('@nivo/line', () => ({
 
 /** What the page still asks the API for: its documents and the settings. */
 const quietRoutes = {
-  'GET /budget-items/:uuid/attachments': { attachments: [] },
+  'GET /budget-items/:uuid/attachments': { attachments: [], upload_folder: UPLOADS_TO_TOP },
   'GET /documents/folders': { folders: [], unfiled: 0, total: 0 },
   'GET /settings/general': [],
 };
@@ -512,7 +512,7 @@ describe('ViewBudgetItemPage documents', () => {
     Object.assign(item, { uuid: itemUuid });
     const api = mockApi({
       ...quietRoutes,
-      'GET /budget-items/:uuid/attachments': { attachments },
+      'GET /budget-items/:uuid/attachments': { attachments, upload_folder: UPLOADS_TO_TOP },
       'POST /budget-items/:uuid/attachments': { status: 201, body: { attachments: [] } },
     });
     render(page(itemUuid));

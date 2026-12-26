@@ -180,6 +180,15 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   item's transactions are listed there too, each with a link to its transaction; one on both the
   item and a transaction is listed once. Merging an item into another moves its documents too.
   A record's Documents card, of any kind, lists its first 10 files, with a button for the rest.
+- **Each account and budget item has its own documents folder.** A file dropped on an account's
+  page now goes in a new **Accounts** folder, in a folder for that account, named with its number's
+  last four digits and its name (Accounts › ••1009 Everyday Checking) and made at its first upload.
+  A budget item's go in a folder named after it in **Bills**. The page says where an upload will
+  go, and you can still pick another folder. Rename or move one of these folders and its uploads
+  keep going there. Documents already in Bank Statements or Bills stay there.
+- **Statements links on accounts.** Save the page of the bank's site where an account's statements
+  are downloaded (Edit account, **Statements page**), and a **Statements** button opens it in a
+  new tab from the Accounts list and the account's page. The accounts export has it too.
 - **Arrange the document folders.** Drag a folder by its row on the Documents page: drop it on
   another folder's top or bottom edge to put it above or below, on its middle to put it inside,
   or on **Not in a folder** to bring it to the top level. Each folder's menu also has **Move up**,

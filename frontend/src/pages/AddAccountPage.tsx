@@ -82,6 +82,10 @@ const AddAccountPage: React.FC = () => {
         formDataToSend.append('routing_number', formData.routing_number);
       }
 
+      if (formData.statements_url) {
+        formDataToSend.append('statements_url', formData.statements_url);
+      }
+
       if (image.file) {
         formDataToSend.append('account_image', image.file);
       }

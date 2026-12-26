@@ -179,6 +179,10 @@ export interface Accounts {
   retirement_facts_updated_by_user_id: number | null;
   routing_number: string | null;
   simplefin_connection_id: number | null;
+  /**
+   * The bank's page to download the account's statements from.
+   */
+  statements_url: string | null;
   subtype: string | null;
   /**
    * For a mixed account (tax_treatment mixed, and only then): the balance by treatment, in percent, {"traditional": 55, "roth": 35, "taxable": 10} (taxSplitSchema in @nuggets/shared: summing to 100, two parts or more).
@@ -774,6 +778,14 @@ export interface DividendRecords {
 }
 
 export interface DocumentFolders {
+  /**
+   * The account whose folder it is: where its documents go when an upload names no folder. Stays with the folder when it is renamed or moved; nulled when the account is deleted.
+   */
+  account_id: number | null;
+  /**
+   * The budget item whose folder it is, as account_id is an account's.
+   */
+  budget_item_id: number | null;
   created_at: Generated<Timestamp>;
   /**
    * A default folder's key (DOCUMENT_FOLDER_DEFAULTS): where a record's documents go when an upload names no folder. Stays with the folder when it is renamed or moved.

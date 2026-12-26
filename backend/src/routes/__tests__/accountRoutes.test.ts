@@ -279,6 +279,41 @@ describe('Account routes: Adjust Balance, hide, close, delete and import setting
     });
   });
 
+  // The link opens in every member's browser, so what is stored is a checked website address.
+  describe('the statements page', () => {
+    const save = (account: Account, extra: Record<string, unknown>) =>
+      request(app).put(`/api/accounts/${account.uuid}`).send({ name: account.name, account_type: 'checking', account_group: 'cash', type: 'Asset', ...extra });
+    const linkOf = async (account: Account) => (await request(app).get(`/api/accounts/${account.uuid}`)).body.statements_url;
+
+    it('is saved, listed, kept by a save that leaves it out, and cleared by an empty one', async () => {
+      const account = await createAccount();
+      expect(await linkOf(account)).toBeNull();
+      expect((await save(account, { statements_url: ' bank.example/documents?tab=statements ' })).status).toBe(200);
+      expect(await linkOf(account)).toBe('https://bank.example/documents?tab=statements');
+      const listed = (await request(app).get('/api/accounts')).body.accounts.find((row: Account) => row.uuid === account.uuid);
+      expect(listed.statements_url).toBe('https://bank.example/documents?tab=statements');
+
+      expect((await save(account, {})).status).toBe(200);
+      expect(await linkOf(account)).toBe('https://bank.example/documents?tab=statements');
+      expect((await save(account, { statements_url: '' })).status).toBe(200);
+      expect(await linkOf(account)).toBeNull();
+    });
+
+    it('is taken when the account is made', async () => {
+      const res = await request(app).post('/api/accounts').send({ name: 'With statements', account_type: 'checking', statements_url: 'https://bank.example/s' });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      expect(await linkOf(res.body)).toBe('https://bank.example/s');
+    });
+
+    it.each(['javascript:alert(1)', 'https://me:secret@bank.example/', 'ftp://bank.example'])('refuses %s', async (statements_url) => {
+      const account = await createAccount();
+      const res = await save(account, { statements_url });
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).toContain('statements_url');
+      expect(await linkOf(account)).toBeNull();
+    });
+  });
+
   describe('hiding, closing and deleting', () => {
     const listed = async (query: Record<string, string> = {}) => {
       const res = await request(app).get('/api/accounts').query(query).expect(200);

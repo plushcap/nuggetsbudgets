@@ -53,7 +53,7 @@ const GOAL_HEADERS = [
 ];
 const ACCOUNT_HEADERS = [
   'uuid', 'name', 'account_type', 'account_group', 'type', 'subtype', 'institution_name',
-  'account_number', 'routing_number', 'balance', 'import_balance', 'import_available_balance',
+  'account_number', 'routing_number', 'statements_url', 'balance', 'import_balance', 'import_available_balance',
   'import_balance_date', 'exclude_account_balance', 'hide_account', 'hide_transactions', 'close_account',
   'is_envelope_account', 'require_zero_balance', 'custom_sort', 'notes', 'created_at', 'updated_at',
 ];
@@ -223,9 +223,9 @@ describe('CSV exports', () => {
     seedA.institution = await one('INSERT INTO account_institutions (name) VALUES ($1)', [`${markA} Bank`]);
     seedA.account = await one(
       `INSERT INTO accounts (name, account_type, account_group, type, subtype, institution_id, account_number,
-                             routing_number, notes, import_balance, import_available_balance, import_balance_date,
+                             routing_number, statements_url, notes, import_balance, import_available_balance, import_balance_date,
                              custom_sort, is_envelope_account)
-       VALUES ($1, 'checking', 'cash', 'Asset', 'Checking', $2, '000123', '123456789',
+       VALUES ($1, 'checking', 'cash', 'Asset', 'Checking', $2, '000123', '123456789', 'https://bank.example/statements',
                '=HYPERLINK("http://evil.example")', 1500.10, 1400.05, '2025-03-31T12:00:00Z', 7, true)`,
       [`${markA} Checking`, seedA.institution.id]
     );
@@ -487,6 +487,7 @@ describe('CSV exports', () => {
         institution_name: `${markA} Bank`,
         account_number: '000123',
         routing_number: '123456789',
+        statements_url: 'https://bank.example/statements',
         // 1000.10 - 0.20 + 0.10 - 50.00: the split parent counts, its children don't.
         balance: '950.00',
         import_balance: '1500.10',

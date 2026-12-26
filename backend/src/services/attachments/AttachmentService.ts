@@ -6,7 +6,8 @@ import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { errorCode, violates } from '../../utils/errors.js';
 import { UPLOAD_DIR } from '../../utils/uploadDir.js';
 import { readStoredFile, writeStoredFile } from './fileEncryption.js';
-import { DOCUMENT_DEFAULT_FOLDER_KEYS, type DocumentRecordKind } from '@nuggets/shared';
+import { defaultUploadFolder } from './recordFolders.js';
+import type { DocumentRecordKind } from '@nuggets/shared';
 
 /**
  * The ledger's documents (the library: services/attachments/library.ts): files, each in a folder or
@@ -145,7 +146,7 @@ const ATTACHMENT_COLUMNS = [
 ] as const;
 
 /**
- * Run `write`, an insert of a document in its folder or of links to the rows `entityIds` names, checked a moment before:
+ * Run `write`, an insert of a document in its folder, of links to the rows `entityIds` names or of a folder of one's own, checked a moment before:
  * one deleted meanwhile (a budget item delete holds its row FOR UPDATE, and the key check waits
  * for it) makes the database refuse the insert, and that is the row not being there: the 404
  * "Referenced … not found" the check answers; never a 500.
@@ -155,7 +156,7 @@ async function ownersStillThere<T>(entityIds: OwnerIds, write: () => Promise<T>)
     return await write();
   } catch (err) {
     if (violates(err, 'foreignKey', 'attachments_folder_id_fkey')) throw new AttachmentError(404, 'Folder not found');
-    const gone = (Object.keys(entityIds) as OwnerField[]).find((field) => violates(err, 'foreignKey', [`attachment_links_${field}_fkey`]));
+    const gone = (Object.keys(entityIds) as OwnerField[]).find((field) => violates(err, 'foreignKey', [`attachment_links_${field}_fkey`, `document_folders_${field}_fkey`]));
     if (gone === undefined) throw err;
     throw new AttachmentError(404, `Referenced ${gone.replace(/_id$/, '')} not found`);
   }
@@ -170,20 +171,17 @@ export async function recordIdOf(kind: DocumentRecordKind, uuid: string): Promis
 /**
  * The folder an upload's documents go in, on the caller's transaction: the one `folderUuid` names
  * (404 when it isn't this ledger's), none for null, and when it is left out the default folder of
- * the first kind of record they go on (DOCUMENT_DEFAULT_FOLDER_KEYS), if the ledger still has it.
+ * the first record they go on (recordFolders.ts, which may make it).
  */
 export async function uploadFolder(folderUuid: string | null | undefined, entityIds: OwnerIds): Promise<{ id: number; uuid: string } | null> {
   if (folderUuid === null) return null;
-  const folders = getDb().selectFrom('document_folders').select(['id', 'uuid']);
   if (folderUuid !== undefined) {
-    const folder = await folders.where('uuid', '=', folderUuid).executeTakeFirst();
+    const folder = await getDb().selectFrom('document_folders').select(['id', 'uuid']).where('uuid', '=', folderUuid).executeTakeFirst();
     if (!folder) throw new AttachmentError(404, 'Folder not found');
     return folder;
   }
-  const first = (Object.keys(entityIds) as OwnerField[])[0];
-  const key = first === undefined ? null : DOCUMENT_DEFAULT_FOLDER_KEYS[FIELD_KINDS[first]];
-  if (key === null) return null;
-  return (await folders.where('default_key', '=', key).executeTakeFirst()) ?? null;
+  const [first] = Object.entries(entityIds) as [OwnerField, number][];
+  return first === undefined ? null : defaultUploadFolder(FIELD_KINDS[first[0]], first[1]);
 }
 
 /** An attachment's stored file, as {@link AttachmentService.storedFile} finds it. */
@@ -239,7 +237,7 @@ export class AttachmentService {
     try {
       return await withTenant(tenantId, async () => {
         await this.assertEntitiesExist(entityIds);
-        const folder = await uploadFolder(fields.folderUuid, entityIds);
+        const folder = await ownersStillThere(entityIds, () => uploadFolder(fields.folderUuid, entityIds));
         const links = (Object.keys(entityIds) as OwnerField[]).map((field) => ({ [field]: entityIds[field] }));
         const created = [];
         for (const file of files) {

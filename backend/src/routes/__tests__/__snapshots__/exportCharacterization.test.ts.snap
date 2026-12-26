@@ -160,9 +160,9 @@ exports[`CSV exports: whole downloads > downloads one account's transactions wit
 
 exports[`CSV exports: whole downloads > downloads the budget items, the goals, the accounts and the merchants > accounts 1`] = `
 {
-  "body": "uuid,name,account_type,account_group,type,subtype,institution_name,account_number,routing_number,balance,import_balance,import_available_balance,import_balance_date,exclude_account_balance,hide_account,hide_transactions,close_account,is_envelope_account,require_zero_balance,custom_sort,notes,created_at,updated_at
-<uuid:12>,Joint Checking #1,checking,cash,Asset,Checking,First Bank,000123,123456789,938.00,1500.10,1400.05,2025-03-31T12:00:00.000Z,false,false,false,false,false,false,2,'=SUM(A1),<instant>,<instant>
-<uuid:13>,Old Savings,savings,cash,Asset,,,,,250.00,,,,false,true,false,true,false,false,,,<instant>,<instant>",
+  "body": "uuid,name,account_type,account_group,type,subtype,institution_name,account_number,routing_number,statements_url,balance,import_balance,import_available_balance,import_balance_date,exclude_account_balance,hide_account,hide_transactions,close_account,is_envelope_account,require_zero_balance,custom_sort,notes,created_at,updated_at
+<uuid:12>,Joint Checking #1,checking,cash,Asset,Checking,First Bank,000123,123456789,,938.00,1500.10,1400.05,2025-03-31T12:00:00.000Z,false,false,false,false,false,false,2,'=SUM(A1),<instant>,<instant>
+<uuid:13>,Old Savings,savings,cash,Asset,,,,,,250.00,,,,false,true,false,true,false,false,,,<instant>,<instant>",
   "contentType": "text/csv",
   "disposition": "attachment; filename="accounts_<today>.csv"; filename*=UTF-8''accounts_<today>.csv",
   "status": 200,

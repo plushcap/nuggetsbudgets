@@ -33,10 +33,6 @@ export function folderTree(folders: readonly DocumentFolder[]): FolderNode[] {
   return nodes;
 }
 
-/** The folder a default key names ("paychecks"), if the ledger still has it. */
-export const folderByKey = (folders: readonly DocumentFolder[], key: string | null): DocumentFolder | undefined =>
-  key === null ? undefined : folders.find((folder) => folder.default_key === key);
-
 /** The value the pickers use for the library's top. */
 export const TOP_FOLDER = 'none';
 

@@ -15,7 +15,8 @@ import StatBand, { Stat } from '../components/StatBand';
 import SectionCard from '../components/SectionCard';
 import AttentionList, { type AttentionItem } from '../components/AttentionList';
 import InstitutionLogo from '../components/institutions/InstitutionLogo';
-import StretchedLink from '../components/StretchedLink';
+import StretchedLink, { ABOVE_STRETCHED_LINK } from '../components/StretchedLink';
+import ExternalSiteLink from '../components/ExternalSiteLink';
 import AccountConnectionPill, {
   BANK_CONNECTION_PATH,
   CONNECTION_LABEL,
@@ -186,6 +187,7 @@ const AccountRow: React.FC<{ account: Account }> = ({ account }) => {
             </Text>
             {account.hide_account && <Badge color="gray">Hidden</Badge>}
             {account.close_account && <Badge color="gray">Closed</Badge>}
+            <ExternalSiteLink small url={account.statements_url} label="Statements" describedAs={`${account.name}: statements`} className={ABOVE_STRETCHED_LINK} />
           </Flex>
           <Text as="span" color="gray" className="note-text [overflow-wrap:anywhere]">
             {about.join(' · ')}

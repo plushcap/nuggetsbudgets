@@ -105,6 +105,7 @@ export function account(overrides: Partial<AccountWire> & { id: number; name: st
     icon: 'wallet',
     account_number: null,
     routing_number: null,
+    statements_url: null,
     notes: null,
     instructions: null,
     account_image: null,
@@ -958,6 +959,9 @@ export const agent = (overrides: Partial<AgentWire> & { uuid: string; name: stri
     can_edit: true,
     ...overrides,
   });
+
+/** A record's documents answer's `upload_folder`: the library's top. */
+export const UPLOADS_TO_TOP = { folder_uuid: null, new_folder_name: null };
 
 /** What a record's page asks of Agent Chat, with nothing said yet. */
 export const emptyChat = {

@@ -1,13 +1,14 @@
 import path from 'path';
 import fs, { promises as fsp } from 'fs';
 import multer from 'multer';
-import type { AttachmentResponse, DocumentBase64Body, DocumentRecordKind, RecordAttachmentAnswer } from '@nuggets/shared';
+import type { AttachmentListAnswer, AttachmentResponse, DocumentBase64Body, DocumentRecordKind, RecordAttachmentAnswer } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { DomainError } from '../domainErrors.js';
 import { loanNotFound } from '../loans/LoanError.js';
 import { accountNotFound } from '../accounts/AccountError.js';
 import { notFound } from '../transactions/refusal.js';
 import { AttachmentService, KIND_FIELDS, UPLOAD_DIR, recordIdOf, type CheckedFile, type OwnerIds } from './AttachmentService.js';
+import { describeUploadFolder } from './recordFolders.js';
 import { ALLOWED_EXTENSIONS, ATTACHMENT_UPLOAD_LIMITS, checkUploadedFile, temporaryUploadName } from './uploadChecks.js';
 
 
@@ -19,7 +20,7 @@ import { ALLOWED_EXTENSIONS, ATTACHMENT_UPLOAD_LIMITS, checkUploadedFile, tempor
  * /api/attachments/:uuid). They come as a form (POST …/:uuid/attachments, a page) or as base64
  * (…/attachments/base64, an agent's tool, which can't send a form), and either way their bytes are
  * checked against their names' extensions before a row names them (routes/documents.ts has the
- * routes), and go in the folder the upload names, else the record's kind's default folder. A file
+ * routes), and go in the folder the upload names, else the record's default one (recordFolders.ts). A file
  * is a write outside the database, so these run their own short transactions (AttachmentService's
  * withTenant), not the request's. Deleting the record takes its links, never its documents, which
  * stay in the library. A closed pay year doesn't stop them (payYears/locks.ts): a document is no
@@ -134,10 +135,10 @@ export function attachmentAnswer<Row extends { file_size: string | number | bigi
   };
 }
 
-/** GET …/:uuid/attachments: the documents of the record `uuid` names, or its 404. */
-export async function listRecordDocuments(record: DocumentRecord, uuid: string): Promise<RecordAttachmentAnswer[]> {
+/** GET …/:uuid/attachments: the documents of the record `uuid` names and where its next upload goes, or its 404. */
+export async function listRecordDocuments(record: DocumentRecord, uuid: string): Promise<AttachmentListAnswer> {
   const id = await recordId(record, uuid);
-  return record.list ? record.list(id) : listDocuments(record, id);
+  return { attachments: await (record.list ? record.list(id) : listDocuments(record, id)), upload_folder: await describeUploadFolder(record.kind, id) };
 }
 
 /** Files an upload has written and checked, attached to record `id` in ledger `tenantId` (checked again as they go in). */
@@ -187,7 +188,7 @@ export async function withBase64Document<C, T>(
 
 /**
  * POST …/:uuid/attachments/base64: one document ({@link withBase64Document}) on the record `uuid`
- * names, in the folder the body names, else the record's kind's default folder.
+ * names, in the folder the body names, else the record's default one.
  */
 export async function attachBase64Document(tenantId: number, record: DocumentRecord, uuid: string, body: DocumentBase64Body) {
   return withBase64Document(

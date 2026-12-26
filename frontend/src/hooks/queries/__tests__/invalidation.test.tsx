@@ -3,14 +3,14 @@ import type { ReactNode } from 'react';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useRemoveTagFromTransactionMutation, useSplitTransactionMutation, useUnsplitTransactionMutation } from '../transactions';
-import { useAdjustBalanceMutation } from '../accounts';
-import { useCreateManagedBudgetPeriodMutation, useDeleteBudgetItemMutation, useDeleteBudgetPeriodMutation } from '../budgets';
+import { useAdjustBalanceMutation, useUpdateAccountWithImageMutation } from '../accounts';
+import { useCreateManagedBudgetPeriodMutation, useDeleteBudgetItemMutation, useDeleteBudgetPeriodMutation, useUpdateBudgetItemMutation } from '../budgets';
 import { useDeleteMerchantMutation, useUpdateMerchantMutation } from '../referenceData';
 import { invalidateTransactionData } from '../invalidation';
 import { authKeys } from '../auth';
 import { billKeys } from '../bills';
 import { budgetKeys, chatKeys, documentKeys, goalKeys, merchantKeys, netWorthKeys, paycheckKeys, reportKeys, settingsKeys, tagKeys, transactionKeys } from '../keys';
-import { adjustAccountBalance, createManagedBudgetPeriod, deleteBudgetItem, deleteBudgetPeriod, deleteMerchant, removeTagFromTransaction, splitTransaction, unsplitTransaction, updateMerchant } from '../../../services/api';
+import { adjustAccountBalance, createManagedBudgetPeriod, deleteBudgetItem, deleteBudgetPeriod, deleteMerchant, removeTagFromTransaction, splitTransaction, unsplitTransaction, updateAccountWithImage, updateBudgetItem, updateMerchant } from '../../../services/api';
 
 vi.mock('../../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../services/api')>();
@@ -25,6 +25,8 @@ vi.mock('../../../services/api', async (importOriginal) => {
     deleteBudgetItem: vi.fn(),
     deleteMerchant: vi.fn(),
     updateMerchant: vi.fn(),
+    updateAccountWithImage: vi.fn(),
+    updateBudgetItem: vi.fn(),
   };
 });
 
@@ -111,6 +113,22 @@ describe('invalidateTransactionData', () => {
     await result.current.mutateAsync({ uuid: 'm-1', data: { name: 'Made-up shop' } } as never);
 
     expect(invalidated(client, documentKeys.record('budget_item', 'b-1'))).toBe(true);
+  });
+
+  it('refreshes the documents, whose folders are named after the records, after an account or a budget item is renamed', async () => {
+    vi.mocked(updateAccountWithImage).mockResolvedValue(undefined as never);
+    vi.mocked(updateBudgetItem).mockResolvedValue(undefined as never);
+    for (const hook of [useUpdateAccountWithImageMutation, useUpdateBudgetItemMutation]) {
+      const client = seeded();
+      client.setQueryData(documentKeys.record('account', 'a1'), { seeded: true });
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      const { result } = renderHook(() => hook(), { wrapper });
+      await result.current.mutateAsync({ uuid: 'a1', data: {}, formData: new FormData() } as never);
+      expect(invalidated(client, documentKeys.record('account', 'a1'))).toBe(true);
+      expect(invalidated(client, documentKeys.record('budget_item', 'b-1'))).toBe(true);
+    }
   });
 
   it('refreshes net worth and every derived total after a balance adjustment', async () => {

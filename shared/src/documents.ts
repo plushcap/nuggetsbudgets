@@ -64,16 +64,18 @@ export const DOCUMENT_FOLDER_DEFAULTS: readonly DocumentFolderDefault[] = [
   { key: 'insurance', name: 'Insurance' },
   { key: 'bills', name: 'Bills' },
   { key: 'loans', name: 'Loans' },
+  { key: 'accounts', name: 'Accounts' },
 ];
 
 /**
  * Where a record's documents go when an upload names no folder: its kind's default folder (by its
- * key), or the library's top (null).
+ * key), or the library's top (null). An account's or a budget item's go in a folder of its own there, made at its
+ * first upload (the server's recordFolders.ts).
  */
 export const DOCUMENT_DEFAULT_FOLDER_KEYS: Readonly<Record<DocumentRecordKind, string | null>> = {
   transaction: 'receipts',
   merchant: 'receipts',
-  account: 'bank_statements',
+  account: 'accounts',
   paycheck: 'paychecks',
   w2: 'w2s',
   budget_item: 'bills',

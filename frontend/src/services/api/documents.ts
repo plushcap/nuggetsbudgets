@@ -108,7 +108,7 @@ export const getRecordDocuments = async (kind: RecordDocumentKind, uuid: string)
 const getDocumentsOf = (prefix: '/transactions' | '/accounts' | '/paychecks' | '/w2s' | '/loans' | '/budget-items', uuid: string) =>
   apiGet<unknown>(`${prefix}/${uuid}/attachments`);
 
-/** Files uploaded to a record, in `folder` (undefined: its kind's default folder). */
+/** Files uploaded to a record, in `folder` (undefined: its default folder). */
 export const uploadRecordDocuments = async (kind: RecordDocumentKind, uuid: string, files: readonly File[], folder: UploadFolder): Promise<void> => {
   const formData = new FormData();
   files.forEach((file) => formData.append('attachments', file));

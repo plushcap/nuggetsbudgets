@@ -106,6 +106,10 @@ exports[`Ledger record routes: whole answers > attachments > uploads, serves and
           "uuid": "<uuid>",
         },
       ],
+      "upload_folder": {
+        "folder_uuid": "<uuid>",
+        "new_folder_name": null,
+      },
     },
     "status": 200,
   },
