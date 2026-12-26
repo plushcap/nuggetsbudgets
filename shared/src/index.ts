@@ -5,6 +5,7 @@ export * from './transactions.js';
 export * from './goals.js';
 export * from './loanSchedule.js';
 export * from './loans.js';
+export * from './dividends.js';
 export * from './budgets.js';
 export * from './budgetResponses.js';
 export * from './budgetRuleConflicts.js';

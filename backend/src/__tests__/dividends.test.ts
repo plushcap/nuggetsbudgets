@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import { findDividends, fundNameKey, securityNamed, type DividendCandidate, type DividendSecurity } from '@nuggets/shared';
+
+const STOCKS: DividendSecurity = { id: 1, ticker: 'AAAX', name: 'Vanguard Total Stock Market ETF', isFund: true };
+const LARGE: DividendSecurity = { id: 2, ticker: 'BBBX', name: 'Schwab Fundamental U.S. Large Company ETF', isFund: true };
+const TIPS: DividendSecurity = { id: 3, ticker: 'CCCX', name: 'Schwab U.S. TIPS ETF', isFund: true };
+const COMPANY: DividendSecurity = { id: 4, ticker: 'ACME', name: 'Acme.com, Inc.', isFund: false };
+const HELD = [STOCKS, LARGE, TIPS, COMPANY];
+
+let nextId = 1;
+const row = (date: string, cents: number, text: string, choice: boolean | null = null): DividendCandidate => ({ id: nextId++, date, cents, text, choice });
+
+describe('securityNamed', () => {
+  it.each([
+    ['VANGUARD TOTAL STOCK MARKET ETF', 1],
+    ['VANGUARD TOTAL STOCK MARKET INDEX FUND ETF SHARES', 1],
+    ['VANGUARD TOTAL STK MKT ETF', 1],
+    ['SCHWAB FUNDMNTL US LARGECOM ETF', 2],
+    ['SCHWAB US TIPS ETF', 3],
+    ['cccx', 3],
+    ['ACME.COM INC', 4],
+  ])('reads %s', (text, id) => {
+    expect(securityNamed(text, HELD)).toBe(id);
+  });
+
+  it.each(['', 'ETF', 'VANGUARD ETF', 'VANGUARD MORNINGSTAR TOTAL STOCK MARKET ETF', 'FIDELITY TOTAL STOCK MARKET ETF', 'Transfer'])('settles nothing for "%s"', (text) => {
+    expect(securityNamed(text, HELD)).toBeNull();
+  });
+
+  it('settles nothing when two funds fit, but takes an exact name before a shortened one', () => {
+    const bonds = { id: 8, ticker: 'B1', name: 'Vanguard Total Bond ETF', isFund: true };
+    const bondMarket = { id: 9, ticker: 'B2', name: 'Vanguard Total Bond Market ETF', isFund: true };
+    expect(securityNamed('VANGUARD TOTAL BND ETF', [bonds, bondMarket])).toBeNull();
+    expect(securityNamed('VANGUARD TOTAL BOND ETF', [bonds, bondMarket])).toBe(8);
+  });
+});
+
+describe('findDividends', () => {
+  it('pairs a dividend with the same amount out, the same day, under the same name', () => {
+    const paid = row('2026-03-02', 5000, 'VANGUARD TOTAL STOCK MARKET ETF');
+    const bought = row('2026-03-02', -5000, 'VANGUARD TOTAL STOCK MARKET ETF');
+    expect(findDividends([bought, paid], HELD)).toEqual({
+      dividends: [{ transactionId: paid.id, reason: 'purchase', purchaseId: bought.id, securityId: 1 }],
+      possible: [],
+    });
+  });
+
+  it('pairs a fund whose name fits none held, and leaves which one open', () => {
+    const paid = row('2026-03-02', 5000, 'SOME OTHER TOTAL MARKET ETF');
+    const bought = row('2026-03-02', -5000, 'SOME OTHER TOTAL MARKET ETF');
+    expect(findDividends([paid, bought], HELD).dividends).toEqual([{ transactionId: paid.id, reason: 'purchase', purchaseId: bought.id, securityId: null }]);
+    expect(findDividends([paid, bought], HELD, new Map([[fundNameKey(paid.text), 1]])).dividends[0]?.securityId).toBe(1);
+  });
+
+  it('gives each purchase to one dividend', () => {
+    const rows = [row('2026-03-02', 5000, 'SCHWAB US TIPS ETF'), row('2026-03-02', 5000, 'SCHWAB US TIPS ETF'), row('2026-03-02', -5000, 'SCHWAB US TIPS ETF')];
+    const { dividends } = findDividends(rows, HELD);
+    expect(dividends.map((dividend) => [dividend.reason, dividend.purchaseId])).toEqual([['purchase', rows[2]!.id], ['fund', null]]);
+  });
+
+  it('takes the word dividend, with no fund named', () => {
+    const paid = row('2026-03-02', 1234, 'Dividend Allocation');
+    expect(findDividends([paid], []).dividends).toEqual([{ transactionId: paid.id, reason: 'text', purchaseId: null, securityId: null }]);
+  });
+
+  it('asks about a fund with no purchase and no dividend yet, then follows the answer', () => {
+    const first = row('2026-01-05', 800, 'SCHWAB US TIPS ETF');
+    const later = row('2026-02-05', 1700, 'SCHWAB US TIPS ETF');
+    expect(findDividends([first, later], HELD)).toEqual({ dividends: [], possible: [{ transactionId: first.id, securityId: 3 }, { transactionId: later.id, securityId: 3 }] });
+    // An answer about either one settles both.
+    for (const answered of [first, later]) {
+      const rows = [first, later].map((one) => (one === answered ? { ...one, choice: true } : one));
+      expect(findDividends(rows, HELD).dividends.map((dividend) => dividend.reason).sort()).toEqual(['fund', 'person']);
+    }
+  });
+
+  it('asks about an amount out of line with what the fund has paid: it may be a sale', () => {
+    const paid = row('2026-01-05', 800, 'SCHWAB US TIPS ETF', true);
+    const inLine = row('2026-02-05', 2400, 'SCHWAB US TIPS ETF');
+    const sale = row('2026-03-05', 2401, 'SCHWAB US TIPS ETF');
+    const found = findDividends([paid, inLine, sale], HELD);
+    expect(found.dividends.map((dividend) => dividend.transactionId)).toEqual([paid.id, inLine.id]);
+    expect(found.possible).toEqual([{ transactionId: sale.id, securityId: 3 }]);
+  });
+
+  it("leaves alone a company's stock, a transfer in and out, interest, a sale and money out", () => {
+    const rows = [
+      row('2026-03-02', 5322610, 'ACME.COM INC'),
+      row('2026-03-02', 10000, 'Transfer'),
+      row('2026-03-02', -10000, 'Transfer'),
+      row('2026-03-02', 78, 'INTEREST EARNED CASH FUND'),
+      row('2026-03-02', -78, 'INTEREST EARNED CASH FUND'),
+      row('2026-03-02', 9000, 'YOU SOLD VANGUARD TOTAL STOCK MARKET ETF'),
+      row('2026-03-02', -9000, 'VANGUARD TOTAL STOCK MARKET ETF'),
+      row('2026-03-02', 0, 'VANGUARD TOTAL STOCK MARKET ETF'),
+    ];
+    expect(findDividends(rows, HELD)).toEqual({ dividends: [], possible: [] });
+  });
+
+  it("follows a person's answer before anything else", () => {
+    const no = row('2026-03-02', 5000, 'Dividend', false);
+    const yes = row('2026-03-02', 5000, 'ACME.COM INC', true);
+    expect(findDividends([no, yes], HELD)).toEqual({ dividends: [{ transactionId: yes.id, reason: 'person', purchaseId: null, securityId: 4 }], possible: [] });
+  });
+});
