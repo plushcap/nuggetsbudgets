@@ -36,6 +36,9 @@
 2    POST   /api/conversations/:uuid/messages
 2    POST   /api/conversations/:uuid/reactions
 1    GET    /api/conversations/inbox
+1    GET    /api/dividends/:year
+4    DELETE /api/dividends/:year/statements/:accountUuid
+3    PUT    /api/dividends/:year/statements/:accountUuid
 1    GET    /api/documents
 1    GET    /api/documents/:uuid
 2    PATCH  /api/documents/:uuid
@@ -227,6 +230,7 @@ mcp  POST   /api/mcp
 2    POST   /api/transactions/:uuid/split
 2    DELETE /api/transactions/:uuid/tags/:tagUuid
 2    POST   /api/transactions/:uuid/tags/:tagUuid
+2    PUT    /api/transactions/:uuid/tax-type
 3    POST   /api/transactions/bulk
 2    PUT    /api/transactions/bulk
 1    GET    /api/transactions/paginated
