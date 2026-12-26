@@ -1430,6 +1430,19 @@ export const createDefaultTaxReturnForm = (): TaxReturnFormData => ({
   refund: null,
 });
 
+/** An account's 1099-DIV: boxes 1a, 1b and 2a. */
+export interface DividendStatementFormData {
+  ordinary_dividends: number | null;
+  qualified_dividends: number | null;
+  capital_gain_distributions: number | null;
+}
+
+export const createDefaultDividendStatementForm = (): DividendStatementFormData => ({
+  ordinary_dividends: null,
+  qualified_dividends: null,
+  capital_gain_distributions: null,
+});
+
 /** Money sent to a tax office or refunded by it. `transaction` is its uuid, or 'none'. */
 export interface TaxPaymentFormData {
   jurisdiction: TaxJurisdiction;

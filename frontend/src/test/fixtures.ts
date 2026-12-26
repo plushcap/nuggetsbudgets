@@ -632,6 +632,7 @@ export function security(overrides: Partial<SecurityWire> & { id: number; ticker
     is_active: true,
     is_custom: false,
     is_pass_through: false,
+    qualified_dividend_percent: null,
     track_underlying_holdings: false,
     expense_ratio_percentage: null,
     notes: null,

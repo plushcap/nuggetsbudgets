@@ -1,0 +1,115 @@
+import React, { useState } from 'react';
+import { Badge, Box, Flex, Select, Text } from '@radix-ui/themes';
+import { toast } from 'react-hot-toast';
+import { TAX_TYPES, TAX_TYPE_LABELS, taxType, type TransactionTaxTypeResponse, type TransactionTaxTypeSetInput } from '@nuggets/shared';
+import { useSetTransactionTaxTypeMutation } from '../../hooks/queries';
+import { useSecuritiesQuery } from '../../hooks/queries/investments';
+import { EMPTY_LIST } from '../../utils/emptyList';
+import { logger } from '../../utils/logger';
+import { FieldCaption, FieldStatus } from './TransactionFieldParts';
+
+const CAPTION_ID = 'transaction-tax-type';
+const PAYER_ID = 'transaction-dividend-payer';
+const HINT_ID = 'transaction-tax-type-hint';
+const AUTOMATIC = 'automatic';
+
+/** The tax type fields a transaction's answers carry; an older answer in the cache may have none. */
+type TaxTypeFields = { [K in keyof TransactionTaxTypeResponse]?: TransactionTaxTypeResponse[K] | undefined };
+
+/** Where a transaction's tax type came from, in a sentence. */
+export function taxTypeSourceText(transaction: TaxTypeFields): string {
+  if (transaction.tax_type_source === 'manual') return 'Chosen by hand: it stays, whatever Nuggets finds.';
+  if (transaction.tax_type === taxType.enum.dividend) return 'Nuggets found it. Choose another to correct it.';
+  if (transaction.tax_type_unsure) return 'It may be a dividend. It isn’t counted until you say so.';
+  return 'Nuggets found nothing to count for taxes.';
+}
+
+/** Its tax type in a few words, for the transaction's facts: null when it has nothing to say. */
+export function taxTypeShort(transaction: TaxTypeFields): string | null {
+  const payer = transaction.dividend_ticker ? ` from ${transaction.dividend_ticker}` : '';
+  if (transaction.tax_type === taxType.enum.dividend) return `${TAX_TYPE_LABELS.dividend}${payer}`;
+  if (transaction.tax_type) return TAX_TYPE_LABELS[transaction.tax_type];
+  if (transaction.dividend_pair_uuid) return `Reinvested dividend${payer}`;
+  return transaction.tax_type_unsure ? 'May be a dividend' : null;
+}
+
+/** A row's mark: a dividend, or the purchase one was reinvested in. Nothing for the rest. */
+export const TaxTypeBadge: React.FC<{ transaction: TaxTypeFields }> = ({ transaction }) => {
+  if (transaction.tax_type === taxType.enum.dividend) return <Badge color="green" variant="soft" size="1">{TAX_TYPE_LABELS.dividend}</Badge>;
+  if (transaction.dividend_pair_uuid) return <Badge color="gray" variant="soft" size="1" title="Bought with a dividend">Reinvested</Badge>;
+  return transaction.tax_type_unsure ? <Badge color="amber" variant="soft" size="1">Dividend?</Badge> : null;
+};
+
+type FieldProps = { transaction: { uuid: string } & TaxTypeFields };
+
+/**
+ * What the transaction is for taxes, while the page is in edit mode: a dividend, not for taxes, or
+ * whatever Nuggets finds. Saved as it is chosen (PUT /transactions/:uuid/tax-type). Only money into
+ * an investment account takes one.
+ */
+export const TransactionTaxTypeField: React.FC<FieldProps> = ({ transaction }) => (transaction.takes_tax_type ? <TaxTypePicker transaction={transaction} /> : null);
+
+const TaxTypePicker: React.FC<FieldProps> = ({ transaction }) => {
+  const setTaxType = useSetTransactionTaxTypeMutation();
+  const [savedAt, setSavedAt] = useState<Date | undefined>(undefined);
+  const { data: securities = EMPTY_LIST } = useSecuritiesQuery(true);
+
+  const save = async (body: TransactionTaxTypeSetInput) => {
+    try {
+      const answer = await setTaxType.mutateAsync({ uuid: transaction.uuid, body });
+      setSavedAt(new Date());
+      toast.success(`Tax type: ${taxTypeShort(answer) ?? 'none'}`);
+    } catch (error) {
+      logger.error({ err: error, transactionUuid: transaction.uuid }, 'Failed to set the tax type');
+      // Toasted by the mutation (meta.errorMessage).
+    }
+  };
+  const payer = securities.find((security) => security.ticker === transaction.dividend_ticker);
+
+  return (
+    <Box gridColumn="1 / -1">
+      <Flex gap="3" wrap="wrap">
+        <Box flexGrow="1" flexBasis="200px">
+          <FieldCaption id={CAPTION_ID}>
+            Tax type
+            <FieldStatus isSaving={setTaxType.isPending} lastSaveTime={savedAt} />
+          </FieldCaption>
+          <Select.Root
+            size="3"
+            value={(transaction.tax_type_source === 'manual' && transaction.tax_type) || AUTOMATIC}
+            onValueChange={(value) => void save({ tax_type: value === AUTOMATIC ? null : taxType.parse(value) })}
+            disabled={setTaxType.isPending}
+          >
+            <Select.Trigger className="w-full" aria-labelledby={CAPTION_ID} aria-describedby={HINT_ID} />
+            <Select.Content position="popper">
+              <Select.Item value={AUTOMATIC}>{transaction.tax_type_source === 'found' ? `Automatic: ${taxTypeShort(transaction) ?? ''}` : 'Automatic'}</Select.Item>
+              {TAX_TYPES.map((type) => (
+                <Select.Item key={type} value={type}>
+                  {TAX_TYPE_LABELS[type]}
+                </Select.Item>
+              ))}
+            </Select.Content>
+          </Select.Root>
+        </Box>
+        {transaction.tax_type === taxType.enum.dividend && (
+          <Box flexGrow="1" flexBasis="200px">
+            <FieldCaption id={PAYER_ID}>Paid by</FieldCaption>
+            <Select.Root size="3" value={payer?.uuid ?? ''} onValueChange={(uuid) => void save({ tax_type: taxType.enum.dividend, security_uuid: uuid })} disabled={setTaxType.isPending}>
+              <Select.Trigger className="w-full" placeholder="Choose the fund" aria-labelledby={PAYER_ID} />
+              <Select.Content position="popper">
+                {securities.map((security) => (
+                  <Select.Item key={security.uuid} value={security.uuid}>
+                    {`${security.ticker} · ${security.name}`}
+                  </Select.Item>
+                ))}
+              </Select.Content>
+            </Select.Root>
+          </Box>
+        )}
+      </Flex>
+      <Text as="p" id={HINT_ID} size="1" color="gray" mt="1">
+        {taxTypeSourceText(transaction)}
+      </Text>
+    </Box>
+  );
+};

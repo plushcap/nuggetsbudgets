@@ -10,7 +10,7 @@ import { FilterChoice, FilterField } from './FilterBar';
 import { SMALL_TEXT, cx } from './templateStyles';
 import { periodChoices, periodOptionLabel } from '../utils/budgetPeriods';
 import { personName } from '../utils/personName';
-import { REVIEW_STATUSES, REVIEW_STATUS_LABELS, TRANSACTION_TYPE_LABELS, type TransactionReviewStatus, type TransactionType, formatMoney, budgetItemStatus } from '@nuggets/shared';
+import { TAX_TYPES, TAX_TYPE_LABELS, type TaxType, REVIEW_STATUSES, REVIEW_STATUS_LABELS, TRANSACTION_TYPE_LABELS, type TransactionReviewStatus, type TransactionType, formatMoney, budgetItemStatus } from '@nuggets/shared';
 import { TRANSACTION_TYPE_OPTIONS } from '../utils/vocabularyOptions';
 import { withAccountNumber } from '../utils/accountNumber';
 
@@ -20,6 +20,8 @@ import { withAccountNumber } from '../utils/accountNumber';
  * nobody's (`assigned`), or one member's (`user:<id>`).
  */
 export type TransactionAssigneeFilter = 'all' | 'mine' | 'mine-or-unassigned' | 'unassigned' | 'assigned' | `user:${number}`;
+/** A tax type, or `unsure`: what Nuggets asks about. */
+export type TransactionTaxTypeFilter = 'all' | 'unsure' | TaxType;
 
 export interface TransactionFilters {
   search?: string;
@@ -35,6 +37,8 @@ export interface TransactionFilters {
    * with a budget item chosen: the bar's Budget item picker sets the one or the other.
    */
   uncategorized?: boolean;
+  /** What they are for taxes: a tax type, or `unsure`, the ones Nuggets asks about. */
+  taxType?: TransactionTaxTypeFilter;
   amountMin?: number | undefined;
   amountMax?: number | undefined;
   /** One account's transactions (the ledger's list; an account's own page has no use for it). */
@@ -84,6 +88,8 @@ export interface SharedTransactionFilterProps {
     amountRange?: boolean;
     /** "No budget item" among the budget items: for a list whose request can ask for it (the ledger's lists). */
     uncategorized?: boolean;
+    /** Tax type, likewise. */
+    taxType?: boolean;
   };
   /** The views shown before the search box. */
   views?: TransactionFilterViews;
@@ -235,6 +241,7 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
     ...(showAccount ? { accountId: null } : {}),
     ...(showAssignee ? { assignee: 'all' as const } : {}),
     ...(showFilters.uncategorized ? { uncategorized: false } : {}),
+    ...(showFilters.taxType ? { taxType: 'all' as const } : {}),
     ...defaultFilters,
     ...Object.fromEntries(viewKeys.map((key) => [key, localFilters[key]])),
   };
@@ -257,17 +264,19 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
       (localFilters.budgetItemId || null) !== (cleared.budgetItemId || null) ||
       (!!showFilters.uncategorized && !ofView('uncategorized') && !!localFilters.uncategorized !== !!cleared.uncategorized),
     amountRange: (localFilters.amountMin || undefined) !== (cleared.amountMin || undefined) || (localFilters.amountMax || undefined) !== (cleared.amountMax || undefined),
+    taxType: !!showFilters.taxType && !ofView('taxType') && (localFilters.taxType || 'all') !== (cleared.taxType || 'all'),
     account: showAccount && !ofView('accountId') && (localFilters.accountId || null) !== (cleared.accountId || null),
     assignee: showAssignee && !ofView('assignee') && (localFilters.assignee || 'all') !== (cleared.assignee || 'all'),
   };
   const hasActiveFilters = Object.values(set).some(Boolean);
   // The filters behind "More filters": how many of them are set, for its badge.
-  const moreShown = !!(showFilters.reviewStatus || showFilters.dateRange || showFilters.budgetItem || showFilters.amountRange || showAssignee);
+  const moreShown = !!(showFilters.reviewStatus || showFilters.dateRange || showFilters.budgetItem || showFilters.amountRange || showFilters.taxType || showAssignee);
   const moreCount = [
     showFilters.reviewStatus && set.reviewStatus,
     showFilters.dateRange && set.dateRange,
     showFilters.budgetItem && set.budgetItem,
     showFilters.amountRange && set.amountRange,
+    set.taxType,
     set.assignee,
   ].filter(Boolean).length;
   const moreId = `${fieldId}-more`;
@@ -514,6 +523,23 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
                         {item.name}{item.status === budgetItemStatus.enum.archived ? ' (archived)' : ''}
                       </Select.Item>
                     ))}
+                  </Select.Content>
+                </Select.Root>
+              </FilterField>
+            )}
+
+            {showFilters.taxType && (
+              <FilterField label="Tax type" htmlFor={`${fieldId}-tax-type`}>
+                <Select.Root value={localFilters.taxType || 'all'} onValueChange={(value) => handleFilterChange('taxType', value as TransactionTaxTypeFilter)} size="2">
+                  <Select.Trigger id={`${fieldId}-tax-type`} />
+                  <Select.Content>
+                    <Select.Item value="all">All types</Select.Item>
+                    {TAX_TYPES.map((type) => (
+                      <Select.Item key={type} value={type}>
+                        {TAX_TYPE_LABELS[type]}
+                      </Select.Item>
+                    ))}
+                    <Select.Item value="unsure">May be a dividend</Select.Item>
                   </Select.Content>
                 </Select.Root>
               </FilterField>

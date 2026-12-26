@@ -136,6 +136,15 @@ describe('the closed-month filter', () => {
   });
 });
 
+describe('the tax type filter', () => {
+  it('sends a type, or what is asked about, and reads only those from the address', () => {
+    expect(buildTransactionFilterParams({ taxType: 'dividend' })).toEqual({ tax_type: 'dividend' });
+    expect(buildTransactionFilterParams({ taxType: 'all' })).toEqual({});
+    expect(parseUrlFilters(new URLSearchParams('taxType=unsure'))).toEqual({ taxType: 'unsure' });
+    expect(parseUrlFilters(new URLSearchParams('taxType=wages'))).toEqual({});
+  });
+});
+
 describe('the uncategorized filter', () => {
   it('asks the API for what has no budget item only when it is set, and never with a budget item', () => {
     expect(buildTransactionFilterParams({ uncategorized: true })).toEqual({ uncategorized: 'true' });

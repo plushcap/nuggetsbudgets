@@ -154,6 +154,8 @@ export const investmentKeys = {
     [...investmentKeys.all, 'lookthrough', dimension, account ?? null] as const,
   costOfOwnership: (account: string | undefined) => [...investmentKeys.all, 'coo', account ?? null] as const,
   fees: (account: string | undefined) => [...investmentKeys.all, 'fees', account ?? null] as const,
+  /** The dividends of a tax year: under investments, so a dividend, an import or a security's change refreshes it. */
+  dividendYear: (year: number) => [...investmentKeys.all, 'dividendYear', year] as const,
   washSales: () => [...investmentKeys.all, 'washSales'] as const,
   freshness: () => [...investmentKeys.all, 'freshness'] as const,
   composition: (securityUuid: string) => [...investmentKeys.all, 'composition', securityUuid] as const,
