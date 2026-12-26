@@ -135,7 +135,7 @@ export const STOCK_GRANT_TOOLS = defineTools({ untrustedFields: STOCK_GRANT_UNTR
     name: 'set_stock_grant_last_day',
     title: 'Set a last day at a job',
     description:
-      'Record a person’s last day at an employer: every vest after it, on all their grants there, is marked forfeited and kept for the history. null brings them back. Only for a job that has ended or has an end date, and only when the user said so; to try a layoff, set layoff in a retirement scenario (update_retirement_plan). Refused 409 VEST_RECORDED when a vest after that day is recorded as having happened. Answers forfeited, how many vests are now.',
+      'Record a person’s last day at an employer: every vest after it, on all their grants there, is marked forfeited and kept for the history. null brings them back. Only for a job that has ended or has an end date, and only when the user said so; to try a layoff, set layoff in a retirement scenario (update_retirement_plan). Refused 409 VEST_RECORDED when a vest after that day is recorded as having happened. The day is kept on the vests it forfeits, so with none after it (forfeited 0) nothing is recorded: set it again once a grant with later vests is added. Answers forfeited, how many vests are now.',
     inputSchema: { person_uuid: uuid, employer_uuid: uuid, last_day: day.nullable() },
     destructive: true,
     level: 3,

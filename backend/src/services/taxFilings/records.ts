@@ -73,12 +73,12 @@ export async function recordedLines(year: number, today: string): Promise<Record
   return { ...(await investmentLines(year)), ...(interest === undefined ? {} : { mortgage_interest: interest }) };
 }
 
-/** How long before and after a vest the paystub that pays it is dated. */
+/** How long before and after a vest the paystub that pays it is dated; one entered ahead of a vest to come is dated on its day or after. */
 const VEST_STUB_DAYS = { before: 7, after: 45 };
 
 /**
- * A year's vest that its pay on file doesn't have: one still to come, or one that has happened with no
- * paystub (nor W-2) in yet. At its own price once recorded, else at the lower of the stock's latest
+ * A year's vest that its pay on file doesn't have: one still to come, or one that has happened, with no
+ * paystub (nor, once it has, a W-2) in yet. At its own price once recorded, else at the lower of the stock's latest
  * price and its year's median; no value without a price.
  */
 export interface VestOutsidePay {
@@ -90,22 +90,35 @@ export interface VestOutsidePay {
 
 export async function vestsOutsidePay(year: number, today: string): Promise<VestOutsidePay[]> {
   const { rows } = await sql<{ person_id: number; person_uuid: string; person_name: string; employer_uuid: string; employer_name: string; security_id: number; vest_date: string; shares: string; price_per_share: string | null }>`
+    WITH vests AS (
+      SELECT v.id, v.vest_date, v.shares, v.price_per_share, v.paycheck_id, g.person_id, g.employer_id, g.security_id,
+             v.vest_date - CASE WHEN v.vest_date > ${today}::date THEN 0 ELSE ${VEST_STUB_DAYS.before}::int END AS stub_from,
+             v.vest_date + ${VEST_STUB_DAYS.after}::int AS stub_to
+        FROM stock_vests v
+        JOIN stock_grants g ON g.id = v.grant_id
+       WHERE v.forfeited_on IS NULL
+    ), paid AS (
+      -- The days whose vests have a paystub: one linked, else the nearest to a stub of vest pay that names none.
+      SELECT person_id, employer_id, vest_date FROM vests WHERE paycheck_id IS NOT NULL
+      UNION
+      SELECT p.person_id, p.employer_id,
+             (SELECT v.vest_date FROM vests v
+               WHERE v.person_id = p.person_id AND v.employer_id = p.employer_id AND v.paycheck_id IS NULL AND p.pay_date BETWEEN v.stub_from AND v.stub_to
+               ORDER BY abs(p.pay_date - v.vest_date), v.vest_date LIMIT 1)
+        FROM paychecks p
+       WHERE NOT EXISTS (SELECT 1 FROM vests v WHERE v.paycheck_id = p.id)
+         AND EXISTS (SELECT 1 FROM paycheck_line_items l JOIN paycheck_categories c ON c.id = l.category_id
+                      WHERE l.paycheck_id = p.id AND c.counts_as = ${paycheckCountsAs.enum.stock_vest_pay})
+    )
     SELECT h.id AS person_id, h.uuid AS person_uuid, h.name AS person_name, e.uuid AS employer_uuid, e.name AS employer_name,
-           g.security_id, v.vest_date, v.shares, v.price_per_share
-      FROM stock_vests v
-      JOIN stock_grants g ON g.id = v.grant_id
-      JOIN household_people h ON h.id = g.person_id
-      JOIN employers e ON e.id = g.employer_id
+           v.security_id, v.vest_date, v.shares, v.price_per_share
+      FROM vests v
+      JOIN household_people h ON h.id = v.person_id
+      JOIN employers e ON e.id = v.employer_id
      WHERE v.vest_date BETWEEN ${`${year}-01-01`}::date AND ${`${year}-12-31`}::date
-       AND v.forfeited_on IS NULL
+       AND NOT EXISTS (SELECT 1 FROM paid d WHERE d.person_id = v.person_id AND d.employer_id = v.employer_id AND d.vest_date = v.vest_date)
        AND (v.vest_date > ${today}::date
-            OR (v.paycheck_id IS NULL
-                AND NOT EXISTS (SELECT 1 FROM w2s w WHERE w.person_id = g.person_id AND w.employer_id = g.employer_id AND w.tax_year = ${year})
-                AND NOT EXISTS (SELECT 1 FROM paychecks p
-                                  JOIN paycheck_line_items l ON l.paycheck_id = p.id
-                                  JOIN paycheck_categories c ON c.id = l.category_id
-                                 WHERE p.person_id = g.person_id AND p.employer_id = g.employer_id AND c.counts_as = ${paycheckCountsAs.enum.stock_vest_pay}
-                                   AND p.pay_date BETWEEN v.vest_date - ${VEST_STUB_DAYS.before}::int AND v.vest_date + ${VEST_STUB_DAYS.after}::int)))
+            OR NOT EXISTS (SELECT 1 FROM w2s w WHERE w.person_id = v.person_id AND w.employer_id = v.employer_id AND w.tax_year = ${year}))
      ORDER BY v.vest_date, v.id
   `.execute(getDb());
   const prices = await stockPricesOf([...new Set(rows.map((row) => row.security_id))], today);

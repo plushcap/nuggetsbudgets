@@ -52,6 +52,10 @@ export const duplicatePaycheck = (uuid: string): PaycheckError =>
     { uuid },
   );
 
+/** Another person or employer on a paycheck a stock vest is linked to: that grant's vest wasn't paid by it then. */
+export const paycheckPaysVest = (day: string): PaycheckError =>
+  new PaycheckError(409, 'PAYCHECK_PAYS_VEST', `The stock vest of ${day} is linked to this paycheck, so its person and employer stay. Take the paycheck off the vest first.`, { vest_date: day });
+
 /** A group's uuid where a category goes: a line item, a rule, a merge of a category. */
 export const groupNotCategory = (field: string): PaycheckError =>
   new PaycheckError(400, 'GROUP_NOT_CATEGORY', 'That is a group: choose one of its categories.', { field });

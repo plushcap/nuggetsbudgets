@@ -33,6 +33,8 @@ interface YearInputs {
   /** Still to come. */
   vests: VestOutsidePay[];
   lines: Record<TaxLine, Line>;
+  /** Sent to the state in the year, with this return or the one before: a balance paid, not a refund. */
+  statePaid: number;
 }
 
 const sum = (values: readonly number[]): number => values.reduce((total, value) => total + value, 0);
@@ -80,7 +82,12 @@ export class TaxEstimator {
       if (typed !== undefined) return { cents: typed, source: 'entered', insteadOf: found?.cents ?? null };
       return { ...(found ?? { cents: 0, source: 'none' as const }), insteadOf: null };
     };
-    return { filing, jobs, vests, lines: Object.fromEntries(TAX_LINES.map((line) => [line, lineOf(line)])) as Record<TaxLine, Line> };
+    const statePaid = sum(
+      this.filings.flatMap((one) =>
+        one.payments.filter((payment) => payment.jurisdiction === 'state' && payment.kind !== 'refund' && payment.paid_on.startsWith(`${year}-`)).map((payment) => payment.cents),
+      ),
+    );
+    return { filing, jobs, vests, statePaid, lines: Object.fromEntries(TAX_LINES.map((line) => [line, lineOf(line)])) as Record<TaxLine, Line> };
   }
 
   /** The tax and income of the year before, for the penalty check: as filed, else as estimated. Null with neither. */
@@ -168,7 +175,7 @@ function vestPay(inputs: Pick<YearInputs, 'filing' | 'jobs'>, vests: readonly Pr
   return { jobs, ...totals };
 }
 
-function inputFor({ filing, jobs, lines }: Pick<YearInputs, 'filing' | 'jobs' | 'lines'>): TaxEstimateInput {
+function inputFor({ filing, jobs, lines, statePaid }: Pick<YearInputs, 'filing' | 'jobs' | 'lines' | 'statePaid'>): TaxEstimateInput {
   const amount = (line: TaxLine): number => lines[line].cents;
   const known = (line: TaxLine): number | null => (lines[line].source === 'none' ? null : lines[line].cents);
   const paid = (jurisdiction: 'federal' | 'state', kind: 'estimated' | 'extension'): number =>
@@ -202,6 +209,7 @@ function inputFor({ filing, jobs, lines }: Pick<YearInputs, 'filing' | 'jobs' | 
     federal_payments: paid('federal', 'estimated'),
     federal_late_payments: paid('federal', 'extension'),
     state_payments: paid('state', 'estimated') + paid('state', 'extension'),
+    state_paid_in_year: statePaid,
     prior_year_tax: known('prior_year_tax'),
     prior_year_agi: known('prior_year_agi'),
   };

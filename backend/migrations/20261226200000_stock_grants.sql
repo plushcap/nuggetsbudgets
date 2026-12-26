@@ -143,19 +143,22 @@ CREATE UNIQUE INDEX document_folders_stock_grant_key ON public.document_folders 
 COMMENT ON COLUMN public.document_folders.stock_grant_id IS 'The stock grant whose folder it is, as account_id is an account''s: its documents and its vests'' go in it.';
 
 -- The RSUs folder, last among the top folders, as the Accounts folder was added: a folder already
--- called RSUs becomes it; where another default folder has that name, the new one is RSUs 2.
+-- called RSUs becomes it; where another default folder has that name, the new one is RSUs 2, or
+-- the first number free.
 UPDATE public.document_folders
    SET default_key = 'rsus'
  WHERE parent_id IS NULL AND name = 'RSUs' AND default_key IS NULL;
 INSERT INTO public.document_folders (tenant_id, name, default_key, sort_order)
 SELECT t.id,
-       CASE WHEN EXISTS (SELECT 1 FROM public.document_folders f WHERE f.tenant_id = t.id AND f.parent_id IS NULL AND f.name = 'RSUs')
-            THEN 'RSUs 2' ELSE 'RSUs' END,
+       (SELECT names.name
+          FROM (SELECT n, CASE n WHEN 1 THEN 'RSUs' ELSE 'RSUs ' || n END AS name
+                  FROM generate_series(1, 1 + (SELECT count(*) FROM public.document_folders f WHERE f.tenant_id = t.id)) AS n) names
+         WHERE NOT EXISTS (SELECT 1 FROM public.document_folders f WHERE f.tenant_id = t.id AND f.parent_id IS NULL AND f.name = names.name)
+         ORDER BY names.n LIMIT 1),
        'rsus',
        COALESCE((SELECT max(f.sort_order) + 1 FROM public.document_folders f WHERE f.tenant_id = t.id AND f.parent_id IS NULL), 0)
   FROM public.tenants t
- WHERE NOT EXISTS (SELECT 1 FROM public.document_folders f WHERE f.tenant_id = t.id AND f.default_key = 'rsus')
-ON CONFLICT ON CONSTRAINT document_folders_name_key DO NOTHING;
+ WHERE NOT EXISTS (SELECT 1 FROM public.document_folders f WHERE f.tenant_id = t.id AND f.default_key = 'rsus');
 
 -- Stock vest pay ---------------------------------------------------------------------------
 

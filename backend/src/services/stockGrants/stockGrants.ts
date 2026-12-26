@@ -15,6 +15,7 @@ import {
 } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { appTimezone, appToday } from '../../utils/appDate.js';
+import { refuseIfBusy } from '../../utils/apiError.js';
 import { addDays } from '../../utils/calendarDate.js';
 import { PER_SHARE, SHARES, assertFits, divRound, numericUnits, perShareText, requestUnits, shareText, shareValueToCents, unitsToNumber } from '../../utils/decimal.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
@@ -26,6 +27,7 @@ import {
   grantNumberTaken,
   invalidReference,
   linkOfAnother,
+  StockGrantError,
   stockGrantNotFound,
   stockVestNotFound,
   vestForfeited,
@@ -350,6 +352,18 @@ export async function getStockVest(uuid: string): Promise<StockVestDetail> {
 // Writing
 // ---------------------------------------------------------------------------
 
+/** pg_advisory_xact_lock's class for a ledger's writes of grants ('STKG'). */
+const GRANT_WRITES_LOCK_CLASS = 0x53544b47;
+
+/** One write of the ledger's grants at a time, taken before any row: a write and a split take the same grants, stocks and people in different orders. */
+async function lockGrantWrites(): Promise<void> {
+  await refuseIfBusy(
+    () => sql`SELECT pg_advisory_xact_lock(${GRANT_WRITES_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb()),
+    new StockGrantError(409, 'RECORD_BUSY', 'Another stock grant was being saved at the same time, so nothing was saved. Try again.'),
+    { logger, message: 'Could not take the stock grants lock in time' },
+  );
+}
+
 /** The columns of a grant a body names by uuid, each row locked FOR KEY SHARE until the grant is written. */
 interface GrantOf {
   personId: number;
@@ -558,6 +572,7 @@ async function numberOnce<T>(write: () => Promise<T>): Promise<T> {
 
 /** POST /api/stock-grants. */
 export async function createStockGrant(body: StockGrantBody, actor: StockGrantActor): Promise<StockGrantDetail> {
+  await lockGrantWrites();
   const { columns, vests } = await prepareGrant(body, null);
   const grant = await numberOnce(() =>
     getDb()
@@ -573,6 +588,7 @@ export async function createStockGrant(body: StockGrantBody, actor: StockGrantAc
 
 /** The grant a uuid names, locked to change it, or 404. */
 async function lockedGrant(uuid: string): Promise<{ id: number; person_id: number; employer_id: number; security_id: number }> {
+  await lockGrantWrites();
   const row = await getDb().selectFrom('stock_grants').select(['id', 'person_id', 'employer_id', 'security_id']).where('uuid', '=', uuid).forUpdate().executeTakeFirst();
   if (!row) throw stockGrantNotFound();
   return row;
@@ -629,6 +645,7 @@ export async function updateStockVest(uuid: string, body: StockVestUpdateBody, a
  * them all back. Refused when a vest after it is recorded as having happened.
  */
 export async function setLastDay(body: { person_uuid: string; employer_uuid: string; last_day: string | null }): Promise<{ forfeited: number }> {
+  await lockGrantWrites();
   const person = await getDb().selectFrom('household_people').select('id').where('uuid', '=', body.person_uuid).executeTakeFirst();
   if (!person) throw invalidReference('person_uuid', 'household person');
   const employer = await getDb().selectFrom('employers').select('id').where('uuid', '=', body.employer_uuid).executeTakeFirst();
@@ -660,14 +677,15 @@ export async function setLastDay(body: { person_uuid: string; employer_uuid: str
   return { forfeited };
 }
 
-/** Holds a stock's grants to split them (splitUpcomingVests), before its own row: a grant's write takes its grant, then its stock. */
+/** Holds a stock's grants to split them (splitUpcomingVests), before its own row: a grant's write takes them in that order. */
 export async function lockGrantsOf(securityUuid: string): Promise<void> {
+  await lockGrantWrites();
   await sql`SELECT g.id FROM stock_grants g JOIN securities s ON s.id = g.security_id WHERE s.uuid = ${securityUuid} ORDER BY g.id FOR UPDATE OF g`.execute(getDb());
 }
 
 /**
- * A stock split of a security, dated `date`, applied to the shares still to vest on or after it in
- * the grants entered before it: the employer changes them by the same ratio, and the closes since are
+ * A stock split of a security, dated `date`, applied to the shares still to vest on or after it, and
+ * those no vest is planned for, in the grants entered before it: the employer changes them by the same ratio, and the closes since are
  * of the new shares. One entered on that day or later has the shares its statement shows then. A vest
  * recorded as having happened keeps what was recorded. The caller holds the security's row.
  */
@@ -680,8 +698,11 @@ export async function splitUpcomingVests(securityId: number, date: string, numer
   `.execute(getDb());
   let changed = 0;
   for (const grant of rows) {
-    const vests = (await storedVests(grant.id)).filter((vest) => vest.state.vest_date >= date && !isRecorded(vest.state));
-    let added = 0n;
+    const all = await storedVests(grant.id);
+    const vests = all.filter((vest) => vest.state.vest_date >= date && !isRecorded(vest.state));
+    // The shares granted that no vest has yet split too.
+    const unscheduled = shares(grant.shares) - all.reduce((sum, vest) => sum + vest.state.shares, 0n);
+    let added = divRound(unscheduled * numerator, denominator) - unscheduled;
     for (const vest of vests) {
       const after = divRound(vest.state.shares * numerator, denominator);
       const next = after > 0n ? after : 1n; // a vest has some shares, however small a reverse split leaves it
@@ -689,7 +710,7 @@ export async function splitUpcomingVests(securityId: number, date: string, numer
       added += next - vest.state.shares;
       await getDb().updateTable('stock_vests').set({ shares: shareText(next) }).where('id', '=', vest.id).execute();
     }
-    if (vests.length === 0) continue;
+    if (vests.length === 0 && added === 0n) continue;
     const total = shares(grant.shares) + added;
     assertFits(total, SHARES, 'A grant\'s shares after the split');
     await getDb().updateTable('stock_grants').set({ shares: shareText(total) }).where('id', '=', grant.id).execute();

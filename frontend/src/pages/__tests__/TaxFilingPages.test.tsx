@@ -228,6 +228,18 @@ describe('Starting and editing a tax year', () => {
     );
   });
 
+  it('offers one filer 65 or older on a single return, two on a joint one', async () => {
+    const user = userEvent.setup();
+    show('/paychecks/tax-filings/new/2027', { 'GET /household-people': { people: [] } });
+    const filers = await screen.findByRole('combobox', { name: 'Filers 65 or older' });
+    await user.click(filers);
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['None', 'One']);
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('radio', { name: 'Married jointly' }));
+    await user.click(screen.getByRole('combobox', { name: 'Filers 65 or older' }));
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['None', 'One', 'Two']);
+  });
+
   it('opens a year begun already', async () => {
     show('/paychecks/tax-filings/new/2026');
     expect(await screen.findByRole('heading', { level: 1, name: '2026 taxes' })).toBeInTheDocument();

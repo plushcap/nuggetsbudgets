@@ -158,12 +158,12 @@ const TaxFilingForm: React.FC<TaxFilingFormProps> = ({ year, initial, filing, ca
             control={control}
             name="filers_65"
             render={({ field }) => (
-              <FormSelectRoot size="3" value={field.value} onValueChange={field.onChange}>
+              <FormSelectRoot size="3" value={status === 'single' && field.value === '2' ? '1' : field.value} onValueChange={field.onChange}>
                 <Select.Trigger id={id('filers-65')} />
                 <Select.Content>
                   <Select.Item value="0">None</Select.Item>
                   <Select.Item value="1">One</Select.Item>
-                  <Select.Item value="2">Two</Select.Item>
+                  {status !== 'single' && <Select.Item value="2">Two</Select.Item>}
                 </Select.Content>
               </FormSelectRoot>
             )}

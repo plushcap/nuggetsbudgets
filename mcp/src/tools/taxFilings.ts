@@ -45,7 +45,7 @@ const settings = {
   person_uuid: uuid.nullable().optional().describe('For a single return, whose it is (list_household_people): only their pay and stock count. null counts everyone.'),
   state: z.string().length(2).nullable().optional().describe('Two letters. null: no state tax.'),
   state_rate_percent: z.coerce.number().min(0).max(20).nullable().optional().describe('For a state whose rules the app doesn’t have: its rate on federal taxable income, in percent.'),
-  filers_65: z.coerce.number().int().min(0).max(2).optional().describe('Filers 65 or older.'),
+  filers_65: z.coerce.number().int().min(0).max(2).optional().describe('Filers 65 or older: at most 1 on a single return.'),
   children: z.coerce.number().int().min(0).max(20).optional().describe('Children under 17 at the year’s end.'),
   notes: z.string().max(1000).nullable().optional(),
   amounts: amounts.optional(),

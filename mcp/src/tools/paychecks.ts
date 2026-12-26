@@ -420,7 +420,7 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
     name: 'update_paycheck',
     title: 'Update a paycheck',
     description:
-      'Replace a paycheck’s header and every one of its line items, by its uuid (its deposits stay: link_paycheck_deposits). ' + LINE_ITEMS + ' ' + REFUSALS + ' 409 DUPLICATE_PAYCHECK when another paycheck has that person, employer, pay_date and sequence.',
+      'Replace a paycheck’s header and every one of its line items, by its uuid (its deposits stay: link_paycheck_deposits). ' + LINE_ITEMS + ' ' + REFUSALS + ' 409 DUPLICATE_PAYCHECK when another paycheck has that person, employer, pay_date and sequence; 409 PAYCHECK_PAYS_VEST when its person or employer changes while a stock vest is linked to it.',
     inputSchema: {
       uuid,
       ...paycheckArg,

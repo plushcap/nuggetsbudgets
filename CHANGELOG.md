@@ -142,7 +142,8 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   now serves fifteen more: the ledger's basics, classifying transactions, cleaning up merchants,
   explaining a budget figure, reconciling an account, bills and envelopes, preparing a month to
   close, importing a paycheck, checking a W-2, stock grants and their vests, keeping a tax year
-  complete, filing documents, reviewing and recording investments, and retirement plans. A client that takes skills over MCP lists them by itself and loads the one it needs.
+  complete, filing documents, reviewing and recording investments, and retirement plans. A client
+  that takes skills over MCP lists them by itself and loads the one it needs.
   An agent in any other client, such as Claude Desktop or a scheduled run, reads the same text with
   two new tools, `list_skills` and `get_skill` (level 1).
 - **Stock grants (RSUs).** Paychecks in the menu is now **Pay & Taxes**, with tabs for Paychecks,

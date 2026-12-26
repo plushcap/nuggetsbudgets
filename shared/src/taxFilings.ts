@@ -133,17 +133,20 @@ const settings = {
     .default({}),
 };
 const personIsSingles = (body: { filing_status: string; person_uuid: string | null }) => body.person_uuid === null || body.filing_status === 'single';
+const oneFilerSingle = (body: { filing_status: string; filers_65: number }) => body.filing_status !== 'single' || body.filers_65 <= 1;
+const ONE_FILER_SINGLE = { message: 'A single return has one filer, so at most one is 65 or older.', path: ['filers_65'] };
 const PERSON_IS_SINGLES = { message: 'A joint return counts everyone: only a single return names a person.', path: ['person_uuid'] };
 
 /** POST /api/tax-filings: a year begun. */
 export const taxFilingCreateSchema = z
   .object({ tax_year: z.number().int('A tax year is a whole year, such as 2026.').min(TAX_FILING_YEARS.min).max(TAX_FILING_YEARS.max), ...settings })
-  .refine(personIsSingles, PERSON_IS_SINGLES);
+  .refine(personIsSingles, PERSON_IS_SINGLES)
+  .refine(oneFilerSingle, ONE_FILER_SINGLE);
 export type TaxFilingCreateBody = z.infer<typeof taxFilingCreateSchema>;
 export type TaxFilingCreateInput = z.input<typeof taxFilingCreateSchema>;
 
 /** PUT /api/tax-filings/:uuid: how it files and the typed figures, replaced whole. */
-export const taxFilingUpdateSchema = z.object(settings).refine(personIsSingles, PERSON_IS_SINGLES);
+export const taxFilingUpdateSchema = z.object(settings).refine(personIsSingles, PERSON_IS_SINGLES).refine(oneFilerSingle, ONE_FILER_SINGLE);
 export type TaxFilingUpdateBody = z.infer<typeof taxFilingUpdateSchema>;
 export type TaxFilingUpdateInput = z.input<typeof taxFilingUpdateSchema>;
 
