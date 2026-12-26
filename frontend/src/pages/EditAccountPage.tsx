@@ -128,6 +128,7 @@ const DETAILS_FIELDS = [
   'institution_id',
   'account_number',
   'routing_number',
+  'statements_url',
   'notes',
   'instructions',
   'icon',
@@ -322,7 +323,8 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
     }
     setChanging(flag);
     try {
-      const stored = { ...valuesToSend([]), hide_account: !!hidden, close_account: !!closed, [flag]: value };
+      // The link is left out, so one saved elsewhere since this page loaded stays.
+      const stored = { ...valuesToSend([]), statements_url: undefined, hide_account: !!hidden, close_account: !!closed, [flag]: value };
       await updateAccountWithImageMutation.mutateAsync({ uuid, formData: accountFormData(stored, null) });
       setValue(flag, value);
       toast.success(

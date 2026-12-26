@@ -6,6 +6,7 @@ import { promises as fsp } from 'fs';
 import type { DocumentFolder, DocumentResponse } from '@nuggets/shared';
 import { createDocumentLibraryRoutes } from '../documentLibrary.js';
 import { createPaychecksRoutes } from '../paychecks.js';
+import { createAttachmentRoutes } from '../attachments.js';
 import { createAccountsRoutes } from '../accounts.js';
 import type { TenantRequest } from '../../middleware/tenant.js';
 import { UPLOAD_DIR } from '../../services/attachments/AttachmentService.js';
@@ -78,6 +79,7 @@ describe('the documents library', () => {
     app.use('/api/documents', createDocumentLibraryRoutes());
     app.use('/api/paychecks', createPaychecksRoutes());
     app.use('/api/accounts', createAccountsRoutes());
+    app.use('/api/attachments', createAttachmentRoutes());
     app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => answerError(err, res));
     await fsp.mkdir(UPLOAD_DIR, { recursive: true });
     const person = (await tenant.pool.query<{ id: number }>(`INSERT INTO household_people (name, birth_date, relationship) VALUES ('Robin', '1984-02-02', 'self') RETURNING id`)).rows[0]!;
@@ -99,7 +101,7 @@ describe('the documents library', () => {
   it('starts a ledger with the default folders, the tax ones under Taxes', async () => {
     const list = await folders();
     const byKey = new Map(list.folders.map((f) => [f.default_key, f]));
-    expect([...byKey.keys()].sort()).toEqual(['1099s', 'bank_statements', 'bills', 'insurance', 'loans', 'paychecks', 'receipts', 'tax_returns', 'taxes', 'w2s'].sort());
+    expect([...byKey.keys()].sort()).toEqual(['1099s', 'accounts', 'bank_statements', 'bills', 'insurance', 'loans', 'paychecks', 'receipts', 'rsus', 'tax_returns', 'taxes', 'w2s'].sort());
     const taxes = byKey.get('taxes')!;
     for (const key of ['w2s', '1099s', 'tax_returns']) expect(byKey.get(key)!.parent_uuid, key).toBe(taxes.uuid);
     expect(byKey.get('receipts')!.parent_uuid).toBeNull();
@@ -219,18 +221,6 @@ describe('the documents library', () => {
     expect(top.body.attachments[0].folder_uuid).toBeNull();
   });
 
-  it('reads a PDF’s text, and deletes a document with its links', async () => {
-    const [document] = await upload(['readable.pdf']);
-    const content = await request(app).get(`/api/documents/${document!.uuid}/content`).expect(200);
-    expect(content.body).toMatchObject({ readable: true, pages: 1, truncated: false });
-    expect(content.body.text).toContain('Made-up paystub readable.pdf');
-
-    await request(app).post(`/api/documents/${document!.uuid}/links`).send({ kind: 'paycheck', record_uuid: paycheck.uuid }).expect(200);
-    await request(app).delete(`/api/documents/${document!.uuid}`).expect(200);
-    expect((await request(app).get(`/api/documents/${document!.uuid}`)).status).toBe(404);
-    expect((await tenant.pool.query('SELECT 1 FROM attachment_links WHERE paycheck_id = $1 AND attachment_id IN (SELECT id FROM attachments WHERE uuid = $2)', [paycheck.id, document!.uuid])).rowCount).toBe(0);
-  });
-
   /** Runs `during` while another connection holds `hold` uncommitted, then commits it: a request racing that write. */
   const racing = async <T>(hold: string, params: unknown[], during: () => Promise<T>): Promise<T> => {
     const client = await tenant.pool.connect();
@@ -245,6 +235,123 @@ describe('the documents library', () => {
       client.release();
     }
   };
+
+  describe('an account’s own folder', () => {
+    const account = async (name: string, number: string | null = null) =>
+      (
+        await tenant.pool.query<{ id: number; uuid: string }>(
+          `INSERT INTO accounts (name, account_number, account_type, account_group, type) VALUES ($1, $2, 'checking', 'cash', 'Asset') RETURNING id, uuid`,
+          [name, number]
+        )
+      ).rows[0]!;
+    const drop = async (uuid: string) => {
+      const res = await request(app).post(`/api/accounts/${uuid}/attachments`).attach('attachments', pdfSaying('statement'), 'statement.pdf');
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      added.push(res.body.attachments[0].safe_filename as string);
+      return res.body.attachments[0].folder_uuid as string | null;
+    };
+    const uploadFolder = async (uuid: string) => (await request(app).get(`/api/accounts/${uuid}/attachments`).expect(200)).body.upload_folder;
+    const folder = async (uuid: string | null) => (await folders()).folders.find((f) => f.uuid === uuid);
+    const make = async (name: string, parent_uuid: string) => (await request(app).post('/api/documents/folders').send({ name, parent_uuid }).expect(201)).body as DocumentFolder;
+
+    it('is made under Accounts at the first upload, with its number’s last four, and stays its own when renamed and moved', async () => {
+      const accounts = await folderKeyed('accounts');
+      const checking = await account('Made-up Checking', '0000-1111-2222');
+      expect(await uploadFolder(checking.uuid)).toEqual({ folder_uuid: accounts.uuid, new_folder_name: '••2222 Made-up Checking' });
+      // Saying so made nothing.
+      expect((await folders()).folders.filter((f) => f.parent_uuid === accounts.uuid)).toEqual([]);
+
+      const own = await drop(checking.uuid);
+      expect(await folder(own)).toMatchObject({ name: '••2222 Made-up Checking', parent_uuid: accounts.uuid, document_count: 1 });
+      expect(await uploadFolder(checking.uuid)).toEqual({ folder_uuid: own, new_folder_name: null });
+
+      const insurance = await folderKeyed('insurance');
+      await request(app).patch(`/api/documents/folders/${own}`).send({ name: 'Renamed', parent_uuid: insurance.uuid }).expect(200);
+      expect(await drop(checking.uuid)).toBe(own);
+
+      // Deleted: the next upload makes another.
+      await request(app).delete(`/api/documents/folders/${own}`).expect(200);
+      expect(await folder(await drop(checking.uuid))).toMatchObject({ name: '••2222 Made-up Checking', parent_uuid: accounts.uuid });
+    });
+
+    it('is one folder for uploads at once, and one each for accounts of one name', async () => {
+      const [a, b] = [await account('Made-up Twin'), await account('Made-up Twin')];
+      const made = await Promise.all([drop(a.uuid), drop(a.uuid), drop(a.uuid)]);
+      expect(new Set(made).size).toBe(1);
+      expect((await folder(made[0]!))?.name).toBe('Made-up Twin');
+      // The page says the name it will really get.
+      expect((await uploadFolder(b.uuid)).new_folder_name).toBe('Made-up Twin (2)');
+      expect((await folder(await drop(b.uuid)))?.name).toBe('Made-up Twin (2)');
+    });
+
+    it('is a folder of its name someone made there already', async () => {
+      const mine = await make('Made-up Savings', (await folderKeyed('accounts')).uuid);
+      const savings = await account('Made-up Savings');
+      expect(await uploadFolder(savings.uuid)).toEqual({ folder_uuid: mine.uuid, new_folder_name: null });
+      expect(await drop(savings.uuid)).toBe(mine.uuid);
+    });
+
+    it('is a budget item’s too, in Bills, and never another record’s', async () => {
+      const bills = await folderKeyed('bills');
+      const item = (await tenant.pool.query<{ id: number }>(`INSERT INTO budget_items (name, expense_type, type) VALUES ('Made-up Streaming', 'Expense', 'Monthly') RETURNING id`)).rows[0]!;
+      const dropOnItem = async () => {
+        const res = await request(app).post('/api/attachments/upload').field('budget_item_id', String(item.id)).attach('attachments', pdfSaying('receipt'), 'receipt.pdf');
+        expect(res.status, JSON.stringify(res.body)).toBe(201);
+        added.push(res.body.attachments[0].safe_filename as string);
+        return res.body.attachments[0].folder_uuid as string;
+      };
+      const own = await dropOnItem();
+      expect(await folder(own)).toMatchObject({ name: 'Made-up Streaming', parent_uuid: bills.uuid });
+      // Moved among the accounts', it stays the item's: an account of its name gets another.
+      await request(app).patch(`/api/documents/folders/${own}`).send({ parent_uuid: (await folderKeyed('accounts')).uuid }).expect(200);
+      expect((await folder(await drop((await account('Made-up Streaming')).uuid)))?.name).toBe('Made-up Streaming (2)');
+      expect(await dropOnItem()).toBe(own);
+    });
+
+    it('takes a name as long as an account’s, cut to a folder’s', async () => {
+      const name = (await folder(await drop((await account('x'.repeat(100), '1234')).uuid)))?.name;
+      expect(name).toBe(`••1234 ${'x'.repeat(93)}`);
+    });
+
+    it('stays, no one’s, when its account is deleted', async () => {
+      const gone = await account('Made-up Closed');
+      const own = await drop(gone.uuid);
+      await request(app).delete(`/api/accounts/${gone.uuid}`).expect(200);
+      expect(await folder(own)).toMatchObject({ name: 'Made-up Closed', document_count: 1 });
+    });
+
+    it('is made again when it is deleted while a file is uploaded to it', async () => {
+      const racy = await account('Made-up Racy');
+      const own = await drop(racy.uuid);
+      const next = await racing('DELETE FROM document_folders WHERE uuid = $1', [own], () => drop(racy.uuid));
+      expect(next).not.toBe(own);
+      expect(await folder(next)).toMatchObject({ name: 'Made-up Racy', document_count: 1 });
+    });
+
+    // Last: they change the Accounts folder itself.
+    it('is the Accounts folder when that is too deep to hold one, and the top when it is gone', async () => {
+      const accounts = await folderKeyed('accounts');
+      let parent = (await folderKeyed('insurance')).uuid;
+      for (const name of ['1', '2', '3']) parent = (await make(name, parent)).uuid;
+      await tenant.pool.query('UPDATE document_folders SET parent_id = (SELECT id FROM document_folders WHERE uuid = $1) WHERE uuid = $2', [parent, accounts.uuid]);
+      const late = await account('Made-up Late');
+      expect(await drop(late.uuid)).toBe(accounts.uuid);
+      await request(app).delete(`/api/documents/folders/${accounts.uuid}`).expect(200);
+      expect(await drop(late.uuid)).toBeNull();
+    });
+  });
+
+  it('reads a PDF’s text, and deletes a document with its links', async () => {
+    const [document] = await upload(['readable.pdf']);
+    const content = await request(app).get(`/api/documents/${document!.uuid}/content`).expect(200);
+    expect(content.body).toMatchObject({ readable: true, pages: 1, truncated: false });
+    expect(content.body.text).toContain('Made-up paystub readable.pdf');
+
+    await request(app).post(`/api/documents/${document!.uuid}/links`).send({ kind: 'paycheck', record_uuid: paycheck.uuid }).expect(200);
+    await request(app).delete(`/api/documents/${document!.uuid}`).expect(200);
+    expect((await request(app).get(`/api/documents/${document!.uuid}`)).status).toBe(404);
+    expect((await tenant.pool.query('SELECT 1 FROM attachment_links WHERE paycheck_id = $1 AND attachment_id IN (SELECT id FROM attachments WHERE uuid = $2)', [paycheck.id, document!.uuid])).rowCount).toBe(0);
+  });
 
   it('moves a merged record’s documents onto one that is getting the same document meanwhile', async () => {
     const [document] = await upload(['race-merge.pdf']);

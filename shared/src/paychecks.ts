@@ -58,12 +58,14 @@ export type PaycheckTaxTreatment = z.infer<typeof paycheckTaxTreatment>;
  * income tax in boxes 2, 17 and 19; Social Security and Medicare in boxes 4 and 6; dependent care
  * in box 10), so a category says which box its line items belong to. The broad `income_tax`,
  * `payroll_tax` and `fsa_contribution` stay, for a category that is none of those kinds or doesn't
- * say which. Pay years (payYears.ts) read the kinds apart, box by box.
+ * say which. `stock_vest_pay` is pay that came as stock (an RSU vest), which no salary figure counts.
+ * Pay years (payYears.ts) read the kinds apart, box by box.
  */
 export const PAYCHECK_COUNTS_AS = [
   'regular_pay',
   'irregular_pay',
   'commission_pay',
+  'stock_vest_pay',
   'federal_income_tax',
   'state_income_tax',
   'local_income_tax',
@@ -95,6 +97,7 @@ export const PAYCHECK_COUNTS_AS_EFFECT: Readonly<Record<PaycheckCountsAs, Payche
   regular_pay: 'adds_to_gross',
   irregular_pay: 'adds_to_gross',
   commission_pay: 'adds_to_gross',
+  stock_vest_pay: 'adds_to_gross',
   federal_income_tax: 'comes_off_net',
   state_income_tax: 'comes_off_net',
   local_income_tax: 'comes_off_net',
@@ -643,6 +646,7 @@ export const PAYCHECK_ERROR_CODES = [
   'PERSON_HAS_PAYCHECKS',
   'RULE_EXISTS',
   'INVALID_REFERENCE',
+  'PAYCHECK_PAYS_VEST',
   'PAYCHECK_NOT_SAVED',
   'PAY_YEAR_CLOSED',
   'RECORD_BUSY',

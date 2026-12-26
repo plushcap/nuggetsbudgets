@@ -1,6 +1,6 @@
 import { monthIndexOf, previousDay } from './retirementDates.js';
 import { isAdultRelationship, type RetirementModel, type RetirementModelPerson } from './retirementModel.js';
-import { hasWages } from './retirementWork.js';
+import { hasWages, jobChangeOf, salaryForMonths } from './retirementWork.js';
 import { modelTiming, partTimeEarnings, withPartTimeEarnings, type PlanOfPerson } from './retirementTiming.js';
 import {
   SS_MIN_CLAIM_AGE_MONTHS,
@@ -603,8 +603,8 @@ export function socialSecurityPlans(
         const earnFrom = partFirst ? year * 12 : yearStart;
         const planMonths = (year + 1) * 12 - yearStart;
         // Earnings counted: the salary to the retirement (in the year of full retirement age, the months before it), and the part-time pay's share.
-        const salaryMonths = Math.max(0, Math.min(inFraYear ? yearEnd : (year + 1) * 12, workedTo, e.deathIndex) - earnFrom);
-        const salary = Math.round((person.annual_salary_cents * (1 + person.salary_growth_percent / 100) ** (year - startYear) * salaryMonths) / 12);
+        const salaryTo = Math.min(inFraYear ? yearEnd : (year + 1) * 12, workedTo, e.deathIndex);
+        const salary = Math.round(salaryForMonths(person, jobChangeOf(model.settings, person.uuid), year, earnFrom, salaryTo, startYear));
         const partYear = partFirst ? Math.round(((partTime.get(year) ?? 0) * 12) / planMonths) : (partTime.get(year) ?? 0);
         const partCounted = inFraYear ? Math.round((partYear * Math.max(0, e.fraIndex - year * 12)) / 12) : partYear;
         const earnings = salary + partCounted;

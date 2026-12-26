@@ -103,3 +103,6 @@ export function answerProblem(schema: z.ZodType, raw: unknown): string | null {
   const dropped = droppedKeys(raw, result.data);
   return dropped.length > 0 ? `fields the schema doesn't name: ${dropped.slice(0, 20).join(', ')}` : null;
 }
+
+/** A security, named. */
+export const namedSecuritySchema = z.object({ uuid: z.uuid(), ticker: z.string(), name: z.string() });

@@ -153,6 +153,8 @@ export const WARNING_TITLES: Record<RetirementModelWarning['code'], string> = {
   NOT_US_CURRENCY: 'The plan’s rules are US federal',
   INPUT_STALE: 'A figure is out of date',
   SS_EARNINGS_TEST: 'Benefits withheld while working',
+  STOCK_PRICE_MISSING: 'A stock has no price',
+  STOCK_GRANTS_NOT_WORKING: 'Shares still to vest left out',
 };
 
 /** The tab that fixes each warning, where one does. */
@@ -175,6 +177,8 @@ export const WARNING_TABS: Partial<Record<RetirementModelWarning['code'], Retire
   LOAN_END_UNSET: 'spending',
   NOT_US_CURRENCY: 'assumptions',
   SETTINGS_INVALID: 'spending',
+  STOCK_PRICE_MISSING: 'work',
+  STOCK_GRANTS_NOT_WORKING: 'people',
 };
 
 /** Warnings about an account's own facts, and the edit account tab that sets each: fixed on the account. */
@@ -198,6 +202,7 @@ const TAB_WORDS: Record<RetirementTab, string> = {
   spending: 'Spending',
   events: 'Income & events',
   accounts: 'Accounts',
+  work: 'Job & stock',
   assumptions: 'Assumptions',
 };
 export const tabWords = (tab: RetirementTab): string => TAB_WORDS[tab];
@@ -315,6 +320,15 @@ export function thingsToCheck(answer: RetirementModelAnswer, today: string): Che
 
 // ---------------------------------------------------------------------------
 // Year by year: the key years
+
+/**
+ * The first year lived off savings: no salary in it or in any later one, so a gap between jobs
+ * isn't taken for retirement. Undefined when no year is.
+ */
+export function firstRetiredYear(years: readonly ProjectionYear[]): ProjectionYear | undefined {
+  const lastPaid = years.reduce((last, y) => (y.income.salary_cents > 0 ? y.year : last), 0);
+  return years.find((y) => y.year > lastPaid && y.withdrawals_total_cents > 0);
+}
 
 /**
  * The years the table shows before "Show every year": the first two, the last year of work before

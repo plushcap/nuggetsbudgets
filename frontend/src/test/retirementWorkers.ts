@@ -34,6 +34,8 @@ function workOut({ kind, model }: Pick<RetirementWorkerRequest, 'kind' | 'model'
       return solveRetirement(model);
     case 'simulate':
       return simulateRetirement(model, { paths });
+    case 'success':
+      return simulateRetirement(model, { paths, solve_spending: false }).success_rate;
     case 'confidence':
       return retirementConfidence(model, { paths });
     case 'ways':

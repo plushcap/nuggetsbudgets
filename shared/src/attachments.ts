@@ -27,6 +27,14 @@ export const attachmentResponseSchema = z.object({
 });
 export type AttachmentResponse = z.infer<typeof attachmentResponseSchema>;
 
+/**
+ * Where a record's upload goes when it names no folder: `folder_uuid` (null: the library's top), or,
+ * for a record that gets a folder of its own and has none yet, the one the upload makes there,
+ * `new_folder_name`.
+ */
+export const uploadFolderResponseSchema = z.object({ folder_uuid: z.uuid().nullable(), new_folder_name: z.string().nullable() });
+export type UploadFolderResponse = z.infer<typeof uploadFolderResponseSchema>;
+
 /** A transaction a budget item's document is on: its day, and what the pages call it (its merchant, else its description; none for neither). */
 export const documentTransactionSchema = z.object({
   uuid: z.uuid(),
@@ -52,8 +60,10 @@ export type RecordAttachmentResponse = z.infer<typeof recordAttachmentResponseSc
 /** As the server sends one. */
 export type RecordAttachmentAnswer = z.input<typeof recordAttachmentResponseSchema>;
 
-/** GET /api/transactions/:uuid/attachments and the other records': the record's documents, newest first. */
-export const attachmentListResponseSchema = z.object({ attachments: z.array(recordAttachmentResponseSchema) });
+/** GET /api/transactions/:uuid/attachments and the other records': the record's documents, newest first, and where its next upload goes. */
+export const attachmentListResponseSchema = z.object({ attachments: z.array(recordAttachmentResponseSchema), upload_folder: uploadFolderResponseSchema });
+/** As the server sends it. */
+export type AttachmentListAnswer = z.input<typeof attachmentListResponseSchema>;
 export type AttachmentListResponse = z.infer<typeof attachmentListResponseSchema>;
 
 /** POST /api/attachments/upload: the attachments written, each the whole row. */
@@ -83,7 +93,7 @@ export const documentBase64Schema = z.object({
     .transform((text) => (text === '' ? null : text))
     .nullable()
     .optional(),
-  /** The folder it goes in; left out, the record's kind's default folder. */
+  /** The folder it goes in; left out, the record's default folder. */
   folder_uuid: z.uuid().nullable().optional(),
 });
 export type DocumentBase64Body = z.infer<typeof documentBase64Schema>;

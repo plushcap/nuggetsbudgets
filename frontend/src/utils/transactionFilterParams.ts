@@ -2,7 +2,7 @@
  * Transaction filters to and from query parameters: the API's (server-side
  * filtering) and the page URL's.
  */
-import { REVIEW_STATUSES, TRANSACTION_TYPES } from '@nuggets/shared';
+import { REVIEW_STATUSES, TAX_TYPES, TRANSACTION_TYPES } from '@nuggets/shared';
 import { TransactionFilters, type TransactionAssigneeFilter } from '../components/SharedTransactionFilter';
 import { oneOf } from './vocabularyOptions';
 
@@ -102,6 +102,10 @@ export const buildTransactionFilterParams = (filters: TransactionFilters, curren
     params.uncategorized = 'true';
   }
   
+  if (filters.taxType && filters.taxType !== 'all') {
+    params.tax_type = filters.taxType;
+  }
+
   return params;
 };
 
@@ -145,6 +149,9 @@ export const parseUrlFilters = (searchParams: URLSearchParams): Partial<Transact
   // "No budget item" and a budget item can't both be asked for: the item wins, as it does in the request.
   if (searchParams.get('uncategorized') === 'true' && !filters.budgetItemId) filters.uncategorized = true;
   
+  const taxType = oneOf(['all', 'unsure', ...TAX_TYPES] as const, searchParams.get('taxType'));
+  if (taxType) filters.taxType = taxType;
+
   // An amount bound from the URL is read to the cent, as its box shows it: a hand-edited
   // `amountMin=10.005` would otherwise be put back by the box as it opens.
   const amountMin = toBoundCents(searchParams.get('amountMin'));

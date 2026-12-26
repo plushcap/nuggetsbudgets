@@ -11,6 +11,7 @@ import { useChartTheme } from '../../hooks/useChartTheme';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { moneyAxis } from '../../utils/moneyAxis';
 import { centsToAmount } from '../../utils/currency';
+import { firstRetiredYear } from './overviewFigures';
 import { TREATMENT_SHORT, balanceSummaryText } from './retirementText';
 
 /** A year the charts mark: a retirement, a Social Security claim, or a scenario's death. */
@@ -240,7 +241,7 @@ export const BurnDownChart: React.FC<BurnDownProps> = ({ years, markers, dollars
 };
 
 /** Social Security in two parts: each person's own benefit, and the spousal and survivor top-ups on it. */
-const INCOME_KEYS = ['Salary', 'Social Security', 'Family SS', 'Pensions & annuities', 'Other income', 'From savings'] as const;
+const INCOME_KEYS = ['Salary', 'Social Security', 'Family SS', 'Pensions & annuities', 'Other income', 'From savings', 'Stock vests'] as const;
 
 /** A year's Social Security as paid: each person's own, and the rest (spousal, survivor, children's), the earnings test's withholding taken from their own first. */
 function socialSecurityParts(y: ProjectionYear): { own: number; family: number } {
@@ -319,6 +320,7 @@ export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[]; d
     'Pensions & annuities': centsToAmount(y.income.pension_annuity_cents),
     'Other income': centsToAmount(y.income.other_cents),
     'From savings': centsToAmount(y.withdrawals_total_cents),
+    'Stock vests': centsToAmount(y.income.stock_vests_cents ?? 0),
     essentialSpending: centsToAmount(y.spending.essential_cents),
     allSpending: centsToAmount(y.spending.total_cents),
     taxes: centsToAmount(y.taxes_cents),
@@ -334,7 +336,7 @@ export const IncomeSpendingChart: React.FC<{ years: readonly ProjectionYear[]; d
   ];
   const axis = moneyAxis([0, ...data.map((d) => Math.max(d.allSpending, d.taxes, d.saved, keys.reduce((s, k) => s + d[k], 0)))], 4);
   const ticks = new Set(yearTicks(years.map((y) => y.year), narrow ? 4 : 9));
-  const retired = years.find((y) => y.income.salary_cents === 0 && y.withdrawals_total_cents > 0);
+  const retired = firstRetiredYear(years);
   const taxCents = years.reduce((sum, y) => sum + y.taxes_cents, 0);
   const savedCents = years.reduce((sum, y) => sum + y.contributions_cents + y.surplus_cents, 0);
   return (

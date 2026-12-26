@@ -70,6 +70,11 @@ const TAG_RULE2 = U(33);
 const EXPENSE_CATEGORY = U(34);
 const PAYCHECK_RULE = U(35);
 const W2 = U(36);
+const GRANT = U(37);
+const VEST = U(38);
+const FILING = U(901);
+const TAX_PAYMENT = U(902);
+const TAX_FORM = U(903);
 const DOCUMENT = U(40);
 const DOCUMENT2 = U(41);
 const FOLDER = U(42);
@@ -201,6 +206,12 @@ const CASES: Record<string, ToolCase[]> = {
         { dateFrom: '2026-01-01T00:00:00Z' }, { dateTo: '2026-01-31T23:59:59.999Z' }, { dateFrom: '01/31/2026' }, { dateTo: '2026-1-31' },
         { merchantId: 0 }, { budgetItemId: -1 }, { budgetPeriodId: 0 }, { assignedTo: -2 }, { merchantId: 1.5 },
       ],
+    },
+    {
+      label: 'what may be dividends',
+      args: { taxType: 'unsure' },
+      calls: [get('/api/transactions/paginated', { tax_type: 'unsure', page: '1', limit: '25' })],
+      rejects: [{ taxType: 'interest' }],
     },
     {
       label: 'the savings moves',
@@ -938,16 +949,22 @@ const CASES: Record<string, ToolCase[]> = {
     {
       args: {
         ticker: 'STKIDX', name: 'Sample Total Market', securityType: 'etf', exchange: 'NYSE', currency: 'USD', isActive: true, isCustom: false,
-        isPassThrough: true, trackUnderlyingHoldings: false, expenseRatioPercentage: 0.03, notes: 'n',
+        isPassThrough: true, trackUnderlyingHoldings: false, expenseRatioPercentage: 0.03, qualifiedDividendPercent: 95, notes: 'n',
       },
       calls: [send('POST', '/api/investments/securities', {
         ticker: 'STKIDX', name: 'Sample Total Market', security_type: 'etf', exchange: 'NYSE', currency: 'USD', is_active: true, is_custom: false,
-        is_pass_through: true, track_underlying_holdings: false, expense_ratio_percentage: 0.03, notes: 'n',
+        is_pass_through: true, track_underlying_holdings: false, expense_ratio_percentage: 0.03, qualified_dividend_percent: 95, notes: 'n',
       })],
       rejects: [{ securityType: 'warrant' }],
     },
   ],
   update_security: [
+    {
+      label: 'how much of a fund’s dividends are qualified, and not known after all',
+      args: { uuid: SECURITY, qualifiedDividendPercent: '92.5' },
+      calls: [send('PUT', `/api/investments/securities/${SECURITY}`, { qualified_dividend_percent: '92.5' })],
+    },
+    { label: 'its qualified part unknown', args: { uuid: SECURITY, qualifiedDividendPercent: null }, calls: [send('PUT', `/api/investments/securities/${SECURITY}`, { qualified_dividend_percent: null })] },
     {
       args: { uuid: SECURITY, ticker: 'STKIDX', expenseRatioPercentage: 0.04, isActive: false },
       calls: [send('PUT', `/api/investments/securities/${SECURITY}`, { ticker: 'STKIDX', is_active: false, expense_ratio_percentage: 0.04 })],
@@ -1991,6 +2008,136 @@ const CASES: Record<string, ToolCase[]> = {
     },
   ],
   // ---------------------------------------------------------------- W-2s
+  list_stock_grants: [{ args: {}, calls: [get('/api/stock-grants')] }],
+  get_stock_grant: [{ args: { uuid: GRANT }, calls: [get(`/api/stock-grants/${GRANT}`)] }],
+  create_stock_grant: [
+    {
+      args: { person_uuid: PERSON, employer_uuid: EMPLOYER, security_uuid: SECURITY, grant_date: '2025-05-15', shares: '100', vests: [{ vest_date: '2026-05-15', shares: '5.5', price_per_share: '101.2345', shares_withheld: '2' }] },
+      calls: [
+        send('POST', '/api/stock-grants', {
+          person_uuid: PERSON,
+          employer_uuid: EMPLOYER,
+          security_uuid: SECURITY,
+          grant_date: '2025-05-15',
+          shares: '100',
+          vests: [{ vest_date: '2026-05-15', shares: '5.5', price_per_share: '101.2345', shares_withheld: '2' }],
+        }),
+      ],
+    },
+  ],
+  update_stock_grant: [
+    {
+      args: { uuid: GRANT, person_uuid: PERSON, employer_uuid: EMPLOYER, security_uuid: SECURITY, grant_date: '2025-05-15', grant_number: 'G-7', shares: '100', vests: [{ uuid: VEST, vest_date: '2026-05-15', shares: '50' }] },
+      calls: [
+        send('PUT', `/api/stock-grants/${GRANT}`, {
+          person_uuid: PERSON,
+          employer_uuid: EMPLOYER,
+          security_uuid: SECURITY,
+          grant_date: '2025-05-15',
+          grant_number: 'G-7',
+          shares: '100',
+          vests: [{ uuid: VEST, vest_date: '2026-05-15', shares: '50' }],
+        }),
+      ],
+    },
+  ],
+  record_stock_vest: [
+    { args: { uuid: VEST, price_per_share: '101.2345', shares_withheld: '2', paycheck_uuid: null, holding_event_uuid: DOCUMENT2 }, calls: [send('PATCH', `/api/stock-vests/${VEST}`, { price_per_share: '101.2345', shares_withheld: '2', paycheck_uuid: null, holding_event_uuid: DOCUMENT2 })] },
+  ],
+  set_stock_grant_last_day: [
+    { args: { person_uuid: PERSON, employer_uuid: EMPLOYER, last_day: '2027-01-31' }, calls: [send('POST', '/api/stock-grants/last-day', { person_uuid: PERSON, employer_uuid: EMPLOYER, last_day: '2027-01-31' })] },
+  ],
+  attach_stock_grant_document: [
+    {
+      args: { kind: 'grant', uuid: GRANT, file_name: 'agreement.pdf', content_base64: 'JVBERi0xLjQK' },
+      calls: [send('POST', `/api/stock-grants/${GRANT}/attachments/base64`, { file_name: 'agreement.pdf', content_base64: 'JVBERi0xLjQK' })],
+    },
+    {
+      label: 'on a vest',
+      args: { kind: 'vest', uuid: VEST, file_name: 'vest.pdf', content_base64: 'JVBERi0xLjQK' },
+      calls: [send('POST', `/api/stock-vests/${VEST}/attachments/base64`, { file_name: 'vest.pdf', content_base64: 'JVBERi0xLjQK' })],
+    },
+  ],
+  list_tax_filings: [{ args: {}, calls: [get('/api/tax-filings')] }],
+  get_tax_filing: [{ args: { uuid: FILING }, calls: [get(`/api/tax-filings/${FILING}`)] }],
+  create_tax_filing: [
+    {
+      args: { tax_year: 2026, filing_status: 'single', person_uuid: PERSON, state: 'SC', state_rate_percent: 6, filers_65: 1, children: 1, amounts: { charitable_gifts: '1200.50', long_term_gains: '-300' } },
+      calls: [send('POST', '/api/tax-filings', { tax_year: 2026, filing_status: 'single', person_uuid: PERSON, state: 'SC', state_rate_percent: 6, filers_65: 1, children: 1, amounts: { charitable_gifts: '1200.50', long_term_gains: '-300' } })],
+      rejects: [{ filing_status: 'head_of_household' }],
+    },
+  ],
+  update_tax_filing: [
+    {
+      args: { uuid: FILING, filing_status: 'single', person_uuid: PERSON, state: 'GA', state_rate_percent: 5.19, filers_65: 1, children: 2, amounts: {} },
+      calls: [send('PUT', `/api/tax-filings/${FILING}`, { filing_status: 'single', person_uuid: PERSON, state: 'GA', state_rate_percent: 5.19, filers_65: 1, children: 2, amounts: {} })],
+    },
+  ],
+  record_tax_return: [
+    {
+      args: { uuid: FILING, jurisdiction: 'federal', status: 'filed', filed_on: '2027-03-02', adjusted_gross_income: '150600', taxable_income: '118400', total_tax: '13950', total_payments: '18000', refund: '-90' },
+      calls: [send('PUT', `/api/tax-filings/${FILING}/returns/federal`, { status: 'filed', filed_on: '2027-03-02', adjusted_gross_income: '150600', taxable_income: '118400', total_tax: '13950', total_payments: '18000', refund: '-90' })],
+    },
+    { label: 'a state’s extension', args: { uuid: FILING, jurisdiction: 'state', status: 'extension' }, calls: [send('PUT', `/api/tax-filings/${FILING}/returns/state`, { status: 'extension' })] },
+    { label: 'not filed after all', args: { uuid: FILING, jurisdiction: 'federal', status: null }, calls: [send('DELETE', `/api/tax-filings/${FILING}/returns/federal`)] },
+    { label: 'the state’s either', args: { uuid: FILING, jurisdiction: 'state', status: null }, calls: [send('DELETE', `/api/tax-filings/${FILING}/returns/state`)] },
+  ],
+  get_dividend_year: [{ args: { year: 2026 }, calls: [get('/api/dividends/2026')], rejects: [{ year: 1969 }, { year: 2101 }] }],
+  set_transaction_tax_type: [
+    {
+      args: { uuid: TXN, taxType: 'dividend', securityUuid: SECURITY },
+      calls: [send('PUT', `/api/transactions/${TXN}/tax-type`, { tax_type: 'dividend', security_uuid: SECURITY })],
+      // null takes the answer back: it is never left out.
+      rejects: [{ taxType: undefined }, { taxType: 'interest' }],
+    },
+    { label: 'not for taxes', args: { uuid: TXN, taxType: 'none' }, calls: [send('PUT', `/api/transactions/${TXN}/tax-type`, { tax_type: 'none' })] },
+    { label: 'the answer taken back', args: { uuid: TXN, taxType: null }, calls: [send('PUT', `/api/transactions/${TXN}/tax-type`, { tax_type: null })] },
+    { label: 'the name forgotten', args: { uuid: TXN, taxType: 'dividend', securityUuid: null }, calls: [send('PUT', `/api/transactions/${TXN}/tax-type`, { tax_type: 'dividend', security_uuid: null })] },
+  ],
+  record_dividend_statement: [
+    {
+      args: { year: 2026, accountUuid: ACCOUNT, ordinaryDividends: '410.25', qualifiedDividends: '300.10', capitalGainDistributions: '12.00' },
+      calls: [send('PUT', `/api/dividends/2026/statements/${ACCOUNT}`, { ordinary_dividends: '410.25', qualified_dividends: '300.10', capital_gain_distributions: '12.00' })],
+    },
+    {
+      label: 'no capital gain distributions',
+      args: { year: 2026, accountUuid: ACCOUNT, ordinaryDividends: '410.25', qualifiedDividends: '0' },
+      calls: [send('PUT', `/api/dividends/2026/statements/${ACCOUNT}`, { ordinary_dividends: '410.25', qualified_dividends: '0' })],
+    },
+  ],
+  delete_dividend_statement: [{ args: { year: 2026, accountUuid: ACCOUNT }, calls: [send('DELETE', `/api/dividends/2026/statements/${ACCOUNT}`)] }],
+  list_tax_payment_candidates: [{ args: { uuid: FILING }, calls: [get(`/api/tax-filings/${FILING}/payment-candidates`)] }],
+  record_tax_payment: [
+    {
+      args: { uuid: FILING, jurisdiction: 'federal', kind: 'estimated', paid_on: '2026-09-15', amount: '750', transaction_uuid: TXN },
+      calls: [send('POST', `/api/tax-filings/${FILING}/payments`, { jurisdiction: 'federal', kind: 'estimated', paid_on: '2026-09-15', amount: '750', transaction_uuid: TXN })],
+    },
+    {
+      label: 'changes one',
+      args: { uuid: FILING, payment_uuid: TAX_PAYMENT, jurisdiction: 'state', kind: 'refund', paid_on: '2027-04-20', amount: '80' },
+      calls: [send('PUT', `/api/tax-filings/${FILING}/payments/${TAX_PAYMENT}`, { jurisdiction: 'state', kind: 'refund', paid_on: '2027-04-20', amount: '80' })],
+    },
+  ],
+  mark_tax_form: [
+    { args: { uuid: FILING, form: '1099-INT', account_uuid: ACCOUNT, status: 'received' }, calls: [send('PUT', `/api/tax-filings/${FILING}/forms`, { form: '1099-INT', account_uuid: ACCOUNT, status: 'received' })] },
+    {
+      label: 'one added by hand',
+      args: { uuid: FILING, form_uuid: TAX_FORM, form: '1098', issuer: 'Hometown Bank', status: 'not_needed' },
+      calls: [send('PUT', `/api/tax-filings/${FILING}/forms`, { uuid: TAX_FORM, form: '1098', issuer: 'Hometown Bank', status: 'not_needed' })],
+    },
+  ],
+  attach_tax_filing_document: [
+    {
+      args: { uuid: FILING, file_name: 'return.pdf', content_base64: 'JVBERi0xLjQK' },
+      calls: [send('POST', `/api/tax-filings/${FILING}/attachments/base64`, { file_name: 'return.pdf', content_base64: 'JVBERi0xLjQK' })],
+    },
+  ],
+  delete_tax_filing: [
+    { args: { uuid: FILING }, calls: [send('DELETE', `/api/tax-filings/${FILING}`)] },
+    { label: 'one payment', args: { uuid: FILING, payment_uuid: TAX_PAYMENT }, calls: [send('DELETE', `/api/tax-filings/${FILING}/payments/${TAX_PAYMENT}`)] },
+    { label: 'one form', args: { uuid: FILING, form_uuid: TAX_FORM }, calls: [send('DELETE', `/api/tax-filings/${FILING}/forms/${TAX_FORM}`)] },
+  ],
+  delete_stock_grant: [{ args: { uuid: GRANT }, calls: [send('DELETE', `/api/stock-grants/${GRANT}`)] }],
   list_w2s: [
     { args: {}, calls: [get('/api/w2s')] },
     {

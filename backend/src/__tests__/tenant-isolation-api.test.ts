@@ -71,7 +71,7 @@ const CSRF_TOKEN = 'tenant-isolation-csrf-token';
 // What B writes, so a write that wrongly lands in A shows up in A's rows, not as the marker.
 const HIJACK = 'hijacked-by-ledger-b';
 // Ledger A's amounts, chosen to appear nowhere else.
-const AMOUNTS = { transaction: '4321.87', netWorth: '87654.21', bill: '1357.91', budgetEvent: '765.43', price: '432.19', paycheck: '2864.37', w2: '97531.86' };
+const AMOUNTS = { transaction: '4321.87', netWorth: '87654.21', bill: '1357.91', budgetEvent: '765.43', price: '432.19', paycheck: '2864.37', w2: '97531.86', dividendStatement: '7531.97' };
 
 // Leaks and wrong answers found today, each a tracked bug. Once one is fixed this test
 // fails until its entry goes: what's found must match these lists exactly.
@@ -161,6 +161,11 @@ describeDb('Tenant isolation through the API', () => {
     | 'paycheckAttachment'
     | 'w2'
     | 'w2Attachment'
+    | 'stockGrant'
+    | 'stockVest'
+    | 'taxFiling'
+    | 'taxPayment'
+    | 'taxForm'
     | 'tagRule',
     Ref
   >;
@@ -467,6 +472,20 @@ describeDb('Tenant isolation through the API', () => {
     );
     await a.pool.query('INSERT INTO attachment_links (attachment_id, w2_id) VALUES ($1, $2)', [seed.w2Attachment.id, seed.w2.id]);
 
+    // A stock grant of A's, and its vest.
+    seed.stockGrant = await one(
+      `INSERT INTO stock_grants (person_id, employer_id, security_id, grant_date, grant_number, shares, notes) VALUES ($1, $2, $3, '2024-02-29', $4::varchar, 10, $4::varchar)`,
+      [seed.person.id, seed.employer.id, seed.security.id, m('stock-grant')]
+    );
+    seed.stockVest = await one(`INSERT INTO stock_vests (grant_id, vest_date, shares) VALUES ($1, '2024-08-15', 5)`, [seed.stockGrant.id]);
+
+    await one(`INSERT INTO dividend_statements (account_id, tax_year, ordinary_dividends, qualified_dividends) VALUES ($1, 2024, $2, 0)`, [seed.brokerage.id, AMOUNTS.dividendStatement]);
+
+    // A tax filing of A's, with a payment and a marked form.
+    seed.taxFiling = await one(`INSERT INTO tax_filings (tax_year, filing_status, notes) VALUES (2024, 'single', $1)`, [m('tax-filing')]);
+    seed.taxPayment = await one(`INSERT INTO tax_payments (tax_filing_id, jurisdiction, kind, paid_on, amount) VALUES ($1, 'federal', 'estimated', '2024-06-15', 10)`, [seed.taxFiling.id]);
+    seed.taxForm = await one(`INSERT INTO tax_forms (tax_filing_id, form, issuer, status) VALUES ($1, '1099-INT', $2, 'expected')`, [seed.taxFiling.id, m('tax-form')]);
+
     // B's own transaction.
     const bAccount = await b.pool.query<Ref>(
       `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('B checking', 'checking', 'cash', 'Asset')
@@ -516,6 +535,8 @@ describeDb('Tenant isolation through the API', () => {
       budgetPeriodItemUuid: seed.periodItem.uuid,
       credentialId: ids.credentialId,
       flowUuid: seed.cashFlow.uuid,
+      formUuid: seed.taxForm.uuid,
+      paymentUuid: seed.taxPayment.uuid,
       personUuid: seed.person.uuid,
       planUuid: seed.loanPlan.uuid,
       invitationUuid: ids.invitationUuid,
@@ -574,6 +595,9 @@ describeDb('Tenant isolation through the API', () => {
       'tag-rules': seed.tagRule.uuid,
       paychecks: seed.paycheck.uuid,
       w2s: seed.w2.uuid,
+      'stock-grants': seed.stockGrant.uuid,
+      'stock-vests': seed.stockVest.uuid,
+      'tax-filings': seed.taxFiling.uuid,
     };
     const segments = routePath.split('/');
     const unmapped: string[] = [];
@@ -717,6 +741,12 @@ describeDb('Tenant isolation through the API', () => {
       [`/api/w2s/${seed.w2.uuid}`, marker],
       [`/api/w2s/${seed.w2.uuid}/attachments`, marker],
       [`/api/attachments/file/${seed.w2Attachment.uuid}`, marker],
+      ['/api/stock-grants', marker],
+      [`/api/stock-grants/${seed.stockGrant.uuid}`, marker],
+      [`/api/stock-vests/${seed.stockVest.uuid}`, marker],
+      ['/api/dividends/2024', AMOUNTS.dividendStatement],
+      ['/api/tax-filings', seed.taxFiling.uuid],
+      [`/api/tax-filings/${seed.taxFiling.uuid}`, marker],
       ['/api/pay-years', seed.person.uuid],
       [`/api/pay-years/${seed.person.uuid}/2024`, marker],
       ['/api/paycheck-categories', marker],

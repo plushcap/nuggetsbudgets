@@ -1,8 +1,9 @@
-import { sql } from 'kysely';
+import { sql, type RawBuilder } from 'kysely';
 import type { MerchantSpendingLine, SpendingByMerchantResponse } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
 import { oneRow } from '../../utils/present.js';
+import { notReinvestment } from '../dividends/found.js';
 import { merchantOwnTransactions } from '../merchants/merchantSpending.js';
 
 /**
@@ -43,9 +44,10 @@ const spending = (range: { start: string; end: string }) => sql`t.type = ANY(${S
 /**
  * Spending without a merchant: the expense rows (a refund booked as an expense above zero takes
  * from it). Income without a merchant is a paycheck as often as a refund, and there is no merchant
- * to net it against, so it is left out: the figure is never money that came in.
+ * to net it against, so it is left out: the figure is never money that came in. `counted` leaves
+ * out what a reinvested dividend bought.
  */
-const noMerchantSpending = (range: { start: string; end: string }) => sql`t.merchant_id IS NULL AND t.type = 'expense' AND ${inRange(range)}`;
+const noMerchantSpending = (range: { start: string; end: string }, counted: RawBuilder<boolean>) => sql`t.merchant_id IS NULL AND t.type = 'expense' AND ${counted} AND ${inRange(range)}`;
 
 /** Each merchant's net over the range, the ones below zero: the ranking, unordered. */
 const ranked = (range: { start: string; end: string }) => sql`
@@ -84,12 +86,13 @@ export async function spendingByMerchant(query: {
 }): Promise<SpendingByMerchantResponse> {
   const range = { start: query.startDate, end: query.endDate };
   const offset = (query.page - 1) * query.limit;
+  const counted = await notReinvestment();
 
   const summary = await sql<{ merchant_count: number; total_net: string | null; no_merchant_net: string | null; no_merchant_count: number }>`
     SELECT (SELECT COUNT(*)::int FROM (${ranked(range)}) r) AS merchant_count,
            (SELECT SUM(r.net) FROM (${ranked(range)}) r) AS total_net,
-           (SELECT SUM(t.amount) FROM transactions t WHERE ${noMerchantSpending(range)}) AS no_merchant_net,
-           (SELECT COUNT(*)::int FROM transactions t WHERE ${noMerchantSpending(range)}) AS no_merchant_count
+           (SELECT SUM(t.amount) FROM transactions t WHERE ${noMerchantSpending(range, counted)}) AS no_merchant_net,
+           (SELECT COUNT(*)::int FROM transactions t WHERE ${noMerchantSpending(range, counted)}) AS no_merchant_count
   `.execute(getDb());
   const totals = oneRow(summary.rows, 'the ranking totals');
 

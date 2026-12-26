@@ -9,7 +9,7 @@ import ViewMerchantPage from '../ViewMerchantPage';
 import EditExpensePage from '../EditExpensePage';
 import EditIncomePage from '../EditIncomePage';
 import EditBillsPage from '../EditBillsPage';
-import { budgetItem, budgetPeriod, budgetPeriodItem, merchant, merchantLite, type BudgetItemWire } from '../../test/fixtures';
+import { budgetItem, budgetPeriod, budgetPeriodItem, merchant, merchantLite, UPLOADS_TO_TOP, type BudgetItemWire } from '../../test/fixtures';
 
 /**
  * How many requests each detail page sends when it opens, with the real query
@@ -101,7 +101,7 @@ function respond(url: string): unknown {
       current: periodFigures(periods[29]),
     };
   }
-  if (path === `/api/budget-items/${ITEM_UUID}/attachments`) return { attachments: [] };
+  if (path === `/api/budget-items/${ITEM_UUID}/attachments`) return { attachments: [], upload_folder: UPLOADS_TO_TOP };
   if (path === '/api/documents/folders') return { folders: [], unfiled: 0, total: 0 };
   if (path === '/api/budgets/events') return { success: true, data: [], message: 'No events' };
   if (path === '/api/transactions/paginated') return { transactions: [], pagination: { total: 0, totalPages: 0, page: 1, limit: 25 } };

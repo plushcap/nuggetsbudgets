@@ -66,6 +66,17 @@ export const moneyInput = (message: string, options: { range?: boolean } = {}) =
   return options.range === false ? money : money.refine(fitsMoneyColumn, { message: moneyRangeMessage(message), abort: true });
 };
 
+/** moneyInput that also refuses more than 2 decimals, for a field that says so in `message`. */
+export const centsInput = (message: string) => moneyInput(message).refine((value) => !/\.\d{3,}$/.test(String(value).trim()), message);
+
+/** Text that may be left blank: trimmed, empty is none (null). */
+export const optionalText = (max: number, message: string) =>
+  z
+    .string()
+    .trim()
+    .max(max, message)
+    .transform((text) => (text === '' ? null : text));
+
 /** The whole digits DECIMAL(12,2) holds: ±9,999,999,999.99. */
 const MONEY_WHOLE_DIGITS = 10;
 
@@ -448,3 +459,10 @@ export const accountGroup = z.enum([
   'other',
 ]);
 export type AccountGroup = z.infer<typeof accountGroup>;
+
+/** A percent at a column's scale and precision, from `min` to `max`. */
+export const percentInput = (field: string, scale: number, precision: number, min: number, max: number) =>
+  decimalInput(scale, `${field} must be a number from ${min} to ${max}`, { precision }).refine(
+    (v) => Number(v) >= min && Number(v) <= max,
+    `${field} must be a number from ${min} to ${max}`,
+  );

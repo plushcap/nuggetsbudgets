@@ -1,3 +1,5 @@
+import { TAX_TYPES } from './dividendApi.js';
+import { TAX_FILING_STATUSES, TAX_FORMS, TAX_FORM_STATUSES, TAX_JURISDICTIONS, TAX_LINES, TAX_PAYMENT_KINDS, TAX_RETURN_STATUSES } from './taxFilings.js';
 import { TAG_RULE_APPLIES_TO, TAG_RULE_MODES, TAG_RULE_PROBLEMS } from './tagRules.js';
 import { CATEGORY_DESIGNATIONS } from './categories.js';
 import { z } from 'zod';
@@ -278,6 +280,23 @@ export const TAG_RULE_VOCABULARIES = {
 export const W2_VOCABULARIES = {
   'w2_lines.box': W2_LINE_BOXES,
   'w2_lines.code': W2_BOX12_CODES,
+} as const satisfies Record<string, readonly string[]>;
+
+/**
+ * The tax filings' lists (taxFilings.ts holds them), compared with the database by
+ * vocabulary.db.test.ts like the ones above. Kept out of TENANT_VOCABULARIES: 'other', 'interest',
+ * 'expected' and the like are everyday words.
+ */
+export const TAX_FILING_VOCABULARIES = {
+  'tax_filings.filing_status': TAX_FILING_STATUSES,
+  'tax_filing_amounts.line': TAX_LINES,
+  'tax_returns.jurisdiction': TAX_JURISDICTIONS,
+  'tax_returns.status': TAX_RETURN_STATUSES,
+  'tax_payments.jurisdiction': TAX_JURISDICTIONS,
+  'tax_payments.kind': TAX_PAYMENT_KINDS,
+  'tax_forms.form': TAX_FORMS,
+  'tax_forms.status': TAX_FORM_STATUSES,
+  'transaction_tax_types.tax_type': TAX_TYPES,
 } as const satisfies Record<string, readonly string[]>;
 
 /**

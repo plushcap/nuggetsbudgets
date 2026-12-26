@@ -20,6 +20,7 @@ import {
   TagBadges,
   TypeBadge,
 } from './TransactionCells';
+import { TaxTypeBadge } from './TransactionTaxTypeField';
 
 /**
  * A transaction on a phone: a row of the list's card. The payee (a link to the transaction) and
@@ -89,6 +90,7 @@ const TransactionCard: React.FC<TransactionRowViewProps> = ({
             </Badge>
           )}
           <TypeBadge type={transaction.type} />
+          <TaxTypeBadge transaction={transaction} />
         </Flex>
       </Flex>
 

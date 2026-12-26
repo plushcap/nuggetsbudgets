@@ -129,10 +129,10 @@ describe('Pay years', () => {
     expect(screen.getByRole('link', { name: '2025, Robin, closed' })).toHaveAttribute('href', `/paychecks/pay-years/${robin.uuid}/2025`);
     expect(screen.getByRole('link', { name: '2025, Kit, open' })).toHaveAttribute('href', `/paychecks/pay-years/${kit.uuid}/2025`);
 
-    // The Paychecks area's tabs, Pay years current.
-    const tabs = within(screen.getByRole('navigation', { name: 'Paychecks' }));
-    expect(tabs.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/paychecks', '/paychecks/w2s', '/paychecks/pay-years']);
-    expect(tabs.getAllByRole('link')[2]).toHaveAttribute('aria-current', 'page');
+    // The Pay & Taxes area's tabs, Pay years current.
+    const tabs = within(screen.getByRole('navigation', { name: 'Pay and taxes' }));
+    expect(tabs.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/paychecks', '/paychecks/stock-grants', '/paychecks/w2s', '/paychecks/pay-years', '/paychecks/tax-filings']);
+    expect(tabs.getAllByRole('link')[3]).toHaveAttribute('aria-current', 'page');
   });
 
   it('says on a closed year’s row when its saved figures couldn’t be read, so it shows today’s', async () => {

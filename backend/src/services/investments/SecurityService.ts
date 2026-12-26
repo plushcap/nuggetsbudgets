@@ -37,7 +37,7 @@ export interface PriceUpsertResult {
 export type SecurityRow = Selectable<Securities>;
 
 /** The fields of a security a request may set, beside its expense ratio (read exactly). */
-const PLAIN_FIELDS = ['ticker', 'name', 'security_type', 'exchange', 'currency', 'is_active', 'is_custom', 'is_pass_through', 'track_underlying_holdings', 'notes'] as const;
+const PLAIN_FIELDS = ['ticker', 'name', 'security_type', 'exchange', 'currency', 'is_active', 'is_custom', 'is_pass_through', 'track_underlying_holdings', 'qualified_dividend_percent', 'notes'] as const;
 
 /** A request's expense ratio, read as sent, as exact text for NUMERIC(6,4). */
 function expenseRatioText(value: DecimalValue | null | undefined): string | null {
@@ -93,10 +93,12 @@ async function writeUnlessTickerTaken<T>(key: { ticker: string; exchange: string
   }
 }
 
-/** Securities a delete may remove: not held (no tax lots, no holding events). */
+/** Securities a delete may remove: not held (no tax lots, no holding events), nor a stock grant's, nor one a person said pays a dividend. */
 const notHeld = sql`
   NOT EXISTS (SELECT 1 FROM tax_lots tl WHERE tl.security_id = s.id)
-  AND NOT EXISTS (SELECT 1 FROM holding_events he WHERE he.security_id = s.id)`;
+  AND NOT EXISTS (SELECT 1 FROM holding_events he WHERE he.security_id = s.id)
+  AND NOT EXISTS (SELECT 1 FROM stock_grants sg WHERE sg.security_id = s.id)
+  AND NOT EXISTS (SELECT 1 FROM dividend_fund_names dn WHERE dn.security_id = s.id)`;
 
 /** Pass-through funds nothing uses: not held, and not an underlying of another fund. */
 const passThroughUnused = sql`
@@ -281,7 +283,7 @@ export class SecurityService {
     const present = new Set([...found.filter((r) => !r.free).map((r) => r.uuid), ...locked.map((r) => r.uuid)]);
     const skipped = uuids
       .filter((u) => !deletedUuids.has(keyOf(u)))
-      .map((u) => ({ uuid: u, reason: present.has(keyOf(u)) ? 'held: has positions or transaction history' : 'not found' }));
+      .map((u) => ({ uuid: u, reason: present.has(keyOf(u)) ? 'held: has positions, transaction history, stock grants or dividends' : 'not found' }));
     return { deleted: deleted.length, deletedUuids: wanted.filter((u) => deletedUuids.has(u)), skipped };
   }
 
@@ -319,6 +321,7 @@ export class SecurityService {
         is_pass_through: input.is_pass_through,
         track_underlying_holdings: input.track_underlying_holdings,
         expense_ratio_percentage: expenseRatioText(input.expense_ratio_percentage),
+        qualified_dividend_percent: input.qualified_dividend_percent ?? null,
         notes: input.notes ?? null,
       })
       .returningAll()

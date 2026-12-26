@@ -72,7 +72,7 @@ describe('a budget item’s documents', () => {
     await other?.cleanup();
   });
 
-  it('takes an upload onto the item, in the Bills folder, listed by the day it was uploaded', async () => {
+  it('takes an upload onto the item, in its own folder in Bills, listed by the day it was uploaded', async () => {
     const mine = await makeItem(tenant, 'Made-up gym');
     expect(await list(mine.uuid)).toEqual([]);
     const sent = await request(app).post(`/api/budget-items/${mine.uuid}/attachments`).attach('attachments', PDF, 'receipt.pdf').expect(201);
@@ -80,8 +80,8 @@ describe('a budget item’s documents', () => {
     expect(rest).toEqual([]);
     const today = (await row<{ day: string }>(tenant, 'SELECT app_today()::text AS day')).day;
     expect(document).toMatchObject({ uuid: sent.body.attachments[0].uuid, name: 'receipt.pdf', day: today, on_record: true, transactions: [] });
-    const folder = await row<{ default_key: string }>(tenant, 'SELECT default_key FROM document_folders WHERE uuid = $1', [document!.folder_uuid]);
-    expect(folder.default_key).toBe('bills');
+    const folder = await row<{ name: string; parent: string }>(tenant, 'SELECT f.name, p.default_key AS parent FROM document_folders f JOIN document_folders p ON p.id = f.parent_id WHERE f.uuid = $1', [document!.folder_uuid]);
+    expect(folder).toMatchObject({ name: 'Made-up gym', parent: 'bills' });
   });
 
   it('lists its transactions’ documents with its own, each once, latest first', async () => {

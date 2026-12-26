@@ -55,6 +55,15 @@ const DocumentsPage = lazy(() => import('./pages/DocumentsPage'));
 const W2DetailPage = lazy(() => import('./pages/W2DetailPage'));
 const AddW2Page = lazy(() => import('./pages/AddW2Page'));
 const EditW2Page = lazy(() => import('./pages/EditW2Page'));
+const TaxFilingsPage = lazy(() => import('./pages/TaxFilingsPage'));
+const StartTaxFilingPage = lazy(() => import('./pages/StartTaxFilingPage'));
+const TaxFilingPage = lazy(() => import('./pages/TaxFilingPage'));
+const EditTaxFilingPage = lazy(() => import('./pages/EditTaxFilingPage'));
+const StockGrantsPage = lazy(() => import('./pages/StockGrantsPage'));
+const AddStockGrantPage = lazy(() => import('./pages/AddStockGrantPage'));
+const StockGrantPage = lazy(() => import('./pages/StockGrantPage'));
+const EditStockGrantPage = lazy(() => import('./pages/EditStockGrantPage'));
+const StockVestPage = lazy(() => import('./pages/StockVestPage'));
 const PayYearsPage = lazy(() => import('./pages/PayYearsPage'));
 const PayYearPage = lazy(() => import('./pages/PayYearPage'));
 const TasksPage = lazy(() => import('./pages/TasksPage'));
@@ -169,6 +178,15 @@ function App() {
                 <Route path="/paychecks/w2s/new" element={<AddW2Page />} />
                 <Route path="/paychecks/w2s/:uuid" element={<W2DetailPage />} />
                 <Route path="/paychecks/w2s/:uuid/edit" element={<EditW2Page />} />
+                <Route path="/paychecks/tax-filings" element={<TaxFilingsPage />} />
+                <Route path="/paychecks/tax-filings/new/:year" element={<StartTaxFilingPage />} />
+                <Route path="/paychecks/tax-filings/:uuid" element={<TaxFilingPage />} />
+                <Route path="/paychecks/tax-filings/:uuid/edit" element={<EditTaxFilingPage />} />
+                <Route path="/paychecks/stock-grants" element={<StockGrantsPage />} />
+                <Route path="/paychecks/stock-grants/new" element={<AddStockGrantPage />} />
+                <Route path="/paychecks/stock-grants/:uuid" element={<StockGrantPage />} />
+                <Route path="/paychecks/stock-grants/:uuid/edit" element={<EditStockGrantPage />} />
+                <Route path="/paychecks/stock-vests/:uuid" element={<StockVestPage />} />
                 <Route path="/documents" element={<DocumentsPage />} />
                 <Route path="/paychecks/pay-years" element={<PayYearsPage />} />
                 <Route path="/paychecks/pay-years/:personUuid/:year" element={<PayYearPage />} />

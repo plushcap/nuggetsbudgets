@@ -18,7 +18,8 @@ import { numericToCents } from '../../utils/money.js';
  * What the hints read a line item as: its category's counts_as. Regular pay is annualized;
  * irregular pay (each category its own kind) and commission are added once, never annualized,
  * but commission is a job's regular pay instead when it comes with most of its paychecks
- * ({@link commissionIsPay}). A category that counts as nothing isn't read.
+ * ({@link commissionIsPay}). A category that counts as nothing isn't read, nor one that counts as
+ * stock_vest_pay: the plan counts vests from the stock grants, so they'd count twice.
  */
 const COUNTS: Readonly<Record<'regular' | 'irregular' | 'commission' | 'pretax' | 'roth' | 'afterTax' | 'match' | 'premium', PaycheckCountsAs>> = {
   regular: paycheckCountsAs.enum.regular_pay,

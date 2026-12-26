@@ -48,6 +48,8 @@ describe('large JSON bodies', () => {
     expect(takesLargeJsonBody(`/api/paychecks/${UUID}/attachments/base64`)).toBe(true);
     expect(takesLargeJsonBody(`/API/Paychecks/${UUID}/attachments/BASE64/`)).toBe(true);
     expect(takesLargeJsonBody(`/api/w2s/${UUID}/attachments/base64`)).toBe(true);
+    expect(takesLargeJsonBody(`/api/stock-grants/${UUID}/attachments/base64`)).toBe(true);
+    expect(takesLargeJsonBody(`/api/stock-vests/${UUID}/attachments/base64`)).toBe(true);
     expect(takesLargeJsonBody('/api/mcp')).toBe(true);
     expect(takesLargeJsonBody('/api/documents/base64')).toBe(true);
     // Every base64 route the app has (the snapshot lists them all): one added is added here too.
@@ -56,7 +58,7 @@ describe('large JSON bodies', () => {
     expect(base64.length).toBeGreaterThanOrEqual(7);
     for (const path of base64) expect(takesLargeJsonBody(path), path).toBe(true);
     expect(takesLargeJsonBody('/api/mcp/')).toBe(true);
-    for (const path of [`/api/paychecks/${UUID}`, `/api/paychecks/${UUID}/attachments`, `/api/paychecks/${UUID}/attachments/base64/x`, `/api/w2s/${UUID}`, `/api/w2s/${UUID}/attachments`, '/api/mcpx', '/api/merchants', '/api/x/api/mcp']) {
+    for (const path of [`/api/paychecks/${UUID}`, `/api/paychecks/${UUID}/attachments`, `/api/paychecks/${UUID}/attachments/base64/x`, `/api/w2s/${UUID}`, `/api/w2s/${UUID}/attachments`, `/api/stock-grants/${UUID}`, '/api/mcpx', '/api/merchants', '/api/x/api/mcp']) {
       expect(takesLargeJsonBody(path), path).toBe(false);
     }
   });

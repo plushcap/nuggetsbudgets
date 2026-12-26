@@ -13,13 +13,12 @@ import {
   uniqueUuids,
 } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
-import { refuseIfBusy } from '../../utils/apiError.js';
 import { violates } from '../../utils/errors.js';
 import { containsPattern } from '../../utils/likePattern.js';
 import { createLogger } from '../../utils/logger.js';
-import { DomainError } from '../domainErrors.js';
 import { AttachmentService, KIND_FIELDS, OWNER_TABLES, recordIdOf, type CheckedFile, type OwnerField } from './AttachmentService.js';
 import { attachmentAnswer, withBase64Document } from './documents.js';
+import { DocumentLibraryError, ancestry, lockFolderTree, nextPlaceIn } from './folderTree.js';
 import { pdfText } from './pdfText.js';
 
 const logger = createLogger({ service: 'DocumentLibrary' });
@@ -31,9 +30,6 @@ const logger = createLogger({ service: 'DocumentLibrary' });
  * change files, so they stay with AttachmentService, in transactions of their own.
  */
 
-/** A refusal of the library's: a folder or a document that isn't there, a name taken, a cycle. */
-export class DocumentLibraryError extends DomainError {}
-
 const folderNotFound = () => new DocumentLibraryError(404, 'FOLDER_NOT_FOUND', 'That folder isn’t there any more. Reload the page and try again.');
 const documentNotFound = () => new DocumentLibraryError(404, 'DOCUMENT_NOT_FOUND', 'That document isn’t there any more. Reload the page and try again.');
 const nameTaken = (name: string) =>
@@ -42,21 +38,6 @@ const nameTaken = (name: string) =>
 // ---------------------------------------------------------------------------
 // Folders
 // ---------------------------------------------------------------------------
-
-/** pg_advisory_xact_lock's class for a ledger's folder tree ('DOCF'). */
-const FOLDER_TREE_LOCK_CLASS = 0x444f4346;
-
-/**
- * The ledger's lock on its folder tree, to the end of the transaction: a move checks for a cycle
- * and the depth, then writes, one at a time. A wait past the lock timeout is a 409 to try again.
- */
-async function lockFolderTree(): Promise<void> {
-  await refuseIfBusy(
-    () => sql`SELECT pg_advisory_xact_lock(${FOLDER_TREE_LOCK_CLASS}::int, current_tenant_id())`.execute(getDb()),
-    new DocumentLibraryError(409, 'RECORD_BUSY', 'Another folder was being changed at the same time, so nothing was saved. Try again.'),
-    { logger, message: 'Could not take the document folder tree lock in time' }
-  );
-}
 
 /**
  * The statement that seeds the active ledger's default folders, two levels deep, from
@@ -140,18 +121,6 @@ async function folderIdOf(uuid: string | null | undefined): Promise<number | nul
   return uuid == null ? null : (await folderByUuid(uuid)).id;
 }
 
-/** How many folders there are from the top down to `id` (a top folder is 1), and the ids on the way. */
-async function ancestry(id: number): Promise<number[]> {
-  const { rows } = await sql<{ id: number }>`
-    WITH RECURSIVE up(id, parent_id, depth) AS (
-        SELECT id, parent_id, 1 FROM document_folders WHERE id = ${id}
-      UNION ALL
-        SELECT f.id, f.parent_id, up.depth + 1 FROM document_folders f JOIN up ON f.id = up.parent_id WHERE up.depth < 100
-    )
-    SELECT id FROM up ORDER BY depth`.execute(getDb());
-  return rows.map((row) => row.id);
-}
-
 /** How deep the folders under `id` go below it (0 with none under it). */
 async function heightBelow(id: number): Promise<number> {
   const { rows } = await sql<{ height: number }>`
@@ -207,10 +176,6 @@ async function folderIdsIn(parentId: number | null): Promise<number[]> {
     .execute();
   return rows.map((row) => row.id);
 }
-
-/** The place after the last folder in `parentId`. */
-const nextPlaceIn = (parentId: number | null) =>
-  sql<number>`(SELECT COALESCE(MAX(sort_order) + 1, 0) FROM document_folders WHERE parent_id IS NOT DISTINCT FROM ${parentId}::int)`;
 
 /** The folders `ids` numbered 0, 1, 2, … in that order (only those whose place changes are written). */
 async function numberInOrder(ids: readonly number[]): Promise<void> {
@@ -347,6 +312,9 @@ const LINK_LABELS: Readonly<Record<DocumentRecordKind, { joins?: RawBuilder<unkn
   goal: { label: sql`r.name` },
   loan: { label: sql`r.name` },
   holding_event: { label: sql`concat_ws(' · ', r.event_date::text, r.event_type)` },
+  stock_grant: { joins: sql`JOIN securities s ON s.id = r.security_id`, label: sql`concat_ws(' · ', s.ticker || ' grant', r.grant_date::text, '#' || r.grant_number)` },
+  stock_vest: { joins: sql`JOIN stock_grants g ON g.id = r.grant_id JOIN securities s ON s.id = g.security_id`, label: sql`concat_ws(' · ', s.ticker || ' vest', r.vest_date::text)` },
+  tax_filing: { label: sql`r.tax_year::text || ' taxes'` },
 };
 
 interface LinkRow {

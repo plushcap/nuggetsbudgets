@@ -154,6 +154,8 @@ export const investmentKeys = {
     [...investmentKeys.all, 'lookthrough', dimension, account ?? null] as const,
   costOfOwnership: (account: string | undefined) => [...investmentKeys.all, 'coo', account ?? null] as const,
   fees: (account: string | undefined) => [...investmentKeys.all, 'fees', account ?? null] as const,
+  /** The dividends of a tax year: under investments, so a dividend, an import or a security's change refreshes it. */
+  dividendYear: (year: number) => [...investmentKeys.all, 'dividendYear', year] as const,
   washSales: () => [...investmentKeys.all, 'washSales'] as const,
   freshness: () => [...investmentKeys.all, 'freshness'] as const,
   composition: (securityUuid: string) => [...investmentKeys.all, 'composition', securityUuid] as const,
@@ -248,6 +250,22 @@ export const w2Keys = {
   summaries: () => [...w2Keys.all, 'summary'] as const,
   summary: (params: Record<string, unknown>) => [...w2Keys.summaries(), params] as const,
   detail: (uuid: string) => [...w2Keys.all, 'detail', uuid] as const,
+};
+
+/** Stock grants and their vests: the list has every vest, so any write of one invalidates them all. */
+export const stockGrantKeys = {
+  all: ['stock-grants'] as const,
+  list: () => [...stockGrantKeys.all, 'list'] as const,
+  detail: (uuid: string) => [...stockGrantKeys.all, 'detail', uuid] as const,
+  vest: (uuid: string) => [...stockGrantKeys.all, 'vest', uuid] as const,
+};
+
+/** Tax filings: the years, one year, and the transactions its payments may be. A write names the year in the third place. */
+export const taxFilingKeys = {
+  all: ['tax-filings'] as const,
+  list: () => [...taxFilingKeys.all, 'list'] as const,
+  detail: (uuid: string) => [...taxFilingKeys.all, 'detail', uuid] as const,
+  candidates: (uuid: string) => [...taxFilingKeys.all, 'candidates', uuid] as const,
 };
 
 /**

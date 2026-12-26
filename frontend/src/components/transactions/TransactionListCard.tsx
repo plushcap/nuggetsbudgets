@@ -40,6 +40,7 @@ const EVERY_FILTER = {
   budgetItem: true,
   amountRange: true,
   uncategorized: true,
+  taxType: true,
 };
 
 /**

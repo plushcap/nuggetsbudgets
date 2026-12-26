@@ -68,6 +68,9 @@ const emptyW2 = (): W2Figures => ({
   localIncomeTaxCents: 0,
 });
 
+/** Whether a pay line comes off taxable pay, by its category `c` and that one's group `g`. */
+export const preTaxLineSql = sql`g.effect = ${paycheckEffect.enum.comes_off_net} AND c.tax_treatment IS NOT DISTINCT FROM ${paycheckTaxTreatment.enum.pre_tax}`;
+
 /** Every figure of the years in scope. */
 export async function loadFigures(scope: FiguresScope): Promise<ScopedFigures> {
   const paychecks = await sql<{ person_id: number; tax_year: number; employer_id: number; n: number; gross: string }>`
@@ -78,7 +81,7 @@ export async function loadFigures(scope: FiguresScope): Promise<ScopedFigures> {
   `.execute(getDb());
   const lines = await sql<{ person_id: number; tax_year: number; employer_id: number; counts_as: string | null; pre_tax: boolean; amount: string; n: number }>`
     SELECT p.person_id, EXTRACT(YEAR FROM p.pay_date)::int AS tax_year, p.employer_id, c.counts_as,
-           (g.effect = ${paycheckEffect.enum.comes_off_net} AND c.tax_treatment IS NOT DISTINCT FROM ${paycheckTaxTreatment.enum.pre_tax}) AS pre_tax,
+           (${preTaxLineSql}) AS pre_tax,
            sum(l.amount) AS amount, count(*)::int AS n
       FROM paycheck_line_items l
       JOIN paychecks p ON p.id = l.paycheck_id

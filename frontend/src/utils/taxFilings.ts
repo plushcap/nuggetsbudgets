@@ -1,0 +1,200 @@
+import {
+  TAX_LINES,
+  stateMethod,
+  type TaxEstimate,
+  type TaxEstimateAnswer,
+  type TaxFilingCreateInput,
+  type TaxFilingDetail,
+  type TaxFilingList,
+  type TaxFilingUpdateInput,
+  type TaxFormStatus,
+  type TaxJurisdiction,
+  type TaxLine,
+  type TaxLineSource,
+  type TaxPaymentAnswer,
+  type TaxPaymentInput,
+  type TaxPaymentKind,
+  type TaxReturnAnswer,
+  type TaxReturnInput,
+} from '@nuggets/shared';
+import {
+  createDefaultTaxFilingForm,
+  createDefaultTaxPaymentForm,
+  createDefaultTaxReturnForm,
+  type TaxFilingFormData,
+  type TaxPaymentFormData,
+  type TaxReturnFormData,
+} from '../types/forms';
+
+export const FILING_STATUS_NAMES = { married: 'Married filing jointly', single: 'Single' } as const;
+export const JURISDICTION_NAMES: Readonly<Record<TaxJurisdiction, string>> = { federal: 'Federal', state: 'State' };
+export const PAYMENT_KIND_NAMES: Readonly<Record<TaxPaymentKind, string>> = {
+  estimated: 'Estimated payment',
+  extension: 'Paid with an extension',
+  balance: 'Balance due',
+  refund: 'Refund received',
+};
+export const FORM_STATUS_NAMES: Readonly<Record<TaxFormStatus, string>> = { expected: 'Missing', received: 'Received', not_needed: 'Not needed' };
+export const LINE_SOURCE_NAMES: Readonly<Record<TaxLineSource, string>> = {
+  entered: 'You entered it',
+  records: 'From your records',
+  last_year: 'From the year before',
+  none: 'Nothing entered',
+};
+
+/** "2026 taxes". */
+export const filingName = (filing: { tax_year: number }): string => `${filing.tax_year} taxes`;
+export const filingPath = (uuid: string): string => `/paychecks/tax-filings/${uuid}`;
+
+/** "Refund", or "Owed" for one below zero. */
+export const refundWord = (amount: number): string => (amount < 0 ? 'Owed' : 'Refund');
+
+/** Whether a state's tax needs a rate typed: its rules aren't among the app's, and it has an income tax. */
+export const stateNeedsRate = (state: string): boolean => {
+  const code = state.trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(code) && stateMethod(code, null) === 'none';
+};
+
+/** The federal or the state return, when one is recorded. */
+export const returnOf = (returns: readonly TaxReturnAnswer[], jurisdiction: TaxJurisdiction): TaxReturnAnswer | undefined => returns.find((r) => r.jurisdiction === jurisdiction);
+
+export type EstimateFigure = number | null;
+/** A line of the estimate's table: the figure without the vests to come, with them, and the filed return's; dollars, null for none. */
+export interface EstimateRow {
+  key: string;
+  label: string;
+  without: EstimateFigure;
+  with: EstimateFigure;
+  filed: EstimateFigure;
+  total?: boolean;
+}
+
+const dollars = (cents: number): number => cents / 100;
+
+/** One jurisdiction's lines, top to bottom as its return reads; a line that is 0 everywhere, and no total, is left out. */
+export function estimateRows(answer: TaxEstimateAnswer, jurisdiction: TaxJurisdiction, filed?: TaxReturnAnswer): EstimateRow[] {
+  const { without_vests: base, with_vests: vests } = answer;
+  const row = (key: string, label: string, read: (estimate: TaxEstimate) => number, extra: Partial<Pick<EstimateRow, 'filed' | 'total'>> = {}): EstimateRow => ({
+    key,
+    label,
+    without: dollars(read(base)),
+    with: vests ? dollars(read(vests)) : null,
+    filed: null,
+    ...extra,
+  });
+  const kept = (rows: EstimateRow[]) => rows.filter((r) => r.total || r.filed !== null || r.without !== 0 || (r.with ?? 0) !== 0);
+  if (jurisdiction === 'state') {
+    return kept([
+      row('deduction', 'Deductions', (e) => -e.state.deduction),
+      row('taxable', 'Taxable income', (e) => e.state.taxable_income, { filed: filed?.taxable_income ?? null }),
+      row('tax', 'Total tax', (e) => e.state.total_tax, { filed: filed?.total_tax ?? null, total: true }),
+      row('paid', 'Withheld and paid', (e) => e.state.paid, { filed: filed?.total_payments ?? null }),
+      row('refund', 'Refund, or owed', (e) => e.state.refund, { filed: filed?.refund ?? null, total: true }),
+    ]);
+  }
+  const kind = (e: TaxEstimate) => (e.deduction.kind === 'standard' ? 'Standard deduction' : 'Itemized deductions');
+  const changes = vests !== null && vests.deduction.kind !== base.deduction.kind;
+  return kept([
+    row('wages', 'Wages', (e) => e.wages),
+    row('other', 'Other income', (e) => e.total_income - e.wages),
+    row('adjustments', 'Adjustments', (e) => e.agi - e.total_income),
+    row('agi', 'Adjusted gross income', (e) => e.agi, { filed: filed?.adjusted_gross_income ?? null, total: true }),
+    row('deduction', changes ? 'Deductions' : kind(base), (e) => -e.deduction.amount),
+    row('taxable', 'Taxable income', (e) => e.taxable_income, { filed: filed?.taxable_income ?? null, total: true }),
+    row('income-tax', 'Tax on income', (e) => e.income_tax),
+    row('gains-tax', 'Tax on long-term gains and qualified dividends', (e) => e.gains_tax),
+    row('child', 'Child tax credit', (e) => -e.child_credit),
+    row('credits', 'Other credits', (e) => -e.other_credits),
+    row('investment', 'Net investment income tax', (e) => e.investment_tax),
+    row('medicare', 'Additional Medicare tax', (e) => e.additional_medicare_tax),
+    row('tax', 'Total tax', (e) => e.total_tax, { filed: filed?.total_tax ?? null, total: true }),
+    row('paid', 'Withheld and paid', (e) => e.paid, { filed: filed?.total_payments ?? null }),
+    row('refund', 'Refund, or owed', (e) => e.refund, { filed: filed?.refund ?? null, total: true }),
+  ]);
+}
+
+// --- forms <-> requests ----------------------------------------------------------
+
+/** The person picker's value for a return that counts everyone's pay. */
+export const EVERYONE = 'everyone';
+
+/** How the household files, as the form's boxes. */
+const settingsBoxes = (settings: Omit<TaxFilingList['defaults'], 'person_uuid'>, personUuid: string | null): Omit<TaxFilingFormData, 'notes' | 'amounts'> => ({
+  filing_status: settings.filing_status,
+  person: personUuid ?? EVERYONE,
+  state: settings.state ?? '',
+  state_rate_percent: settings.state_rate_percent === null ? '' : String(settings.state_rate_percent),
+  filers_65: String(settings.filers_65),
+  children: String(settings.children),
+});
+
+/** The form of a year not begun: the household's settings, no figures typed. */
+export const newFilingForm = (defaults: TaxFilingList['defaults']): TaxFilingFormData => ({ ...createDefaultTaxFilingForm(), ...settingsBoxes(defaults, defaults.person_uuid) });
+
+export const filingFormFrom = ({ filing }: TaxFilingDetail): TaxFilingFormData => ({
+  ...settingsBoxes(filing, filing.person?.uuid ?? null),
+  notes: filing.notes ?? '',
+  amounts: { ...createDefaultTaxFilingForm().amounts, ...filing.amounts },
+});
+
+/** The request a form makes: a box left empty isn't sent, so the records' figure counts. */
+export function filingBody(form: TaxFilingFormData): TaxFilingUpdateInput {
+  const amounts: Partial<Record<TaxLine, number>> = {};
+  for (const line of TAX_LINES) {
+    const amount = form.amounts[line];
+    if (amount !== null) amounts[line] = amount;
+  }
+  return {
+    filing_status: form.filing_status,
+    person_uuid: form.filing_status === 'single' && form.person !== EVERYONE ? form.person : null,
+    state: form.state.trim() || null,
+    state_rate_percent: stateNeedsRate(form.state) && form.state_rate_percent.trim() !== '' ? Number(form.state_rate_percent) : null,
+    filers_65: Math.min(Number(form.filers_65), form.filing_status === 'single' ? 1 : 2),
+    children: Number(form.children),
+    notes: form.notes,
+    amounts,
+  };
+}
+export const newFilingBody = (year: number, form: TaxFilingFormData): TaxFilingCreateInput => ({ tax_year: year, ...filingBody(form) });
+
+export const returnFormFrom = (filed: TaxReturnAnswer | undefined): TaxReturnFormData =>
+  filed
+    ? {
+        status: filed.status,
+        filed_on: filed.filed_on ?? '',
+        adjusted_gross_income: filed.adjusted_gross_income,
+        taxable_income: filed.taxable_income,
+        total_tax: filed.total_tax,
+        total_payments: filed.total_payments,
+        outcome: (filed.refund ?? 0) < 0 ? 'owed' : 'refund',
+        refund: filed.refund === null ? null : Math.abs(filed.refund),
+      }
+    : createDefaultTaxReturnForm();
+
+/** An extension has no figures: they are the filed return's. */
+export const returnBody = (form: TaxReturnFormData): TaxReturnInput =>
+  form.status === 'extension'
+    ? { status: 'extension', filed_on: null }
+    : {
+        status: 'filed',
+        filed_on: form.filed_on,
+        adjusted_gross_income: form.adjusted_gross_income,
+        taxable_income: form.taxable_income,
+        total_tax: form.total_tax,
+        total_payments: form.total_payments,
+        refund: form.refund === null || form.outcome === 'refund' ? form.refund : -form.refund,
+      };
+
+export const NO_TRANSACTION = 'none';
+export const paymentFormFrom = (payment: TaxPaymentAnswer | null, today: string): TaxPaymentFormData =>
+  payment
+    ? { jurisdiction: payment.jurisdiction, kind: payment.kind, paid_on: payment.paid_on, amount: payment.amount, transaction: payment.transaction?.uuid ?? NO_TRANSACTION }
+    : createDefaultTaxPaymentForm(today);
+
+export const paymentBody = (form: TaxPaymentFormData): TaxPaymentInput => ({
+  jurisdiction: form.jurisdiction,
+  kind: form.kind,
+  paid_on: form.paid_on,
+  amount: form.amount ?? 0,
+  transaction_uuid: form.transaction === NO_TRANSACTION ? null : form.transaction,
+});

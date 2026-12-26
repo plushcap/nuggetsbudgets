@@ -45,6 +45,7 @@ import {
   priceGapsQuery,
   type InvestmentRangeQuery,
 } from '@nuggets/shared';
+import { dividendHistory } from '../services/dividends/dividendYear.js';
 import { HoldingsService } from '../services/investments/HoldingsService.js';
 import { LotService } from '../services/investments/LotService.js';
 import { SecurityService } from '../services/investments/SecurityService.js';
@@ -403,8 +404,8 @@ export function createInvestmentsRoutes(): Router {
   }));
 
   router.get('/export/dividends.csv', validateQuery(investmentRangeQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    const out = await holdings.getDividendHistory(rangeOf(parsedQuery(req, investmentRangeQuery)));
-    sendCsv(res, 'dividends.csv', rowsToCsv(out.records as unknown as Array<Record<string, unknown>>, ['ticker', 'pay_date', 'total_amount', 'is_qualified', 'is_reinvested']));
+    const out = await dividendHistory(rangeOf(parsedQuery(req, investmentRangeQuery)));
+    sendCsv(res, 'dividends.csv', rowsToCsv(out.records as unknown as Array<Record<string, unknown>>, ['ticker', 'account_name', 'pay_date', 'total_amount', 'qualified_amount', 'is_reinvested']));
   }));
 
   router.get('/reports/performance', validateQuery(investmentRangeQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
@@ -412,7 +413,7 @@ export function createInvestmentsRoutes(): Router {
   }));
 
   router.get('/reports/dividend-history', validateQuery(investmentRangeQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    res.json(await holdings.getDividendHistory(rangeOf(parsedQuery(req, investmentRangeQuery))));
+    res.json(await dividendHistory(rangeOf(parsedQuery(req, investmentRangeQuery))));
   }));
 
   router.get('/cost-basis-method', validateQuery(costBasisMethodQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {

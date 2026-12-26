@@ -3,6 +3,7 @@ import { ADJUSTED_FOR_SPLITS_LABELS } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { applySplit, applyReturnOfCapital, applySpinoff, mergerCashDisposal, mergerStockConversion, type SplitLot } from './corporateActions.js';
+import { lockGrantsOf, splitUpcomingVests } from '../stockGrants/stockGrants.js';
 import { ControlPlaneError, notFoundError } from '../controlPlaneErrors.js';
 import {
   CENTS, FRACTION, PER_SHARE, SHARES, assertFits, centsNumber, centsText, divRound, numericUnits, perShareText, requestUnits,
@@ -415,6 +416,7 @@ export class CorporateActionService {
   async applySplitAction(input: { securityUuid: string; actionDate: string; numerator: DecimalValue; denominator: DecimalValue; reverse?: boolean; userId?: number; dryRun?: boolean }) {
     const numerator = requestUnits(input.numerator, 'numerator', SHARES);
     const denominator = requestUnits(input.denominator, 'denominator', SHARES);
+    await lockGrantsOf(input.securityUuid);
     const securityId = await this.lockSecurity(input.securityUuid);
     const actionType = input.reverse ? 'reverse_split' : 'split';
     // A split and a reverse split on one day would be one change recorded twice.
@@ -501,7 +503,8 @@ export class CorporateActionService {
       wash: washRecords.filter((w) => lotAccount.get(w.lotId) === accountId).map((w) => ({ id: w.id, lot_id: w.lotId, replacement_shares: w.before })),
     });
     await this.recordEvents(securityId, lots, actionType, input.actionDate, (accountId: number) => ({ numerator: shareNumber(numerator), denominator: shareNumber(denominator), before: before(accountId) }), input.userId);
-    logger.info({ securityId, actionType, affected: results.length }, 'Applied split');
+    const vests = await splitUpcomingVests(securityId, input.actionDate, numerator, denominator);
+    logger.info({ securityId, actionType, affected: results.length, vests }, 'Applied split');
     return { action_type: actionType, affected_lots: results.length };
   }
 

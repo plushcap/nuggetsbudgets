@@ -3,7 +3,9 @@ import { type RetirementModelAnswer, type RetirementProjectionAnswer, type Retir
 import { earliestRetirement, maxSustainableSpending, projectRetirement } from './retirementEngine.js';
 import { centsText } from './retirementLimits.js';
 import { retirementModelWarnings } from './retirementWarnings.js';
-import { MODEL_TAX_TREATMENTS, type ProjectionYear, type SustainableSpending, type TreatmentCents } from './retirementModel.js';
+import { plannedVests, stockVestPlan, withAllStockGrants } from './retirementStock.js';
+import { modelTiming } from './retirementTiming.js';
+import { MODEL_TAX_TREATMENTS, type ProjectionYear, type RetirementModel, type SustainableSpending, type TreatmentCents } from './retirementModel.js';
 import { DISCLOSURE_TEXT, RETIREMENT_RETURN_SETS, SCOPE_TEXT, settingsReturns } from './retirementSettings.js';
 import { assumedForYou } from './retirementAssumed.js';
 import { CONFIDENCE_WORK_BUDGET, retirementConfidence, type RetirementConfidence } from './retirementConfidence.js';
@@ -58,6 +60,7 @@ function yearDetail(y: ProjectionYear): RetirementProjectionYearDetail {
       salary: centsText(y.income.salary_cents),
       social_security: centsText(y.income.social_security_cents),
       pension_annuity: centsText(y.income.pension_annuity_cents),
+      ...(y.income.stock_vests_cents !== undefined && { stock_vests: centsText(y.income.stock_vests_cents) }),
       other: centsText(y.income.other_cents),
       total: centsText(y.income.total_cents),
     },
@@ -146,6 +149,23 @@ export function simulationInDollars(answer: RetirementModelAnswer, run: Retireme
       as_of: RETIREMENT_RETURN_RISK.as_of,
       sources: RETIREMENT_RETURN_RISK.sources,
     },
+    own_swing_stocks: run.own_swing_stocks,
+  };
+}
+
+/** What the plan counts of the household's upcoming vests, and its answer with all of them; null without any. */
+function stockGrantsAnswer(model: RetirementModel): RetirementProjectionAnswer['stock_grants'] {
+  if (!model.stock_grants?.vests.length) return null;
+  const timing = modelTiming(model);
+  const tickers = new Map(model.stock_grants.securities.map((s) => [s.uuid, s.ticker]));
+  const total = (of: RetirementModel): string => centsText(plannedVests(of, timing).reduce((sum, vest) => sum + vest.cents, 0));
+  const all = withAllStockGrants(model);
+  const { summary } = projectRetirement(all);
+  return {
+    count: model.settings.stock_grants.count,
+    vests: stockVestPlan(model, timing).map(({ vest, counted }) => ({ ...vest, ticker: tickers.get(vest.security_uuid) ?? '', counted: counted && centsText(counted.cents) })),
+    counted_total: total(model),
+    with_all: { counted_total: total(all), success: summary.success, depletion_year: summary.depletion_year, ending_balance: centsText(summary.ending_balance_cents) },
   };
 }
 
@@ -285,6 +305,7 @@ export function projectionAnswer(
     disclosure: DISCLOSURE_TEXT,
     scope: SCOPE_TEXT,
     assumed: assumedForYou(answer),
+    stock_grants: stockGrantsAnswer(model),
     amounts_in: 'today',
     assumptions: {
       settings,

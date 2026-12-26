@@ -1,5 +1,6 @@
 import { sql } from 'kysely';
 import { currentTenant, getDb } from '../../db/withTenant.js';
+import { notReinvestment } from '../dividends/found.js';
 import type { Facts } from './conditions.js';
 import { daysBetween } from './schedule.js';
 import { budgetExpenseType, budgetItemFactKind, budgetItemStatus, transactionReviewStatus, transactionType } from '@nuggets/shared';
@@ -233,7 +234,7 @@ export interface WeekSummary {
 export async function loadWeekSummary(lastDay: string, today: string): Promise<WeekSummary> {
   const firstDay = sql<string>`(${lastDay}::date - 6)`;
   const flows = await getDb()
-    .selectFrom('transactions')
+    .selectFrom('transactions as t')
     .select([
       sql<string>`COALESCE(SUM(amount) FILTER (WHERE type = ${sql.lit(transactionType.enum.income)} AND amount > 0), 0)`.as('money_in'),
       sql<string>`COALESCE(-SUM(amount) FILTER (WHERE type = ${sql.lit(transactionType.enum.expense)} AND amount < 0), 0)`.as('money_out'),
@@ -241,6 +242,7 @@ export async function loadWeekSummary(lastDay: string, today: string): Promise<W
     .where('tenant_id', '=', currentTenant)
     .where('is_split_parent', '=', false)
     .where(sql<boolean>`transaction_date BETWEEN ${firstDay} AND ${lastDay}::date`)
+    .where(await notReinvestment())
     .executeTakeFirstOrThrow();
 
   const toReview = await getDb()

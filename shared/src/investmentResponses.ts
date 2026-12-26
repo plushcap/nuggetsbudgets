@@ -12,6 +12,7 @@ import {
 import {
   dayText,
   instant,
+  namedSecuritySchema,
   nullableDayText,
   nullableInstant,
   nullableResponseAmount,
@@ -43,7 +44,6 @@ import { pageResponseSchema } from './transactions.js';
 const pageOf = <T extends z.ZodType>(row: T) => z.object({ data: z.array(row), pagination: pageResponseSchema });
 
 /** A security named in a list: its uuid, ticker and name. */
-const namedSecuritySchema = z.object({ uuid: z.uuid(), ticker: z.string(), name: z.string() });
 
 // --- securities -------------------------------------------------------------
 
@@ -286,16 +286,21 @@ export type MergerStockResult = z.infer<typeof mergerStockResponseSchema>;
 
 // --- reports ----------------------------------------------------------------
 
-/** GET /reports/dividend-history: each payout, newest first, and the totals, qualified and ordinary apart. */
+/** GET /reports/dividend-history: each payout, found in the transactions or entered by hand, newest first, and the totals, qualified and ordinary apart. */
 export const dividendHistoryResponseSchema = z.object({
   records: z.array(
     z.object({
-      ticker: z.string(),
+      /** Null when its transaction names no security. */
+      ticker: z.string().nullable(),
+      account_name: z.string(),
       /** The pay date (the event's date when none was given). */
       pay_date: nullableDayText,
       total_amount: responseAmount,
-      is_qualified: z.boolean(),
+      /** By the security's qualified percent, or as a dividend entered by hand says. */
+      qualified_amount: responseAmount,
       is_reinvested: z.boolean(),
+      /** The transaction it was found in; null for one entered by hand. */
+      transaction_uuid: z.uuid().nullable(),
     })
   ),
   total: responseAmount,

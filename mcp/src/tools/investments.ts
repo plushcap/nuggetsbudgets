@@ -50,11 +50,17 @@ const SECURITY_FIELDS = {
   isPassThrough: 'is_pass_through',
   trackUnderlyingHoldings: 'track_underlying_holdings',
   expenseRatioPercentage: 'expense_ratio_percentage',
+  qualifiedDividendPercent: 'qualified_dividend_percent',
   notes: 'notes',
 } as const;
 
 /** A price point's optional fields as update_security_price and update_security_prices_bulk send them. */
 const PRICE_FIELDS = { adjustedClose: 'adjusted_close', volume: 'volume', source: 'source' } as const;
+
+const qualifiedDividendPercent = decimalArg()
+  .nullable()
+  .optional()
+  .describe('0 to 100: the part of its dividends that are qualified, from the fund company’s yearly tax page or its 1099-DIV. null: not known, which counts a fund as 0 and a company’s stock as 100.');
 
 export const INVESTMENT_TOOLS = defineTools((tool) => {
   // ----------------------------------------------------------- securities CRUD
@@ -88,7 +94,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     name: 'create_security',
     title: 'Create a security',
     description:
-      'Register a new security to track. Required: ticker, name, securityType. Optional fields cover exchange, currency, flags (isActive/isCustom/isPassThrough/trackUnderlyingHoldings), expenseRatioPercentage, and notes. Classification (asset class, sector, region, …) is set separately via update_fund_composition — one category for a plain security, weighted rows for a pass-through fund. The ledger has one security per ticker and exchange, each compared in any case and without surrounding spaces (no exchange counting as one; an exchange is stored in upper case): a ticker it has already is refused (409 SECURITY_EXISTS) with that security as `security`; use its uuid.',
+      'Register a new security to track. Required: ticker, name, securityType. Optional fields cover exchange, currency, flags (isActive/isCustom/isPassThrough/trackUnderlyingHoldings), expenseRatioPercentage, qualifiedDividendPercent, and notes. Classification (asset class, sector, region, …) is set separately via update_fund_composition — one category for a plain security, weighted rows for a pass-through fund. The ledger has one security per ticker and exchange, each compared in any case and without surrounding spaces (no exchange counting as one; an exchange is stored in upper case): a ticker it has already is refused (409 SECURITY_EXISTS) with that security as `security`; use its uuid.',
     inputSchema: {
       ticker: z.string().describe('Trading symbol, e.g. "STKIDX".'),
       name: z.string(),
@@ -100,6 +106,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       isPassThrough: z.boolean().optional(),
       trackUnderlyingHoldings: z.boolean().optional(),
       expenseRatioPercentage: decimalArg().optional().describe('Annual expense ratio as a percentage, e.g. 0.03.'),
+      qualifiedDividendPercent,
       notes: z.string().optional(),
     },
     destructive: false,
@@ -131,6 +138,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
       isPassThrough: z.boolean().optional(),
       trackUnderlyingHoldings: z.boolean().optional(),
       expenseRatioPercentage: decimalArg().nullable().optional(),
+      qualifiedDividendPercent,
       notes: z.string().optional(),
     },
     destructive: true,
@@ -483,7 +491,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
     name: 'record_split_event',
     title: 'Record stock split',
     description:
-      'Apply a stock split (or reverse split) to a security across all open lots, expressed as newShares:oldShares (e.g. numerator 4, denominator 1 for a 4:1 split). Set reverse=true for a reverse split. Preserves total cost basis. Supports dryRun.',
+      'Apply a stock split (or reverse split) to a security across all open lots, expressed as newShares:oldShares (e.g. numerator 4, denominator 1 for a 4:1 split). Set reverse=true for a reverse split. Preserves total cost basis. The shares still to vest of the stock’s grants entered before the split change by the same ratio: don’t change them by hand too. Supports dryRun.',
     inputSchema: {
       securityUuid: z.string().uuid(),
       actionDate: calendarDay.describe('YYYY-MM-DD'),
@@ -824,9 +832,10 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
   tool({
     name: 'get_dividend_history',
     title: 'Dividend history',
-    description: 'Dividend income over a period (qualified vs ordinary split), optionally scoped to one account.',
+    description: 'Every dividend paid over a period, newest first, with its qualified and ordinary parts, from all investment accounts or one: those found in the imported transactions and those recorded by hand. It counts retirement accounts too and ignores any 1099-DIV recorded, so for taxes use get_dividend_year.',
     inputSchema: { startDate: calendarDay.optional(), endDate: calendarDay.optional(), accountUuid: z.string().uuid().optional() },
     readOnly: true,
+    untrustedFields: ['account_name'],
     routes: ['GET /api/investments/reports/dividend-history'],
     handler: async (args, { client }) => client.get('/api/investments/reports/dividend-history', queryString(investmentRangeQuery, { start_date: args.startDate, end_date: args.endDate, account: args.accountUuid })),
   });

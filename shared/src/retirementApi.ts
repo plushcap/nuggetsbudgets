@@ -1,9 +1,11 @@
 import type { RetirementConfidence } from './retirementConfidence.js';
 import type { RetirementAssumedItem } from './retirementAssumed.js';
+import type { OwnSwingStock } from './retirementOwnStock.js';
 import { z } from 'zod';
 import {
   calendarDay,
   decimalInput,
+  percentInput,
   isNonNegativeDecimal,
   queryBoolean,
   queryEnum,
@@ -91,13 +93,6 @@ const planAmount = (field: string) =>
       }
       if (!isNonNegativeDecimal(value)) context.addIssue({ code: 'custom', message: `${field} must be zero or more` });
     });
-
-/** A percent at a column's scale and precision, from `min` to `max`. */
-const percentInput = (field: string, scale: number, precision: number, min: number, max: number) =>
-  decimalInput(scale, `${field} must be a number from ${min} to ${max}`, { precision }).refine(
-    (v) => Number(v) >= min && Number(v) <= max,
-    `${field} must be a number from ${min} to ${max}`,
-  );
 
 const personRef = (field: string) => rowIdInput(`${field} must be a household person id`);
 
@@ -1012,8 +1007,8 @@ export type PaycheckAnnualUnavailable = (typeof PAYCHECK_ANNUAL_UNAVAILABLE)[num
  * run now. Regular earnings are the line items of the categories that count as `regular_pay`,
  * and those that count as `commission_pay` when they came on at least 3 of the job's last 4
  * regular paydays (all of them, with fewer); irregular ones are those of the categories that
- * count as `irregular_pay`, and other commission. A category that counts as nothing isn't pay
- * here. A regular payday is a pay date with regular earnings (commission aside).
+ * count as `irregular_pay`, and other commission. A category that counts as nothing, or as
+ * `stock_vest_pay` (the plan counts vests from the stock grants), isn't pay here. A regular payday is a pay date with regular earnings (commission aside).
  */
 export interface RetirementPaycheckJob {
   employer: { uuid: string; name: string };
@@ -1199,7 +1194,9 @@ export interface RetirementModelWarning {
    * INPUT_STALE: a figure typed by hand (a salary, a typed Social Security benefit or a statement,
    * an account's contributions) was last set over a year ago (`person_uuid` or `account_uuid`).
    * SS_EARNINGS_TEST: the earnings test withholds benefits of someone who claims before full
-   * retirement age while earning (`person_uuid`). See retirementModelWarnings.
+   * retirement age while earning (`person_uuid`). STOCK_PRICE_MISSING: a granted stock has
+   * no price, so its vests count for nothing. STOCK_GRANTS_NOT_WORKING: someone with upcoming vests
+   * the plan is set to count doesn't work in it, so none are (`person_uuid`). See retirementModelWarnings.
    */
   code:
     | 'BALANCE_UNAVAILABLE'
@@ -1225,7 +1222,9 @@ export interface RetirementModelWarning {
     | 'LOAN_END_UNSET'
     | 'NOT_US_CURRENCY'
     | 'INPUT_STALE'
-    | 'SS_EARNINGS_TEST';
+    | 'SS_EARNINGS_TEST'
+    | 'STOCK_PRICE_MISSING'
+    | 'STOCK_GRANTS_NOT_WORKING';
   /** The account it is about; null for the codes about no account. */
   account_uuid: string | null;
   /** For CASH_FLOW_INVALID and PENSION_SURVIVOR_UNSET: the flow (the model's) it is about. */
@@ -1348,6 +1347,8 @@ export interface RetirementProjectionSimulation {
   noise_points: number;
   /** How the paths are drawn, in a few sentences. */
   method: string;
+  /** The single stocks given swings of their own beyond the market's, the largest first. */
+  own_swing_stocks: OwnSwingStock[];
   assumptions: {
     /** Each class's real geometric mean return, percent a year, the draws are centred on. */
     real_geometric_percent: { stock: number; bond: number; cash: number };
@@ -1397,7 +1398,7 @@ export interface RetirementProjectionYearSummary {
 /** One year of the projection, whole (`detail=years`). */
 export interface RetirementProjectionYearDetail extends RetirementProjectionYearSummary {
   balances: TreatmentAmounts;
-  income: { salary: string; social_security: string; pension_annuity: string; other: string; total: string };
+  income: { salary: string; social_security: string; pension_annuity: string; /** Counted stock vests; absent with none that year. */ stock_vests?: string; other: string; total: string };
   spending: { essential: string; optional: string; total: string };
   withdrawals: TreatmentAmounts;
   /**
@@ -1584,6 +1585,17 @@ export interface RetirementProjectionAnswer {
   scope: string;
   /** Every default in force that drives the answer (assumedForYou), with the tab that changes it. */
   assumed: RetirementAssumedItem[];
+  /**
+   * The household's stock grants (null without any still to vest): how many shares and what they
+   * are worth before tax at the plan's price, what the plan counts of them, and the plan's answer
+   * with every upcoming vest its owner works to counted.
+   */
+  stock_grants: {
+    count: RetirementPlanSettings['stock_grants']['count'];
+    vests: { person_uuid: string; security_uuid: string; ticker: string; vest_date: string; shares: number; counted: string | null }[];
+    counted_total: string;
+    with_all: { counted_total: string; success: boolean; depletion_year: number | null; ending_balance: string };
+  } | null;
   /** Every figure is in today's dollars (real terms, after inflation). */
   amounts_in: 'today';
   assumptions: {

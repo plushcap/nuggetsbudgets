@@ -1084,24 +1084,4 @@ export class HoldingsService {
     logger.info({ total: results.length, created }, 'Batch imported lots');
     return { dry_run: input.dryRun ?? false, total: results.length, created, skipped: results.length - created, results };
   }
-
-  /** Dividend income history grouped by security with qualified split. */
-  async getDividendHistory(opts: { startDate?: string; endDate?: string; accountUuid?: string } = {}) {
-    const accountId = opts.accountUuid ? await this.accountIdByUuid(opts.accountUuid) : null;
-    const rows = await sql<{ ticker: string; pay_date: string; total_amount: string; is_qualified: boolean; is_reinvested: boolean }>`
-      SELECT s.ticker, dr.pay_date, dr.total_amount, dr.is_qualified, dr.is_reinvested
-      FROM dividend_records dr JOIN securities s ON s.id = dr.security_id
-      WHERE 1=1
-        ${accountId != null ? sql`AND dr.account_id = ${accountId}` : sql``}
-        ${opts.startDate ? sql`AND dr.pay_date >= ${opts.startDate}` : sql``}
-        ${opts.endDate ? sql`AND dr.pay_date <= ${opts.endDate}` : sql``}
-      ORDER BY dr.pay_date DESC
-    `.execute(getDb());
-    const records = rows.rows.map((r) => ({ ticker: r.ticker, pay_date: r.pay_date, total_amount: Number(r.total_amount), is_qualified: r.is_qualified, is_reinvested: r.is_reinvested }));
-    // Summed in cents.
-    const sumCents = (rs: typeof rows.rows) => rs.reduce((s, r) => s + numericUnits(r.total_amount, CENTS.scale), 0n);
-    const total = sumCents(rows.rows);
-    const qualified = sumCents(rows.rows.filter((r) => r.is_qualified));
-    return { records, total: centsNumber(total), qualified: centsNumber(qualified), ordinary: centsNumber(total - qualified) };
-  }
 }

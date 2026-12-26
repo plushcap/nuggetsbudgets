@@ -11,12 +11,14 @@ import LoadError from '../components/LoadError';
 import EmptyState from '../components/EmptyState';
 import InvestmentsTabs from '../components/InvestmentsTabs';
 import StatBand, { Stat } from '../components/StatBand';
-import TableCard, { MoneyCell, MoneyHeaderCell, TableRow } from '../components/TableCard';
+import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../components/TableCard';
 import AdvisoryDisclaimer from '../components/AdvisoryDisclaimer';
 import { Money } from '../components/LedgerMoneyFormat';
 import { cx } from '../components/templateStyles';
 import { lossTone, DESKTOP_ONLY, PHONE_ONLY } from '../components/investments/reportFigures';
 import { sharesText } from '../components/investments/LotsTable';
+import DividendYearCards from '../components/investments/DividendYearCards';
+import { useDividendYearQuery } from '../hooks/queries';
 import { useRealizedGainLossQuery, useWashSalesQuery, useDividendHistoryQuery } from '../hooks/queries/investments';
 import { downloadCsv, type InvestmentDateRange } from '../services/api/investments';
 import { centsToAmount, sumCents } from '../utils/currency';
@@ -38,6 +40,10 @@ function chosenYear(param: string | null, thisYear: string): string {
 /** A tax year's days: the calendar year. Every year is no range at all. */
 const yearRange = (year: string): InvestmentDateRange => (year === ALL_YEARS ? {} : { start_date: `${year}-01-01`, end_date: `${year}-12-31` });
 
+/** How a dividend is taxed: at the lower rates, as other income, or some of each (a fund's qualified share). */
+const dividendClassOf = ({ total_amount, qualified_amount }: { total_amount: number; qualified_amount: number }): string =>
+  qualified_amount === 0 ? 'Ordinary' : qualified_amount >= total_amount ? 'Qualified' : 'Part qualified';
+
 const InvestmentTaxPage: React.FC = () => {
   const [params, setParams] = useSearchParams();
   const thisYear = todayLocal().slice(0, 4);
@@ -50,7 +56,10 @@ const InvestmentTaxPage: React.FC = () => {
   const realized = realizedQuery.data ?? EMPTY_LIST;
   const washSales = washSalesQuery.data ?? EMPTY_LIST;
   const dividends = dividendsQuery.data;
-  const queries = [realizedQuery, washSalesQuery, dividendsQuery];
+  // What the tax estimate counts, which is a year's: every year on record has only the list.
+  const dividendYearQuery = useDividendYearQuery(year === ALL_YEARS ? undefined : Number(year));
+  const dividendYear = dividendYearQuery.data;
+  const queries = [realizedQuery, washSalesQuery, dividendsQuery, dividendYearQuery];
   const isLoading = queries.some((query) => query.isLoading);
   const failed = queries.find((query) => query.isError);
 
@@ -172,10 +181,11 @@ const InvestmentTaxPage: React.FC = () => {
               />
               <Stat
                 label="Dividends"
-                value={<Money amount={dividends?.total ?? 0} />}
+                value={<Money amount={dividendYear?.counted.ordinary_dividends ?? dividends?.total ?? 0} />}
                 note={
                   <>
-                    Qualified <Money amount={dividends?.qualified ?? 0} /> · Ordinary <Money amount={dividends?.ordinary ?? 0} />
+                    Qualified <Money amount={dividendYear?.counted.qualified_dividends ?? dividends?.qualified ?? 0} />
+                    {dividendYear && ' · Taxable accounts'}
                   </>
                 }
               />
@@ -297,6 +307,8 @@ const InvestmentTaxPage: React.FC = () => {
               </Table.Body>
             </TableCard>
 
+            {dividendYear && <DividendYearCards year={dividendYear} />}
+
             <TableCard
               title="Dividend income"
               note={dividendCount > 0 ? counted(dividendCount, 'payment', 'payments') : undefined}
@@ -322,13 +334,20 @@ const InvestmentTaxPage: React.FC = () => {
               </Table.Header>
               <Table.Body>
                 {(dividends?.records ?? []).map((record, at) => {
-                  const dividendClass = record.is_qualified ? 'Qualified' : 'Ordinary';
+                  const dividendClass = dividendClassOf(record);
                   return (
                     <TableRow key={`${record.ticker}-${record.pay_date}-${at}`} align="center">
                       <Table.Cell className="whitespace-nowrap">{record.pay_date ? formatCalendarDate(record.pay_date, undefined, MEDIUM_DATE) : '—'}</Table.Cell>
                       <Table.RowHeaderCell>
                         <Flex direction="column">
-                          <Text weight="medium">{record.ticker}</Text>
+                          {record.transaction_uuid ? (
+                            <RowLink to={`/transactions/${record.transaction_uuid}`}>{record.ticker ?? 'Unnamed'}</RowLink>
+                          ) : (
+                            <Text weight="medium">{record.ticker ?? 'Unnamed'}</Text>
+                          )}
+                          <Text color="gray" weight="regular" className="note-text">
+                            {record.account_name}
+                          </Text>
                           <Text color="gray" weight="regular" className={cx('note-text', PHONE_ONLY)}>
                             {dividendClass}
                             {record.is_reinvested && ' · reinvested'}

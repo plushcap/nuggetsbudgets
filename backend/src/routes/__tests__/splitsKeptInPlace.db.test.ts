@@ -28,10 +28,12 @@ const HANGS_OFF_A_SPLIT: Record<string, string> = {
   attachment_links: 'moves to the transaction',
   paycheck_deposits: 'moves to the transaction',
   bill_occurrence_transactions: 'goes, once the person knows which bill loses a payment',
+  tax_payments: 'moves to the transaction, unless it is a payment already',
   taggings: 'goes',
   tag_exclusions: 'goes',
   tag_rule_queue: "goes: the rules' work list, emptied before COMMIT",
   transaction_categories: 'goes',
+  transaction_tax_types: 'goes: a split takes none, and only a row that became one could have it',
   transactions: "a split's parent, or a transfer's other side: a split has neither splits nor one",
 };
 

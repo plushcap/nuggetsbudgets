@@ -57,6 +57,12 @@ const recordPath = (link: DocumentLink): string | null => {
       return `/paychecks/${link.record_uuid}`;
     case 'w2':
       return `/paychecks/w2s/${link.record_uuid}`;
+    case 'stock_grant':
+      return `/paychecks/stock-grants/${link.record_uuid}`;
+    case 'stock_vest':
+      return `/paychecks/stock-vests/${link.record_uuid}`;
+    case 'tax_filing':
+      return `/paychecks/tax-filings/${link.record_uuid}`;
     case 'loan':
       return `/loans/${link.record_uuid}`;
     case 'goal':

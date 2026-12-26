@@ -139,12 +139,51 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   prompt in Settings → MCP Access does the same work. Choose which agent is the default there.
   Rolling back the migration brings the old activity back as it was, without what was said since.
 - **Nuggets teaches agents its jobs.** Beside the skill on how to work and report, the MCP server
-  now serves twelve more: the ledger's basics, classifying transactions, cleaning up merchants,
+  now serves sixteen more: the ledger's basics, classifying transactions, cleaning up merchants,
   explaining a budget figure, reconciling an account, bills and envelopes, preparing a month to
-  close, importing a paycheck, checking a W-2, reviewing and recording investments, and retirement
-  plans. A client that takes skills over MCP lists them by itself and loads the one it needs.
+  close, importing a paycheck, checking a W-2, stock grants and their vests, keeping a tax year
+  complete, filing documents, reviewing and recording investments, tracking dividends, and
+  retirement plans. A client that takes skills over MCP lists them by itself and loads the one it
+  needs.
   An agent in any other client, such as Claude Desktop or a scheduled run, reads the same text with
   two new tools, `list_skills` and `get_skill` (level 1).
+- **Stock grants (RSUs).** Paychecks in the menu is now **Pay & Taxes**, with tabs for Paychecks,
+  Stock grants, W-2s, Pay years and Tax filings. Add a grant from any employer with its vesting
+  schedule: the page shows what is still to vest, what it may be worth before tax and after
+  withholding, and the next vest. Shares that haven't vested are never in your net worth. After a
+  vest, record its price and the shares withheld for tax, and link its paystub and the shares
+  received. A grant's and its vests' documents go in **RSUs**, in a folder for the grant named by
+  its year and month (RSUs › 2025.05). Leaving a job stops its vests: enter your last day once.
+  A stock split you record changes the shares still to vest too.
+  The daily price sync also keeps a year of prices for a granted stock you don't hold yet.
+- **Vests, a layoff and a stock's fall in the retirement plan.** The new **Job & stock** tab says
+  whether the plan counts shares still to vest: it leaves them out unless you choose otherwise, and
+  shows how often the plan holds both ways. Vests are priced at the past year's middle price, or
+  today's if that is lower, and stop when their owner retires or is laid off. Try a layoff, with
+  severance and months without pay, or a fall in a stock's price, in the plan or in a scenario.
+- **Tax filings.** Keep each year's return and extension, the forms to expect and which have come,
+  the payments and refunds, and its documents. The year you haven't filed yet and the one after it
+  get an estimate of the federal tax and the refund or amount owed, worked out from your paychecks,
+  W-2s, investments and mortgage, with the figures you type taking their place. It warns when
+  vests will leave you short or an underpayment penalty is likely. State tax is estimated for
+  South Carolina, or at a rate you enter for another state. Nuggets doesn't prepare or send a return.
+- **Agent tools** for stock grants (`list_stock_grants`, `get_stock_grant`, `create_stock_grant`,
+  `update_stock_grant`, `record_stock_vest`, `set_stock_grant_last_day`,
+  `attach_stock_grant_document`, `delete_stock_grant`) and tax filings (`list_tax_filings`,
+  `get_tax_filing`, `create_tax_filing`, `update_tax_filing`, `record_tax_return`,
+  `list_tax_payment_candidates`, `record_tax_payment`, `mark_tax_form`,
+  `attach_tax_filing_document`, `delete_tax_filing`).
+- **Dividends from your imported transactions.** Nuggets finds the dividends your brokerages send
+  as ordinary deposits, even those named only for the fund, and pairs each reinvested one with the
+  purchase it bought. **Investments › Tax** shows a year's dividends by account and by fund, asks
+  about the few it isn't sure of, and takes each account's 1099-DIV when it comes. The tax estimate
+  counts them for the taxable accounts, with the qualified part taxed at the lower rates: set how
+  much of a fund's dividends are qualified, or it counts as none. A transaction in an investment
+  account has a new **Tax type** (Dividend or Not for taxes) you can set yourself, and the
+  Transactions page filters by it. A purchase made with a reinvested dividend no
+  longer counts as spending in the reports or the weekly summary, unless you file it. The dividends CSV has the account and whether the
+  dividend was reinvested. Agents get `get_dividend_year`,
+  `set_transaction_tax_type`, `record_dividend_statement` and `delete_dividend_statement`.
 - **Loans.** A new **Loans** page in the Planning menu shows each loan as a card with its own
   picture: how much is paid off, what is owed, the rate, the next payment and when it is paid
   off, with a link to the lender's website. Add one with an account and a bill you already have,
@@ -180,6 +219,15 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   item's transactions are listed there too, each with a link to its transaction; one on both the
   item and a transaction is listed once. Merging an item into another moves its documents too.
   A record's Documents card, of any kind, lists its first 10 files, with a button for the rest.
+- **Each account and budget item has its own documents folder.** A file dropped on an account's
+  page now goes in a new **Accounts** folder, in a folder for that account, named with its number's
+  last four digits and its name (Accounts › ••1009 Everyday Checking) and made at its first upload.
+  A budget item's go in a folder named after it in **Bills**. The page says where an upload will
+  go, and you can still pick another folder. Rename or move one of these folders and its uploads
+  keep going there. Documents already in Bank Statements or Bills stay there.
+- **Statements links on accounts.** Save the page of the bank's site where an account's statements
+  are downloaded (Edit account, **Statements page**), and a **Statements** button opens it in a
+  new tab from the Accounts list and the account's page. The accounts export has it too.
 - **Arrange the document folders.** Drag a folder by its row on the Documents page: drop it on
   another folder's top or bottom edge to put it above or below, on its middle to put it inside,
   or on **Not in a folder** to bring it to the top level. Each folder's menu also has **Move up**,
@@ -409,6 +457,12 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Changed
 
+- **A large holding of one stock now swings by itself in the retirement simulation.** When one
+  company's stock is 5% or more of a plan's savings, its price moves on top of the market's, by as
+  much as its own past prices did. A plan that leans on one stock will usually hold in fewer
+  markets than it said before. Turn it off under Market risk on the plan's Assumptions tab.
+- Paycheck categories named for RSUs count as stock vest pay: the retirement plan leaves them out
+  of a job's pay, since vests come from the stock grants. Change it on the category.
 - The MCP server speaks the 2026-07-28 version of the protocol, and the older ones as before.
 - **Each request asks the database less before it starts.** Signing a request in reads the
   user, the ledger the session has open and whether they are a deployment admin with the

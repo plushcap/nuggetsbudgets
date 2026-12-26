@@ -41,7 +41,7 @@ export const securityExists = (existing: Selectable<Securities>): SecurityError 
 
 /** A delete of a security with lots or events: removing it would cascade them away. */
 export const securityHeld = (): SecurityError =>
-  new SecurityError(409, 'CONFLICT', 'Cannot delete: this security has positions or transaction history. Remove its holdings first.');
+  new SecurityError(409, 'CONFLICT', 'Cannot delete: this security has positions, transaction history, stock grants or dividends. Remove those first.');
 
 /** A write to several securities that couldn't lock them in time (another change held them): try again. */
 export const securitiesBusy = (): SecurityError =>

@@ -1,5 +1,6 @@
 import { sql } from 'kysely';
 import { tagReportFlowMeasure, type SankeyDirection, type SankeyDrilldownItem, type SankeyNode, type SankeyResponse, type TagReportFlowMeasure } from '@nuggets/shared';
+import { notReinvestment } from '../dividends/found.js';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
@@ -151,6 +152,7 @@ export class SankeyReportService {
         LEFT JOIN budget_items bi ON bi.id = t.budget_item_id
        WHERE ${window}
          AND NOT t.is_split_parent
+         AND (tg.tag_id IS NOT NULL OR ${await notReinvestment()})
          AND (t.type IN ('income', 'expense')
               OR (t.type = 'savings move' AND t.budget_item_id IS NOT NULL)
               OR (${includeTransfers}::boolean AND t.type IN ('transfer', 'payment') AND t.budget_item_id IS NOT NULL))

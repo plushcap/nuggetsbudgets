@@ -2,15 +2,16 @@ import { sql } from 'kysely';
 import type { EmployerCreateBody, EmployerListQuery, EmployerResponse, EmployerUpdateBody } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { violates } from '../../utils/errors.js';
+import { employerHasStockGrants } from '../stockGrants/StockGrantError.js';
 import { employerHasW2s } from '../w2s/W2Error.js';
 import { employerHasPaychecks, employerNameTaken, employerNotFound } from './PaycheckError.js';
 
 /**
  * Who pays a household's paychecks and issues its W-2s (/api/employers): listed, added, renamed
  * and archived by any member (an import makes them). Each may keep its EIN as its W-2s print it
- * (box b), which an agent matches a W-2 to it by; not unique. One with paychecks or W-2s is
- * archived rather than deleted (409 EMPLOYER_HAS_PAYCHECKS, EMPLOYER_HAS_W2S; the keys from
- * paychecks and w2s are RESTRICT); its category rules go with it. Every query runs on the
+ * (box b), which an agent matches a W-2 to it by; not unique. One with paychecks, W-2s or stock
+ * grants is archived rather than deleted (409 EMPLOYER_HAS_PAYCHECKS, EMPLOYER_HAS_W2S,
+ * EMPLOYER_HAS_STOCK_GRANTS; the keys from their tables are RESTRICT); its category rules go with it. Every query runs on the
  * request's tenant transaction (getDb(), RLS).
  */
 
@@ -120,19 +121,22 @@ export async function updateEmployer(uuid: string, body: EmployerUpdateBody, use
   return employerById(row.id);
 }
 
-/** DELETE /api/employers/:uuid: only one no paycheck or W-2 names (409 EMPLOYER_HAS_PAYCHECKS, EMPLOYER_HAS_W2S: archive it instead). */
+/** DELETE /api/employers/:uuid: only one no paycheck, W-2 or stock grant names (409 EMPLOYER_HAS_PAYCHECKS, EMPLOYER_HAS_W2S, EMPLOYER_HAS_STOCK_GRANTS: archive it instead). */
 export async function deleteEmployer(uuid: string): Promise<void> {
   // FOR UPDATE: a paycheck or a W-2 being written for it holds its key (FOR KEY SHARE), so this
   // waits for it and counts it, or the write waits and then finds the employer gone.
   const row = await getDb().selectFrom('employers').select('id').where('uuid', '=', uuid).forUpdate().executeTakeFirst();
   if (!row) throw employerNotFound();
-  const used = await sql<{ paychecks: number; w2s: number }>`
+  const used = await sql<{ paychecks: number; w2s: number; grants: number }>`
     SELECT (SELECT count(*)::int FROM paychecks WHERE employer_id = ${row.id}) AS paychecks,
-           (SELECT count(*)::int FROM w2s WHERE employer_id = ${row.id}) AS w2s
+           (SELECT count(*)::int FROM w2s WHERE employer_id = ${row.id}) AS w2s,
+           (SELECT count(*)::int FROM stock_grants WHERE employer_id = ${row.id}) AS grants
   `.execute(getDb());
   const paychecks = used.rows[0]?.paychecks ?? 0;
   if (paychecks > 0) throw employerHasPaychecks(paychecks);
   const w2s = used.rows[0]?.w2s ?? 0;
   if (w2s > 0) throw employerHasW2s(w2s);
+  const grants = used.rows[0]?.grants ?? 0;
+  if (grants > 0) throw employerHasStockGrants(grants);
   await getDb().deleteFrom('employers').where('id', '=', row.id).execute();
 }

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   REVIEW_STATUSES,
+  TAX_TYPES,
   TRANSACTION_STATUSES,
   TRANSACTION_TYPES,
   calendarDay,
@@ -9,6 +10,7 @@ import {
   transactionPageQuerySchema,
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
+import { TAX_TYPE_FIELDS } from './dividends.js';
 import { defineTools, definedFields, type ToolArgs } from './helpers.js';
 
 // The list routes take a calendar day, YYYY-MM-DD, and answer anything else (a timestamp
@@ -35,6 +37,7 @@ const transactionFilters = {
   budgetPeriodId: positiveId.optional(),
   reviewStatus: z.enum(REVIEW_STATUSES).optional(),
   type: z.enum(TRANSACTION_TYPES).optional(),
+  taxType: z.enum([...TAX_TYPES, 'unsure']).optional().describe('Only those with this tax type; unsure: those a person has to say are dividends or not.'),
   assignedTo: positiveId.optional(),
   page: z.coerce.number().int().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
@@ -54,6 +57,7 @@ function buildTxQuery(args: Partial<ToolArgs<typeof transactionFilters>>): strin
     budget_period_id: args.budgetPeriodId,
     review_status: args.reviewStatus,
     type: args.type,
+    tax_type: args.taxType,
     assigned_to: args.assignedTo,
     page: args.page ?? 1,
     limit: args.limit ?? 25,
@@ -65,8 +69,10 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
     name: 'list_transactions',
     title: 'List transactions',
     description:
-      'Return a paginated list of transactions with optional filters. Use this for general browsing, or to pull all transactions for a given merchant (merchantUuid), budget item (budgetItemUuid), account (accountUuid), or date range. For the classification inbox use list_tasks instead. Each row has its account\'s account_class: Asset or Liability (a liability account takes no income), and its category: ' +
+      'Return a paginated list of transactions with optional filters. Use this for general browsing, or to pull all transactions for a given merchant (merchantUuid), budget item (budgetItemUuid), account (accountUuid), or date range. For the classification inbox use list_tasks instead. Each row has its account\'s account_class: Asset or Liability (a liability account takes no income), its category: ' +
       CATEGORY_FIELDS +
+      '; and, for one in an investment account, its tax type: ' +
+      TAX_TYPE_FIELDS +
       '.',
     inputSchema: transactionFilters,
     readOnly: true,
@@ -82,6 +88,8 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
     description:
       "Fetch a single transaction by UUID, including account, merchant, budget item and tags. account_class is its account's Asset or Liability (a liability account takes no income: record money paid toward it as a payment). Its category: " +
       CATEGORY_FIELDS +
+      '. Its tax type: ' +
+      TAX_TYPE_FIELDS +
       '.',
     inputSchema: { uuid: z.string().uuid() },
     readOnly: true,

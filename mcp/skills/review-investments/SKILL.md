@@ -33,7 +33,7 @@ If a holding that matters is stale or unpriced, say so before the answer. Offer 
 | What is my real mix of stocks and bonds? | `get_lookthrough_allocation` |
 | What have I gained? | `get_unrealized_gain_loss`, `get_realized_gain_loss` |
 | What do I pay in fees? | `get_fees_summary`, `get_total_cost_of_ownership` |
-| What do I receive in dividends? | `get_dividend_history` |
+| What do I receive in dividends? | `get_dividend_history`; for a tax year, `get_dividend_year` and the `track-dividends` skill |
 | What could I sell at a loss? | `find_tax_loss_harvest_candidates` |
 
 ## What would a sale cost?

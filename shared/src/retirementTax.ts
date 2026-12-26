@@ -215,6 +215,10 @@ export function taxYearParams(year: number, startYear: number, inflationPercent:
 // ---------------------------------------------------------------------------
 // One return's tax
 
+/** The deduction of 2025 to 2028 for the return's filers 65 or older, each one's less its phase-out; 0 in other years. */
+export const seniorDeduction = (agi: number, filers65: number, params: Pick<TaxYearParams, 'senior'>): number =>
+  params.senior ? filers65 * Math.max(0, params.senior.amount - (FEDERAL_FIXED_AMOUNTS.senior_deduction.phase_out_percent / 100) * Math.max(0, agi - params.senior.threshold)) : 0;
+
 /** One return's income for a year, in cents. */
 export interface ReturnIncome {
   /** Ordinary income: wages less pre-tax contributions, taxable pensions and other income, traditional withdrawals. */
@@ -255,10 +259,23 @@ export function bracketTax(taxable: number, brackets: readonly { from: number; r
 }
 
 /** The rate of the bracket the next dollar of `taxable` falls in. */
-function marginalRate(taxable: number, brackets: readonly { from: number; rate: number }[]): number {
+export function marginalRate(taxable: number, brackets: readonly { from: number; rate: number }[]): number {
   let rate = 0;
   for (const bracket of brackets) if (taxable >= bracket.from) rate = bracket.rate;
   return rate;
+}
+
+/**
+ * The tax on a return's taxable income, of which `gains` are long-term gains (and qualified
+ * dividends) stacked on top of ordinary income: 0% to the zero breakpoint, 15% to the next, 20% beyond.
+ */
+export function taxableIncomeTax(taxable: number, gains: number, params: Pick<TaxYearParams, 'brackets' | 'zero_max' | 'fifteen_max'>): { ordinaryTaxable: number; ordinaryTax: number; gainsTax: number } {
+  const ordinaryTaxable = Math.max(0, taxable - gains);
+  const gainsTaxable = taxable - ordinaryTaxable;
+  const atZero = Math.max(0, Math.min(taxable, params.zero_max) - ordinaryTaxable);
+  const atFifteen = Math.max(0, Math.min(taxable, params.fifteen_max) - Math.max(ordinaryTaxable, params.zero_max));
+  const atTwenty = Math.max(0, gainsTaxable - atZero - atFifteen);
+  return { ordinaryTaxable, ordinaryTax: bracketTax(ordinaryTaxable, params.brackets), gainsTax: atFifteen * 0.15 + atTwenty * 0.2 };
 }
 
 /** 26 USC 86: the taxable part of the benefits, from the other income (AGI before the benefits). */
@@ -276,20 +293,9 @@ export function returnTax(income: ReturnIncome, params: TaxYearParams, statePerc
   const gains = Math.max(0, income.gains);
   const taxableSs = taxableSocialSecurity(income.social_security, ordinary + gains, params.ss_base, params.ss_adjusted_base);
   const agi = ordinary + gains + taxableSs;
-  let deduction = params.standard_deduction + params.additional_65 * income.filers_65;
-  if (params.senior && income.filers_65 > 0) {
-    const each = Math.max(0, params.senior.amount - (FEDERAL_FIXED_AMOUNTS.senior_deduction.phase_out_percent / 100) * Math.max(0, agi - params.senior.threshold));
-    deduction += each * income.filers_65;
-  }
+  const deduction = params.standard_deduction + params.additional_65 * income.filers_65 + seniorDeduction(agi, income.filers_65, params);
   const taxable = Math.max(0, agi - deduction);
-  const ordinaryTaxable = Math.max(0, taxable - gains);
-  const gainsTaxable = taxable - ordinaryTaxable;
-  const ordinaryTax = bracketTax(ordinaryTaxable, params.brackets);
-  // Gains stacked on top of ordinary income: 0% to the zero breakpoint, 15% to the next, 20% beyond.
-  const atZero = Math.max(0, Math.min(taxable, params.zero_max) - ordinaryTaxable);
-  const atFifteen = Math.max(0, Math.min(taxable, params.fifteen_max) - Math.max(ordinaryTaxable, params.zero_max));
-  const atTwenty = Math.max(0, gainsTaxable - atZero - atFifteen);
-  const gainsTax = atFifteen * 0.15 + atTwenty * 0.2;
+  const { ordinaryTaxable, ordinaryTax, gainsTax } = taxableIncomeTax(taxable, gains, params);
   const niit = (FEDERAL_FIXED_AMOUNTS.niit.rate_percent / 100) * Math.min(gains, Math.max(0, agi - params.niit_threshold));
   const state = (Math.max(0, statePercent) / 100) * taxable;
   const out = {

@@ -189,7 +189,7 @@ describe('securities deletes lock their rows in id order', () => {
     const { removed, left } = await deleteDuringBuy(ids[0], () => request(app).delete(`/api/investments/securities/${uuids[0]}`));
 
     expect(removed.status, JSON.stringify(removed.body)).toBe(409);
-    expect(removed.body.error).toMatch(/^Cannot delete: this security has positions or transaction history/);
+    expect(removed.body.error).toMatch(/^Cannot delete: this security has positions, transaction history, stock grants or dividends/);
     expect(await remaining(ids)).toEqual(ids);
     expect(left).toEqual({ lots: 1, events: 1 });
   }, 30_000);
@@ -202,7 +202,7 @@ describe('securities deletes lock their rows in id order', () => {
     expect(removed.body).toEqual({
       deleted: 1,
       deletedUuids: [uuids[1]],
-      skipped: [{ uuid: uuids[0], reason: 'held: has positions or transaction history' }],
+      skipped: [{ uuid: uuids[0], reason: 'held: has positions, transaction history, stock grants or dividends' }],
     });
     expect(await remaining(ids)).toEqual([ids[0]]);
     expect(left).toEqual({ lots: 1, events: 1 });
@@ -336,7 +336,7 @@ describe('securities deletes lock their rows in id order', () => {
     expect(removed.status, JSON.stringify(removed.body)).toBe(200);
     // The action went first: both now hold lots, so neither is deleted.
     expect(removed.body).toMatchObject({ deleted: 0 });
-    expect(removed.body.skipped.map((s: { reason: string }) => s.reason)).toEqual(['held: has positions or transaction history', 'held: has positions or transaction history']);
+    expect(removed.body.skipped.map((s: { reason: string }) => s.reason)).toEqual(['held: has positions, transaction history, stock grants or dividends', 'held: has positions, transaction history, stock grants or dividends']);
     expect(await remaining(ids)).toEqual(ids);
   }, 30_000);
 

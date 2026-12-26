@@ -45,6 +45,7 @@ import { FieldCaption, FieldStatus } from './TransactionFieldParts';
 import { TransactionSelectField } from './TransactionSelectField';
 import { TransactionTagsField } from './TransactionTagsField';
 import { TransactionCategoryField, categorySourceShort } from './TransactionCategoryField';
+import { TransactionTaxTypeField, TaxTypeFact } from './TransactionTaxTypeField';
 import { DATE_FIELD_ID, type TransactionEditor } from './useTransactionEditor';
 
 /** A picker's "none" choice: Radix Select takes no empty value. */
@@ -238,6 +239,7 @@ const TransactionFacts: React.FC<{
         }
       />
       <KeyValueRow label="Budget period" value={transaction.budget_period_name || 'No budget period'} />
+      <TaxTypeFact transaction={transaction} />
       <KeyValueRow
         label="Category"
         {...(!transaction.is_split_parent && categorySourceShort(transaction) ? { valueNote: categorySourceShort(transaction) } : {})}
@@ -508,6 +510,7 @@ export const TransactionInfoCard: React.FC<TransactionInfoCardProps> = ({
 
           {/* Saved on its own as it is chosen, as the tags are; a closed period doesn't lock it (no budget figure reads it). */}
           <TransactionCategoryField transaction={transaction} />
+          <TransactionTaxTypeField transaction={transaction} />
 
           <TransactionTagsField editing selectedTags={editor.selectedTags} tags={tags} onChange={(newTags) => void editor.changeTags(newTags)} />
 

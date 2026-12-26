@@ -28,6 +28,7 @@ import {
   storedValue,
 } from './responses.js';
 import { transactionCategoryFields } from './categories.js';
+import { transactionTaxTypeResponseSchema } from './dividendApi.js';
 
 /**
  * Transactions entity (response coercion focus).
@@ -262,6 +263,8 @@ export const transactionResponseSchema = z.object({
   category_name: transactionCategoryFields.category_name.optional(),
   category_source: transactionCategoryFields.category_source.optional(),
   category_rule_name: transactionCategoryFields.category_rule_name.optional(),
+  /** What it is for taxes ({@link transactionTaxTypeResponseSchema}). */
+  ...transactionTaxTypeResponseSchema.partial().shape,
   // Joined: the lists and one transaction.
   /**
    * The account's accounts.type, 'Asset' or 'Liability' (list rows, GET /:uuid and an
@@ -414,6 +417,8 @@ const transactionFilters = {
    * a split's parent (whose budget items are on its splits).
    */
   uncategorized: querySentOnce('uncategorized'),
+  /** dividend, none (not for taxes), or unsure: what a person is asked about. */
+  tax_type: querySentOnce('tax_type'),
 };
 export type TransactionFilterQuery = { [K in keyof typeof transactionFilters]?: string | undefined };
 

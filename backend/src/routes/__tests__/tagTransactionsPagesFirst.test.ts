@@ -78,6 +78,9 @@ type Row = { tags: { id: number }[] } & Record<string, unknown>;
 const asJson = (rows: Row[]) =>
   (JSON.parse(JSON.stringify(rows)) as Row[]).map((row) => ({ ...row, tags: [...row.tags].sort((x, y) => x.id - y.id) }));
 
+/** What every row says of its tax type: no account here is an investment one. */
+const noTaxType = { tax_type: null, tax_type_source: null, tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, dividend_security_uuid: null, takes_tax_type: false };
+
 describe('Tag transactions page first', () => {
   let app: Express;
   let pool: Pool;
@@ -214,7 +217,7 @@ describe('Tag transactions page first', () => {
             const label = `${key} ${JSON.stringify(range)} limit ${limit} offset ${offset}`;
             expect(res.body.total, label).toBe(expected.total);
             // The list adds what the old query never had: no closed budget period locks a row (this ledger has none).
-            expect(asJson(res.body.transactions), label).toEqual(asJson(expected.rows).map((row) => ({ ...row, closed_period_name: null, category_uuid: null, category_name: null, category_source: null, category_rule_name: null })));
+            expect(asJson(res.body.transactions), label).toEqual(asJson(expected.rows).map((row) => ({ ...row, closed_period_name: null, category_uuid: null, category_name: null, category_source: null, category_rule_name: null, ...noTaxType })));
           }
         }
       }

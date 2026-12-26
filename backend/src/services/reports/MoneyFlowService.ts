@@ -10,6 +10,7 @@ import {
   type TagReportFlowMeasure,
 } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
+import { notReinvestment } from '../dividends/found.js';
 import { createLogger } from '../../utils/logger.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
 import { CategoryService, type CategoryRow } from '../categories/CategoryService.js';
@@ -52,7 +53,8 @@ const BALANCE_COLOR = '#64748b';
  *
  * - Actual: the transactions of the window, as the tag Sankey counts them (a period's are filed
  *   under it, a range's dated in it; income and expense, a savings move's filed side, transfers
- *   and payments filed under a budget item when asked; never a split's parent).
+ *   and payments filed under a budget item when asked; never a split's parent, nor the purchase a
+ *   dividend was reinvested in).
  * - Planned (`allocated`): the budget items' planned amounts, by the items' categories (an item
  *   with none by its kind: Income in, a Transfer left out, else out). A range: the budget
  *   periods wholly inside it.
@@ -123,6 +125,7 @@ async function actualMoney(periodId: number | null, startDate: string | null, en
       LEFT JOIN budget_items bi ON bi.id = t.budget_item_id
      WHERE ${window}
        AND NOT t.is_split_parent
+       AND ${await notReinvestment()}
        AND (t.type IN ('income', 'expense')
             OR (t.type = 'savings move' AND t.budget_item_id IS NOT NULL)
             OR (${includeTransfers}::boolean AND t.type IN ('transfer', 'payment') AND t.budget_item_id IS NOT NULL))

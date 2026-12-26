@@ -166,6 +166,21 @@ export const RETIREMENT_FIELD_LABELS: Readonly<Record<string, string>> = {
   // A household person.
   birth_date: 'Birth date',
   relationship: 'Relationship',
+  // A plan's stock grant and layoff settings, whose keys alone say too little.
+  'stock_grants.count': 'Shares still to vest',
+  'stock_grants.count_until': 'Vests counted until',
+  'stock_grants.last_days': 'Last day at the job',
+  'stock_grants.price': 'Share price',
+  'stock_grants.own_prices': 'Own share prices',
+  'stock_grants.after_vest': 'After a vest',
+  'stock_grants.price_drops': 'A fall in a share price',
+  'simulation.single_stock_swings': 'Single stocks’ own swings',
+  'layoff.enabled': 'A layoff',
+  'layoff.person_uuid': 'Who is laid off',
+  'layoff.last_day': 'Layoff’s last day',
+  'layoff.severance': 'Severance',
+  'layoff.months_without_pay': 'Months without pay',
+  'layoff.next_salary': 'Next job’s pay',
 };
 
 /**
