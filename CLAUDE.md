@@ -424,6 +424,13 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   `SINGLE_STOCK_MIN_SHARE` or more of the savings swings by itself there
   (same file), from a random stream of its own, so turning it off leaves the
   market's draws as they were.
+- **A dividend is found, not recorded.** `findDividends` (`shared/src/dividends.ts`) works out each
+  investment account's dividends from its imported transactions whenever they are read; the
+  reports, the tax estimate and the tax type a transaction shows all go through
+  `services/dividends/found.ts`. Only a person's answers are stored: a transaction's tax type
+  (`transaction_tax_types`), which security a bank's name is (`dividend_fund_names`), and an
+  account's 1099-DIV (`dividend_statements`), whose boxes replace what was found for that year.
+  Never write what was found, or add a second rule for what a dividend is.
 - **A tax estimate is worked out when read, never stored** (`services/taxFilings/`, the math in
   `shared/src/taxEstimate.ts`, whole cents), for two years: the one not filed yet and the next. A
   figure a person typed (`tax_filing_amounts`) wins over what the records show; one not typed and not

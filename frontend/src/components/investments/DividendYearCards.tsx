@@ -12,7 +12,11 @@ const accountNote = (account: DividendYearAccount): string => {
   if (account.statement) return 'From its 1099-DIV';
   return `${counted(account.payments, 'payment', 'payments')} found`;
 };
-const shareText = (fund: DividendYearFund): string => (fund.qualified_percent === null ? 'Not set' : `${fund.qualified_percent}%`);
+/** With none set, a company's stock counts as all qualified and a fund as none. */
+const shareText = (fund: DividendYearFund): string => {
+  if (fund.qualified_percent !== null) return `${fund.qualified_percent}%`;
+  return fund.qualified_dividends > 0 ? '100% assumed' : 'Not set';
+};
 
 /** A tax year's dividends as the tax estimate counts them: what to check, each account's with its 1099-DIV, and each fund's qualified share. */
 const DividendYearCards: React.FC<{ year: DividendYear }> = ({ year }) => {
@@ -67,7 +71,7 @@ const DividendYearCards: React.FC<{ year: DividendYear }> = ({ year }) => {
         </TableCard>
       )}
       {year.funds.length > 0 && (
-        <TableCard title="Dividends by fund" description="Taxable accounts only. Until you set a fund’s qualified share, none of it counts as qualified, so the estimate is never too low." minWidth="0">
+        <TableCard title="Dividends by fund" description="Taxable accounts only. Until you set a fund’s qualified share, none of its dividends count as qualified, so the estimated tax may be too high. A company’s stock counts as all qualified." minWidth="0">
           <Table.Header>
             <Table.Row>
               <Table.ColumnHeaderCell>Fund</Table.ColumnHeaderCell>
