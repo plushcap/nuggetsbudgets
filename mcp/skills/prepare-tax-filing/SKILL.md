@@ -39,6 +39,8 @@ In `estimate`, each of the `lines` has a `source`:
 - `last_year`: carried over. Confirm it still holds.
 - `none`: counted as 0. Check that 0 is true, not only unknown: interest, dividends, gains and gifts are often just not recorded.
 
+Dividends come from the investment accounts' own transactions, or from a 1099-DIV once it is recorded. `get_dividend_year` shows them and what still needs an answer: see the `track-dividends` skill.
+
 Look at `jobs` too. A job with no W-2 and few paystubs understates the pay and the tax withheld.
 
 To type a figure, use `update_tax_filing`. It replaces how the year files and every typed figure, so start from `get_tax_filing` and send all of `amounts` back with your change. Type a figure only from a document or the user, never your own estimate.

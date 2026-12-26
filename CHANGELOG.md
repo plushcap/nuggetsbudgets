@@ -139,11 +139,12 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   prompt in Settings → MCP Access does the same work. Choose which agent is the default there.
   Rolling back the migration brings the old activity back as it was, without what was said since.
 - **Nuggets teaches agents its jobs.** Beside the skill on how to work and report, the MCP server
-  now serves fifteen more: the ledger's basics, classifying transactions, cleaning up merchants,
+  now serves sixteen more: the ledger's basics, classifying transactions, cleaning up merchants,
   explaining a budget figure, reconciling an account, bills and envelopes, preparing a month to
   close, importing a paycheck, checking a W-2, stock grants and their vests, keeping a tax year
-  complete, filing documents, reviewing and recording investments, and retirement plans. A client
-  that takes skills over MCP lists them by itself and loads the one it needs.
+  complete, filing documents, reviewing and recording investments, tracking dividends, and
+  retirement plans. A client that takes skills over MCP lists them by itself and loads the one it
+  needs.
   An agent in any other client, such as Claude Desktop or a scheduled run, reads the same text with
   two new tools, `list_skills` and `get_skill` (level 1).
 - **Stock grants (RSUs).** Paychecks in the menu is now **Pay & Taxes**, with tabs for Paychecks,
@@ -172,6 +173,17 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   `get_tax_filing`, `create_tax_filing`, `update_tax_filing`, `record_tax_return`,
   `list_tax_payment_candidates`, `record_tax_payment`, `mark_tax_form`,
   `attach_tax_filing_document`, `delete_tax_filing`).
+- **Dividends from your imported transactions.** Nuggets finds the dividends your brokerages send
+  as ordinary deposits, even those named only for the fund, and pairs each reinvested one with the
+  purchase it bought. **Investments › Tax** shows a year's dividends by account and by fund, asks
+  about the few it isn't sure of, and takes each account's 1099-DIV when it comes. The tax estimate
+  counts them for the taxable accounts, with the qualified part taxed at the lower rates: set how
+  much of a fund's dividends are qualified, or it counts as none. A transaction in an investment
+  account has a new **Tax type** (Dividend or Not for taxes) you can set yourself, and the
+  Transactions page filters by it. The Money flow report leaves out a reinvested dividend's
+  purchase that isn't filed under a budget item. The dividends CSV has the account and whether the
+  dividend was reinvested. Agents get `get_dividend_year`,
+  `set_transaction_tax_type`, `record_dividend_statement` and `delete_dividend_statement`.
 - **Loans.** A new **Loans** page in the Planning menu shows each loan as a card with its own
   picture: how much is paid off, what is owed, the rate, the next payment and when it is paid
   off, with a link to the lender's website. Add one with an account and a bill you already have,

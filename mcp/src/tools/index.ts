@@ -20,6 +20,7 @@ import { RETIREMENT_TOOLS } from './retirement.js';
 import { PAYCHECK_TOOLS } from './paychecks.js';
 import { W2_TOOLS } from './w2s.js';
 import { STOCK_GRANT_TOOLS } from './stockGrants.js';
+import { DIVIDEND_TOOLS } from './dividends.js';
 import { TAX_FILING_TOOLS } from './taxFilings.js';
 import { DOCUMENT_TOOLS } from './documents.js';
 import { PAY_YEAR_TOOLS } from './payYears.js';
@@ -48,6 +49,7 @@ export const TOOL_AREAS: readonly { readonly area: string; readonly tools: reado
   { area: 'Paychecks', tools: PAYCHECK_TOOLS },
   { area: 'W-2s', tools: W2_TOOLS },
   { area: 'Stock grants', tools: STOCK_GRANT_TOOLS },
+  { area: 'Dividends', tools: DIVIDEND_TOOLS },
   { area: 'Tax filings', tools: TAX_FILING_TOOLS },
   { area: 'Documents', tools: DOCUMENT_TOOLS },
   { area: 'Pay years', tools: PAY_YEAR_TOOLS },

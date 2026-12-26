@@ -208,6 +208,12 @@ const CASES: Record<string, ToolCase[]> = {
       ],
     },
     {
+      label: 'what may be dividends',
+      args: { taxType: 'unsure' },
+      calls: [get('/api/transactions/paginated', { tax_type: 'unsure', page: '1', limit: '25' })],
+      rejects: [{ taxType: 'interest' }],
+    },
+    {
       label: 'the savings moves',
       args: { type: 'savings move' },
       calls: [get('/api/transactions/paginated', { type: 'savings move', page: '1', limit: '25' })],
@@ -943,16 +949,22 @@ const CASES: Record<string, ToolCase[]> = {
     {
       args: {
         ticker: 'STKIDX', name: 'Sample Total Market', securityType: 'etf', exchange: 'NYSE', currency: 'USD', isActive: true, isCustom: false,
-        isPassThrough: true, trackUnderlyingHoldings: false, expenseRatioPercentage: 0.03, notes: 'n',
+        isPassThrough: true, trackUnderlyingHoldings: false, expenseRatioPercentage: 0.03, qualifiedDividendPercent: 95, notes: 'n',
       },
       calls: [send('POST', '/api/investments/securities', {
         ticker: 'STKIDX', name: 'Sample Total Market', security_type: 'etf', exchange: 'NYSE', currency: 'USD', is_active: true, is_custom: false,
-        is_pass_through: true, track_underlying_holdings: false, expense_ratio_percentage: 0.03, notes: 'n',
+        is_pass_through: true, track_underlying_holdings: false, expense_ratio_percentage: 0.03, qualified_dividend_percent: 95, notes: 'n',
       })],
       rejects: [{ securityType: 'warrant' }],
     },
   ],
   update_security: [
+    {
+      label: 'how much of a fund’s dividends are qualified, and not known after all',
+      args: { uuid: SECURITY, qualifiedDividendPercent: '92.5' },
+      calls: [send('PUT', `/api/investments/securities/${SECURITY}`, { qualified_dividend_percent: '92.5' })],
+    },
+    { label: 'its qualified part unknown', args: { uuid: SECURITY, qualifiedDividendPercent: null }, calls: [send('PUT', `/api/investments/securities/${SECURITY}`, { qualified_dividend_percent: null })] },
     {
       args: { uuid: SECURITY, ticker: 'STKIDX', expenseRatioPercentage: 0.04, isActive: false },
       calls: [send('PUT', `/api/investments/securities/${SECURITY}`, { ticker: 'STKIDX', is_active: false, expense_ratio_percentage: 0.04 })],
@@ -2070,6 +2082,30 @@ const CASES: Record<string, ToolCase[]> = {
     { label: 'not filed after all', args: { uuid: FILING, jurisdiction: 'federal', status: null }, calls: [send('DELETE', `/api/tax-filings/${FILING}/returns/federal`)] },
     { label: 'the state’s either', args: { uuid: FILING, jurisdiction: 'state', status: null }, calls: [send('DELETE', `/api/tax-filings/${FILING}/returns/state`)] },
   ],
+  get_dividend_year: [{ args: { year: 2026 }, calls: [get('/api/dividends/2026')], rejects: [{ year: 1969 }, { year: 2101 }] }],
+  set_transaction_tax_type: [
+    {
+      args: { uuid: TXN, taxType: 'dividend', securityUuid: SECURITY },
+      calls: [send('PUT', `/api/transactions/${TXN}/tax-type`, { tax_type: 'dividend', security_uuid: SECURITY })],
+      // null takes the answer back: it is never left out.
+      rejects: [{ taxType: undefined }, { taxType: 'interest' }],
+    },
+    { label: 'not for taxes', args: { uuid: TXN, taxType: 'none' }, calls: [send('PUT', `/api/transactions/${TXN}/tax-type`, { tax_type: 'none' })] },
+    { label: 'the answer taken back', args: { uuid: TXN, taxType: null }, calls: [send('PUT', `/api/transactions/${TXN}/tax-type`, { tax_type: null })] },
+    { label: 'the name forgotten', args: { uuid: TXN, taxType: 'dividend', securityUuid: null }, calls: [send('PUT', `/api/transactions/${TXN}/tax-type`, { tax_type: 'dividend', security_uuid: null })] },
+  ],
+  record_dividend_statement: [
+    {
+      args: { year: 2026, accountUuid: ACCOUNT, ordinaryDividends: '410.25', qualifiedDividends: '300.10', capitalGainDistributions: '12.00' },
+      calls: [send('PUT', `/api/dividends/2026/statements/${ACCOUNT}`, { ordinary_dividends: '410.25', qualified_dividends: '300.10', capital_gain_distributions: '12.00' })],
+    },
+    {
+      label: 'no capital gain distributions',
+      args: { year: 2026, accountUuid: ACCOUNT, ordinaryDividends: '410.25', qualifiedDividends: '0' },
+      calls: [send('PUT', `/api/dividends/2026/statements/${ACCOUNT}`, { ordinary_dividends: '410.25', qualified_dividends: '0' })],
+    },
+  ],
+  delete_dividend_statement: [{ args: { year: 2026, accountUuid: ACCOUNT }, calls: [send('DELETE', `/api/dividends/2026/statements/${ACCOUNT}`)] }],
   list_tax_payment_candidates: [{ args: { uuid: FILING }, calls: [get(`/api/tax-filings/${FILING}/payment-candidates`)] }],
   record_tax_payment: [
     {
