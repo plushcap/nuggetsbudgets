@@ -729,6 +729,8 @@ const ViewBudgetItemPage: React.FC = () => {
         </SectionCard>
       )}
 
+      <RecordDocumentsCard kind="budget_item" recordUuid={budgetItem.uuid} confirmAsync={confirmAsync} />
+
       <Notice title="Automation">
         {rulesQuery.isLoading ? (
           'Loading matching rules…'
@@ -919,8 +921,6 @@ const ViewBudgetItemPage: React.FC = () => {
               <AllocationBar legend="list" size="2" label="Spending by merchant" segments={merchantShares(merchantTotals)} />
             </ChartFigure>
           )}
-
-          <RecordDocumentsCard kind="budget_item" recordUuid={budgetItem.uuid} confirmAsync={confirmAsync} />
 
           <TableCard
             title="Activity"
