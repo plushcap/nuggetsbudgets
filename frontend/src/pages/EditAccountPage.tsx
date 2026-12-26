@@ -128,6 +128,7 @@ const DETAILS_FIELDS = [
   'institution_id',
   'account_number',
   'routing_number',
+  'statements_url',
   'notes',
   'instructions',
   'icon',

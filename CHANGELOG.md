@@ -186,6 +186,9 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   A budget item's go in a folder named after it in **Bills**. The page says where an upload will
   go, and you can still pick another folder. Rename or move one of these folders and its uploads
   keep going there. Documents already in Bank Statements or Bills stay there.
+- **Statements links on accounts.** Save the page of the bank's site where an account's statements
+  are downloaded (Edit account, **Statements page**), and a **Statements** button opens it in a
+  new tab from the Accounts list and the account's page. The accounts export has it too.
 - **Arrange the document folders.** Drag a folder by its row on the Documents page: drop it on
   another folder's top or bottom edge to put it above or below, on its middle to put it inside,
   or on **Not in a folder** to bring it to the top level. Each folder's menu also has **Move up**,

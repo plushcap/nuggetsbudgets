@@ -32,6 +32,7 @@ export const accountFormValues = (account: Account): AccountFormData => ({
   institution_id: account.institution_id || null,
   account_number: account.account_number || '',
   routing_number: account.routing_number || '',
+  statements_url: account.statements_url ?? '',
   // Not editable here: the opening balance is a 'starting balance'
   // transaction, and the PUT ignores this field.
   initial_balance: 0,
@@ -113,6 +114,8 @@ export const accountFormData = (formData: AccountFormData, image: File | null): 
   if (formData.routing_number) {
     body.append('routing_number', formData.routing_number);
   }
+  // Always sent, so an emptied field clears the link.
+  body.append('statements_url', formData.statements_url ?? '');
   if (image) {
     body.append('account_image', image);
   }

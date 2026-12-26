@@ -105,6 +105,7 @@ export function account(overrides: Partial<AccountWire> & { id: number; name: st
     icon: 'wallet',
     account_number: null,
     routing_number: null,
+    statements_url: null,
     notes: null,
     instructions: null,
     account_image: null,

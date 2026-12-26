@@ -109,6 +109,20 @@ describe('AccountsPage', () => {
     expect(screen.queryByText(/4111/)).not.toBeInTheDocument();
   });
 
+  it("opens an account's statements page in a new tab, and shows no link for one without a page or with an unsafe one", async () => {
+    mockedGetAccounts.mockResolvedValue([
+      { ...sampleAccount, statements_url: 'https://bank.example/statements' } as unknown as Account,
+      { ...sampleAccount, id: 2, uuid: 'a2', name: 'No page', statements_url: null } as unknown as Account,
+      { ...sampleAccount, id: 3, uuid: 'a3', name: 'Unsafe page', statements_url: 'javascript:alert(1)' } as unknown as Account,
+    ]);
+    renderWithProviders(<AccountsPage />);
+    const link = await screen.findByRole('link', { name: 'Checking: statements (opens in a new tab)' });
+    expect(link).toHaveAttribute('href', 'https://bank.example/statements');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.getAllByRole('link', { name: /statements/ })).toHaveLength(1);
+  });
+
   it('opens each account from a link the keyboard reaches, not a clickable card', async () => {
     mockedGetAccounts.mockResolvedValue([sampleAccount]);
     renderWithProviders(<AccountsPage />);

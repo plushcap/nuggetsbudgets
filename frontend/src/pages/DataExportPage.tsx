@@ -96,7 +96,7 @@ const KINDS: readonly { value: ExportKind; label: string; about: string; columns
     label: 'Accounts',
     about: 'Every account with its UUID, to match the account_uuid column of a transaction import.',
     columns: [
-      'UUID', 'Name', 'Account type', 'Account group', 'Type', 'Subtype', 'Institution', 'Account number', 'Routing number',
+      'UUID', 'Name', 'Account type', 'Account group', 'Type', 'Subtype', 'Institution', 'Account number', 'Routing number', 'Statements page',
       'Balance', 'Bank balance', 'Bank available balance', 'Bank balance date',
       'Excluded from balance', 'Hidden', 'Transactions hidden', 'Closed', 'Envelope account', 'Requires zero balance',
       'Sort order', 'Notes', 'Created at', 'Updated at',

@@ -162,6 +162,22 @@ describe('AccountDetailPage', () => {
     expect(server.calls('GET /accounts/:uuid/balance-history')[0].query.get('limit')).toBe('12');
   });
 
+  it("has a button to the bank's statements page, or a menu entry to add one", async () => {
+    const linked = connected({ statements_url: 'https://bank.example/statements' });
+    api(linked);
+    const { unmount } = renderPage(linked);
+    expect(await screen.findByRole('link', { name: 'Everyday: statements (opens in a new tab)' })).toHaveAttribute('href', 'https://bank.example/statements');
+    await openMenu();
+    expect(screen.queryByRole('menuitem', { name: 'Add a statements link' })).not.toBeInTheDocument();
+    unmount();
+
+    api(connected());
+    renderPage(connected());
+    await openMenu();
+    expect(screen.getByRole('menuitem', { name: 'Add a statements link' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /statements/ })).not.toBeInTheDocument();
+  });
+
   it('says the balances match when they do, with no warning', async () => {
     api(connected({ import_balance: '900.00' }));
     renderPage(connected({ import_balance: '900.00' }));

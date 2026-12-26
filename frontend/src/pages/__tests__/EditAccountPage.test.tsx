@@ -119,6 +119,26 @@ describe('EditAccountPage (react-hook-form)', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it('sends the statements page, emptied too, and refuses one that is no website', async () => {
+    renderPage();
+    await nameField();
+    const field = screen.getByRole('textbox', { name: 'Statements page' });
+    await userEvent.type(field, 'javascript:alert(1)');
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => expect(field).toBeInvalid());
+    expect(updateAccount).not.toHaveBeenCalled();
+
+    await userEvent.clear(field);
+    await userEvent.type(field, 'https://bank.example/statements');
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
+    expect(updateAccount.mock.calls[0][0].formData.get('statements_url')).toBe('https://bank.example/statements');
+    await userEvent.clear(field);
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(2));
+    expect(updateAccount.mock.calls[1][0].formData.get('statements_url')).toBe('');
+  });
+
   // Not connected: an org admin finds the organization's bank accounts (a live SimpleFin call, so only
   // when asked) and picks one.
   it('offers an org admin the bank accounts to connect, found only when asked, with the hint that statements work instead', async () => {

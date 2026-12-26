@@ -179,6 +179,10 @@ export interface Accounts {
   retirement_facts_updated_by_user_id: number | null;
   routing_number: string | null;
   simplefin_connection_id: number | null;
+  /**
+   * The bank's page to download the account's statements from.
+   */
+  statements_url: string | null;
   subtype: string | null;
   /**
    * For a mixed account (tax_treatment mixed, and only then): the balance by treatment, in percent, {"traditional": 55, "roth": 35, "taxable": 10} (taxSplitSchema in @nuggets/shared: summing to 100, two parts or more).
