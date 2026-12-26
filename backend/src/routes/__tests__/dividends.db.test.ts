@@ -277,5 +277,11 @@ describe('dividends', () => {
       INSERT INTO transactions (account_id, transaction_date, amount, description, type, status, parent_transaction_id) SELECT account_id, transaction_date, part, 'part', type, status, id FROM transactions, (VALUES (-40), (-0.01)) AS parts (part) WHERE id = ${bought.id}`);
     expect(await spent()).toEqual({ flow: 0, tags: 0, merchants: 0, week: 0 });
     await tenant.pool.query(`DELETE FROM transactions WHERE parent_transaction_id = ${bought.id}; UPDATE transactions SET is_split_parent = false WHERE id = ${bought.id}`);
+    // Nor is what a long-term gain bought, answered none or not asked about yet; the gain is no dividend.
+    const gain = [await row(brokerage, day.endDate, 70, 'SOME OTHER FUND LONG-TERM CAPITAL GAIN'), await row(brokerage, day.endDate, -70, 'SOME OTHER FUND LONG-TERM CAPITAL GAIN')] as const;
+    expect(await spent()).toEqual({ flow: 0, tags: 0, merchants: 0, week: 0 });
+    expect(await setType(gain[0], { tax_type: 'none' })).toMatchObject({ tax_type: 'none' });
+    expect(await spent()).toEqual({ flow: 0, tags: 0, merchants: 0, week: 0 });
+    await tenant.pool.query('DELETE FROM transactions WHERE id = ANY ($1)', [gain.map((one) => one.id)]);
   });
 });

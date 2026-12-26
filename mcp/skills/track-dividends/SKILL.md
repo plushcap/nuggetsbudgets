@@ -27,7 +27,7 @@ What isn't a dividend, though it may look like one:
 | Money out called a dividend | With a word such as "reversal", a dividend the bank took back: neither counts. Without one, perhaps the shares it bought, so the payment is asked about |
 | Interest on cash, or a bank sweep's interest | Interest, which the estimate counts on its own line |
 | "Return of capital" | Mostly not taxed now: it lowers the cost basis |
-| "Long-term capital gain" from a fund | A capital gain distribution, box 2a of the 1099-DIV: asked about, and `none` is the answer, since a yes counts it as an ordinary dividend |
+| "Long-term capital gain" from a fund | A capital gain distribution, box 2a of the 1099-DIV: asked about, and `none` is the answer, since a yes counts it as an ordinary dividend. The purchase it was reinvested in stays out of the money reports either way |
 
 ## Check a year
 
