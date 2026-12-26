@@ -1,10 +1,12 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Theme } from '@radix-ui/themes';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { makeTestQueryClient } from '../../test/renderWithProviders';
+import { mockApi } from '../../test/apiServer';
+import { uuidFor } from '../../test/fixtures';
 import { formatCalendarDate, todayLocal } from '../../utils/dateUtils';
 import ViewBudgetItemPage from '../ViewBudgetItemPage';
 
@@ -73,11 +75,21 @@ vi.mock('@nivo/line', () => ({
   ),
 }));
 
+/** What the page still asks the API for: its documents and the settings. */
+const quietRoutes = {
+  'GET /budget-items/:uuid/attachments': { attachments: [] },
+  'GET /documents/folders': { folders: [], unfiled: 0, total: 0 },
+  'GET /settings/general': [],
+};
+beforeEach(() => {
+  mockApi(quietRoutes);
+});
+
 const client = makeTestQueryClient();
-const page = () => (
+const page = (uuid = 'bi-9') => (
   <QueryClientProvider client={client}>
     <Theme>
-      <MemoryRouter initialEntries={['/budget-items/bi-9/view']}>
+      <MemoryRouter initialEntries={[`/budget-items/${uuid}/view`]}>
         <Routes>
           <Route path="/budget-items/:budgetItemUuid/view" element={<ViewBudgetItemPage />} />
         </Routes>
@@ -486,5 +498,61 @@ describe('ViewBudgetItemPage payment information', () => {
     } finally {
       items[0] = item;
     }
+  });
+});
+
+describe('ViewBudgetItemPage documents', () => {
+  const itemUuid = uuidFor(9, 9);
+  const doc = (n: number, extra: Record<string, unknown>) => ({
+    uuid: uuidFor(6, n), name: `receipt-${n}.pdf`, original_filename: `receipt-${n}.pdf`, safe_filename: `r${n}.pdf`, file_extension: 'pdf', file_size: '2048',
+    mime_type: 'application/pdf', date_uploaded: '2026-06-01T10:00:00.000Z', bill_date: null, notes: null, attachment_type: null, created_at: '2026-06-01T10:00:00.000Z',
+    day: '2026-06-01', on_record: true, transactions: [], ...extra,
+  });
+  const show = (attachments: unknown[]) => {
+    Object.assign(item, { uuid: itemUuid });
+    const api = mockApi({
+      ...quietRoutes,
+      'GET /budget-items/:uuid/attachments': { attachments },
+      'POST /budget-items/:uuid/attachments': { status: 201, body: { attachments: [] } },
+    });
+    render(page(itemUuid));
+    return api;
+  };
+  const card = async () => within((await screen.findByRole('heading', { level: 3, name: 'Documents' })).closest('.rt-Card') as HTMLElement);
+  afterEach(() => {
+    Object.assign(item, { uuid: 'bi-9' });
+    client.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it('lists the item’s documents and its transactions’, which are changed on the transaction', async () => {
+    const transaction = { uuid: uuidFor(7, 1), transaction_date: '2026-05-05', name: 'Example Streaming' };
+    show([doc(1, {}), doc(2, { day: '2026-05-05', on_record: false, transactions: [transaction] })]);
+    const documents = await card();
+    const [own, theirs] = await documents.findAllByRole('listitem');
+    expect(within(own!).getByRole('button', { name: 'Remove receipt-1.pdf from this record' })).toBeInTheDocument();
+    expect(within(own!).queryByRole('link')).toBeNull();
+    expect(theirs).toHaveTextContent('May 5, 2026');
+    expect(within(theirs!).getByRole('link', { name: 'Example Streaming, May 5, 2026' }).getAttribute('href')).toContain(`/transactions/${transaction.uuid}?returnTo=`);
+    expect(within(theirs!).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['View receipt-2.pdf']);
+  });
+
+  it('uploads a file dropped on the card onto the item', async () => {
+    const api = show([]);
+    await (await card()).findByText('No files yet');
+    const target = screen.getByRole('heading', { level: 3, name: 'Documents' }).closest('[data-drop-target]') as HTMLElement;
+    fireEvent.drop(target, { dataTransfer: { types: ['Files'], files: [new File(['%PDF-1.4'], 'june.pdf', { type: 'application/pdf' })] } });
+    await waitFor(() => expect(api.calls('POST /budget-items/:uuid/attachments')).toHaveLength(1));
+    const sent = api.calls('POST /budget-items/:uuid/attachments')[0]!;
+    expect(sent.params.uuid).toBe(itemUuid);
+    expect((sent.body as FormData).getAll('attachments').map((f) => (f as File).name)).toEqual(['june.pdf']);
+  });
+
+  it('shows ten files until asked for them all', async () => {
+    show(Array.from({ length: 12 }, (_, i) => doc(i + 1, {})));
+    const documents = await card();
+    expect(await documents.findAllByRole('listitem')).toHaveLength(10);
+    await userEvent.click(documents.getByRole('button', { name: 'Show all 12' }));
+    expect(documents.getAllByRole('listitem')).toHaveLength(12);
   });
 });

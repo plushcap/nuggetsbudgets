@@ -61,6 +61,8 @@ const recordPath = (link: DocumentLink): string | null => {
       return `/loans/${link.record_uuid}`;
     case 'goal':
       return `/goals/${link.record_uuid}`;
+    case 'budget_item':
+      return `/budget-items/${link.record_uuid}/view`;
     default:
       return null;
   }

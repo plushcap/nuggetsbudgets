@@ -101,6 +101,8 @@ function respond(url: string): unknown {
       current: periodFigures(periods[29]),
     };
   }
+  if (path === `/api/budget-items/${ITEM_UUID}/attachments`) return { attachments: [] };
+  if (path === '/api/documents/folders') return { folders: [], unfiled: 0, total: 0 };
   if (path === '/api/budgets/events') return { success: true, data: [], message: 'No events' };
   if (path === '/api/transactions/paginated') return { transactions: [], pagination: { total: 0, totalPages: 0, page: 1, limit: 25 } };
   if (path === `/api/merchants/${MERCHANT_UUID}`) return merchant({ id: 7, uuid: MERCHANT_UUID, name: 'Corner Garage' });
@@ -189,10 +191,11 @@ describe('detail-page requests', () => {
     expect(sent.filter((u) => u.startsWith('/api/budgets/item-matching-rules'))).toHaveLength(1);
     expect(sent.filter(isAllTransactions)).toHaveLength(1);
     // items, categories, merchants (lite), transactions in the chart window, history; then the
-    // events, the rules, the periods, the people and tags the rows' quick actions name, and
+    // events, the rules, the periods, the people and tags the rows' quick actions name, the item's
+    // documents and the folders an upload can go in, and
     // the general settings for the household's day (the shell's own query, cached in the app).
     expect(sent.filter((u) => u.startsWith('/api/settings'))).toHaveLength(1);
-    expect(sent).toHaveLength(11);
+    expect(sent).toHaveLength(13);
   });
 
   it('ViewMerchantPage: the merchant by uuid, one summary, one page of transactions', async () => {

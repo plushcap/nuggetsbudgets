@@ -1,6 +1,6 @@
 /**
  * The documents library (/documents): its folders, every document, and the documents of a record
- * (a transaction, an account, a paycheck, a W-2), uploaded into a folder.
+ * (a transaction, an account, a budget item, a paycheck, a W-2), uploaded into a folder.
  */
 import {
   attachmentDeletedResponseSchema,
@@ -35,6 +35,7 @@ export const RECORD_DOCUMENT_PATHS = {
   paycheck: '/paychecks',
   w2: '/w2s',
   loan: '/loans',
+  budget_item: '/budget-items',
 } as const satisfies Partial<Record<DocumentRecordKind, string>>;
 export type RecordDocumentKind = keyof typeof RECORD_DOCUMENT_PATHS;
 
@@ -104,7 +105,7 @@ export const getRecordDocuments = async (kind: RecordDocumentKind, uuid: string)
   parseAnswer(attachmentListResponseSchema, await getDocumentsOf(RECORD_DOCUMENT_PATHS[kind], encodeURIComponent(uuid)), `${kind} documents`);
 
 // The prefix is spelled out as its strings, so the API contract test reads every path.
-const getDocumentsOf = (prefix: '/transactions' | '/accounts' | '/paychecks' | '/w2s' | '/loans', uuid: string) =>
+const getDocumentsOf = (prefix: '/transactions' | '/accounts' | '/paychecks' | '/w2s' | '/loans' | '/budget-items', uuid: string) =>
   apiGet<unknown>(`${prefix}/${uuid}/attachments`);
 
 /** Files uploaded to a record, in `folder` (undefined: its kind's default folder). */
@@ -114,7 +115,7 @@ export const uploadRecordDocuments = async (kind: RecordDocumentKind, uuid: stri
   await postDocumentsTo(RECORD_DOCUMENT_PATHS[kind], encodeURIComponent(uuid), folder, formData);
 };
 
-const postDocumentsTo = (prefix: '/transactions' | '/accounts' | '/paychecks' | '/w2s' | '/loans', uuid: string, folder: UploadFolder, formData: FormData) =>
+const postDocumentsTo = (prefix: '/transactions' | '/accounts' | '/paychecks' | '/w2s' | '/loans' | '/budget-items', uuid: string, folder: UploadFolder, formData: FormData) =>
   apiPostFormData<unknown>(
     folder === undefined ? `${prefix}/${uuid}/attachments` : `${prefix}/${uuid}/attachments?folder=${encodeURIComponent(folder ?? 'none')}`,
     formData

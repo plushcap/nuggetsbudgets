@@ -17,6 +17,7 @@ import type { z } from 'zod';
 import type {
   Account as SharedAccount,
   AttachmentResponse,
+  RecordAttachmentResponse,
   CategoryResponse,
   InstitutionResponse,
   MerchantResponse,
@@ -84,6 +85,8 @@ export type AdminUser = SharedAdminUser;
 export type Transaction = TransactionResponse;
 /** An attachment: attachmentResponseSchema. An upload's answer adds the rest of its row. */
 export type Attachment = AttachmentResponse;
+/** A document in a record's list: a budget item's says its day and the transactions it is on. */
+export type RecordAttachment = RecordAttachmentResponse;
 /** An account's register and the transactions page: transactionPageResponseSchema. */
 export type AccountTransactionsResponse = TransactionPageResponse;
 /** A budget item (the template): budgetItemResponseSchema. */

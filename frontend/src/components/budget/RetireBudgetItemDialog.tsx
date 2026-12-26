@@ -192,6 +192,7 @@ const RetireBudgetItemDialog: React.FC<RetireBudgetItemDialogProps> = ({ item, o
                   {into && (
                     <Text size="2">
                       Moves {plural(data.transactions, 'transaction', 'transactions')}{moveRules && data.rules > 0 ? ` and ${plural(data.rules, 'rule', 'rules')}` : ''} to {into.name}.
+                      {data.attachments > 0 && ` Its ${plural(data.attachments, 'document goes', 'documents go')} there too.`}
                     </Text>
                   )}
                   <Box>

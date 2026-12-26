@@ -214,7 +214,7 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['* /api/reports/*', 'member'],
   ['* /api/institutions/*', 'member'],
   ['* /api/merchants/*', 'member'],
-  ['GET /api/budget-items/:uuid/history', 'member'], // detail-page summaries
+  ['* /api/budget-items/*', 'member'], // its history and its documents
   ['GET /api/merchant-spending/:uuid', 'member'],
   ['* /api/accounts/*', 'member'],
   ['* /api/images/*', 'member'],
