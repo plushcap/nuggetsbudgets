@@ -202,10 +202,10 @@ export async function paidDividends(found: readonly AccountDividends[], securiti
   return paid.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
-/** The purchases the ledger's dividends were reinvested in, by id: money that never left the account. */
+/** The purchases the ledger's dividends, and its funds' other payments, were reinvested in, by id: money that never left the account. */
 async function reinvestmentIds(): Promise<number[]> {
   const found = await dividendsIn(await investmentAccounts(), await payingSecurities());
-  return found.flatMap(({ dividends }) => dividends.flatMap(({ purchaseId }) => (purchaseId === null ? [] : [purchaseId])));
+  return found.flatMap(({ dividends, otherPurchases }) => [...otherPurchases, ...dividends.flatMap(({ purchaseId }) => (purchaseId === null ? [] : [purchaseId]))]);
 }
 
 /**
