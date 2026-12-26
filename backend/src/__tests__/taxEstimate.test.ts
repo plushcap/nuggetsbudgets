@@ -32,6 +32,7 @@ const input = (overrides: Partial<TaxEstimateInput> = {}): TaxEstimateInput => (
   federal_payments: 0,
   federal_late_payments: 0,
   state_payments: 0,
+  state_paid_in_year: 0,
   prior_year_tax: null,
   prior_year_agi: null,
   ...overrides,
@@ -51,6 +52,9 @@ describe('estimateTax', () => {
     expect(tax.deduction).toMatchObject({ kind: 'itemized', state_and_local: $(18_000), charity: $(2_000), itemized: $(40_000), amount: $(40_000) });
     const capped = estimateTax(input({ jobs: wages(300_000), state_withheld: $(40_000), property_taxes: $(20_000) }));
     expect(capped.deduction).toMatchObject({ state_and_local: $(40_400), state_and_local_paid: $(60_000) });
+    // Sent after the year: toward its state tax, deducted in the next.
+    const late = estimateTax(input({ jobs: wages(200_000), state: 'SC', state_withheld: $(5_000), state_payments: $(3_000), state_paid_in_year: $(1_000) }));
+    expect(late).toMatchObject({ deduction: { state_and_local_paid: $(6_000) }, state: { paid: $(8_000) } });
     // $100,000 over the threshold takes 30% of it off the cap.
     expect(estimateTax(input({ jobs: wages(605_000), state_withheld: $(40_000) })).deduction.state_and_local).toBe($(10_400));
   });
@@ -101,6 +105,12 @@ describe('estimateTax', () => {
     expect(check(12_000, null, null)).toMatchObject({ status: 'unknown', needed: $(13_806) });
     expect(check(12_000, 11_500, 140_000)).toMatchObject({ status: 'safe', needed: $(11_500) });
     expect(check(12_000, 11_500, 160_000)).toMatchObject({ status: 'short', needed: $(12_650) });
+    // Under $1,000 left counts what was withheld, not what was sent in: $1,840 is left here.
+    const sent = estimateTax(input({ jobs, federal_withheld: $(13_500), federal_payments: $(1_200), prior_year_tax: $(50_000), prior_year_agi: $(400_000) }));
+    expect(sent.underpayment).toEqual({ status: 'safe', needed: $(13_806), paid: $(14_700) });
+    const short = estimateTax(input({ jobs: wages(82_400), federal_payments: $(4_800), prior_year_tax: $(20_000), prior_year_agi: $(200_000) }));
+    // $5,528 of tax, $4,800 of it sent: 90% is $4,975.
+    expect(short).toMatchObject({ total_tax: $(5_528), underpayment: { status: 'short', needed: $(4_975.2), paid: $(4_800) } });
     // Sent with an extension: toward the tax, but after the year the check is of.
     const late = estimateTax(input({ jobs, federal_withheld: $(12_000), federal_late_payments: $(5_000) }));
     expect(late).toMatchObject({ paid: $(17_000), underpayment: { status: 'unknown', needed: $(13_806) } });

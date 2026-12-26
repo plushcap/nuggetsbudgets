@@ -52,6 +52,8 @@ const RECENT_PAYDAYS = 3;
 interface Payday {
   /** The job's latest regular payday on file: one entered ahead of its day too, so it isn't counted again as one to come. */
   last: string;
+  /** The regular payday before it, with one on file: a check of the same week beside it isn't one. */
+  previous: string | null;
   wages: number;
   medicareWages: number;
   federalWithheld: number;
@@ -63,7 +65,7 @@ const jobKey = (personId: number, employerUuid: string): string => `${personId}:
 /** What a regular payday takes and withholds, by job: the middle of its last few with no bonus or vest on them. */
 async function typicalPaydays(today: string): Promise<Map<string, Payday>> {
   const counts = paycheckCountsAs.enum;
-  const { rows } = await sql<{ person_id: number; employer_uuid: string; last_payday: string; gross: string; pre_tax: string; pre_tax_retirement: string; federal: string; state: string }>`
+  const { rows } = await sql<{ person_id: number; employer_uuid: string; last_payday: string; previous_payday: string | null; gross: string; pre_tax: string; pre_tax_retirement: string; federal: string; state: string }>`
     WITH stubs AS (
       SELECT p.id, p.person_id, e.uuid AS employer_uuid, p.gross_pay AS gross, p.pay_date,
              COALESCE(sum(l.amount) FILTER (WHERE ${preTaxLineSql}), 0) AS pre_tax,
@@ -85,12 +87,14 @@ async function typicalPaydays(today: string): Promise<Map<string, Payday>> {
                pay_date DESC, id DESC) AS nth
         FROM stubs
     )
-    SELECT person_id, employer_uuid, last_payday, gross, pre_tax, pre_tax_retirement, federal, state FROM ranked WHERE nth <= ${RECENT_PAYDAYS}
+    SELECT person_id, employer_uuid, last_payday,
+           (SELECT max(s.pay_date) FROM stubs s WHERE s.person_id = ranked.person_id AND s.employer_uuid = ranked.employer_uuid AND s.pay_date < last_payday - 7) AS previous_payday,
+           gross, pre_tax, pre_tax_retirement, federal, state FROM ranked WHERE nth <= ${RECENT_PAYDAYS}
   `.execute(getDb());
   const byJob = new Map<string, Payday[]>();
   for (const row of rows) {
     const [gross, taken, retirement] = [numericToCents(row.gross), numericToCents(row.pre_tax), numericToCents(row.pre_tax_retirement)];
-    const day = { last: row.last_payday, wages: gross + taken, medicareWages: gross + taken - retirement, federalWithheld: numericToCents(row.federal), stateWithheld: numericToCents(row.state) };
+    const day = { last: row.last_payday, previous: row.previous_payday, wages: gross + taken, medicareWages: gross + taken - retirement, federalWithheld: numericToCents(row.federal), stateWithheld: numericToCents(row.state) };
     const key = jobKey(row.person_id, row.employer_uuid);
     byJob.set(key, [...(byJob.get(key) ?? []), day]);
   }
@@ -103,13 +107,29 @@ async function typicalPaydays(today: string): Promise<Map<string, Payday>> {
 
 const WEEKLY_STEPS: Readonly<Record<number, number>> = { 52: 7, 26: 14, 13: 28 };
 
+/** Two paydays this far apart or less, with one a half month after the other. */
+const HALF_MONTH_DAYS = 20;
+
+/** Whether a job paid twice a month was paid on the second of its month's two days: the one before it was that month's too. */
+function secondOfItsMonth({ last, previous }: Pick<Payday, 'last' | 'previous'>): boolean {
+  if (previous !== null && previous >= addDays(last, -HALF_MONTH_DAYS)) return previous.slice(0, 7) === last.slice(0, 7);
+  return Number(last.slice(8)) > 15;
+}
+
 /** The paydays of `year` after a job's last one, at `perYear` a year. */
-function paydaysToCome(lastPayday: string, perYear: number, year: number): number {
+export function paydaysToCome(payday: Pick<Payday, 'last' | 'previous'>, perYear: number, year: number): number {
+  const lastYear = Number(payday.last.slice(0, 4));
+  // Paid by the month, a year has its 12 or 24, whatever the days of the month.
+  if (perYear === 12 || perYear === 24) {
+    if (year !== lastYear) return year > lastYear ? perYear : 0;
+    const monthsLeft = 12 - Number(payday.last.slice(5, 7));
+    return perYear === 12 ? monthsLeft : 2 * monthsLeft + (secondOfItsMonth(payday) ? 0 : 1);
+  }
   // Paid by the week, a year isn't a whole number of paydays.
   const step = WEEKLY_STEPS[perYear] ?? 365.25 / perYear;
   let count = 0;
   for (let k = 1; k <= perYear * 3; k++) {
-    const day = addDays(lastPayday, Math.round(k * step));
+    const day = addDays(payday.last, Math.round(k * step));
     if (day > `${year}-12-31`) break;
     if (day >= `${year}-01-01`) count += 1;
   }
@@ -158,7 +178,7 @@ export async function payOfYears(years: readonly number[], people: readonly TaxP
           const payday = typical.get(key);
           const had = jobs.get(key);
           if (!job.current || job.paychecks_a_year === null || !payday || had?.source === 'w2') continue;
-          const toCome = year === thisYear || payday.last >= `${year}-01-01` ? paydaysToCome(payday.last, job.paychecks_a_year, year) : job.paychecks_a_year;
+          const toCome = year === thisYear || payday.last >= `${year}-01-01` ? paydaysToCome(payday, job.paychecks_a_year, year) : job.paychecks_a_year;
           const start = had ?? emptyJobYear({ id: person.id, uuid: person.uuid, name: person.name }, { uuid: job.employer.uuid, name: job.employer.name });
           jobs.set(key, {
             ...start,

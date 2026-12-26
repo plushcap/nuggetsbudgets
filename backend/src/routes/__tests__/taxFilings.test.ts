@@ -11,6 +11,7 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import type { TenantRequest } from '../../middleware/tenant.js';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { TaxEstimator } from '../../services/taxFilings/estimate.js';
+import { paydaysToCome } from '../../services/taxFilings/pay.js';
 import { readFilings } from '../../services/taxFilings/filingRows.js';
 
 /**
@@ -184,9 +185,25 @@ describe('tax filing routes', () => {
     expect(refusal(await request(app).put(`${at}/forms`).send({ uuid: missing, form: '1095', issuer: 'x', status: 'received' }))).toEqual([404, 'TAX_FORM_NOT_FOUND']);
     expect(refusal(await request(app).post(`${at}/payments`).send({ jurisdiction: 'state', kind: 'refund', paid_on: '2020-01-01', amount: 5, transaction_uuid: missing }))).toEqual([400, 'INVALID_REFERENCE']);
     expect(refusal(await request(app).put(at).send({ filing_status: 'single', person_uuid: missing }))).toEqual([400, 'INVALID_REFERENCE']);
-    for (const body of [{ filing_status: 'married', person_uuid: person.uuid }, { filing_status: 'married', amounts: { interest: -1 } }, { filing_status: 'married', amounts: { salary: 1 } }, { filing_status: 'married', state: 'South' }]) {
+    for (const body of [{ filing_status: 'married', person_uuid: person.uuid }, { filing_status: 'married', amounts: { interest: -1 } }, { filing_status: 'married', amounts: { salary: 1 } }, { filing_status: 'married', state: 'South' }, { filing_status: 'single', filers_65: 2 }]) {
       expect(refusal(await request(app).put(at).send(body)), JSON.stringify(body)).toEqual([400, 'VALIDATION_ERROR']);
     }
+  });
+});
+
+describe('paydaysToCome', () => {
+  it('counts a monthly or half-monthly year by its months, whatever the days', () => {
+    const left = (last: string, previous: string | null, perYear: number, year = 2026) => paydaysToCome({ last, previous }, perYear, year);
+    expect([left('2026-10-01', '2026-09-01', 12), left('2026-10-01', '2026-09-01', 12, 2027)]).toEqual([2, 12]);
+    expect([left('2026-10-30', '2026-09-30', 12), left('2026-12-31', '2026-11-30', 12)]).toEqual([2, 0]);
+    // The 1st and 15th, the 15th and last, the 5th and 20th.
+    expect([left('2026-12-01', '2026-11-15', 24), left('2026-12-15', '2026-12-01', 24), left('2026-12-15', '2026-12-01', 24, 2027)]).toEqual([1, 0, 24]);
+    expect([left('2026-12-15', '2026-11-30', 24), left('2026-12-31', '2026-12-15', 24), left('2027-01-15', '2026-12-31', 24, 2027)]).toEqual([1, 0, 23]);
+    expect([left('2026-11-20', '2026-11-05', 24), left('2026-12-04', '2026-11-20', 24)]).toEqual([2, 1]);
+    // One paystub on file, or a gap before it: by the day.
+    expect([left('2026-12-15', null, 24), left('2026-12-30', '2026-10-15', 24)]).toEqual([1, 0]);
+    // Every two weeks, by the days themselves.
+    expect([left('2026-12-04', '2026-11-20', 26), left('2026-12-11', '2026-11-27', 26, 2027), left('2026-12-18', '2026-12-04', 26, 2027)]).toEqual([1, 26, 27]);
   });
 });
 
@@ -289,6 +306,37 @@ describe('the estimate, on 2026-12-26', () => {
     await tenant.pool.query(`UPDATE stock_vests SET paycheck_id = (SELECT id FROM paychecks WHERE pay_date = '2026-10-15') WHERE id = $1`, [vest.id]);
     expect(await counted()).toEqual([37000.01, 5800]);
     await tenant.pool.query('DELETE FROM stock_vests WHERE id = $1', [vest.id]);
+  });
+
+  it('counts each vest without a paystub near it once, and none twice', async () => {
+    const wages = async (year = 2026) => {
+      const answer = await estimate(year);
+      return [answer.without_vests.wages / 100, answer.vests?.count ?? 0];
+    };
+    const vestOn = (date: string) => one(tenant, `INSERT INTO stock_vests (grant_id, vest_date, shares) SELECT id, $1::date, 10 FROM stock_grants RETURNING id, uuid`, [date]);
+    const remove = (table: 'stock_vests' | 'paychecks', id: number) => tenant.pool.query(`DELETE FROM ${table} WHERE id = $1`, [id]);
+    // Both vests are within 45 days of the one paystub: it is the later one's, linked or not.
+    const near = await vestOn('2026-12-14');
+    expect(await wages()).toEqual([37000.01 + 20 * 90, 0]);
+    await tenant.pool.query(`UPDATE stock_vests SET paycheck_id = (SELECT id FROM paychecks WHERE pay_date = '2026-12-16') WHERE id = $1`, [near.id]);
+    expect(await wages()).toEqual([37000.01 + 20 * 90, 0]);
+    await remove('stock_vests', near.id);
+    // Still to come, its paystub entered ahead: in the pay already.
+    const ahead = await vestOn('2026-12-30');
+    expect(await wages()).toEqual([37000.01, 1]);
+    await pay('2026-12-30', [['regular_pay', 0.01], ['stock_vest', 900]]);
+    expect(await wages()).toEqual([37900.02 - 4500, 0]);
+    await tenant.pool.query(`DELETE FROM paychecks WHERE pay_date = '2026-12-30'`);
+    await remove('stock_vests', ahead.id);
+  });
+
+  it('deducts state tax in the year it was sent, whichever year it was for', async () => {
+    const paid = async (year: number) => (await estimate(year)).without_vests.deduction.state_and_local_paid / 100;
+    const before = [await paid(2026), await paid(2027)];
+    await tenant.pool.query(`INSERT INTO tax_payments (tax_filing_id, jurisdiction, kind, paid_on, amount) VALUES ($1, 'state', 'estimated', '2026-12-20', 30), ($1, 'state', 'estimated', '2027-01-15', 40), ($1, 'state', 'refund', '2027-04-15', 5)`, [filings[0]!.id]);
+    expect([await paid(2026), await paid(2027)]).toEqual([before[0]! + 30, before[1]! + 40]);
+    expect((await estimate(2026)).without_vests.state.paid).toBe(120000 + 7000);
+    await tenant.pool.query(`DELETE FROM tax_payments WHERE jurisdiction = 'state'`);
   });
 
   it('counts a paystub entered before its payday once', async () => {

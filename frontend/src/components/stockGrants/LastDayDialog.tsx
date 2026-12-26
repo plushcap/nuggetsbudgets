@@ -61,7 +61,9 @@ const LastDayDialog: React.FC<{ grants: readonly StockGrant[]; open: boolean; on
     if (!job) return;
     try {
       const { forfeited } = await save.mutateAsync({ person_uuid: job.person_uuid, employer_uuid: job.employer_uuid, last_day: last_day || null });
-      toast.success(last_day === '' ? 'Last day cleared' : `${plural(forfeited, 'vest', 'vests')} forfeited`);
+      if (last_day === '') toast.success('Last day cleared');
+      else if (forfeited === 0) toast('No vests come after that day, so there was nothing to forfeit.');
+      else toast.success(`${plural(forfeited, 'vest', 'vests')} forfeited`);
       onOpenChange(false);
     } catch (error) {
       toast.error(apiErrorMessage(error, 'Couldn’t save the last day'));
@@ -73,7 +75,7 @@ const LastDayDialog: React.FC<{ grants: readonly StockGrant[]; open: boolean; on
       <Dialog.Content maxWidth="460px">
         <Dialog.Title>Last day at a job</Dialog.Title>
         <Dialog.Description size="2" color="gray" mb="4">
-          Vests after this day are marked forfeited. To try out a layoff that hasn’t happened, use a retirement scenario instead.
+          Vests after this day are marked forfeited; the day is kept on them. To try out a layoff that hasn’t happened, use a retirement scenario instead.
         </Dialog.Description>
         <form onSubmit={(event) => void handleSubmit(submit)(event)} noValidate>
           <Flex direction="column" gap="4">

@@ -38,6 +38,7 @@ import type { DocumentRecord } from '../attachments/documents.js';
 import {
   PaycheckError,
   duplicatePaycheck,
+  paycheckPaysVest,
   groupNotCategory,
   hoursNotAllowed,
   invalidReference,
@@ -398,6 +399,10 @@ async function rewritePaycheck(uuid: string, body: PaycheckUpdateBody, actor: Pa
   refuseTotals(effectsOf(lineItems), header.grossCents, header.netCents);
   const other = await sameIdentity(header, paycheck.id);
   if (other !== undefined) throw duplicatePaycheck(other);
+  if (header.personId !== paycheck.person_id || header.employerId !== paycheck.employer_id) {
+    const vest = await getDb().selectFrom('stock_vests').select('vest_date').where('paycheck_id', '=', paycheck.id).orderBy('vest_date').executeTakeFirst();
+    if (vest) throw paycheckPaysVest(vest.vest_date);
+  }
   try {
     await withSavepoint(() =>
       getDb()

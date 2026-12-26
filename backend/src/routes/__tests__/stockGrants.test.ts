@@ -16,7 +16,7 @@ import {
 } from '@nuggets/shared';
 import type { z } from 'zod';
 import { createStockGrantRoutes, createStockVestRoutes } from '../stockGrants.js';
-import { createEmployersRoutes } from '../paychecks.js';
+import { createEmployersRoutes, createPaychecksRoutes } from '../paychecks.js';
 import { createInvestmentsRoutes } from '../investments.js';
 import { createHouseholdPeopleRoutes } from '../retirement.js';
 import { rejectMalformedIds as ids } from '../../middleware/routeParams.js';
@@ -108,6 +108,7 @@ describe('stock grant routes', () => {
     app.use('/api/stock-vests', ids(createStockVestRoutes()));
     app.use('/api/investments', createInvestmentsRoutes());
     app.use('/api/employers', ids(createEmployersRoutes()));
+    app.use('/api/paychecks', ids(createPaychecksRoutes()));
     app.use('/api/household-people', ids(createHouseholdPeopleRoutes()));
     app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => answerError(err, res));
     await fsp.mkdir(UPLOAD_DIR, { recursive: true });
@@ -217,6 +218,11 @@ describe('stock grant routes', () => {
       for (const body of [{ paycheck_uuid: spouses.uuid }, { paycheck_uuid: missing }, { holding_event_uuid: ofAnother.uuid }, { holding_event_uuid: missing }]) expect(refusal(await patch(uuid, body)), JSON.stringify(body)).toEqual([400, 'INVALID_REFERENCE']);
       // Not offered, but the household may know better: a paycheck further off is still the grant's person's.
       await patch(uuid, { paycheck_uuid: far.uuid }).expect(200);
+      // That paycheck stays its person's and employer's while the vest names it.
+      const salary = await one(tenant, `SELECT id, uuid FROM paycheck_categories WHERE default_key = 'regular_pay'`);
+      const moved = (to: Ref) => request(app).put(`/api/paychecks/${far.uuid}`).send({ person_uuid: to.uuid, employer_uuid: employer.uuid, pay_date: day(-91), gross_pay: 1, net_pay: 1, line_items: [{ category_uuid: salary.uuid, amount: 1 }] });
+      expect(refusal(await moved(spouse))).toEqual([409, 'PAYCHECK_PAYS_VEST']);
+      await moved(person).expect(200);
       expect(refusal(await patch(grant.vests[1]!.uuid, { price_per_share: 1 }))).toEqual([400, 'VEST_NOT_DUE']);
       expect((await patch(uuid, {})).status).toBe(400);
       expect((await patch(missing, { price_per_share: 1 })).status).toBe(404);
@@ -291,7 +297,8 @@ describe('stock grant routes', () => {
     await split({ action_date: day(0), numerator: 4, denominator: 1, dry_run: true }).expect(200);
     expect(await now()).toEqual([100, 10, 40, 30.5]);
     await split({ action_date: day(0), numerator: 4, denominator: 1 }).expect(201);
-    expect(await now()).toEqual([100 + 3 * 70.5, 10, 160, 122]);
+    // The 19.5 no vest is planned for split too.
+    expect(await now()).toEqual([10 + 4 * 90, 10, 160, 122]);
   });
 
   describe('what the estimates read', () => {

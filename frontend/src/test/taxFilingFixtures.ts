@@ -47,6 +47,7 @@ const base: TaxEstimateInput = {
   federal_payments: 0,
   federal_late_payments: 0,
   state_payments: 0,
+  state_paid_in_year: 0,
   prior_year_tax: null,
   prior_year_agi: null,
 };

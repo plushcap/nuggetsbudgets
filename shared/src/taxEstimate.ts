@@ -154,7 +154,10 @@ export interface TaxEstimateInput {
   federal_payments: number;
   /** Paid by the April deadline, with an extension: toward the tax, but too late for the penalty check. */
   federal_late_payments: number;
+  /** Toward this year's state tax, whenever sent. */
   state_payments: number;
+  /** Sent to the state during the year, toward any year's tax: what may be deducted. */
+  state_paid_in_year: number;
   /** Last year's total tax and adjusted gross income; null when unknown. */
   prior_year_tax: number | null;
   prior_year_agi: number | null;
@@ -196,7 +199,7 @@ export function estimateTax(input: TaxEstimateInput): TaxEstimate {
   const senior = seniorDeduction(agi, input.filers_65, params);
   const cashGifts = Math.min(input.charitable_gifts, dollars(RULES.charity.non_itemizer[status]));
   const standard = params.standard_deduction + params.additional_65 * input.filers_65 + cashGifts;
-  const paidToState = input.state_withheld + input.state_payments + input.property_taxes;
+  const paidToState = input.state_withheld + input.state_paid_in_year + input.property_taxes;
   const cap = Math.max(dollars(RULES.salt.floor), dollars(rules.salt_cap) - RULES.salt.reduction * Math.max(0, agi - dollars(rules.salt_threshold)));
   const stateAndLocal = Math.min(paidToState, cap);
   const itemizedGifts = Math.max(0, input.charitable_gifts - RULES.charity.floor * agi);
@@ -251,16 +254,20 @@ export function estimateTax(input: TaxEstimateInput): TaxEstimate {
     refund: paid - total,
     marginal_rate_percent: taxable > 0 ? Math.round(marginalRate(ordinaryTaxable, params.brackets) * 1000) / 10 : 0,
     effective_rate_percent: percent(total, totalIncome),
-    underpayment: underpaymentOf(total, paid - input.federal_late_payments, input),
+    underpayment: underpaymentOf(total, input.federal_withheld + medicareWithheld, input),
     state: stateEstimate(input, agi, longTerm, taxable),
   };
 }
 
-/** Whether what was `paid` in during the year avoids the underpayment penalty: 90% of this year's tax, or all of last year's (110% over $150,000). */
-function underpaymentOf(total: number, paid: number, input: TaxEstimateInput): TaxEstimate['underpayment'] {
+/**
+ * Whether what was paid in during the year avoids the underpayment penalty: 90% of this year's tax, all
+ * of last year's (110% over $150,000), or under $1,000 left after what was `withheld` alone (26 U.S.C. 6654).
+ */
+function underpaymentOf(total: number, withheld: number, input: TaxEstimateInput): TaxEstimate['underpayment'] {
   const p = RULES.penalty;
+  const paid = withheld + input.federal_payments;
   const thisYear = Math.round(total * p.this_year);
-  if (total - paid < dollars(p.small)) return { status: 'safe', needed: null, paid };
+  if (total - withheld < dollars(p.small)) return { status: 'safe', needed: null, paid };
   if (input.prior_year_tax === null) return { status: paid >= thisYear ? 'safe' : 'unknown', needed: thisYear, paid };
   // With last year's income unknown, the higher bar.
   const high = input.prior_year_agi === null || input.prior_year_agi > dollars(p.high_agi);

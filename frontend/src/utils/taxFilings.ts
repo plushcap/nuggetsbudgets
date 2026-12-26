@@ -149,7 +149,7 @@ export function filingBody(form: TaxFilingFormData): TaxFilingUpdateInput {
     person_uuid: form.filing_status === 'single' && form.person !== EVERYONE ? form.person : null,
     state: form.state.trim() || null,
     state_rate_percent: stateNeedsRate(form.state) && form.state_rate_percent.trim() !== '' ? Number(form.state_rate_percent) : null,
-    filers_65: Number(form.filers_65),
+    filers_65: Math.min(Number(form.filers_65), form.filing_status === 'single' ? 1 : 2),
     children: Number(form.children),
     notes: form.notes,
     amounts,
