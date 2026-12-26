@@ -1,11 +1,12 @@
-import { DOCUMENT_DEFAULT_FOLDER_KEYS, DOCUMENT_FOLDER_MAX_DEPTH, DOCUMENT_FOLDER_NAME_MAX, accountNumberTail, withAccountNumber, type DocumentRecordKind } from '@nuggets/shared';
+import { DOCUMENT_DEFAULT_FOLDER_KEYS, DOCUMENT_FOLDER_MAX_DEPTH, DOCUMENT_FOLDER_NAME_MAX, accountNumberTail, withAccountNumber, type DocumentRecordKind, type UploadFolderResponse } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { ancestry, lockFolderTree, nextPlaceIn } from './folderTree.js';
 
 /**
  * Where a record's documents go when an upload names no folder: its kind's default folder
  * (DOCUMENT_DEFAULT_FOLDER_KEYS), or, for the kinds in {@link RECORD_FOLDERS}, a folder of the
- * record's own in it (an account's: Accounts › "••1009 Everyday Checking").
+ * record's own in it (an account's: Accounts › "••1009 Everyday Checking"; a budget
+ * item's: Bills › "Streaming").
  *
  * A record's folder is made at its first such upload, and is found by the record's column of
  * document_folders, never by its name or its place: renamed or moved, it stays the record's.
@@ -13,12 +14,14 @@ import { ancestry, lockFolderTree, nextPlaceIn } from './folderTree.js';
  * new ones, and its uploads go to the library's top.
  *
  * To give another kind folders of its own: a column in document_folders (a key to its table, ON
- * DELETE SET NULL, unique with tenant_id, as account_id), its default folder, and an entry here.
+ * DELETE SET NULL, unique with tenant_id, as account_id) and in its document_folders_one_record
+ * check, its default folder, and an entry here. The column is named as the kind's in
+ * attachment_links (KIND_FIELDS): AttachmentService reads the key's name from it.
  */
 
 interface RecordFolder {
   /** The document_folders column that names the record. */
-  readonly column: 'account_id';
+  readonly column: 'account_id' | 'budget_item_id';
   /** What its folder is called when it is made. */
   readonly name: (id: number) => Promise<string | null>;
 }
@@ -31,9 +34,13 @@ const RECORD_FOLDERS: Partial<Record<DocumentRecordKind, RecordFolder>> = {
       if (!account) return null;
       // Its number's last four, as the pages show it, never the number in full; first, so a list
       // that cuts a long name still shows it. A name that ends with it already is enough.
-      const tail = accountNumberTail(account.account_number);
-      return tail === null || withAccountNumber(account.name, account.account_number) === account.name ? account.name : `${tail} ${account.name}`;
+      const { name, account_number: number } = account;
+      return withAccountNumber(name, number) === name ? name : `${accountNumberTail(number)} ${name}`;
     },
+  },
+  budget_item: {
+    column: 'budget_item_id',
+    name: async (id) => (await getDb().selectFrom('budget_items').select('name').where('id', '=', id).executeTakeFirst())?.name ?? null,
   },
 };
 
@@ -42,11 +49,13 @@ interface Folder {
   uuid: string;
 }
 
-/** The folder an upload goes in (null: the library's top), or the one it would make there first. */
+/** The columns that name a folder's record: a folder with none of them is no one's. */
+const RECORD_COLUMNS = Object.values(RECORD_FOLDERS).map((own) => own.column);
+
+/** The folder an upload goes in (null: the library's top), and the name of the record's own still to be made in it, if any. */
 interface DefaultFolder {
   folder: Folder | null;
-  /** The record's folder still to be made in `folder`. */
-  make: { column: RecordFolder['column']; name: string } | null;
+  newName: string | null;
 }
 
 /** `text` as a folder's name (documentFolderCreateSchema's rules): control characters out, `suffix` after it, and no longer than a name may be. */
@@ -61,21 +70,21 @@ const folders = () => getDb().selectFrom('document_folders').select(['id', 'uuid
 async function findDefaultFolder(kind: DocumentRecordKind, id: number): Promise<DefaultFolder> {
   const own = RECORD_FOLDERS[kind];
   const mine = own && (await folders().where(own.column, '=', id).executeTakeFirst());
-  if (mine) return { folder: mine, make: null };
+  if (mine) return { folder: mine, newName: null };
   const key = DOCUMENT_DEFAULT_FOLDER_KEYS[kind];
   const folder = key === null ? null : ((await folders().where('default_key', '=', key).executeTakeFirst()) ?? null);
   // A kind's folder moved to the deepest level can't hold any: its records share it.
-  if (!own || !folder || (await ancestry(folder.id)).length >= DOCUMENT_FOLDER_MAX_DEPTH) return { folder, make: null };
+  if (!own || !folder || (await ancestry(folder.id)).length >= DOCUMENT_FOLDER_MAX_DEPTH) return { folder, newName: null };
   const name = await own.name(id);
-  return { folder, make: name === null ? null : { column: own.column, name: folderName(name) } };
+  return { folder, newName: name === null ? null : folderName(name) };
 }
 
 /** The record's folder, made in `parent`: a folder of its name there that is no one's becomes it; one that is another's gets this one a number. */
 async function makeRecordFolder(parent: Folder, column: RecordFolder['column'], name: string, id: number): Promise<Folder> {
-  const siblings = await getDb().selectFrom('document_folders').select(['id', 'uuid', 'name', 'default_key', 'account_id']).where('parent_id', '=', parent.id).execute();
+  const siblings = await getDb().selectFrom('document_folders').select(['id', 'uuid', 'name', 'default_key', ...RECORD_COLUMNS]).where('parent_id', '=', parent.id).execute();
   const byName = new Map(siblings.map((folder) => [folder.name, folder]));
   const same = byName.get(name);
-  if (same && same.default_key === null && same.account_id === null) {
+  if (same && same.default_key === null && RECORD_COLUMNS.every((other) => same[other] === null)) {
     await getDb().updateTable('document_folders').set({ [column]: id }).where('id', '=', same.id).execute();
     return { id: same.id, uuid: same.uuid };
   }
@@ -91,15 +100,17 @@ async function makeRecordFolder(parent: Folder, column: RecordFolder['column'], 
 /** The folder record `id` of `kind`'s upload goes in, its own made now if it has none yet. On the upload's transaction. */
 export async function defaultUploadFolder(kind: DocumentRecordKind, id: number): Promise<Folder | null> {
   const found = await findDefaultFolder(kind, id);
-  if (!found.make) return found.folder;
-  // Two first uploads at once: the second finds the first one's folder.
+  const own = RECORD_FOLDERS[kind];
+  if (!own || found.newName === null) return found.folder;
+  // Two first uploads at once: the second finds the first one's folder. The lock lasts while the
+  // upload's files are written: a failed one leaves no empty folder.
   await lockFolderTree();
-  const { folder, make } = await findDefaultFolder(kind, id);
-  return folder && make ? makeRecordFolder(folder, make.column, make.name, id) : folder;
+  const { folder, newName } = await findDefaultFolder(kind, id);
+  return folder && newName !== null ? makeRecordFolder(folder, own.column, newName, id) : folder;
 }
 
 /** Where record `id` of `kind`'s next upload goes, for its page to say (uploadFolderResponseSchema). */
-export async function describeUploadFolder(kind: DocumentRecordKind, id: number): Promise<{ folder_uuid: string | null; new_folder_name: string | null }> {
-  const { folder, make } = await findDefaultFolder(kind, id);
-  return { folder_uuid: folder?.uuid ?? null, new_folder_name: make?.name ?? null };
+export async function describeUploadFolder(kind: DocumentRecordKind, id: number): Promise<UploadFolderResponse> {
+  const { folder, newName } = await findDefaultFolder(kind, id);
+  return { folder_uuid: folder?.uuid ?? null, new_folder_name: newName };
 }

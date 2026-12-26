@@ -33,6 +33,7 @@ export type AttachmentResponse = z.infer<typeof attachmentResponseSchema>;
  * `new_folder_name`.
  */
 export const uploadFolderResponseSchema = z.object({ folder_uuid: z.uuid().nullable(), new_folder_name: z.string().nullable() });
+export type UploadFolderResponse = z.infer<typeof uploadFolderResponseSchema>;
 
 /** GET /api/transactions/:uuid/attachments: the transaction's attachments, newest first (and each other record's). */
 export const attachmentListResponseSchema = z.object({ attachments: z.array(attachmentResponseSchema), upload_folder: uploadFolderResponseSchema });

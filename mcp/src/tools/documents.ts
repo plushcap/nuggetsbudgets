@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  DOCUMENT_FOLDER_DEFAULTS,
   DOCUMENT_MOVE_MAX,
   DOCUMENT_RECORD_KINDS,
   type DocumentContentResponse,
@@ -20,6 +21,8 @@ import { ToolImageResult, defineTools } from './helpers.js';
 const uuid = z.string().uuid();
 const recordKind = z.enum(DOCUMENT_RECORD_KINDS);
 
+const DEFAULT_KEYS = DOCUMENT_FOLDER_DEFAULTS.flatMap((folder) => [folder.key, ...(folder.children ?? []).map((child) => child.key)]).join(', ');
+
 /** Text a document's uploader or its file wrote: its names, its records' names, the text read out of it. */
 const DOCUMENT_UNTRUSTED_FIELDS = ['name', 'original_filename', 'label', 'text'];
 
@@ -34,7 +37,7 @@ export const DOCUMENT_TOOLS = defineTools({ untrustedFields: DOCUMENT_UNTRUSTED_
     name: 'list_document_folders',
     title: 'List document folders',
     description:
-      'List the documents library’s folders: each with uuid, parent_uuid (null at the top), name, default_key (the default folders’: receipts, paychecks, taxes, w2s, 1099s, tax_returns, bank_statements, insurance, bills, loans, accounts, which holds a folder for each account) and document_count (its own documents, not its folders’); unfiled counts the documents at the top, total every document.',
+      `List the documents library’s folders: each with uuid, parent_uuid (null at the top), name, default_key (the default folders’: ${DEFAULT_KEYS}; accounts and bills hold a folder for each account and budget item with documents) and document_count (its own documents, not its folders’); unfiled counts the documents at the top, total every document.`,
     inputSchema: {},
     readOnly: true,
     routes: ['GET /api/documents/folders'],

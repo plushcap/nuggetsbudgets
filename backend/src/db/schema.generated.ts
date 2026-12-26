@@ -778,6 +778,10 @@ export interface DocumentFolders {
    * The account whose folder it is: where its documents go when an upload names no folder. Stays with the folder when it is renamed or moved; nulled when the account is deleted.
    */
   account_id: number | null;
+  /**
+   * The budget item whose folder it is, as account_id is an account's.
+   */
+  budget_item_id: number | null;
   created_at: Generated<Timestamp>;
   /**
    * A default folder's key (DOCUMENT_FOLDER_DEFAULTS): where a record's documents go when an upload names no folder. Stays with the folder when it is renamed or moved.

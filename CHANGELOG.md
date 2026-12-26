@@ -175,11 +175,12 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
   **Upgrading:** each existing attachment becomes a document on the records it was on, outside
   any folder.
-- **Each account has its own documents folder.** A file dropped on an account's page now goes in a
+- **Each account and budget item has its own documents folder.** A file dropped on an account's page now goes in a
   new **Accounts** folder, in a folder for that account, named with its number's last four digits
   and its name (Accounts › ••1009 Everyday Checking) and made at its first upload. The page says
-  where an upload will go, and you can still pick another folder. Rename or move an account's
-  folder and its uploads keep going there. Documents already in Bank Statements stay there.
+  where an upload will go, and you can still pick another folder. A budget item's
+  documents go in a folder named after it in **Bills**. Rename or move one of these folders and
+  its uploads keep going there. Documents already in Bank Statements stay there.
 - **Arrange the document folders.** Drag a folder by its row on the Documents page: drop it on
   another folder's top or bottom edge to put it above or below, on its middle to put it inside,
   or on **Not in a folder** to bring it to the top level. Each folder's menu also has **Move up**,

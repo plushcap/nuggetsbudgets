@@ -69,7 +69,7 @@ export const DOCUMENT_FOLDER_DEFAULTS: readonly DocumentFolderDefault[] = [
 
 /**
  * Where a record's documents go when an upload names no folder: its kind's default folder (by its
- * key), or the library's top (null). An account's go in a folder of its own there, made at its
+ * key), or the library's top (null). An account's or a budget item's go in a folder of its own there, made at its
  * first upload (the server's recordFolders.ts).
  */
 export const DOCUMENT_DEFAULT_FOLDER_KEYS: Readonly<Record<DocumentRecordKind, string | null>> = {

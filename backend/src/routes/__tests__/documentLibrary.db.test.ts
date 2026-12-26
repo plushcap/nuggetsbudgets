@@ -6,6 +6,7 @@ import { promises as fsp } from 'fs';
 import type { DocumentFolder, DocumentResponse } from '@nuggets/shared';
 import { createDocumentLibraryRoutes } from '../documentLibrary.js';
 import { createPaychecksRoutes } from '../paychecks.js';
+import { createAttachmentRoutes } from '../attachments.js';
 import { createAccountsRoutes } from '../accounts.js';
 import type { TenantRequest } from '../../middleware/tenant.js';
 import { UPLOAD_DIR } from '../../services/attachments/AttachmentService.js';
@@ -78,6 +79,7 @@ describe('the documents library', () => {
     app.use('/api/documents', createDocumentLibraryRoutes());
     app.use('/api/paychecks', createPaychecksRoutes());
     app.use('/api/accounts', createAccountsRoutes());
+    app.use('/api/attachments', createAttachmentRoutes());
     app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => answerError(err, res));
     await fsp.mkdir(UPLOAD_DIR, { recursive: true });
     const person = (await tenant.pool.query<{ id: number }>(`INSERT INTO household_people (name, birth_date, relationship) VALUES ('Robin', '1984-02-02', 'self') RETURNING id`)).rows[0]!;
@@ -268,6 +270,23 @@ describe('the documents library', () => {
     it('is a folder of its name someone made there already', async () => {
       const mine = await make('Made-up Savings', (await folderKeyed('accounts')).uuid);
       expect(await drop((await account('Made-up Savings')).uuid)).toBe(mine.uuid);
+    });
+
+    it('is a budget item’s too, in Bills, and never another record’s', async () => {
+      const bills = await folderKeyed('bills');
+      const item = (await tenant.pool.query<{ id: number }>(`INSERT INTO budget_items (name, expense_type, type) VALUES ('Made-up Streaming', 'Expense', 'Monthly') RETURNING id`)).rows[0]!;
+      const dropOnItem = async () => {
+        const res = await request(app).post('/api/attachments/upload').field('budget_item_id', String(item.id)).attach('attachments', pdfSaying('receipt'), 'receipt.pdf');
+        expect(res.status, JSON.stringify(res.body)).toBe(201);
+        added.push(res.body.attachments[0].safe_filename as string);
+        return res.body.attachments[0].folder_uuid as string;
+      };
+      const own = await dropOnItem();
+      expect(await folder(own)).toMatchObject({ name: 'Made-up Streaming', parent_uuid: bills.uuid });
+      // Moved among the accounts', it stays the item's: an account of its name gets another.
+      await request(app).patch(`/api/documents/folders/${own}`).send({ parent_uuid: (await folderKeyed('accounts')).uuid }).expect(200);
+      expect((await folder(await drop((await account('Made-up Streaming')).uuid)))?.name).toBe('Made-up Streaming (2)');
+      expect(await dropOnItem()).toBe(own);
     });
 
     it('takes a name as long as an account’s, cut to a folder’s', async () => {
