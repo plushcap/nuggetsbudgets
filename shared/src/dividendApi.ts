@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { centsInput, isNonNegativeDecimal } from './primitives.js';
-import { dayText, nullableResponseDecimal, responseAmount } from './responses.js';
+import { dayText, namedSecuritySchema, nullableResponseDecimal, responseAmount, responseDecimal } from './responses.js';
+import { TAX_FILING_YEARS } from './taxFilings.js';
 
 /**
  * A transaction's tax type, and the dividends of a tax year (/api/dividends). dividends.ts finds
@@ -29,8 +30,9 @@ export const transactionTaxTypeFields = {
   tax_type_unsure: z.boolean(),
   /** The other row of a reinvested dividend: the purchase of a dividend, the dividend of a purchase. */
   dividend_pair_uuid: z.uuid().nullable(),
-  /** The ticker of the security that paid a dividend, when it is known. */
+  /** The security that paid a dividend, when it is known. */
   dividend_ticker: z.string().nullable(),
+  dividend_security_uuid: z.uuid().nullable(),
   /** Whether it may be given a tax type: money into an investment account, and no split. */
   takes_tax_type: z.boolean(),
 };
@@ -47,7 +49,8 @@ export const transactionTaxTypeSetSchema = z
   .refine((body) => body.security_uuid === undefined || body.tax_type === 'dividend', { path: ['security_uuid'], message: 'security_uuid goes with tax_type dividend.' });
 export type TransactionTaxTypeSetInput = z.infer<typeof transactionTaxTypeSetSchema>;
 
-export const DIVIDEND_YEARS = { min: 1970, max: 2100 } as const;
+/** The years the tax filings take, whose estimate counts these. */
+export const DIVIDEND_YEARS = TAX_FILING_YEARS;
 
 const box = (what: string) => centsInput(`${what} must be a number with at most 2 decimals.`).refine(isNonNegativeDecimal, `${what} can't be below 0.`);
 
@@ -68,7 +71,6 @@ export const dividendStatementSchema = z
 export type DividendStatementInput = z.input<typeof dividendStatementSchema>;
 
 const counted = z.object({ ordinary_dividends: responseAmount, qualified_dividends: responseAmount, capital_gain_distributions: responseAmount });
-const securityRef = z.object({ uuid: z.uuid(), ticker: z.string(), name: z.string() });
 
 /** GET /api/dividends/:year, and what its writes answer. */
 export const dividendYearSchema = z.object({
@@ -91,11 +93,13 @@ export const dividendYearSchema = z.object({
   /** What paid the taxable accounts, largest first; null for dividends whose text names no security. */
   funds: z.array(
     z.object({
-      security: securityRef.nullable(),
+      security: namedSecuritySchema.nullable(),
       ordinary_dividends: responseAmount,
       qualified_dividends: responseAmount,
-      /** The percent a person set; null when none did, and then a fund counts as none qualified, a company's stock as all. */
+      /** The percent a person set; null when none did. */
       qualified_percent: nullableResponseDecimal,
+      /** The percent counted: the one set, else 0 for a fund and 100 for a company's stock. */
+      counted_percent: responseDecimal,
     })
   ),
   /** What Nuggets isn't sure of, one for each name in an account. */
@@ -111,7 +115,7 @@ export const dividendYearSchema = z.object({
       date: dayText,
       amount: responseAmount,
       count: z.number().int(),
-      security: securityRef.nullable(),
+      security: namedSecuritySchema.nullable(),
     })
   ),
 });

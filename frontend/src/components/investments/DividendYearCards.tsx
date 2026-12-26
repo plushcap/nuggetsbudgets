@@ -12,11 +12,7 @@ const accountNote = (account: DividendYearAccount): string => {
   if (account.statement) return 'From its 1099-DIV';
   return `${counted(account.payments, 'payment', 'payments')} found`;
 };
-/** With none set, a company's stock counts as all qualified and a fund as none. */
-const shareText = (fund: DividendYearFund): string => {
-  if (fund.qualified_percent !== null) return `${fund.qualified_percent}%`;
-  return fund.qualified_dividends > 0 ? '100% assumed' : 'Not set';
-};
+const shareText = (fund: DividendYearFund): string => (fund.qualified_percent === null && fund.counted_percent === 0 ? 'Not set' : `${fund.counted_percent}%${fund.qualified_percent === null ? ' assumed' : ''}`);
 
 /** A tax year's dividends as the tax estimate counts them: what to check, each account's with its 1099-DIV, and each fund's qualified share. */
 const DividendYearCards: React.FC<{ year: DividendYear }> = ({ year }) => {

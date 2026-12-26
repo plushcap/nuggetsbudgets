@@ -2,14 +2,15 @@ import { sql, type RawBuilder, type Selectable } from 'kysely';
 import { isUuid, type TransactionCategoryResponse, type TransactionFilterQuery } from '@nuggets/shared';
 import type { Transactions } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
-import { arrivedInClosedPeriod, withClosedPeriodNames, closedPeriodNamesOfTransactions } from '../budgetPeriods/closedPeriods.js';
+import { arrivedInClosedPeriod, closedPeriodNamesOfTransactions } from '../budgetPeriods/closedPeriods.js';
 // `%term%` for ILIKE, with the term's own %, _ and \ matched as themselves.
 import { containsPattern } from '../../utils/likePattern.js';
 import { transactionIdByUuid } from './lookup.js';
 import { notFound } from './refusal.js';
 import { oneRow } from '../../utils/present.js';
+import { withTransactionFacts } from './facts.js';
 import { transactionIdsOfTaxType, withTaxTypes } from '../dividends/taxTypes.js';
-import { withCategories, categoriesOfTransactions } from './categories.js';
+import { categoriesOfTransactions } from './categories.js';
 
 /**
  * Reading transactions: the filtered lists (GET /api/transactions and its /paginated
@@ -149,7 +150,7 @@ function idByUuid(table: 'merchants' | 'budget_items' | 'accounts', uuid: unknow
  * escape), but strpos skips the pattern matcher: the count of a 50,000-row ledger, under
  * RLS, took about a fifth less time. transactionSearch.db.test.ts checks they agree.
  */
-export function listFilters(query: ListQuery): RawBuilder<unknown>[] {
+export async function listFilters(query: ListQuery): Promise<RawBuilder<unknown>[]> {
   const term = query.search ?? null;
   const search = term === null ? null : containsPattern(term);
   return [
@@ -189,12 +190,9 @@ export function listFilters(query: ListQuery): RawBuilder<unknown>[] {
     // What a row shows as "Uncategorized": no budget item, and not a split's parent, whose
     // budget items are on its splits.
     query.uncategorized === 'true' ? sql` AND t.budget_item_id IS NULL AND t.is_split_parent IS NOT TRUE` : sql``,
+    // Worked out from the investment accounts' transactions, not a column.
+    query.tax_type ? sql` AND t.id = ANY (${await transactionIdsOfTaxType(query.tax_type)}::int[])` : sql``,
   ];
-}
-
-/** The tax_type filter, which is worked out from the investment accounts' transactions rather than a column. */
-async function taxTypeFilter(query: ListQuery): Promise<RawBuilder<unknown>> {
-  return query.tax_type ? sql` AND t.id = ANY (${await transactionIdsOfTaxType(query.tax_type)}::int[])` : sql``;
 }
 
 /**
@@ -285,8 +283,7 @@ export async function listTransactions(
     query.include_children !== 'true' ? sql` AND t.parent_transaction_id IS NULL` : sql``,
     // merchant_uuid and budget_item_uuid are among these: a value that isn't a uuid
     // names nothing, so it matches nothing (a second copy here cast it, a 500).
-    ...listFilters(query),
-    await taxTypeFilter(query),
+    ...(await listFilters(query)),
     // Date range filters (inclusive). Lets callers fetch only a recent window
     // instead of all history (e.g. the budget item / tag detail pages).
     query.start_date ? sql` AND t.transaction_date >= ${query.start_date}` : sql``,
@@ -294,7 +291,7 @@ export async function listTransactions(
   ];
   const result = await listPage(filters, limit, 0).execute(getDb());
   // Which rows a closed period locks: one more query for the whole list, not one a row.
-  return { rows: await withTaxTypes(await withCategories(await withClosedPeriodNames(result.rows))), truncated: result.rows.length === limit };
+  return { rows: await withTransactionFacts(result.rows), truncated: result.rows.length === limit };
 }
 
 /**
@@ -304,8 +301,7 @@ export async function listTransactions(
 async function pageFilters(query: PageOnlyQuery): Promise<RawBuilder<unknown>[]> {
   return [
     sql` AND t.parent_transaction_id IS NULL`,
-    ...listFilters(query),
-    await taxTypeFilter(query),
+    ...(await listFilters(query)),
     // Exclude unassigned filter (show only assigned tasks)
     query.exclude_unassigned === 'true' ? sql` AND t.assigned_to IS NOT NULL` : sql``,
     // Assigned to user OR unassigned filter (for Tasks page)
@@ -333,7 +329,7 @@ export async function listTransactionsPage(
   const total = parseInt(oneRow(countResult.rows, 'count(*)').total);
 
   const page = await listPage(filters, limit, offset).execute(getDb());
-  const rows = await withTaxTypes(await withCategories(await withClosedPeriodNames(page.rows)));
+  const rows = await withTransactionFacts(page.rows);
   return {
     transactions: rows.map((row) => ({ ...row, amount: parseFloat(row.amount) })),
     total,

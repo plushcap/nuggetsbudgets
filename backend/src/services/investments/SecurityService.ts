@@ -37,7 +37,7 @@ export interface PriceUpsertResult {
 export type SecurityRow = Selectable<Securities>;
 
 /** The fields of a security a request may set, beside its expense ratio (read exactly). */
-const PLAIN_FIELDS = ['ticker', 'name', 'security_type', 'exchange', 'currency', 'is_active', 'is_custom', 'is_pass_through', 'track_underlying_holdings', 'notes'] as const;
+const PLAIN_FIELDS = ['ticker', 'name', 'security_type', 'exchange', 'currency', 'is_active', 'is_custom', 'is_pass_through', 'track_underlying_holdings', 'qualified_dividend_percent', 'notes'] as const;
 
 /** A request's expense ratio, read as sent, as exact text for NUMERIC(6,4). */
 function expenseRatioText(value: DecimalValue | null | undefined): string | null {
@@ -343,7 +343,6 @@ export class SecurityService {
       if (input[k] !== undefined) patch[k] = input[k];
     }
     if (input.expense_ratio_percentage !== undefined) patch.expense_ratio_percentage = expenseRatioText(input.expense_ratio_percentage);
-    if (input.qualified_dividend_percent !== undefined) patch.qualified_dividend_percent = input.qualified_dividend_percent;
     if (typeof input.exchange === 'string') patch.exchange = storedExchange(input.exchange);
     const write = async () => {
       const row = await getDb().updateTable('securities').set(patch).where('uuid', '=', uuid).returningAll().executeTakeFirst();

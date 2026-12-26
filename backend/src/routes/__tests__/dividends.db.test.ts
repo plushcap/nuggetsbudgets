@@ -10,7 +10,10 @@ import { answerError } from '../../utils/apiError.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { withTenant } from '../../db/withTenant.js';
 import { dividendHistory } from '../../services/dividends/dividendYear.js';
-import { reinvestmentIds } from '../../services/dividends/found.js';
+import { loadWeekSummary } from '../../services/notifications/facts.js';
+import { MoneyFlowService } from '../../services/reports/MoneyFlowService.js';
+import { SankeyReportService } from '../../services/reports/SankeyReportService.js';
+import { spendingByMerchant } from '../../services/reports/merchantRanking.js';
 import { recordedLines } from '../../services/taxFilings/records.js';
 
 /**
@@ -102,8 +105,8 @@ describe('dividends', () => {
     ]);
     // The retirement account's isn't taxed, so the funds leave it out.
     expect(answer.funds).toEqual([
-      { security: { uuid: fund.uuid, ticker: 'MADF', name: 'Made-up Broad Market ETF' }, ordinary_dividends: 40.01, qualified_dividends: 0, qualified_percent: null },
-      { security: { uuid: stock.uuid, ticker: 'MADS', name: 'Made-up Works Inc' }, ordinary_dividends: 5, qualified_dividends: 5, qualified_percent: null },
+      { security: { uuid: fund.uuid, ticker: 'MADF', name: 'Made-up Broad Market ETF' }, ordinary_dividends: 40.01, qualified_dividends: 0, qualified_percent: null, counted_percent: 0 },
+      { security: { uuid: stock.uuid, ticker: 'MADS', name: 'Made-up Works Inc' }, ordinary_dividends: 5, qualified_dividends: 5, qualified_percent: null, counted_percent: 100 },
     ]);
     // One question for the name, by its largest payment.
     expect(answer.questions).toEqual([
@@ -116,7 +119,7 @@ describe('dividends', () => {
 
   it('shows them on the transactions, and filters by them', async () => {
     const detail = async (what: Ref) => (await request(app).get(`/api/transactions/${what.uuid}`).expect(200)).body;
-    expect(await detail(paid)).toMatchObject({ tax_type: 'dividend', tax_type_source: 'found', dividend_pair_uuid: bought.uuid, dividend_ticker: 'MADF', takes_tax_type: true });
+    expect(await detail(paid)).toMatchObject({ tax_type: 'dividend', tax_type_source: 'found', dividend_pair_uuid: bought.uuid, dividend_ticker: 'MADF', dividend_security_uuid: fund.uuid, takes_tax_type: true });
     expect(await detail(bought)).toMatchObject({ tax_type: null, dividend_pair_uuid: paid.uuid, dividend_ticker: 'MADF', takes_tax_type: false });
     expect(await detail(cash[0]!)).toMatchObject({ tax_type: null, tax_type_unsure: true, takes_tax_type: true });
     expect(await listed('tax_type=unsure')).toEqual(uuids(...cash));
@@ -210,14 +213,28 @@ describe('dividends', () => {
     await tenant.pool.query(`DELETE FROM transactions WHERE id = ${child.id}; UPDATE transactions SET is_split_parent = false WHERE id = ${cash[1]!.id}`);
   });
 
-  it('leaves money from another account out, and knows the purchases that spent nothing', async () => {
+  it('leaves money from another account out', async () => {
     // A deposit that names the fund, paired with the account it came from.
     const [out, into] = [await row(checking, '2026-08-01', -60, 'MADE-UP BROAD MARKET ETF'), await row(brokerage, '2026-08-01', 60, 'MADE-UP BROAD MARKET ETF')];
     expect((await year()).counted.ordinary_dividends).toBe(105.01);
     await tenant.pool.query(`UPDATE transactions SET type = 'transfer', transfer_transaction_id = CASE id WHEN $1 THEN $2::int ELSE $1 END WHERE id IN ($1, $2)`, [out.id, into.id]);
     expect((await year()).counted.ordinary_dividends).toBe(45.01);
-    const purchases = await withTenant(tenant.tenantId, reinvestmentIds);
-    expect(purchases).toContain(bought.id);
-    expect(purchases).not.toContain(paid.id);
+  });
+
+  it('counts no reinvested dividend’s purchase as spending, in any report, until a person files it', async () => {
+    const root = await one(`INSERT INTO tags (name, is_report_root) VALUES ('Everything', true) RETURNING id, uuid`);
+    const day = { startDate: '2026-03-20', endDate: '2026-03-20' };
+    const spent = () =>
+      withTenant(tenant.tenantId, async () => ({
+        flow: (await new MoneyFlowService().getReport({ ...day, flowMeasure: 'actual', includeUncategorized: true, includeTransfers: false })).totals.money_out,
+        tags: (await new SankeyReportService().getReport({ rootTagUuid: root.uuid, ...day, direction: 'lr', includeUntagged: true, includeTransfers: false })).totals.money_out,
+        merchants: (await spendingByMerchant({ ...day, page: 1, limit: 10 })).no_merchant.net,
+        week: (await loadWeekSummary(day.endDate, '2026-12-26')).moneyOut,
+      }));
+    expect(await spent()).toEqual({ flow: 0, tags: 0, merchants: 0, week: 0 });
+    const item = await one(`INSERT INTO budget_items (name, expense_type) VALUES ('Investing', 'Expense') RETURNING id, uuid`);
+    await tenant.pool.query('UPDATE transactions SET budget_item_id = $2 WHERE id = $1', [bought.id, item.id]);
+    expect(await spent()).toEqual({ flow: 40.01, tags: 40.01, merchants: -40.01, week: 40.01 });
+    await tenant.pool.query('UPDATE transactions SET budget_item_id = NULL WHERE id = $1', [bought.id]);
   });
 });

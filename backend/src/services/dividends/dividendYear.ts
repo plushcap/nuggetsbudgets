@@ -3,7 +3,7 @@ import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
 import { statementAccountMissing } from './dividendErrors.js';
-import { dividendsIn, investmentAccounts, paidDividends, payingSecurities, type AccountDividends, type PaidDividend, type PayingSecurity } from './found.js';
+import { dividendsIn, investmentAccounts, paidDividends, payingSecurities, qualifiedPercentOf, type AccountDividends, type PaidDividend, type PayingSecurity } from './found.js';
 
 const logger = createLogger({ service: 'DividendYear' });
 
@@ -36,16 +36,17 @@ async function statementsOf(year: number): Promise<Map<number, Counted>> {
   );
 }
 
-async function read() {
-  const [accounts, securities] = [await investmentAccounts(), await payingSecurities()];
+async function read(only: 'all' | 'taxable' = 'all') {
+  const accounts = (await investmentAccounts()).filter((account) => only === 'all' || account.taxable);
+  const securities = await payingSecurities();
   const found = await dividendsIn(accounts, securities);
   return { accounts, securities, found, paid: await paidDividends(found, securities) };
 }
 
 /** What the tax estimate counts for the year: each taxable account's 1099-DIV, or else what was found there. Null with neither. */
 export async function countedDividends(year: number): Promise<Counted | null> {
-  const { accounts, paid } = await read();
-  return countedOf(accounts.filter((account) => account.taxable).map((account) => account.id), inYear(paid, year), await statementsOf(year));
+  const { accounts, paid } = await read('taxable');
+  return countedOf(accounts.map((account) => account.id), inYear(paid, year), await statementsOf(year));
 }
 
 const inYear = (paid: readonly PaidDividend[], year: number): PaidDividend[] => paid.filter((one) => one.date.startsWith(`${year}-`));
@@ -73,21 +74,22 @@ function questionsOf({ account, transactions, dividends, possible }: AccountDivi
     if (!transaction?.date.startsWith(`${year}-`)) return;
     const key = `${kind}|${fundNameKey(transaction.text)}`;
     const before = asked.get(key);
-    const largest = !before || before.amount < centsToNumber(transaction.cents);
+    const count = (before?.count ?? 0) + 1;
+    const amount = centsToNumber(transaction.cents);
+    if (before && before.amount >= amount) {
+      before.count = count;
+      return;
+    }
     asked.set(key, {
-      ...(largest || !before
-        ? {
-            kind,
-            transaction_uuid: transaction.uuid,
-            account_uuid: account.uuid,
-            account_name: account.name,
-            name: transaction.text,
-            date: transaction.date,
-            amount: centsToNumber(transaction.cents),
-            security: refOf(securityId === null ? undefined : securities.get(securityId)),
-          }
-        : before),
-      count: (before?.count ?? 0) + 1,
+      kind,
+      transaction_uuid: transaction.uuid,
+      account_uuid: account.uuid,
+      account_name: account.name,
+      name: transaction.text,
+      date: transaction.date,
+      amount,
+      count,
+      security: refOf(securityId === null ? undefined : securities.get(securityId)),
     });
   };
   for (const { transactionId, securityId } of possible) ask('dividend', transactionId, securityId);
@@ -141,6 +143,7 @@ export async function dividendYear(year: number): Promise<DividendYear> {
         ordinary_dividends: centsToNumber(cents),
         qualified_dividends: centsToNumber(qualified),
         qualified_percent: security?.qualifiedPercent ?? null,
+        counted_percent: qualifiedPercentOf(security),
       })),
     questions: found.flatMap((one) => questionsOf(one, year, securities)).sort((a, b) => b.amount - a.amount),
   };

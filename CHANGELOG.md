@@ -180,8 +180,8 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   counts them for the taxable accounts, with the qualified part taxed at the lower rates: set how
   much of a fund's dividends are qualified, or it counts as none. A transaction in an investment
   account has a new **Tax type** (Dividend or Not for taxes) you can set yourself, and the
-  Transactions page filters by it. The Money flow report leaves out a reinvested dividend's
-  purchase that isn't filed under a budget item. The dividends CSV has the account and whether the
+  Transactions page filters by it. A purchase made with a reinvested dividend no
+  longer counts as spending in the reports or the weekly summary, unless you file it. The dividends CSV has the account and whether the
   dividend was reinvested. Agents get `get_dividend_year`,
   `set_transaction_tax_type`, `record_dividend_statement` and `delete_dividend_statement`.
 - **Loans.** A new **Loans** page in the Planning menu shows each loan as a card with its own

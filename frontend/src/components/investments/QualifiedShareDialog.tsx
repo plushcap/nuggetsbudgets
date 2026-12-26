@@ -7,12 +7,19 @@ import { z } from 'zod';
 import type { DividendYearFund } from '@nuggets/shared';
 import { useUpdateSecurityMutation } from '../../hooks/queries/investments';
 import { useFormReset } from '../../hooks/useFormReset';
+import { decimalTextProblem } from '../../utils/decimalText';
 import { apiErrorMessage } from '../../utils/errors';
 import FormActions from '../FormActions';
 import { FormField, fieldHintId } from '../FormSection';
 import { fieldErrorProps } from '../forms/FieldError';
 
-const schema = z.object({ percent: z.string().trim().regex(/^$|^(100(\.0{1,2})?|\d{1,2}(\.\d{1,2})?)$/, 'Enter a percent from 0 to 100, like 92.5, or leave it empty.') });
+const schema = z.object({
+  percent: z.string().trim().superRefine((percent, context) => {
+    if (percent === '') return;
+    const problem = decimalTextProblem(percent, 2, { allowZero: true }) ?? (Number(percent) > 100 ? 'Enter a percent from 0 to 100.' : null);
+    if (problem) context.addIssue({ code: 'custom', message: problem });
+  }),
+});
 
 interface QualifiedShareDialogProps {
   fund: DividendYearFund | undefined;

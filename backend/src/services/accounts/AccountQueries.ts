@@ -6,8 +6,7 @@ import { centsToNumber, numericToCents } from '../../utils/money.js';
 import { accountBalanceService, type BalanceHistoryPoint } from '../AccountBalanceService.js';
 import { AccountError, accountNotFound } from './AccountError.js';
 import { oneRow } from '../../utils/present.js';
-import { withClosedPeriodNames } from '../budgetPeriods/closedPeriods.js';
-import { withCategories } from '../transactions/categories.js';
+import { withTransactionFacts } from '../transactions/facts.js';
 
 const logger = createLogger({ service: 'AccountQueries' });
 
@@ -468,7 +467,7 @@ export async function accountRegister(
   logger.debug({ accountId, rows: transactionsResult.rows.length, total }, 'Read an account register page');
 
   // A null amount or balance parses as NaN, which reads as 0.
-  const transactions = (await withCategories(await withClosedPeriodNames(transactionsResult.rows))).map((transaction) => ({
+  const transactions = (await withTransactionFacts(transactionsResult.rows)).map((transaction) => ({
     ...transaction,
     amount: parseFloat(transaction.amount ?? '') || 0,
     running_account_balance: parseFloat(transaction.running_account_balance ?? '') || 0,

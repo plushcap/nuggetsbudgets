@@ -5,10 +5,9 @@ import { tagNotFound, tagSummaryNotFound } from './TagError.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
 import { tagAndDescendantIds, tagIdOf } from './TagService.js';
 import { oneRow } from '../../utils/present.js';
-import { withClosedPeriodNames } from '../budgetPeriods/closedPeriods.js';
 import { transactionIdByUuid } from '../transactions/lookup.js';
 import { notFound } from '../transactions/refusal.js';
-import { withCategories } from '../transactions/categories.js';
+import { withTransactionFacts } from '../transactions/facts.js';
 
 /** A report's optional range: inclusive calendar days (YYYY-MM-DD). */
 export interface DateRange {
@@ -311,7 +310,7 @@ export class TagReportService {
       ${dateFilter}
     `.execute(getDb());
 
-    return { transactions: await withCategories(await withClosedPeriodNames(result.rows)), total: parseInt(oneRow(count.rows, 'count(*)').total) };
+    return { transactions: await withTransactionFacts(result.rows), total: parseInt(oneRow(count.rows, 'count(*)').total) };
   }
 
   /**

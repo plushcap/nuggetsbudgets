@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { DIVIDEND_YEARS, TAX_TYPES } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { decimalArg } from '../schemas.js';
-import { defineTools } from './helpers.js';
+import { defineTools, definedFields } from './helpers.js';
 
 /**
  * Dividends: what the investment accounts were paid in a tax year, found in their imported
@@ -18,10 +18,10 @@ const DIVIDEND_UNTRUSTED_FIELDS = ['name', 'account_name'] as const;
 
 /** What a transaction's answer says of its tax type (shared's transactionTaxTypeFields). */
 export const TAX_TYPE_FIELDS =
-  'tax_type (dividend; none: a person said it isn’t for taxes; else null), tax_type_source (manual: a person’s; found: Nuggets matched it), tax_type_unsure (it may be a dividend: a person has to say), dividend_pair_uuid (the other row of a reinvested dividend: the purchase it bought, or the dividend that paid for this purchase), dividend_ticker, and takes_tax_type (whether set_transaction_tax_type takes it)';
+  'tax_type (dividend; none: a person said it isn’t for taxes; else null), tax_type_source (manual: a person’s; found: Nuggets matched it), tax_type_unsure (it may be a dividend: a person has to say), dividend_pair_uuid (the other row of a reinvested dividend: the purchase it bought, or the dividend that paid for this purchase), dividend_ticker and dividend_security_uuid (the security that paid it), and takes_tax_type (whether set_transaction_tax_type takes it)';
 
 const DETAIL =
-  'Answers the year, each amount written in full, 1250.00: counted (what the tax estimate counts: the taxable accounts only, each by its 1099-DIV or else by what was found), accounts (found, with reinvested, the part of its dividends that bought more shares; statement: the 1099-DIV recorded, or null; taxable false for a retirement account, which counts for nothing here), funds (the taxable accounts’ dividends by what paid them; qualified_percent null when nobody set one, which counts a fund as none qualified and a company’s stock as all: update_security with qualifiedDividendPercent sets it), and questions (what a person has to say, one for each name in an account, with count payments of it: kind dividend, whether they are dividends at all; kind security, which security the name is). ';
+  'Answers the year, each amount written in full, 1250.00: counted (what the tax estimate counts: the taxable accounts only, each by its 1099-DIV or else by what was found), accounts (found, with reinvested, the part of its dividends that bought more shares; statement: the 1099-DIV recorded, or null; taxable false for a retirement account, which counts for nothing here), funds (the taxable accounts’ dividends by what paid them; qualified_percent null when nobody set one: update_security with qualifiedDividendPercent sets it; counted_percent what counts meanwhile, 0 for a fund and 100 for a company’s stock), and questions (what a person has to say, one for each name in an account, with count payments of it: kind dividend, whether they are dividends at all; kind security, which security the name is). ';
 
 export const DIVIDEND_TOOLS = defineTools({ untrustedFields: DIVIDEND_UNTRUSTED_FIELDS }, (tool) => {
   tool({
@@ -54,7 +54,7 @@ export const DIVIDEND_TOOLS = defineTools({ untrustedFields: DIVIDEND_UNTRUSTED_
     handler: async (args, { client }) =>
       client.put(apiPath`/api/transactions/${args.uuid}/tax-type`, {
         tax_type: args.taxType,
-        ...(args.securityUuid === undefined ? {} : { security_uuid: args.securityUuid }),
+        ...definedFields(args, { securityUuid: 'security_uuid' }),
       }),
   });
 
@@ -78,7 +78,7 @@ export const DIVIDEND_TOOLS = defineTools({ untrustedFields: DIVIDEND_UNTRUSTED_
       client.put(apiPath`/api/dividends/${args.year}/statements/${args.accountUuid}`, {
         ordinary_dividends: args.ordinaryDividends,
         qualified_dividends: args.qualifiedDividends,
-        ...(args.capitalGainDistributions === undefined ? {} : { capital_gain_distributions: args.capitalGainDistributions }),
+        ...definedFields(args, { capitalGainDistributions: 'capital_gain_distributions' }),
       }),
   });
 

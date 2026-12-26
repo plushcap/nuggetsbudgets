@@ -10,7 +10,7 @@ import {
   type TagReportFlowMeasure,
 } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
-import { reinvestmentIds } from '../dividends/found.js';
+import { notReinvestment } from '../dividends/found.js';
 import { createLogger } from '../../utils/logger.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
 import { CategoryService, type CategoryRow } from '../categories/CategoryService.js';
@@ -125,8 +125,7 @@ async function actualMoney(periodId: number | null, startDate: string | null, en
       LEFT JOIN budget_items bi ON bi.id = t.budget_item_id
      WHERE ${window}
        AND NOT t.is_split_parent
-       -- A reinvested dividend's purchase never left the account, unless a person filed it as spending.
-       AND NOT (t.id = ANY (${await reinvestmentIds()}::int[]) AND t.budget_item_id IS NULL AND tc.category_id IS NULL)
+       AND ${await notReinvestment()}
        AND (t.type IN ('income', 'expense')
             OR (t.type = 'savings move' AND t.budget_item_id IS NOT NULL)
             OR (${includeTransfers}::boolean AND t.type IN ('transfer', 'payment') AND t.budget_item_id IS NOT NULL))

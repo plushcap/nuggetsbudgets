@@ -50,8 +50,8 @@ const dividendYear: DividendYear = {
     { uuid: uuidFor(140, 4), name: 'Roth', taxable: false, payments: 1, found: { ordinary_dividends: 90, qualified_dividends: 0, reinvested: 90 }, statement: null },
   ],
   funds: [
-    { security: fundRef, ordinary_dividends: 12.5, qualified_dividends: 12.5, qualified_percent: 100 },
-    { security: null, ordinary_dividends: 4.25, qualified_dividends: 0, qualified_percent: null },
+    { security: fundRef, ordinary_dividends: 12.5, qualified_dividends: 12.5, qualified_percent: 100, counted_percent: 100 },
+    { security: null, ordinary_dividends: 4.25, qualified_dividends: 0, qualified_percent: null, counted_percent: 0 },
   ],
   questions: [
     { kind: 'dividend', transaction_uuid: PAYMENT, account_uuid: BROKERAGE, account_name: 'Brokerage', name: 'MADE-UP BOND ETF', date: '2024-05-01', amount: 14, count: 3, security: null },
@@ -242,7 +242,7 @@ describe('InvestmentTaxPage', () => {
   });
 
   it('asks what it isn’t sure of, and sends the answers', async () => {
-    const answer = { tax_type: 'dividend', tax_type_source: 'manual', tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, takes_tax_type: true };
+    const answer = { tax_type: 'dividend', tax_type_source: 'manual', tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, dividend_security_uuid: null, takes_tax_type: true };
     const api = answers({ 'PUT /transactions/:uuid/tax-type': answer });
     renderPage();
     const asked = within(await screen.findByRole('group', { name: 'Is “MADE-UP BOND ETF” a dividend?' }));
@@ -252,7 +252,7 @@ describe('InvestmentTaxPage', () => {
     // The answer may settle others, so the year is asked for again.
     await waitFor(() => expect(api.calls(YEAR).length).toBeGreaterThan(1));
 
-    await userEvent.click(within(screen.getByRole('group', { name: 'Which fund is “SOME OTHER FUND”?' })).getByRole('combobox'));
+    await userEvent.click(within(screen.getByRole('group', { name: 'Which fund is “SOME OTHER FUND”?' })).getByRole('button'));
     await userEvent.click(await screen.findByRole('option', { name: 'AAA · Made-up Market ETF' }));
     await waitFor(() => expect(api.calls('PUT /transactions/:uuid/tax-type')[1]?.body).toEqual({ tax_type: 'dividend', security_uuid: FUND }));
   });

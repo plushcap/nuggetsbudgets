@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Badge, Box, Flex, Select, Text } from '@radix-ui/themes';
+import { Badge, Box, Flex, Link, Select, Text } from '@radix-ui/themes';
+import { Link as RouterLink } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { TAX_TYPES, TAX_TYPE_LABELS, taxType, type TransactionTaxTypeResponse, type TransactionTaxTypeSetInput } from '@nuggets/shared';
 import { useSetTransactionTaxTypeMutation } from '../../hooks/queries';
-import { useSecuritiesQuery } from '../../hooks/queries/investments';
-import { EMPTY_LIST } from '../../utils/emptyList';
 import { logger } from '../../utils/logger';
+import { KeyValueRow } from '../KeyValueList';
+import SecurityPicker from '../investments/SecurityPicker';
 import { FieldCaption, FieldStatus } from './TransactionFieldParts';
 
 const CAPTION_ID = 'transaction-tax-type';
@@ -40,6 +41,24 @@ export const TaxTypeBadge: React.FC<{ transaction: TaxTypeFields }> = ({ transac
   return transaction.tax_type_unsure ? <Badge color="amber" variant="soft" size="1">Dividend?</Badge> : null;
 };
 
+/** The transaction's tax type among its facts, linked to the other row of a reinvested dividend. Nothing when it has none. */
+export const TaxTypeFact: React.FC<{ transaction: TaxTypeFields }> = ({ transaction }) => {
+  const text = taxTypeShort(transaction);
+  if (!text) return null;
+  if (!transaction.dividend_pair_uuid) return <KeyValueRow label="Tax type" value={text} />;
+  return (
+    <KeyValueRow
+      label="Tax type"
+      value={
+        <Link asChild>
+          <RouterLink to={`/transactions/${transaction.dividend_pair_uuid}`}>{text}</RouterLink>
+        </Link>
+      }
+      valueNote={transaction.tax_type === null ? 'Opens the dividend it was bought with' : 'Reinvested: opens the purchase'}
+    />
+  );
+};
+
 type FieldProps = { transaction: { uuid: string } & TaxTypeFields };
 
 /**
@@ -52,7 +71,6 @@ export const TransactionTaxTypeField: React.FC<FieldProps> = ({ transaction }) =
 const TaxTypePicker: React.FC<FieldProps> = ({ transaction }) => {
   const setTaxType = useSetTransactionTaxTypeMutation();
   const [savedAt, setSavedAt] = useState<Date | undefined>(undefined);
-  const { data: securities = EMPTY_LIST } = useSecuritiesQuery(true);
 
   const save = async (body: TransactionTaxTypeSetInput) => {
     try {
@@ -64,7 +82,6 @@ const TaxTypePicker: React.FC<FieldProps> = ({ transaction }) => {
       // Toasted by the mutation (meta.errorMessage).
     }
   };
-  const payer = securities.find((security) => security.ticker === transaction.dividend_ticker);
 
   return (
     <Box gridColumn="1 / -1">
@@ -94,16 +111,7 @@ const TaxTypePicker: React.FC<FieldProps> = ({ transaction }) => {
         {transaction.tax_type === taxType.enum.dividend && (
           <Box flexGrow="1" flexBasis="200px">
             <FieldCaption id={PAYER_ID}>Paid by</FieldCaption>
-            <Select.Root size="3" value={payer?.uuid ?? ''} onValueChange={(uuid) => void save({ tax_type: taxType.enum.dividend, security_uuid: uuid })} disabled={setTaxType.isPending}>
-              <Select.Trigger className="w-full" placeholder="Choose the fund" aria-labelledby={PAYER_ID} />
-              <Select.Content position="popper">
-                {securities.map((security) => (
-                  <Select.Item key={security.uuid} value={security.uuid}>
-                    {`${security.ticker} · ${security.name}`}
-                  </Select.Item>
-                ))}
-              </Select.Content>
-            </Select.Root>
+            <SecurityPicker value={transaction.dividend_security_uuid ?? null} aria-labelledby={PAYER_ID} disabled={setTaxType.isPending} onChange={(uuid) => void save({ tax_type: taxType.enum.dividend, security_uuid: uuid })} />
           </Box>
         )}
       </Flex>

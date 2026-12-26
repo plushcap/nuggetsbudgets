@@ -66,13 +66,15 @@ const DIVIDEND_WORDS = /\b(?:qualified|ordinary|cash|reinvest\w*|dividends?|rece
 /** Text that says money moved for another reason: a sale, a transfer, interest. */
 const OTHER_WORDS = /\b(sold|sale|sell|redemption|redeemed|transfer(?:red)?|journal(?:ed)?|interest|deposit|withdrawal|fee|acat)\b/i;
 
-/** How a security's name is compared and remembered: capitals, single spaces, no punctuation ("U.S." is "US"). */
+/** How a security's name is compared and remembered: capitals, single spaces, no punctuation ("U.S." is "US"), at most 500 letters. */
 export function fundNameKey(text: string): string {
   return text
     .toUpperCase()
     .replace(/[.'’]/g, '')
     .replace(/[^A-Z0-9&]+/g, ' ')
-    .trim();
+    .trim()
+    .slice(0, 500)
+    .trimEnd();
 }
 
 const words = (text: string): string[] => fundNameKey(text).split(' ').filter((word) => word !== '' && !FILLER.has(word));
@@ -126,6 +128,16 @@ export function findDividends(
 ): DividendMatches {
   const inOrder = [...rows].sort((a, b) => (a.date === b.date ? a.id - b.id : a.date < b.date ? -1 : 1));
   const byId = new Map(securities.map((security) => [security.id, security]));
+  // A bank repeats the same few texts for years: each is matched to a security once.
+  const payers = new Map<string, number | null>();
+  const payerIdOf = (text: string): number | null => {
+    let payerId = payers.get(text);
+    if (payerId === undefined) {
+      payerId = payerOf(text, securities, names);
+      payers.set(text, payerId);
+    }
+    return payerId;
+  };
 
   // Money out by day, amount and name: what a reinvested dividend's purchase is looked up in.
   const matchKey = (row: DividendCandidate): string => `${row.date}|${Math.abs(row.cents)}|${fundNameKey(row.text)}`;
@@ -144,7 +156,7 @@ export function findDividends(
 
   for (const row of inOrder) {
     if (row.cents <= 0 || row.choice === false) continue;
-    const securityId = payerOf(row.text, securities, names);
+    const securityId = payerIdOf(row.text);
     const payer = securityId === null ? undefined : byId.get(securityId);
     const matching = purchases.get(matchKey(row));
     const isFund = payer ? payer.isFund : FUND_WORDS.test(row.text);

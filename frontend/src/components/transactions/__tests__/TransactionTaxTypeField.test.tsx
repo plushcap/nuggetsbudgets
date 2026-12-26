@@ -12,8 +12,8 @@ Object.assign(window.HTMLElement.prototype, { hasPointerCapture: () => false, re
 
 const UUID = uuidFor(141, 1);
 const FUND = uuidFor(141, 2);
-const none: TransactionTaxTypeResponse = { tax_type: null, tax_type_source: null, tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, takes_tax_type: true };
-const found: TransactionTaxTypeResponse = { ...none, tax_type: 'dividend', tax_type_source: 'found', dividend_ticker: 'AAA', dividend_pair_uuid: uuidFor(141, 3) };
+const none: TransactionTaxTypeResponse = { tax_type: null, tax_type_source: null, tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, dividend_security_uuid: null, takes_tax_type: true };
+const found: TransactionTaxTypeResponse = { ...none, tax_type: 'dividend', tax_type_source: 'found', dividend_ticker: 'AAA', dividend_security_uuid: FUND, dividend_pair_uuid: uuidFor(141, 3) };
 const PUT = 'PUT /transactions/:uuid/tax-type';
 
 const show = (fields: TransactionTaxTypeResponse, answer: TransactionTaxTypeResponse = found) => {
@@ -31,15 +31,15 @@ describe('TransactionTaxTypeField', () => {
     const api = show(found, { ...none, tax_type: 'none', tax_type_source: 'manual' });
     expect(screen.getByRole('combobox', { name: 'Tax type' })).toHaveTextContent('Automatic: Dividend from AAA');
     expect(screen.getByText('Nuggets found it. Choose another to correct it.')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Paid by' })).toHaveTextContent('AAA · Made-up ETF'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Paid by/ })).toHaveTextContent('AAA · Made-up ETF'));
     await userEvent.click(screen.getByRole('combobox', { name: 'Tax type' }));
     await userEvent.click(await screen.findByRole('option', { name: 'Not for taxes' }));
     await waitFor(() => expect(api.calls(PUT).map((call) => call.body)).toEqual([{ tax_type: 'none' }]));
   });
 
   it('goes back to automatic, and names who paid', async () => {
-    const api = show({ ...found, tax_type_source: 'manual', dividend_ticker: null });
-    await userEvent.click(screen.getByRole('combobox', { name: 'Paid by' }));
+    const api = show({ ...found, tax_type_source: 'manual', dividend_ticker: null, dividend_security_uuid: null });
+    await userEvent.click(screen.getByRole('button', { name: /Paid by/ }));
     await userEvent.click(await screen.findByRole('option', { name: 'AAA · Made-up ETF' }));
     await waitFor(() => expect(api.calls(PUT)[0]?.body).toEqual({ tax_type: 'dividend', security_uuid: FUND }));
     await userEvent.click(screen.getByRole('combobox', { name: 'Tax type' }));

@@ -459,3 +459,10 @@ export const accountGroup = z.enum([
   'other',
 ]);
 export type AccountGroup = z.infer<typeof accountGroup>;
+
+/** A percent at a column's scale and precision, from `min` to `max`. */
+export const percentInput = (field: string, scale: number, precision: number, min: number, max: number) =>
+  decimalInput(scale, `${field} must be a number from ${min} to ${max}`, { precision }).refine(
+    (v) => Number(v) >= min && Number(v) <= max,
+    `${field} must be a number from ${min} to ${max}`,
+  );

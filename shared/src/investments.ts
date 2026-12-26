@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  money, moneyInput, decimalInput, isPositiveDecimal, isNonNegativeDecimal, calendarDay,
+  money, moneyInput, decimalInput, percentInput, isPositiveDecimal, isNonNegativeDecimal, calendarDay,
   CALENDAR_DAY_YEARS, DECIMAL_TEXT, DECIMAL_TEXT_MAX_LENGTH, QUERY_MAX_PAGE, emptyAsUndefined, queryBoolean,
   queryCalendarDay, queryEnum, queryUuid,
 } from './primitives.js';
@@ -132,10 +132,7 @@ export const securityCreateSchema = z.object({
   track_underlying_holdings: z.boolean().default(false),
   expense_ratio_percentage: expenseRatioInput().nullable().optional(),
   /** How much of its dividends is qualified, in percent; null when nobody has said. */
-  qualified_dividend_percent: decimalInput(2, 'qualified_dividend_percent must be from 0 to 100, with at most 2 decimals', { precision: 5 })
-    .refine((percent) => Number(percent) >= 0 && Number(percent) <= 100, 'qualified_dividend_percent must be from 0 to 100, with at most 2 decimals')
-    .nullable()
-    .optional(),
+  qualified_dividend_percent: percentInput('qualified_dividend_percent', 2, 5, 0, 100).nullable().optional(),
   notes: z.string().nullable().optional(),
 });
 export type SecurityCreateInput = z.infer<typeof securityCreateSchema>;

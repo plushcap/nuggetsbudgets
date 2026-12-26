@@ -1,21 +1,19 @@
 import React, { useId } from 'react';
-import { Button, Flex, Link, Select, Text } from '@radix-ui/themes';
+import { Box, Button, Flex, Link, Text } from '@radix-ui/themes';
 import { Link as RouterLink } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { counted, type DividendQuestion, type DividendYear, type TransactionTaxTypeSetInput } from '@nuggets/shared';
 import { useSetTransactionTaxTypeMutation } from '../../hooks/queries';
-import { useSecuritiesQuery } from '../../hooks/queries/investments';
 import { mediumDate } from '../../utils/dateUtils';
-import { EMPTY_LIST } from '../../utils/emptyList';
 import { logger } from '../../utils/logger';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import SectionCard from '../SectionCard';
+import SecurityPicker from './SecurityPicker';
 
 const Question: React.FC<{ question: DividendQuestion }> = ({ question }) => {
   const nameId = useId();
   const setTaxType = useSetTransactionTaxTypeMutation();
   const asksSecurity = question.kind === 'security';
-  const { data: securities = EMPTY_LIST } = useSecuritiesQuery(asksSecurity);
   const answer = async (body: TransactionTaxTypeSetInput, said: string) => {
     try {
       await setTaxType.mutateAsync({ uuid: question.transaction_uuid, body });
@@ -40,16 +38,9 @@ const Question: React.FC<{ question: DividendQuestion }> = ({ question }) => {
         </Text>
       </Flex>
       {asksSecurity ? (
-        <Select.Root size="2" value="" disabled={setTaxType.isPending} onValueChange={(uuid) => void answer({ tax_type: 'dividend', security_uuid: uuid }, 'Saved. The same name counts for this fund from now on.')}>
-          <Select.Trigger placeholder="Choose the fund" aria-labelledby={nameId} />
-          <Select.Content position="popper" align="end">
-            {securities.map((security) => (
-              <Select.Item key={security.uuid} value={security.uuid}>
-                {`${security.ticker} · ${security.name}`}
-              </Select.Item>
-            ))}
-          </Select.Content>
-        </Select.Root>
+        <Box flexShrink="0" width={{ initial: '100%', sm: '280px' }}>
+          <SecurityPicker value={null} aria-labelledby={nameId} disabled={setTaxType.isPending} onChange={(uuid) => void answer({ tax_type: 'dividend', security_uuid: uuid }, 'Saved. The same name counts for this fund from now on.')} />
+        </Box>
       ) : (
         <Flex gap="2" flexShrink="0">
           <Button size="2" loading={setTaxType.isPending} onClick={() => void answer({ tax_type: 'dividend' }, 'Marked as a dividend')}>

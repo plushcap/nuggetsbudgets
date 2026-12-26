@@ -12,6 +12,7 @@ import {
 import {
   dayText,
   instant,
+  namedSecuritySchema,
   nullableDayText,
   nullableInstant,
   nullableResponseAmount,
@@ -43,7 +44,6 @@ import { pageResponseSchema } from './transactions.js';
 const pageOf = <T extends z.ZodType>(row: T) => z.object({ data: z.array(row), pagination: pageResponseSchema });
 
 /** A security named in a list: its uuid, ticker and name. */
-const namedSecuritySchema = z.object({ uuid: z.uuid(), ticker: z.string(), name: z.string() });
 
 // --- securities -------------------------------------------------------------
 

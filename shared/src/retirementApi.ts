@@ -5,6 +5,7 @@ import { z } from 'zod';
 import {
   calendarDay,
   decimalInput,
+  percentInput,
   isNonNegativeDecimal,
   queryBoolean,
   queryEnum,
@@ -92,13 +93,6 @@ const planAmount = (field: string) =>
       }
       if (!isNonNegativeDecimal(value)) context.addIssue({ code: 'custom', message: `${field} must be zero or more` });
     });
-
-/** A percent at a column's scale and precision, from `min` to `max`. */
-const percentInput = (field: string, scale: number, precision: number, min: number, max: number) =>
-  decimalInput(scale, `${field} must be a number from ${min} to ${max}`, { precision }).refine(
-    (v) => Number(v) >= min && Number(v) <= max,
-    `${field} must be a number from ${min} to ${max}`,
-  );
 
 const personRef = (field: string) => rowIdInput(`${field} must be a household person id`);
 

@@ -1,5 +1,5 @@
-import { sql } from 'kysely';
-import { accountGroup, accountType, findDividends, fundNameKey, isTaxAdvantaged, securityType, taxType, type DividendMatches, type DividendSecurity } from '@nuggets/shared';
+import { sql, type RawBuilder } from 'kysely';
+import { accountGroup, accountType, findDividends, isTaxAdvantaged, securityType, taxType, type DividendMatches, type DividendSecurity } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { numericToCents } from '../../utils/money.js';
 import { daysBetween } from '../../utils/calendarDate.js';
@@ -90,14 +90,17 @@ export const qualifiedPercentOf = (security: PayingSecurity | undefined): number
 
 export const qualifiedCents = (cents: number, security: PayingSecurity | undefined): number => Math.round((cents * qualifiedPercentOf(security)) / 100);
 
+/** What a transaction (`t`) is called: the bank's own words before an edited description. */
+export const dividendText = sql<string>`COALESCE(NULLIF(t.import_description, ''), t.description, '')`;
+
 /** What was found in each of `accounts`. Every year is read: what a fund paid before is what its next payment is compared with. */
 export async function dividendsIn(accounts: readonly DividendAccount[], securities: ReadonlyMap<number, PayingSecurity>): Promise<AccountDividends[]> {
   if (accounts.length === 0) return [];
   const ids = accounts.map((account) => account.id);
-  // Money moved to or from another account is no dividend; the bank's own words go before an edited description.
+  // Money moved to or from another account is no dividend.
   const { rows } = await sql<{ id: number; uuid: string; account_id: number; date: string; amount: string; text: string; tax_type: string | null }>`
     SELECT t.id, t.uuid, t.account_id, t.transaction_date AS date, t.amount,
-           COALESCE(NULLIF(t.import_description, ''), t.description, '') AS text, x.tax_type
+           ${dividendText} AS text, x.tax_type
       FROM transactions t
       LEFT JOIN transaction_tax_types x ON x.transaction_id = t.id
       LEFT JOIN transactions pair ON pair.id = t.transfer_transaction_id
@@ -138,8 +141,6 @@ export interface PaidDividend {
   qualifiedCents: number;
   reinvested: boolean;
   security: PayingSecurity | undefined;
-  /** What the bank called it; null for one entered by hand. */
-  text: string | null;
   transactionUuid: string | null;
 }
 
@@ -180,7 +181,6 @@ export async function paidDividends(found: readonly AccountDividends[], securiti
         qualifiedCents: record.is_qualified ? cents : 0,
         reinvested: record.is_reinvested,
         security: securities.get(record.security_id),
-        text: null,
         transactionUuid: matched?.transaction.uuid ?? null,
       });
     }
@@ -193,7 +193,6 @@ export async function paidDividends(found: readonly AccountDividends[], securiti
         qualifiedCents: qualifiedCents(transaction.cents, security),
         reinvested: dividend.purchaseId !== null,
         security,
-        text: transaction.text,
         transactionUuid: transaction.uuid,
       });
     }
@@ -202,10 +201,17 @@ export async function paidDividends(found: readonly AccountDividends[], securiti
 }
 
 /** The purchases the ledger's dividends were reinvested in, by id: money that never left the account. */
-export async function reinvestmentIds(): Promise<number[]> {
+async function reinvestmentIds(): Promise<number[]> {
   const found = await dividendsIn(await investmentAccounts(), await payingSecurities());
   return found.flatMap(({ dividends }) => dividends.flatMap(({ purchaseId }) => (purchaseId === null ? [] : [purchaseId])));
 }
 
-/** The name an account's transaction goes by, as a person's answer is remembered. */
-export const nameKeyOf = (text: string): string => fundNameKey(text).slice(0, 500);
+/**
+ * Leaves the reinvested dividends' purchases out of a money report, as a condition on `t`
+ * (transactions): the money never left the account. One that a person filed as spending (a budget
+ * item, a category) counts.
+ */
+export async function notReinvestment(): Promise<RawBuilder<boolean>> {
+  return sql<boolean>`(t.id <> ALL (${await reinvestmentIds()}::int[]) OR t.budget_item_id IS NOT NULL
+    OR EXISTS (SELECT 1 FROM transaction_categories filed WHERE filed.transaction_id = t.id))`;
+}

@@ -7,8 +7,7 @@ vi.hoisted(() => {
 import { sql } from 'kysely';
 import { getDb, withTenant } from '../db/withTenant.js';
 import { accountRegister, type AccountRegisterFilters } from '../services/accounts/AccountQueries.js';
-import { withClosedPeriodNames } from '../services/budgetPeriods/closedPeriods.js';
-import { withCategories } from '../services/transactions/categories.js';
+import { withTransactionFacts } from '../services/transactions/facts.js';
 import { containsPattern } from '../utils/likePattern.js';
 import { createTestTenant, type TestTenant } from '../test/testTenant.js';
 
@@ -78,7 +77,7 @@ async function joinedRegister(accountId: number, filters: AccountRegisterFilters
      ORDER BY t.transaction_date DESC, t.created_at DESC, t.id DESC
      LIMIT ${limit} OFFSET ${offset}
   `.execute(getDb());
-  const transactions = (await withCategories(await withClosedPeriodNames(rows))).map((transaction) => ({
+  const transactions = (await withTransactionFacts(rows)).map((transaction) => ({
     ...transaction,
     amount: parseFloat(transaction.amount ?? '') || 0,
     running_account_balance: parseFloat(transaction.running_account_balance ?? '') || 0,
