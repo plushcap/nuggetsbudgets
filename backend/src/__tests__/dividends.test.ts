@@ -102,4 +102,18 @@ describe('findDividends', () => {
     const yes = row('2026-03-02', 5000, 'ACME.COM INC', true);
     expect(findDividends([no, yes], HELD)).toEqual({ dividends: [{ transactionId: yes.id, reason: 'person', purchaseId: null, securityId: 4 }], possible: [] });
   });
+
+  it('tells a fund with "dividend" in its name from a payment called one', () => {
+    const equity = { id: 7, ticker: 'DDDX', name: 'Made-up US Dividend Equity ETF', isFund: true };
+    // A sale of the fund names it as its dividend does: only a purchase, or a person, settles it.
+    const [sale, paid, bought] = [row('2026-01-05', 500_000, 'MADE-UP US DIVIDEND EQUITY ETF'), row('2026-03-20', 4000, 'MADE-UP US DIVIDEND EQUITY ETF'), row('2026-03-20', -4000, 'MADE-UP US DIVIDEND EQUITY ETF')];
+    expect(findDividends([sale, paid, bought], [equity])).toEqual({
+      dividends: [{ transactionId: paid.id, reason: 'purchase', purchaseId: bought.id, securityId: 7 }],
+      possible: [{ transactionId: sale.id, securityId: 7 }],
+    });
+    // The same of one not held any more.
+    expect(findDividends([sale], []).dividends).toEqual([]);
+    const called = ['QUALIFIED DIVIDEND MADE-UP US DIVIDEND EQUITY ETF', 'Dividend Received', 'Cash dividend: DDDX'].map((text) => row('2026-06-20', 100, text));
+    expect(findDividends(called, [equity]).dividends.map((found) => [found.reason, found.securityId])).toEqual([['text', 7], ['text', null], ['text', 7]]);
+  });
 });

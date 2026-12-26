@@ -236,6 +236,7 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['* /api/w2s/*', 'member'], // W-2s' boxes: shared household data, as paychecks are
   ['* /api/stock-grants/*', 'member'], // stock grants and their vests, as W-2s are
   ['* /api/stock-vests/*', 'member'],
+  ['* /api/dividends/*', 'member'], // dividends and 1099-DIVs: shared household data, as tax filings are
   ['* /api/tax-filings/*', 'member'], // tax filings: shared household data, as W-2s are
   ['* /api/pay-years/*', 'member'], // a person's year of pay, read and closed by any member; reopening is above
   ['* /api/notifications/*', 'member'],

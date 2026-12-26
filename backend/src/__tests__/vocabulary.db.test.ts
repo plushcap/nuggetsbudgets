@@ -46,6 +46,7 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'holding_events.holding_events_adjusted_through_action_check': 'the event types that can be adjusted for later splits, a few of the list',
   'tax_filings.tax_filings_person_check': 'only a single return names a person, one of the list',
   'tax_filings.tax_filings_state_check': 'two capital letters (regex)',
+  'dividend_fund_names.dividend_fund_names_name_check': 'a name that says something, and not too long',
   'tax_filing_amounts.tax_filing_amounts_amount_check': 'the lines that may be below zero, a few of the list',
   'tax_returns.tax_returns_filed_check': 'a filed return has its day',
   'login_throttles.login_throttles_throttle_key_check': 'a hex digest (regex)',

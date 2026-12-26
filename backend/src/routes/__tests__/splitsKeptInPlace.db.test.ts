@@ -33,6 +33,7 @@ const HANGS_OFF_A_SPLIT: Record<string, string> = {
   tag_exclusions: 'goes',
   tag_rule_queue: "goes: the rules' work list, emptied before COMMIT",
   transaction_categories: 'goes',
+  transaction_tax_types: 'goes: a split takes none, and only a row that became one could have it',
   transactions: "a split's parent, or a transfer's other side: a split has neither splits nor one",
 };
 

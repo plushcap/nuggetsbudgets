@@ -118,7 +118,8 @@ function formatPaginated(row: Record<string, unknown>) {
 const asJson = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 /** What the list adds to the old query's row: no closed budget period locks it (this ledger has none). */
 // Unlocked, and in no category (none of these rows has one): the fields every list row carries.
-const unlocked = <T extends object>(row: T) => ({ ...row, closed_period_name: null, category_uuid: null, category_name: null, category_source: null, category_rule_name: null });
+const noTaxType = { tax_type: null, tax_type_source: null, tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, takes_tax_type: false };
+const unlocked = <T extends object>(row: T) => ({ ...row, closed_period_name: null, category_uuid: null, category_name: null, category_source: null, category_rule_name: null, ...noTaxType });
 
 describe('Transactions list pages first', () => {
   let app: Express;

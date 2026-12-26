@@ -190,6 +190,9 @@ member          GET    /api/conversations/people
 public          GET    /api/csrf-token
 tenantAdmin     POST   /api/data-management/delete-transactions
 tenantAdmin     POST   /api/data-management/preview-delete-transactions
+member          GET    /api/dividends/:year
+member          DELETE /api/dividends/:year/statements/:accountUuid
+member          PUT    /api/dividends/:year/statements/:accountUuid
 member          GET    /api/documents
 member          DELETE /api/documents/:uuid
 member          GET    /api/documents/:uuid
@@ -560,6 +563,7 @@ member          GET    /api/transactions/:uuid/neighbours
 member          POST   /api/transactions/:uuid/split
 member          DELETE /api/transactions/:uuid/tags/:tagUuid
 member          POST   /api/transactions/:uuid/tags/:tagUuid
+member          PUT    /api/transactions/:uuid/tax-type
 member          DELETE /api/transactions/:uuid/unsplit
 member          POST   /api/transactions/bulk
 member          PUT    /api/transactions/bulk

@@ -59,6 +59,10 @@ export const DIVIDEND_IN_LINE_TIMES = 3;
 const FILLER = new Set(['ETF', 'ETFS', 'FUND', 'INDEX', 'INDEXFUND', 'SHARES', 'SHARE', 'CLASS', 'THE', 'INC', 'TRUST']);
 const FUND_WORDS = /\b(ETFS?|FUND|INDEXFUND)\b/i;
 const DIVIDEND_WORD = /\bdividends?\b/i;
+/** Text that calls the payment a dividend, whatever else it names: "Qualified dividend", "DIVIDEND RECEIVED". */
+const CALLED_DIVIDEND = /^\W*(?:(?:qualified|ordinary|cash|reinvested)\s+)?dividends?\b|\bdividends?\s+(?:received|paid|payment|payout|reinvest\w*|allocation)\b/i;
+/** The words such text adds around the payer's name. */
+const DIVIDEND_WORDS = /\b(?:qualified|ordinary|cash|reinvest\w*|dividends?|received|paid|payment|payout|on|from)\b/gi;
 /** Text that says money moved for another reason: a sale, a transfer, interest. */
 const OTHER_WORDS = /\b(sold|sale|sell|redemption|redeemed|transfer(?:red)?|journal(?:ed)?|interest|deposit|withdrawal|fee|acat)\b/i;
 
@@ -99,6 +103,18 @@ export function securityNamed(text: string, securities: readonly DividendSecurit
   return fits.length === 1 ? (fits[0]?.id ?? null) : null;
 }
 
+/** The security a row's text names, with or without the words that call it a dividend. */
+function payerOf(text: string, securities: readonly DividendSecurity[], names: ReadonlyMap<string, number>): number | null {
+  const named = names.get(fundNameKey(text)) ?? securityNamed(text, securities);
+  return named === null && DIVIDEND_WORD.test(text) ? securityNamed(text.replace(DIVIDEND_WORDS, ' '), securities) : named;
+}
+
+/** Whether the text says the payment is a dividend. A fund may have the word in its name ("US Dividend Equity ETF"), and its sales then say it too. */
+function saysDividend(text: string, payer: DividendSecurity | undefined): boolean {
+  if (CALLED_DIVIDEND.test(text)) return true;
+  return DIVIDEND_WORD.test(text) && !(payer ? DIVIDEND_WORD.test(payer.name) : FUND_WORDS.test(text));
+}
+
 /**
  * The dividends of one account's rows. `names` are the fund names a person has settled
  * ({@link fundNameKey} to the security), which go before a guess from the text.
@@ -109,7 +125,7 @@ export function findDividends(
   names: ReadonlyMap<string, number> = new Map()
 ): DividendMatches {
   const inOrder = [...rows].sort((a, b) => (a.date === b.date ? a.id - b.id : a.date < b.date ? -1 : 1));
-  const funds = new Set(securities.filter((security) => security.isFund).map((security) => security.id));
+  const byId = new Map(securities.map((security) => [security.id, security]));
 
   // Money out by day, amount and name: what a reinvested dividend's purchase is looked up in.
   const matchKey = (row: DividendCandidate): string => `${row.date}|${Math.abs(row.cents)}|${fundNameKey(row.text)}`;
@@ -128,13 +144,14 @@ export function findDividends(
 
   for (const row of inOrder) {
     if (row.cents <= 0 || row.choice === false) continue;
-    const securityId = names.get(fundNameKey(row.text)) ?? securityNamed(row.text, securities);
+    const securityId = payerOf(row.text, securities, names);
+    const payer = securityId === null ? undefined : byId.get(securityId);
     const matching = purchases.get(matchKey(row));
-    const isFund = securityId === null ? FUND_WORDS.test(row.text) : funds.has(securityId);
+    const isFund = payer ? payer.isFund : FUND_WORDS.test(row.text);
 
     let reason: DividendReason | null = null;
     if (row.choice) reason = 'person';
-    else if (DIVIDEND_WORD.test(row.text)) reason = 'text';
+    else if (saysDividend(row.text, payer)) reason = 'text';
     else if (OTHER_WORDS.test(row.text)) continue;
     else if (matching !== undefined && matching.length > 0 && (securityId !== null || isFund)) reason = 'purchase';
 

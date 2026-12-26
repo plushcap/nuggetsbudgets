@@ -71,7 +71,7 @@ const CSRF_TOKEN = 'tenant-isolation-csrf-token';
 // What B writes, so a write that wrongly lands in A shows up in A's rows, not as the marker.
 const HIJACK = 'hijacked-by-ledger-b';
 // Ledger A's amounts, chosen to appear nowhere else.
-const AMOUNTS = { transaction: '4321.87', netWorth: '87654.21', bill: '1357.91', budgetEvent: '765.43', price: '432.19', paycheck: '2864.37', w2: '97531.86' };
+const AMOUNTS = { transaction: '4321.87', netWorth: '87654.21', bill: '1357.91', budgetEvent: '765.43', price: '432.19', paycheck: '2864.37', w2: '97531.86', dividendStatement: '7531.97' };
 
 // Leaks and wrong answers found today, each a tracked bug. Once one is fixed this test
 // fails until its entry goes: what's found must match these lists exactly.
@@ -479,6 +479,8 @@ describeDb('Tenant isolation through the API', () => {
     );
     seed.stockVest = await one(`INSERT INTO stock_vests (grant_id, vest_date, shares) VALUES ($1, '2024-08-15', 5)`, [seed.stockGrant.id]);
 
+    await one(`INSERT INTO dividend_statements (account_id, tax_year, ordinary_dividends, qualified_dividends) VALUES ($1, 2024, $2, 0)`, [seed.brokerage.id, AMOUNTS.dividendStatement]);
+
     // A tax filing of A's, with a payment and a marked form.
     seed.taxFiling = await one(`INSERT INTO tax_filings (tax_year, filing_status, notes) VALUES (2024, 'single', $1)`, [m('tax-filing')]);
     seed.taxPayment = await one(`INSERT INTO tax_payments (tax_filing_id, jurisdiction, kind, paid_on, amount) VALUES ($1, 'federal', 'estimated', '2024-06-15', 10)`, [seed.taxFiling.id]);
@@ -742,6 +744,7 @@ describeDb('Tenant isolation through the API', () => {
       ['/api/stock-grants', marker],
       [`/api/stock-grants/${seed.stockGrant.uuid}`, marker],
       [`/api/stock-vests/${seed.stockVest.uuid}`, marker],
+      ['/api/dividends/2024', AMOUNTS.dividendStatement],
       ['/api/tax-filings', seed.taxFiling.uuid],
       [`/api/tax-filings/${seed.taxFiling.uuid}`, marker],
       ['/api/pay-years', seed.person.uuid],

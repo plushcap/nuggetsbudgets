@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { accountType, findDividends, fundNameKey, isTaxAdvantaged, securityType, taxType, type DividendMatches, type DividendSecurity } from '@nuggets/shared';
+import { accountGroup, accountType, findDividends, fundNameKey, isTaxAdvantaged, securityType, taxType, type DividendMatches, type DividendSecurity } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { numericToCents } from '../../utils/money.js';
 import { daysBetween } from '../../utils/calendarDate.js';
@@ -43,13 +43,19 @@ export interface AccountDividends extends DividendMatches {
 
 const FUND_TYPES: ReadonlySet<string> = new Set([securityType.enum.etf, securityType.enum.mutual_fund, securityType.enum.money_market]);
 
-/** The ledger's investment accounts, or those of `ids`. */
+/** The accounts that may be paid dividends, or those of `ids`: the investment ones, and any with a dividend entered by hand. */
 export async function investmentAccounts(ids?: readonly number[]): Promise<DividendAccount[]> {
   if (ids?.length === 0) return [];
   const rows = await getDb()
     .selectFrom('accounts')
     .select(['id', 'uuid', 'name', 'type', 'account_type', 'subtype', 'tax_treatment'])
-    .where('account_type', '=', accountType.enum.investment)
+    .where((eb) =>
+      eb.or([
+        eb('account_type', '=', accountType.enum.investment),
+        eb('account_group', '=', accountGroup.enum.investments),
+        eb('id', 'in', eb.selectFrom('dividend_records').select('account_id')),
+      ])
+    )
     .$if(ids !== undefined, (query) => query.where('id', 'in', [...(ids ?? [])]))
     .orderBy('name')
     .orderBy('id')
