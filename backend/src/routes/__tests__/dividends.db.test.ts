@@ -164,6 +164,9 @@ describe('dividends', () => {
     // Words every fund's payment has name none of them.
     const nameless = await row(brokerage, '2026-09-21', 6, 'Dividend Received');
     expect(refusal(await request(app).put(`/api/transactions/${nameless.uuid}/tax-type`).send({ tax_type: 'dividend', security_uuid: fund.uuid }))).toEqual([409, 'DIVIDEND_NAMELESS']);
+    // Nor is anyone asked which it was.
+    await setType(nameless, { tax_type: 'dividend' });
+    expect((await year()).questions.filter((q) => q.name === 'Dividend Received')).toEqual([]);
     await tenant.pool.query('DELETE FROM transactions WHERE id = $1', [nameless.id]);
     // A security held nowhere but named as a payer is in use.
     const payer = await one(`INSERT INTO securities (ticker, name, security_type) VALUES ('MADP', 'Made-up Payer ETF', 'etf') RETURNING id, uuid`);

@@ -78,7 +78,10 @@ describe('findDividends', () => {
   it('drops a dividend the bank took back, and never pairs it as a purchase', () => {
     const text = 'DIVIDEND RECEIVED AAAX';
     const [first, second, back] = [row('2026-03-02', 5000, text), row('2026-06-02', 5000, text), row('2026-06-04', -5000, text)];
-    expect(findDividends([first, second, back], HELD)).toEqual({ dividends: [{ transactionId: first.id, reason: 'text', purchaseId: null, securityId: 1 }], possible: [] });
+    const kept = [{ transactionId: first.id, reason: 'text', purchaseId: null, securityId: 1 }];
+    // With no word for it, a later purchase may be called a dividend too: asked about.
+    expect(findDividends([first, second, back], HELD)).toEqual({ dividends: kept, possible: [{ transactionId: second.id, securityId: 1 }] });
+    expect(findDividends([first, second, { ...back, text: `${text} REVERSED` }], HELD)).toEqual({ dividends: kept, possible: [] });
     const reinvested = [row('2026-03-02', 5000, 'REINVESTED DIVIDEND AAAX'), row('2026-03-02', -5000, 'REINVESTED DIVIDEND AAAX')];
     expect(findDividends(reinvested, HELD).dividends).toMatchObject([{ purchaseId: reinvested[1]!.id }]);
   });
@@ -118,6 +121,36 @@ describe('findDividends', () => {
     // A company's stock that has paid one isn't assumed to pay another when only its name is there.
     const stock = [row('2026-03-02', 5000, 'ACME.COM INC DIVIDEND'), row('2026-06-02', 15_000, 'ACME.COM INC')];
     expect(findDividends(stock, HELD)).toMatchObject({ dividends: [{ reason: 'text' }], possible: [{ transactionId: stock[1]!.id }] });
+  });
+
+  it('settles a fund’s other pairs from one yes, where both rows say dividend', () => {
+    const pair = (date: string, cents: number) => [row(date, cents, 'DIVIDEND AAAX'), row(date, -cents, 'DIVIDEND AAAX')];
+    const [first, second, large] = [pair('2026-03-02', 5000), pair('2026-06-02', 6000), pair('2026-09-02', 500_000)];
+    const rows = [{ ...first[0]!, choice: true }, first[1]!, ...second, ...large];
+    expect(findDividends(rows, HELD)).toMatchObject({
+      dividends: [{ transactionId: first[0]!.id, purchaseId: first[1]!.id }, { transactionId: second[0]!.id, reason: 'fund', purchaseId: second[1]!.id }],
+      possible: [{ transactionId: large[0]!.id }],
+    });
+  });
+
+  it('asks about one whose purchase, called a dividend, came the next day, and settles the later ones', () => {
+    const rows = [row('2026-03-02', 5000, 'DIVIDEND AAAX'), row('2026-03-03', -5000, 'DIVIDEND AAAX'), row('2026-06-02', 5200, 'DIVIDEND AAAX'), row('2026-06-03', -5200, 'DIVIDEND AAAX')];
+    const paid = [rows[0]!.id, rows[2]!.id];
+    expect(findDividends(rows, HELD)).toEqual({ dividends: [], possible: paid.map((transactionId) => ({ transactionId, securityId: 1 })) });
+    const found = findDividends([{ ...rows[0]!, choice: true }, ...rows.slice(1)], HELD);
+    expect([found.dividends.map((one) => one.transactionId), found.possible]).toEqual([paid, []]);
+  });
+
+  it('asks about a long-term gain or returned capital: neither is an ordinary dividend', () => {
+    const known = row('2026-01-02', 5000, 'DIVIDEND RECEIVED AAAX');
+    for (const text of ['SOME OTHER FUND LONG-TERM CAPITAL GAIN', 'VANGUARD TOTAL STOCK MARKET ETF LT CAP GAIN', 'CAPITAL GAIN DISTRIBUTION AAAX', 'RETURN OF CAPITAL AAAX', 'DIVIDEND RECEIVED LONG TERM CAPITAL GAINS']) {
+      const paid = [row('2026-12-20', 5000, text), row('2026-12-20', -5000, text)];
+      const found = findDividends([known, ...paid], HELD);
+      expect([text, found.dividends.map((one) => one.transactionId), found.possible.map((one) => one.transactionId)]).toEqual([text, [known.id], [paid[0]!.id]]);
+    }
+    // A fund's short-term gains are ordinary dividends (box 1a).
+    const short = [row('2026-12-20', 5000, 'SOME OTHER FUND SHORT-TERM CAPITAL GAIN'), row('2026-12-20', -5000, 'SOME OTHER FUND SHORT-TERM CAPITAL GAIN')];
+    expect(findDividends([known, ...short], HELD).dividends).toHaveLength(2);
   });
 
   it('settles the same name’s payments from one yes, with no fund known', () => {

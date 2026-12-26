@@ -1,4 +1,4 @@
-import { fundNameKey, type DividendHistory, type DividendQuestion, type DividendStatementInput, type DividendYear } from '@nuggets/shared';
+import { fundNameKey, namesPayer, type DividendHistory, type DividendQuestion, type DividendStatementInput, type DividendYear } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
@@ -94,8 +94,10 @@ function questionsOf({ account, transactions, dividends, possible }: AccountDivi
     });
   };
   for (const { transactionId, securityId } of possible) ask('dividend', transactionId, securityId);
-  // A name that only says "dividend" names no fund to ask about.
-  for (const { transactionId, securityId, reason } of dividends) if (securityId === null && reason !== 'text') ask('security', transactionId, null);
+  // Text that only says "dividend" names no fund to ask about, whoever said it is one.
+  for (const { transactionId, securityId, reason } of dividends) {
+    if (securityId === null && reason !== 'text' && namesPayer(transactions.get(transactionId)?.text ?? '')) ask('security', transactionId, null);
+  }
   return [...asked.values()];
 }
 
