@@ -71,6 +71,8 @@ const DIVIDEND_WORDS = /\b(?:qualified|ordinary|cash|reinv\w*|dividends?|receive
 const TAKEN_BACK_WORDS = /\b(?:revers\w*|cancel\w*|correct\w*|adjust\w*)\b/i;
 /** Text of money out that bought shares, so isn't a dividend taken back. */
 const BOUGHT_WORDS = /\b(?:reinv\w*|bought|buy|purchased?)\b/i;
+/** Text of a fund's payment that isn't an ordinary dividend: a long-term gain it passes on (box 2a), or capital it returns. */
+const NOT_ORDINARY_WORDS = /\b(?:long[\s-]*term|lt)\b.*\bgains?\b|\bcap(?:ital)?\s+gains?\b.*\b(?:long[\s-]*term|lt)\b|^(?!.*\b(?:short[\s-]*term|st)\b).*\bcap(?:ital)?\s+gains?\b|\breturn\s+of\s+(?:capital|principal)\b/i;
 /** Text that says money moved for another reason: a sale, a transfer, interest. */
 const OTHER_WORDS = /\b(sold|sale|sell|redemption|redeemed|transfer(?:red)?|journal(?:ed)?|interest|deposit|withdrawal|fee|acat)\b/i;
 
@@ -193,6 +195,9 @@ export function findDividends(
   };
   const ask = ({ row, securityId }: PaidRow) => possible.push({ transactionId: row.id, securityId });
 
+  /** The largest payment of each fund a person said yes to though its purchase reads as the bank taking it back. */
+  const confirmed = new Map<string, number>();
+  const maybeBought: PaidRow[] = [];
   const paired = new Map<string, PaidRow[]>();
   const unsettled: PaidRow[] = [];
   for (const row of inOrder) {
@@ -201,9 +206,13 @@ export function findDividends(
     const payer = payerOfRow(row);
     const paid: PaidRow = { row, securityId, fund: securityId === null ? fundNameKey(row.text) : `#${securityId}`, isFund: payer ? payer.isFund : FUND_WORDS.test(row.text) };
     const says = saysDividend(row.text, payer);
-    if (row.choice) settle(paid, 'person');
+    if (row.choice) {
+      settle(paid, 'person');
+      if (doubtful.has(row.id)) confirmed.set(paid.fund, Math.max(confirmed.get(paid.fund) ?? 0, row.cents));
+    }
     else if (gone.has(row.id)) continue;
-    else if (doubtful.has(row.id)) ask(paid);
+    else if (NOT_ORDINARY_WORDS.test(row.text)) ask(paid);
+    else if (doubtful.has(row.id)) maybeBought.push(paid);
     else if (says === true) settle(paid, 'text');
     else if (OTHER_WORDS.test(row.text) || TAKEN_BACK_WORDS.test(row.text)) {
       if (says === 'maybe') ask(paid);
@@ -212,6 +221,12 @@ export function findDividends(
       if (others) others.push(paid);
       else paired.set(paid.fund, [paid]);
     } else unsettled.push({ ...paid, isFund: paid.isFund || says === 'maybe' });
+  }
+
+  // One yes about a fund whose purchases are called dividends too settles the others like it.
+  for (const paid of maybeBought) {
+    if (paid.row.cents <= (confirmed.get(paid.fund) ?? 0) * DIVIDEND_IN_LINE_TIMES) settle(paid, 'fund');
+    else ask(paid);
   }
 
   // A purchase the bank took back looks the same as a reinvested dividend, but for its size. So each
@@ -256,8 +271,8 @@ export function findDividends(
 
 /**
  * The dividends the bank took back, with the rows that did: `gone` count for nothing. Money out
- * called a dividend is one, for the last payment of its amount by the same payer. On the payment's
- * own day, with no word for it, it may as well be the shares it bought: `doubtful`.
+ * called a dividend is one, for the last payment of its amount by the same payer. With no word that
+ * says so it may as well be the shares the payment bought: `doubtful`, bought the same day or later.
  */
 function takenBack(inOrder: readonly DividendCandidate[], payerOfRow: (row: DividendCandidate) => DividendSecurity | undefined): { gone: Set<number>; doubtful: Set<number> } {
   const gone = new Set<number>();
@@ -281,7 +296,7 @@ function takenBack(inOrder: readonly DividendCandidate[], payerOfRow: (row: Divi
     let at = same.length - 1;
     while (at >= 0 && !(fundNameKey(same[at]?.text ?? '') === fundNameKey(row.text) || (payer ? payerOfRow(same[at] ?? row)?.id === payer.id : reversal && !namesPayer(row.text)))) at -= 1;
     const [payment] = at < 0 ? [] : same.splice(at, 1);
-    if (payment && payment.date === row.date && !reversal) {
+    if (payment && !reversal) {
       doubtful.add(payment.id);
       continue;
     }
