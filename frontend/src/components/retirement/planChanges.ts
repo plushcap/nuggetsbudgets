@@ -19,7 +19,7 @@ import {
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 
-/** What a scenario's settings change from the base's: only the values that differ, one object deep. */
+/** What a scenario's settings change from the base's: only the values that differ, one object deep (a map in one, such as the prices by stock, whole). */
 export function settingsPatch(base: RetirementPlanSettings, next: RetirementPlanSettings): RetirementPlanSettingsPatch {
   const patch: Record<string, unknown> = {};
   for (const key of Object.keys(next) as (keyof RetirementPlanSettings)[]) {
@@ -27,7 +27,7 @@ export function settingsPatch(base: RetirementPlanSettings, next: RetirementPlan
     const b = next[key];
     if (typeof b === 'object' && b !== null) {
       const inner: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(b)) if ((a as Record<string, unknown>)[k] !== v) inner[k] = v;
+      for (const [k, v] of Object.entries(b)) if (JSON.stringify((a as Record<string, unknown>)[k]) !== JSON.stringify(v)) inner[k] = v;
       if (Object.keys(inner).length > 0) patch[key] = inner;
     } else if (a !== b) patch[key] = b;
   }

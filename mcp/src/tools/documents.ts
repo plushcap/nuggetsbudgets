@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  DOCUMENT_FOLDER_DEFAULTS,
   DOCUMENT_MOVE_MAX,
   DOCUMENT_RECORD_KINDS,
   type DocumentContentResponse,
@@ -20,6 +21,8 @@ import { ToolImageResult, defineTools } from './helpers.js';
 const uuid = z.string().uuid();
 const recordKind = z.enum(DOCUMENT_RECORD_KINDS);
 
+const DEFAULT_KEYS = DOCUMENT_FOLDER_DEFAULTS.flatMap((folder) => [folder.key, ...(folder.children ?? []).map((child) => child.key)]).join(', ');
+
 /** Text a document's uploader or its file wrote: its names, its records' names, the text read out of it. */
 const DOCUMENT_UNTRUSTED_FIELDS = ['name', 'original_filename', 'label', 'text'];
 
@@ -27,14 +30,14 @@ const DOCUMENT_ANSWER =
   'A document answers: uuid, name, original_filename, file_extension, file_size, mime_type, created_at, notes, folder_uuid (null: the library’s top), and links (each record it is on: kind, record_uuid, label).';
 
 const KINDS =
-  'kind is the kind of record: transaction, account, paycheck, w2, budget_item, merchant, goal, loan or holding_event; record_uuid is its uuid (from list_transactions, list_paychecks, list_w2s and the like).';
+  'kind is the kind of record: transaction, account, paycheck, w2, budget_item, merchant, goal, loan, holding_event, stock_grant, stock_vest or tax_filing; record_uuid is its uuid (from list_transactions, list_paychecks, list_w2s and the like).';
 
 export const DOCUMENT_TOOLS = defineTools({ untrustedFields: DOCUMENT_UNTRUSTED_FIELDS }, (tool) => {
   tool({
     name: 'list_document_folders',
     title: 'List document folders',
     description:
-      'List the documents library’s folders: each with uuid, parent_uuid (null at the top), name, default_key (the default folders’: receipts, paychecks, taxes, w2s, 1099s, tax_returns, bank_statements, insurance, bills) and document_count (its own documents, not its folders’); unfiled counts the documents at the top, total every document.',
+      `List the documents library’s folders: each with uuid, parent_uuid (null at the top), name, default_key (the default folders’: ${DEFAULT_KEYS}; accounts, bills and rsus hold a folder for each account, budget item and stock grant with documents) and document_count (its own documents, not its folders’); unfiled counts the documents at the top, total every document.`,
     inputSchema: {},
     readOnly: true,
     routes: ['GET /api/documents/folders'],

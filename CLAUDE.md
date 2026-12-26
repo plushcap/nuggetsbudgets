@@ -412,6 +412,26 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   The writers that would break a loan (archiving, merging, deleting or re-kinding its bill,
   deleting its account or making it another type) refuse first, 409 `USED_BY_LOAN`.
 
+- **A share that hasn't vested isn't the household's.** Stock grants (`stock_grants`, `stock_vests`,
+  `services/stockGrants/`) are in no balance or net worth, and the retirement plan leaves them out
+  unless its `stock_grants.count` setting counts them; a page that shows an answer with them shows
+  the one without too, and leads with the plan's own. They work for any employer and security: no
+  code names a company. The shares a vest brought are the brokerage account's investment events;
+  recording a vest moves nothing. Pay of a category marked `stock_vest_pay` isn't a job's salary in
+  the plan, or a vest would count twice.
+- **The retirement plan's markets have one source,** `marketPaths` (`shared/src/retirementOwnStock.ts`),
+  for the simulation, the confidence solver and the ways to reach the target. One stock that is
+  `SINGLE_STOCK_MIN_SHARE` or more of the savings swings by itself there
+  (same file), from a random stream of its own, so turning it off leaves the
+  market's draws as they were.
+- **A tax estimate is worked out when read, never stored** (`services/taxFilings/`, the math in
+  `shared/src/taxEstimate.ts`, whole cents), for two years: the one not filed yet and the next. A
+  figure a person typed (`tax_filing_amounts`) wins over what the records show; one not typed and not
+  recorded counts as 0. The year's rules (brackets in
+  `shared/src/retirementTax.ts`, the rest in `shared/src/taxEstimate.ts`) are each from the IRS's or the state's own publication; a year without its
+  own uses the latest before it, and the answer says which (`federal_rules_year`,
+  `state_rules_year`).
+
 ### Temporal types: `timestamptz` for instants, `date` for calendar dates
 - **An instant (a moment something happened) is `timestamptz`.** Every `*_at` / audit /
   event column — `created_at`, `updated_at`, `sent_at`, `expires_at`, `last_used_at`,
@@ -468,6 +488,11 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   (`services/attachments/fileEncryption.ts`), read through `readStoredFile`, and goes into a
   backup decrypted, inside the age file. A new record kind gets a column in `attachment_links`
   and its CHECK, `KIND_FIELDS` and `DOCUMENT_RECORD_KINDS` (`attachmentOwners.db.test.ts`).
+  An upload that names no folder goes in its kind's default one, or, for the kinds in
+  `RECORD_FOLDERS` (`services/attachments/recordFolders.ts`: accounts, budget items, stock
+  grants with their vests), in the record's own under it, made at its first upload and known by its
+  column in `document_folders` (`account_id`, `budget_item_id`, `stock_grant_id`), never by its name: a rename or a move keeps it. A page reads
+  where from `upload_folder` in the record's documents answer, never works it out.
 
 ### Security (financial app)
 - Parameterized queries only (Kysely / `sql` templates). Never interpolate input into

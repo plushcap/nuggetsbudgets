@@ -9,6 +9,10 @@ exports[`Transaction routes: whole answers > answers every route as before > att
   },
   "body": {
     "attachments": [],
+    "upload_folder": {
+      "folder_uuid": "<uuid:13>",
+      "new_folder_name": null,
+    },
   },
   "status": 200,
   "truncated": null,
@@ -47,7 +51,7 @@ exports[`Transaction routes: whole answers > answers every route as before > bul
       {
         "index": 0,
         "status": "created",
-        "transaction_uuid": "<uuid:18>",
+        "transaction_uuid": "<uuid:19>",
       },
       {
         "index": 1,
@@ -73,7 +77,7 @@ exports[`Transaction routes: whole answers > answers every route as before > bul
       {
         "index": 5,
         "status": "created",
-        "transaction_uuid": "<uuid:19>",
+        "transaction_uuid": "<uuid:20>",
       },
     ],
     "skipped": 2,
@@ -100,7 +104,7 @@ exports[`Transaction routes: whole answers > answers every route as before > bul
         "index": 0,
         "reason": "duplicate external_transaction_id",
         "status": "skipped",
-        "transaction_uuid": "<uuid:18>",
+        "transaction_uuid": "<uuid:19>",
       },
     ],
     "skipped": 1,
@@ -976,7 +980,7 @@ exports[`Transaction routes: whole answers > answers every route as before > edi
     "transfer_transaction_id": null,
     "type": "expense",
     "updated_at": "<instant>",
-    "uuid": "<uuid:15>",
+    "uuid": "<uuid:16>",
   },
   "status": 200,
   "truncated": null,
@@ -1043,7 +1047,7 @@ exports[`Transaction routes: whole answers > answers every route as before > edi
     "transfer_transaction_id": "<transaction:10>",
     "type": "transfer",
     "updated_at": "<instant>",
-    "uuid": "<uuid:22>",
+    "uuid": "<uuid:23>",
   },
   "status": 200,
   "truncated": null,
@@ -1245,7 +1249,7 @@ exports[`Transaction routes: whole answers > answers every route as before > edi
     "transfer_transaction_id": "<transaction:10>",
     "type": "payment",
     "updated_at": "<instant>",
-    "uuid": "<uuid:22>",
+    "uuid": "<uuid:23>",
   },
   "status": 200,
   "truncated": null,
@@ -1526,7 +1530,7 @@ exports[`Transaction routes: whole answers > answers every route as before > get
         "tags": [],
         "transaction_date": "2026-06-12",
         "type": "expense",
-        "uuid": "<uuid:15>",
+        "uuid": "<uuid:16>",
       },
       {
         "amount": -10,
@@ -1545,7 +1549,7 @@ exports[`Transaction routes: whole answers > answers every route as before > get
         "tags": [],
         "transaction_date": "2026-06-12",
         "type": "expense",
-        "uuid": "<uuid:16>",
+        "uuid": "<uuid:17>",
       },
       {
         "amount": -20,
@@ -1564,7 +1568,7 @@ exports[`Transaction routes: whole answers > answers every route as before > get
         "tags": [],
         "transaction_date": "2026-06-12",
         "type": "expense",
-        "uuid": "<uuid:17>",
+        "uuid": "<uuid:18>",
       },
     ],
     "status": "cleared",
@@ -1683,7 +1687,7 @@ exports[`Transaction routes: whole answers > answers every route as before > led
     "transfer_source_account_id": null,
     "transfer_transaction_id": null,
     "type": "expense",
-    "uuid": "<uuid:18>",
+    "uuid": "<uuid:19>",
   },
   {
     "account_id": "<account:2>",
@@ -1707,7 +1711,7 @@ exports[`Transaction routes: whole answers > answers every route as before > led
     "transfer_source_account_id": null,
     "transfer_transaction_id": null,
     "type": "income",
-    "uuid": "<uuid:19>",
+    "uuid": "<uuid:20>",
   },
   {
     "account_id": "<account:1>",
@@ -1731,7 +1735,7 @@ exports[`Transaction routes: whole answers > answers every route as before > led
     "transfer_source_account_id": null,
     "transfer_transaction_id": "<transaction:14>",
     "type": "payment",
-    "uuid": "<uuid:20>",
+    "uuid": "<uuid:21>",
   },
   {
     "account_id": "<account:2>",
@@ -1755,7 +1759,7 @@ exports[`Transaction routes: whole answers > answers every route as before > led
     "transfer_source_account_id": "<account:1>",
     "transfer_transaction_id": "<transaction:13>",
     "type": "payment",
-    "uuid": "<uuid:21>",
+    "uuid": "<uuid:22>",
   },
   {
     "account_id": "<account:1>",
@@ -1779,7 +1783,7 @@ exports[`Transaction routes: whole answers > answers every route as before > led
     "transfer_source_account_id": null,
     "transfer_transaction_id": "<transaction:16>",
     "type": "transfer",
-    "uuid": "<uuid:24>",
+    "uuid": "<uuid:25>",
   },
   {
     "account_id": "<account:1>",
@@ -1803,7 +1807,7 @@ exports[`Transaction routes: whole answers > answers every route as before > led
     "transfer_source_account_id": "<account:1>",
     "transfer_transaction_id": "<transaction:15>",
     "type": "transfer",
-    "uuid": "<uuid:25>",
+    "uuid": "<uuid:26>",
   },
   {
     "account_id": "<account:2>",
@@ -1827,7 +1831,7 @@ exports[`Transaction routes: whole answers > answers every route as before > led
     "transfer_source_account_id": null,
     "transfer_transaction_id": "<transaction:18>",
     "type": "transfer",
-    "uuid": "<uuid:26>",
+    "uuid": "<uuid:27>",
   },
   {
     "account_id": "<account:2>",
@@ -1851,7 +1855,7 @@ exports[`Transaction routes: whole answers > answers every route as before > led
     "transfer_source_account_id": "<account:2>",
     "transfer_transaction_id": "<transaction:17>",
     "type": "transfer",
-    "uuid": "<uuid:27>",
+    "uuid": "<uuid:28>",
   },
 ]
 `;
@@ -2309,7 +2313,7 @@ exports[`Transaction routes: whole answers > answers every route as before > lis
       "transaction_date": "2026-06-12",
       "type": "expense",
       "updated_at": "<instant>",
-      "uuid": "<uuid:17>",
+      "uuid": "<uuid:18>",
     },
     {
       "account_class": "Asset",
@@ -2343,7 +2347,7 @@ exports[`Transaction routes: whole answers > answers every route as before > lis
       "transaction_date": "2026-06-12",
       "type": "expense",
       "updated_at": "<instant>",
-      "uuid": "<uuid:16>",
+      "uuid": "<uuid:17>",
     },
     {
       "account_class": "Asset",
@@ -2377,7 +2381,7 @@ exports[`Transaction routes: whole answers > answers every route as before > lis
       "transaction_date": "2026-06-12",
       "type": "expense",
       "updated_at": "<instant>",
-      "uuid": "<uuid:15>",
+      "uuid": "<uuid:16>",
     },
     {
       "account_class": "Asset",
@@ -3032,9 +3036,9 @@ exports[`Transaction routes: whole answers > answers every route as before > per
     "transactions": 11,
   },
   "body": {
-    "destination_transaction_uuid": "<uuid:25>",
+    "destination_transaction_uuid": "<uuid:26>",
     "next_period_name": "July 2026",
-    "source_transaction_uuid": "<uuid:24>",
+    "source_transaction_uuid": "<uuid:25>",
     "success": true,
   },
   "status": 200,
@@ -3084,9 +3088,9 @@ exports[`Transaction routes: whole answers > answers every route as before > per
     "transactions": 13,
   },
   "body": {
-    "destination_transaction_uuid": "<uuid:27>",
+    "destination_transaction_uuid": "<uuid:28>",
     "next_period_name": "July 2026",
-    "source_transaction_uuid": "<uuid:26>",
+    "source_transaction_uuid": "<uuid:27>",
     "success": true,
   },
   "status": 200,
@@ -3251,7 +3255,7 @@ exports[`Transaction routes: whole answers > answers every route as before > spl
         "tags": [],
         "transaction_date": "2026-06-12",
         "type": "expense",
-        "uuid": "<uuid:15>",
+        "uuid": "<uuid:16>",
       },
       {
         "amount": -10,
@@ -3270,7 +3274,7 @@ exports[`Transaction routes: whole answers > answers every route as before > spl
         "tags": [],
         "transaction_date": "2026-06-12",
         "type": "expense",
-        "uuid": "<uuid:16>",
+        "uuid": "<uuid:17>",
       },
       {
         "amount": -20,
@@ -3289,7 +3293,7 @@ exports[`Transaction routes: whole answers > answers every route as before > spl
         "tags": [],
         "transaction_date": "2026-06-12",
         "type": "expense",
-        "uuid": "<uuid:17>",
+        "uuid": "<uuid:18>",
       },
     ],
     "status": "cleared",
@@ -3434,7 +3438,7 @@ exports[`Transaction routes: whole answers > answers every route as before > spl
         ],
         "transaction_date": "2026-06-12",
         "type": "expense",
-        "uuid": "<uuid:13>",
+        "uuid": "<uuid:14>",
       },
       {
         "amount": -15,
@@ -3461,7 +3465,7 @@ exports[`Transaction routes: whole answers > answers every route as before > spl
         ],
         "transaction_date": "2026-06-12",
         "type": "expense",
-        "uuid": "<uuid:14>",
+        "uuid": "<uuid:15>",
       },
     ],
     "status": "cleared",
@@ -3733,8 +3737,8 @@ exports[`Transaction routes: whole answers > answers every route as before > tra
   },
   "body": {
     "budget_item_side": null,
-    "destination_transaction_uuid": "<uuid:23>",
-    "source_transaction_uuid": "<uuid:22>",
+    "destination_transaction_uuid": "<uuid:24>",
+    "source_transaction_uuid": "<uuid:23>",
     "success": true,
   },
   "status": 200,
@@ -3786,8 +3790,8 @@ exports[`Transaction routes: whole answers > answers every route as before > tra
   },
   "body": {
     "budget_item_side": null,
-    "destination_transaction_uuid": "<uuid:21>",
-    "source_transaction_uuid": "<uuid:20>",
+    "destination_transaction_uuid": "<uuid:22>",
+    "source_transaction_uuid": "<uuid:21>",
     "success": true,
   },
   "status": 200,

@@ -41,6 +41,7 @@ interface AccountListRow {
   import_available_balance: string | null;
   account_number: string | null;
   routing_number: string | null;
+  statements_url: string | null;
   notes: string | null;
   instructions: string | null;
   icon: string | null;
@@ -110,6 +111,7 @@ export async function listAccounts(filters: AccountListFilters) {
       a.import_available_balance,
       a.account_number,
       a.routing_number,
+      a.statements_url,
       a.notes,
       a.instructions,
       a.icon,

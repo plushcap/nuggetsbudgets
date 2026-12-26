@@ -15,6 +15,7 @@ import { renderWithProviders } from '../../../test/renderWithProviders';
 import { OverviewBand, PlanGapSection, ThingsToCheck, waysOf } from '../OverviewParts';
 import { keyYears, moneyLasts, planHolds, shiftText, shortHeading, thingsToCheck, warningFix } from '../overviewFigures';
 import { settingsPatch, storedSettings } from '../planChanges';
+import { ownSwingText } from '../RetirementSimulation';
 
 const person = (over: Partial<RetirementModelPerson>): RetirementModelPerson => ({
   uuid: 'a',
@@ -54,6 +55,7 @@ const run = (over: Partial<RetirementSimulation> = {}, depletion: Partial<Retire
   ending_balance: { p10_cents: 0, p25_cents: 0, p50_cents: 0, p75_cents: 0, p90_cents: 0 },
   depletion: { person_uuid: 'a', depleted_share: 0.1, median_year: null, p10_year: 2061, median_person_uuid: null, p10_person_uuid: 'a', median_age: null, p10_age: 91, ...depletion },
   shortfall: { median_total_cents: null, median_first_year: null, median_first_person_uuid: null, median_first_age: null, before_age_chance: 0.02, early_age: 85 },
+  own_swing_stocks: [],
   confidence_spending: null,
   returns: { real_geometric_percent: { stock: 5, bond: 1.5, cash: 0.5 }, risk: { volatility_percent: { stock: 17, bond: 6, cash: 1 }, correlation: { stock_bond: 0, stock_cash: 0, bond_cash: 0 } } },
   ...over,
@@ -85,6 +87,22 @@ const band = (props: Partial<React.ComponentProps<typeof OverviewBand>> = {}) =>
       <OverviewBand model={couple} run={run()} ways={ways({ earliest: { shift_months: -48, people: [{ person_uuid: 'a', age_months: 58 * 12 }, { person_uuid: 'b', age_months: 56 * 12 }], rate: 0.86, holds: true } })} failures={{}} label="Plan" gapId="gap" {...props} />
     </Theme>,
   );
+
+describe('ownSwingText', () => {
+  const stock = { uuid: 's', ticker: 'ACME', name: 'Acme Corp', volatility_percent: 32.4, holdings: [{ account_uuid: 'x', value_cents: 60_000_00 }] };
+  const accounts = [{ uuid: 'x', name: 'Brokerage', included: true, balance_cents: 100_000_00, allocation: { stock: 1, bond: 0, cash: 0 } }] as RetirementModel['accounts'];
+
+  it('names a stock that is a large part of the savings, and where its volatility comes from', () => {
+    expect(ownSwingText({ ...couple, accounts, single_stocks: [stock] })).toBe('ACME is 60% of the plan’s savings, so it also swings by itself: its volatility is 32.4% a year by its own prices.');
+    expect(ownSwingText({ ...couple, accounts, single_stocks: [{ ...stock, volatility_percent: null }] })).toMatch(/taken as 35% a year, without enough prices to measure it\.$/);
+  });
+
+  it('says nothing without one, or with the setting off', () => {
+    expect(ownSwingText(couple)).toBeNull();
+    const off = { ...couple.settings, simulation: { ...couple.settings.simulation, single_stock_swings: false } };
+    expect(ownSwingText({ ...couple, accounts, single_stocks: [stock], settings: off })).toBeNull();
+  });
+});
 
 describe('The Overview band: four answers', () => {
   it('names the planned ages, the earliest that holds, how long the money lasts and the share that holds', () => {

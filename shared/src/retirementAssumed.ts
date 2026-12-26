@@ -14,7 +14,7 @@ import { hasWages, personWorks } from './retirementWork.js';
  */
 
 /** The tab of the Retirement page that changes an assumption. */
-export type RetirementAssumedTab = 'people' | 'healthcare' | 'accounts' | 'spending' | 'events' | 'assumptions';
+export type RetirementAssumedTab = 'people' | 'healthcare' | 'accounts' | 'spending' | 'events' | 'work' | 'assumptions';
 
 export interface RetirementAssumedItem {
   /** A stable key: the kind, and the person's or account's uuid when it is theirs. */
@@ -77,6 +77,9 @@ export function assumedForYou(answer: Pick<RetirementModelAnswer, 'model' | 'acc
   }
   if (settings.social_security_enabled !== false && settings.ss_cut.enabled) {
     out.push({ key: 'ss_cut', text: `Social Security is cut ${settings.ss_cut.percent}% from ${settings.ss_cut.from_year}, the trust fund’s shortfall.`, tab: 'assumptions' });
+  }
+  if ((model.stock_grants?.vests.length ?? 0) > 0 && settings.stock_grants.count === 'none') {
+    out.push({ key: 'stock_grants', text: 'Shares that haven’t vested aren’t counted: they are only yours once they do.', tab: 'work' });
   }
   out.push({
     key: 'return_horizon',

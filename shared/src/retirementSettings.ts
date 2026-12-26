@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { calendarDay, isPositiveDecimal } from './primitives.js';
 import { RETIREMENT_TAX_MODES, type RetirementTaxMode } from './retirementTax.js';
 
 /**
@@ -25,6 +26,13 @@ export const retirementTaxMode = z.enum(RETIREMENT_TAX_MODES);
 export const RETIREMENT_SPENDING_CURVES = ['flat', 'smile', 'phases'] as const;
 export const retirementSpendingCurve = z.enum(RETIREMENT_SPENDING_CURVES);
 export type RetirementSpendingCurve = z.infer<typeof retirementSpendingCurve>;
+
+/** Which unvested shares a plan counts: none, those vesting by a date, or all. */
+export const STOCK_GRANT_COUNTS = ['none', 'until', 'all'] as const;
+/** The price a share is taken to have: its year's median or today's when that is lower, or one of them, its year's average or one's own. */
+export const STOCK_GRANT_PRICES = ['lower_of_median_and_today', 'median', 'average', 'today', 'own'] as const;
+/** What becomes of a counted vest: sold as it comes (its cash joins the year's money), or its shares kept. */
+export const STOCK_GRANT_AFTER_VEST = ['sell', 'keep'] as const;
 
 export interface RetirementReturns {
   /** Nominal annual returns, in percent, before fees. */
@@ -137,10 +145,37 @@ export const SIMULATION_SEED_MAX = 2_147_483_647;
 export const SIMULATION_TARGET_MIN = 50;
 export const SIMULATION_TARGET_MAX = 99;
 
+/** A price per share, above zero, with at most 4 decimals, as text. */
+const sharePrice = z.string().regex(/^\d{1,8}(?:\.\d{1,4})?$/, 'A price per share must be a number with at most 4 decimals').refine(isPositiveDecimal, 'A price per share must be more than 0');
+const planAmount = (what: string) => z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/, `${what} must be an amount with at most 2 decimals`);
+
+const stockGrantsShape = {
+  count: z.enum(STOCK_GRANT_COUNTS),
+  count_until: calendarDay.nullable(),
+  last_days: z.record(z.uuid(), calendarDay),
+  price: z.enum(STOCK_GRANT_PRICES),
+  own_prices: z.record(z.uuid(), sharePrice),
+  after_vest: z.enum(STOCK_GRANT_AFTER_VEST),
+  price_drops: z.record(z.uuid(), percent(0, 100)),
+};
+
+/** The most months without pay a layoff can have. */
+export const LAYOFF_GAP_MONTHS_MAX = 120;
+
+const layoffShape = {
+  enabled: z.boolean(),
+  person_uuid: z.uuid().nullable(),
+  last_day: calendarDay.nullable(),
+  severance: planAmount('Severance'),
+  months_without_pay: z.number().int().min(0).max(LAYOFF_GAP_MONTHS_MAX),
+  next_salary: planAmount('The next salary').nullable(),
+};
+
 const simulationShape = {
   paths: z.number().int().min(SIMULATION_PATHS_MIN).max(SIMULATION_PATHS_MAX),
   seed: z.number().int().min(1).max(SIMULATION_SEED_MAX),
   target_success_percent: percent(SIMULATION_TARGET_MIN, SIMULATION_TARGET_MAX),
+  single_stock_swings: z.boolean(),
 };
 
 export interface RetirementPlanSettings {
@@ -191,13 +226,40 @@ export interface RetirementPlanSettings {
    * (the same seed gives the same run), and the success rate the "spending supported at X%
    * confidence" is solved for.
    */
-  simulation: { paths: number; seed: number; target_success_percent: number };
+  simulation: {
+    paths: number;
+    seed: number;
+    target_success_percent: number;
+    /** Whether one company's stock that is a large part of the savings swings by itself too (retirementOwnStock.ts). */
+    single_stock_swings: boolean;
+  };
   /**
    * After the death of an adult of the plan (self, spouse or partner), with another living on: the
    * household's spending (budget lines and expense cash flows) as a percent of what it would have
    * been, from the year after the death.
    */
   survivor_spending_percent: number;
+  /** Stock grants (RSUs; retirementStock.ts). The maps are by person or by security, and a scenario's replaces the base's whole. */
+  stock_grants: {
+    count: (typeof STOCK_GRANT_COUNTS)[number];
+    /** For `until`: vests on or before it count. */
+    count_until: string | null;
+    /** A person's last day at the job, after which their vests are lost: absent, they work to retirement. */
+    last_days: Record<string, string>;
+    price: (typeof STOCK_GRANT_PRICES)[number];
+    /** For `own`: a price per share by security, as text. One without is priced as by default. */
+    own_prices: Record<string, string>;
+    after_vest: (typeof STOCK_GRANT_AFTER_VEST)[number];
+    /** "What if the price falls?": percent off a stock's shares, held and unvested, from the plan's start. */
+    price_drops: Record<string, number>;
+  };
+  /**
+   * "What if I'm laid off?" (retirementWork.ts): one person's pay, contributions and vests stop
+   * after the last day; the severance is paid as wages that month; after the months without pay
+   * the next job's salary runs to retirement (null: the same salary; '0': no next job). Their
+   * contributions don't start again: a next job's own plan is unknown.
+   */
+  layoff: { enabled: boolean; person_uuid: string | null; last_day: string | null; severance: string; months_without_pay: number; next_salary: string | null };
 }
 
 export const DEFAULT_RETIREMENT_SETTINGS: RetirementPlanSettings = {
@@ -226,8 +288,10 @@ export const DEFAULT_RETIREMENT_SETTINGS: RetirementPlanSettings = {
   spending_curve: 'flat',
   phases: { slow_go_age: 75, slow_go_percent: -10, no_go_age: 85, no_go_percent: -20 },
   target: { min_ending_balance: '0.00' },
-  simulation: { paths: 1_000, seed: 20_261_116, target_success_percent: 85 },
+  simulation: { paths: 1_000, seed: 20_261_116, target_success_percent: 85, single_stock_swings: true },
   survivor_spending_percent: 75,
+  stock_grants: { count: 'none', count_until: null, last_days: {}, price: 'lower_of_median_and_today', own_prices: {}, after_vest: 'sell', price_drops: {} },
+  layoff: { enabled: false, person_uuid: null, last_day: null, severance: '0.00', months_without_pay: 6, next_salary: null },
 };
 
 /** A settings document with every key optional, nested ones too: a scenario's, or a base's as stored. Unknown keys are refused. */
@@ -256,6 +320,8 @@ export const retirementPlanSettingsPatchSchema = z.strictObject({
   target: z.strictObject(targetShape).partial().optional(),
   simulation: z.strictObject(simulationShape).partial().optional(),
   survivor_spending_percent: percent(0, 100).optional(),
+  stock_grants: z.strictObject(stockGrantsShape).partial().optional(),
+  layoff: z.strictObject(layoffShape).partial().optional(),
 });
 export type RetirementPlanSettingsPatch = z.infer<typeof retirementPlanSettingsPatchSchema>;
 
@@ -295,6 +361,8 @@ export function mergeRetirementSettings(base: RetirementPlanSettings, ...patches
       target: overlay(out.target, patch.target),
       simulation: overlay(out.simulation, patch.simulation),
       survivor_spending_percent: patch.survivor_spending_percent ?? out.survivor_spending_percent,
+      stock_grants: overlay(out.stock_grants, patch.stock_grants),
+      layoff: overlay(out.layoff, patch.layoff),
     };
   }
   return out;

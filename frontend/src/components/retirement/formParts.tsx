@@ -198,10 +198,12 @@ interface DateFieldProps<T extends FieldValues> {
   latest?: string;
   /** The month the calendar opens on while the field is empty ('YYYY-MM-DD'). */
   openTo?: string;
+  /** An optional day: the calendar has a Clear button. */
+  clearable?: boolean;
 }
 
 /** A calendar day ('YYYY-MM-DD'), in the app's date picker. */
-export function DateField<T extends FieldValues>({ control, name, id, label, error, hint, earliest, latest, openTo }: DateFieldProps<T>) {
+export function DateField<T extends FieldValues>({ control, name, id, label, error, hint, earliest, latest, openTo, clearable = false }: DateFieldProps<T>) {
   return (
     <FormField label={label} htmlFor={id} labelId={`${id}-label`} hint={hint} error={error?.message}>
       <Controller
@@ -213,6 +215,7 @@ export function DateField<T extends FieldValues>({ control, name, id, label, err
             value={String(field.value ?? '')}
             onChange={field.onChange}
             aria-labelledby={`${id}-label`}
+            clearable={clearable}
             aria-describedby={fieldErrorDescribedBy(id, error)}
             {...(earliest ? { earliest } : {})}
             {...(latest ? { latest } : {})}

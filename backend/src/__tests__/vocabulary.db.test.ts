@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Pool } from 'pg';
-import { CHAT_VOCABULARIES, CONTROL_PLANE_VOCABULARIES, RETIREMENT_VOCABULARIES, TAG_RULE_VOCABULARIES, TENANT_VOCABULARIES, W2_VOCABULARIES } from '@nuggets/shared';
+import { CHAT_VOCABULARIES, CONTROL_PLANE_VOCABULARIES, RETIREMENT_VOCABULARIES, TAG_RULE_VOCABULARIES, TAX_FILING_VOCABULARIES, TENANT_VOCABULARIES, W2_VOCABULARIES } from '@nuggets/shared';
 import { TENANT_SETTING_KEYS } from '../services/tenantSettings.js';
 
 /**
@@ -27,6 +27,7 @@ const VOCABULARIES: Readonly<Record<string, readonly string[]>> = {
   ...RETIREMENT_VOCABULARIES,
   ...TAG_RULE_VOCABULARIES,
   ...W2_VOCABULARIES,
+  ...TAX_FILING_VOCABULARIES,
   ...CHAT_VOCABULARIES,
   ...CONTROL_PLANE_VOCABULARIES,
   ...BACKEND_LISTS,
@@ -43,6 +44,10 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'budget_period_close_statements.budget_period_close_statements_statement_check': 'the statement is a JSON object',
   'pay_years.pay_years_statement_object_check': 'the statement is a JSON object',
   'holding_events.holding_events_adjusted_through_action_check': 'the event types that can be adjusted for later splits, a few of the list',
+  'tax_filings.tax_filings_person_check': 'only a single return names a person, one of the list',
+  'tax_filings.tax_filings_state_check': 'two capital letters (regex)',
+  'tax_filing_amounts.tax_filing_amounts_amount_check': 'the lines that may be below zero, a few of the list',
+  'tax_returns.tax_returns_filed_check': 'a filed return has its day',
   'login_throttles.login_throttles_throttle_key_check': 'a hex digest (regex)',
   'retirement_plans.retirement_plans_settings_check': 'the settings are a JSON object',
   'social_security_statements.social_security_statements_estimates_check': 'the estimates are a JSON object',
@@ -72,6 +77,7 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'users.users_webauthn_user_id_check': 'a base64url WebAuthn user handle (regex)',
   'webauthn_challenges.webauthn_challenges_browser_hash_check': 'a hex digest (regex)',
   'webauthn_challenges.webauthn_challenges_user_check': 'an authentication challenge has no user, the others one',
+  'stock_vests.stock_vests_forfeited_check': 'a forfeited vest has nothing recorded',
   'employers.employers_ein_check': 'an EIN as printed (regex)',
   'w2s.w2s_employer_ein_check': 'an EIN as printed (regex)',
   'w2_lines.w2_lines_state_check': 'a two-letter state code (regex)',

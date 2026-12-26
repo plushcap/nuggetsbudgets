@@ -8,6 +8,7 @@ import {
   responseAmount,
   storedValue,
 } from './responses.js';
+import { merchantWebsite } from './merchants.js';
 import { TAX_TREATMENTS, assetMixSchema, assetMixShapeSchema, taxSplitSchema, taxSplitShapeSchema, taxTreatment } from './retirementModel.js';
 import {
   calendarDay,
@@ -58,6 +59,8 @@ const accountFieldsSchema = z.object({
   institution_id: z.coerce.number().int().nullable().optional(),
   account_number: z.string().nullable().optional(),
   routing_number: z.string().nullable().optional(),
+  /** The bank's page to download the account's statements from: a website, checked and stored as a merchant's is. */
+  statements_url: merchantWebsite.optional(),
   notes: z.string().nullable().optional(),
   instructions: z.string().nullable().optional(),
   icon: z.string().default('CreditCard'),
@@ -211,6 +214,8 @@ export const accountResponseSchema = z.object({
   icon: z.string().nullable(),
   account_number: z.string().nullable(),
   routing_number: z.string().nullable(),
+  /** The bank's page to download the account's statements from, or null for none. */
+  statements_url: z.string().nullable(),
   notes: z.string().nullable(),
   instructions: z.string().nullable(),
   account_image: z.string().nullable(),

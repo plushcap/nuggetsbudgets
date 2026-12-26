@@ -10,7 +10,7 @@ import {
   getBudgetPeriodsManagement, createManagedBudgetPeriod, getEnvelopeTransfers, getEnvelopeBalance, archiveBudgetPeriod, restoreBudgetPeriod,
 } from '../../services/api';
 import { billKeys } from './bills';
-import { budgetKeys, categoryKeys, loanKeys } from './keys';
+import { budgetKeys, categoryKeys, documentKeys, loanKeys } from './keys';
 import { invalidateKeys, invalidateRetirementModels, invalidateTransactionData } from './invalidation';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
@@ -101,7 +101,15 @@ export function useCreateBudgetItemMutation() {
 }
 export function useUpdateBudgetItemMutation() {
   const invalidate = useInvalidateBudgets();
-  return useMutation({ mutationFn: ({ uuid, data }: { uuid: string; data: Parameters<typeof updateBudgetItem>[1] }) => updateBudgetItem(uuid, data), onSuccess: invalidate });
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ uuid, data }: { uuid: string; data: Parameters<typeof updateBudgetItem>[1] }) => updateBudgetItem(uuid, data),
+    onSuccess: () => {
+      invalidate();
+      // The documents library names it, and its next upload's folder is named after it.
+      void qc.invalidateQueries({ queryKey: documentKeys.all });
+    },
+  });
 }
 // The deleted item's own queries aren't refetched: its edit page is still on screen, and they'd answer 404.
 export function useDeleteBudgetItemMutation() {

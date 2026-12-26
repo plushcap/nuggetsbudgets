@@ -41,6 +41,8 @@ export interface AccountFormData {
   institution_id?: number | null;
   account_number?: string | null;
   routing_number?: string | null;
+  /** The bank's page to download statements from. */
+  statements_url?: string | null | undefined;
   initial_balance: number;
   notes?: string | null;
   instructions?: string | null;
@@ -74,6 +76,7 @@ export const createDefaultAccountForm = (): AccountFormData => ({
   institution_id: null,
   account_number: '',
   routing_number: '',
+  statements_url: '',
   initial_balance: 0,
   notes: '',
   instructions: '',
@@ -102,6 +105,7 @@ export const ACCOUNT_FIELD_LABELS: Partial<Record<keyof AccountFormData, string>
   type: 'Type',
   account_type: 'Type',
   icon: 'Icon',
+  statements_url: 'Statements page',
   initial_balance: 'Opening balance',
 };
 
@@ -345,6 +349,24 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({
               </FormField>
             </>
           )}
+
+          <FormField
+            label="Statements page"
+            htmlFor="statements_url"
+            span="full"
+            error={errors.statements_url?.message as string | undefined}
+            hint="The page on the bank’s site where you download statements. The account then has a Statements link that opens it."
+          >
+            <TextField.Root
+              id="statements_url"
+              size="3"
+              inputMode="url"
+              autoComplete="off"
+              placeholder="https://"
+              {...register('statements_url')}
+              {...fieldErrorProps('statements_url', errors.statements_url, fieldHintId('statements_url'))}
+            />
+          </FormField>
         </FormSection>
 
         {afterAccount}

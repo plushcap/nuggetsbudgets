@@ -65,11 +65,13 @@ function securityTypeClass(type: string): keyof Mix {
 }
 
 /** One security the account holds open lots of. */
-interface HeldSecurity {
+export interface HeldSecurity {
   securityId: number;
   securityUuid: string;
   ticker: string;
   name: string;
+  /** securities.security_type. */
+  securityType: string;
   shares: string;
   /** At its latest price, in cents; null without a price. */
   valueCents: number | null;
@@ -186,6 +188,7 @@ export async function accountHoldings(accountIds: number[] | null): Promise<{ pr
         securityId: r.security_id,
         securityUuid: r.security_uuid,
         ticker: r.ticker,
+        securityType: r.security_type,
         name: r.name,
         shares: r.shares,
         valueCents: r.market_value === null ? null : cents,

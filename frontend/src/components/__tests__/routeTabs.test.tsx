@@ -212,15 +212,15 @@ describe('InvestmentEventTabs', () => {
 });
 
 describe('PaycheckTabs', () => {
-  it('has Paychecks, W-2s and Pay years', () => {
+  it('has Paychecks, Stock grants, W-2s, Pay years and Tax filings', () => {
     at('/paychecks', <PaycheckTabs />);
-    expect(links('Paychecks')).toEqual(['Paychecks', 'W-2s', 'Pay years']);
-    expect(current('Paychecks')).toEqual(['Paychecks']);
+    expect(links('Pay and taxes')).toEqual(['Paychecks', 'Stock grants', 'W-2s', 'Pay years', 'Tax filings']);
+    expect(current('Pay and taxes')).toEqual(['Paychecks']);
   });
 
   it('gives every /paychecks route of the app a tab, and names only routes the app has', () => {
     const paycheckRoutes = [...APP_ROUTES].filter((route) => route === '/paychecks' || route.startsWith('/paychecks/'));
-    expect(paycheckRoutes).toHaveLength(10);
+    expect(paycheckRoutes).toHaveLength(19);
     const placed = new Set(routesOf(PAYCHECK_TABS));
     expect(paycheckRoutes.filter((route) => !placed.has(route))).toEqual([]);
     expect(routesOf(PAYCHECK_TABS).filter((route) => !APP_ROUTES.has(route))).toEqual([]);
@@ -230,6 +230,11 @@ describe('PaycheckTabs', () => {
     ['/paychecks/new', 'Paychecks'],
     ['/paychecks/abc', 'Paychecks'],
     ['/paychecks/abc/edit', 'Paychecks'],
+    ['/paychecks/stock-grants', 'Stock grants'],
+    ['/paychecks/stock-grants/new', 'Stock grants'],
+    ['/paychecks/stock-grants/abc', 'Stock grants'],
+    ['/paychecks/stock-grants/abc/edit', 'Stock grants'],
+    ['/paychecks/stock-vests/abc', 'Stock grants'],
     // Written out, /paychecks/w2s wins over the paycheck's pattern that also fits it.
     ['/paychecks/w2s', 'W-2s'],
     ['/paychecks/w2s/new', 'W-2s'],
@@ -238,9 +243,13 @@ describe('PaycheckTabs', () => {
     // Written out, /paychecks/pay-years wins over the paycheck's pattern too.
     ['/paychecks/pay-years', 'Pay years'],
     ['/paychecks/pay-years/abc/2025', 'Pay years'],
+    ['/paychecks/tax-filings', 'Tax filings'],
+    ['/paychecks/tax-filings/new/2026', 'Tax filings'],
+    ['/paychecks/tax-filings/abc', 'Tax filings'],
+    ['/paychecks/tax-filings/abc/edit', 'Tax filings'],
   ])('on %s the %s tab is current', (route, tab) => {
     at(route, <PaycheckTabs />);
-    expect(current('Paychecks')).toEqual([tab]);
+    expect(current('Pay and taxes')).toEqual([tab]);
   });
 
   it.each([

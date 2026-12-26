@@ -87,10 +87,10 @@ describe('W-2s', () => {
     expect(screen.getByRole('link', { name: '2024 W-2 2, Kit, Globex' })).toHaveAttribute('href', `/paychecks/w2s/${earlier.uuid}`);
     expect(screen.getAllByRole('link', { name: 'Add W-2' })[0]).toHaveAttribute('href', '/paychecks/w2s/new');
 
-    // The Paychecks area's tabs, W-2s current.
-    const tabs = within(screen.getByRole('navigation', { name: 'Paychecks' }));
-    expect(tabs.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/paychecks', '/paychecks/w2s', '/paychecks/pay-years']);
-    expect(tabs.getAllByRole('link')[1]).toHaveAttribute('aria-current', 'page');
+    // The Pay & Taxes area's tabs, W-2s current.
+    const tabs = within(screen.getByRole('navigation', { name: 'Pay and taxes' }));
+    expect(tabs.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/paychecks', '/paychecks/stock-grants', '/paychecks/w2s', '/paychecks/pay-years', '/paychecks/tax-filings']);
+    expect(tabs.getAllByRole('link')[2]).toHaveAttribute('aria-current', 'page');
   });
 
   it('charts the federal tax withheld as a share of wages, every tax year: a gap for a year without federal tax or a W-2', async () => {

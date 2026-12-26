@@ -1,0 +1,256 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
+import { Theme } from '@radix-ui/themes';
+import toast from 'react-hot-toast';
+import { Route, Routes } from 'react-router-dom';
+import { ledgerMoney } from '../../components/LedgerMoneyFormat';
+import { renderWithProviders } from '../../test/renderWithProviders';
+import { apiError, mockApi, type ApiRoute } from '../../test/apiServer';
+import { UPLOADS_TO_TOP, uuidFor } from '../../test/fixtures';
+import { FILING_2026, alex, estimate, estimateInput, filedReturn, filingDetail, filingList, filingSummary, taxPayment } from '../../test/taxFilingFixtures';
+import { estimateTax } from '@nuggets/shared';
+import EditTaxFilingPage from '../EditTaxFilingPage';
+import StartTaxFilingPage from '../StartTaxFilingPage';
+import TaxFilingPage from '../TaxFilingPage';
+import TaxFilingsPage from '../TaxFilingsPage';
+
+/**
+ * The Tax filings pages: the two years with an estimate and every year kept; one year's estimate
+ * without and with the vests to come, beside the return once filed; its payments, forms, returns and
+ * documents; and the form that sends only what was typed.
+ */
+
+vi.mock('react-hot-toast', () => ({ default: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }));
+Object.assign(Element.prototype, { hasPointerCapture: () => false, setPointerCapture: () => {}, releasePointerCapture: () => {}, scrollIntoView: () => {} });
+
+const PATH = `/paychecks/tax-filings/${FILING_2026}`;
+let api: ReturnType<typeof mockApi>;
+const show = (route: string, routes: Record<string, ApiRoute> = {}) => {
+  api = mockApi({
+    'GET /settings/general': [],
+    'GET /household-people': { people: [] },
+    'GET /documents/folders': { folders: [], unfiled: 0, total: 0 },
+    'GET /tax-filings/:uuid/attachments': { attachments: [], upload_folder: UPLOADS_TO_TOP },
+    'GET /tax-filings/:uuid/payment-candidates': { transactions: [] },
+    'GET /tax-filings': filingList([filingSummary()]),
+    'GET /tax-filings/:uuid': filingDetail(),
+    ...routes,
+  });
+  return renderWithProviders(
+    <Theme>
+      <Routes>
+        <Route path="/paychecks/tax-filings" element={<TaxFilingsPage />} />
+        <Route path="/paychecks/tax-filings/new/:year" element={<StartTaxFilingPage />} />
+        <Route path="/paychecks/tax-filings/:uuid" element={<TaxFilingPage />} />
+        <Route path="/paychecks/tax-filings/:uuid/edit" element={<EditTaxFilingPage />} />
+      </Routes>
+    </Theme>,
+    { route },
+  );
+};
+const choose = async (user: UserEvent, combobox: HTMLElement, option: string | RegExp) => {
+  await user.click(combobox);
+  await user.click(await screen.findByRole('option', { name: option }));
+};
+const table = async (name: string) => within(await screen.findByRole('region', { name }));
+
+afterEach(() => {
+  expect(api.unhandled).toEqual([]);
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe('Tax filings', () => {
+  it('shows the unfiled year’s estimate, offers the next, and lists every year', async () => {
+    show('/paychecks/tax-filings', { 'GET /tax-filings': filingList([filingSummary(), filingSummary({ uuid: uuidFor(130, 25), tax_year: 2025, returns: [filedReturn({ refund: -320 })], forms_missing: 0, estimate: null })]) });
+    const unfiled = await table('2026');
+    expect(unfiled.getByText('Refund $5,123.00')).toBeInTheDocument();
+    expect(unfiled.getByText('Owed $100.00')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Start 2027' })).toHaveAttribute('href', '/paychecks/tax-filings/new/2027');
+    const every = await table('Every year');
+    expect(within(every.getByRole('row', { name: /2025/ })).getByText('Filed')).toBeInTheDocument();
+    expect(within(every.getByRole('row', { name: /2025/ })).getByText('($320.00)')).toBeInTheDocument();
+    // The next year back, for the past.
+    expect(screen.getByRole('link', { name: 'Add 2024' })).toBeInTheDocument();
+  });
+
+  it('says so when they don’t load', async () => {
+    show('/paychecks/tax-filings', { 'GET /tax-filings': apiError(500, 'Internal server error', 'INTERNAL_ERROR') });
+    expect(await screen.findByText("Couldn't load your tax filings")).toBeInTheDocument();
+  });
+});
+
+describe('One tax year', () => {
+  it('leads with the answer without the vests, and shows the one with them beside it', async () => {
+    show(PATH);
+    const { without_vests: without, with_vests: vested } = estimate();
+    const band = within(await screen.findByRole('group', { name: '2026 at a glance' }));
+    expect(band.getByText('Federal refund')).toBeInTheDocument();
+    expect(band.getByText(ledgerMoney(without.refund / 100))).toBeInTheDocument();
+    expect(band.getAllByText(/^If your stock vests: /)).toHaveLength(2);
+    const federal = await table('Federal tax');
+    const total = within(federal.getByRole('row', { name: /^Total tax/ }));
+    expect(total.getByText(ledgerMoney(without.total_tax / 100))).toBeInTheDocument();
+    expect(total.getByText(ledgerMoney((vested?.total_tax ?? 0) / 100))).toBeInTheDocument();
+    expect(federal.queryByText('Filed')).not.toBeInTheDocument();
+    // The withholding gap, and what each figure is from.
+    expect(screen.getByText('Vests to come may leave you $900.00 short')).toBeInTheDocument();
+    const based = await table('What it’s based on');
+    expect(based.getByText(/From the paychecks, and 2 still to come/)).toBeInTheDocument();
+    expect(based.getByText('You entered it. Your records come to $420.00')).toBeInTheDocument();
+  });
+
+  it('puts the filed return beside the estimate, and drops the warnings', async () => {
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ returns: [filedReturn()] }) });
+    const federal = await table('Federal tax');
+    expect(federal.getByText('Filed')).toBeInTheDocument();
+    expect(within(federal.getByRole('row', { name: /^Total tax/ })).getByText('$13,950.00')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: '2026 at a glance' })).getByText(/^As filed\. Estimated: refund/)).toBeInTheDocument();
+    expect(screen.queryByText(/may leave you/)).not.toBeInTheDocument();
+    expect((await table('Returns')).getByText('Filed Mar 2, 2027 · Refund $4,050.00')).toBeInTheDocument();
+  });
+
+  it('warns of an underpayment penalty, and of a state with no rate', async () => {
+    const short = estimateTax(estimateInput({ state: 'GA', federal_withheld: 100_000, prior_year_tax: 1_500_000, prior_year_agi: 14_000_000 }));
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ filing: { state: 'GA' }, estimate: estimate({ without_vests: short, with_vests: null, vests: null, state_rules_year: null }) }) });
+    expect(await screen.findByText('You may owe an underpayment penalty')).toBeInTheDocument();
+    expect(screen.getByText(/doesn’t have GA’s tax rules/)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'GA tax' })).not.toBeInTheDocument();
+  });
+
+  it('asks for last year’s figures when it can’t check for a penalty', async () => {
+    const unknown = estimateTax(estimateInput({ federal_withheld: 100_000 }));
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ estimate: estimate({ without_vests: unknown, with_vests: null, vests: null }) }) });
+    expect(await screen.findByRole('link', { name: 'Enter last year’s figures' })).toHaveAttribute('href', `${PATH}/edit`);
+  });
+
+  it('keeps only the record of a year before the estimate’s tables', async () => {
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ filing: { tax_year: 2024 }, estimate: null }) });
+    expect(await screen.findByText(/estimates taxes from 2026 on, so 2024 keeps only its record/)).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Payments and refunds' })).toBeInTheDocument();
+  });
+
+  it('marks a form, adds one, and takes off only one added by hand', async () => {
+    const user = userEvent.setup();
+    show(PATH, { 'PUT /tax-filings/:uuid/forms': filingDetail(), 'DELETE /tax-filings/:uuid/forms/:formUuid': filingDetail() });
+    const forms = await table('Forms');
+    expect(forms.getByText('2 missing')).toBeInTheDocument();
+    expect(forms.getByRole('link', { name: 'Add the W-2 from Initech' })).toHaveAttribute('href', '/paychecks/w2s/new');
+    await choose(user, forms.getByRole('combobox', { name: '1099-INT from Rainy Day: status' }), 'Received');
+    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/forms')[0]?.body).toEqual({ form: '1099-INT', account_uuid: uuidFor(130, 10), status: 'received' }));
+    expect(forms.queryByRole('button', { name: 'Remove 1099-INT from Rainy Day' })).not.toBeInTheDocument();
+    await user.click(forms.getByRole('button', { name: 'Remove 1098 from Hometown Bank' }));
+    await waitFor(() => expect(api.calls('DELETE /tax-filings/:uuid/forms/:formUuid')).toHaveLength(1));
+
+    await user.click(forms.getByRole('button', { name: 'Add form' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Add form' }));
+    expect(await dialog.findByText('Enter who sends it.')).toBeInTheDocument();
+    await user.type(dialog.getByRole('textbox', { name: /Who sends it/ }), 'City Credit Union');
+    await user.click(dialog.getByRole('button', { name: 'Add form' }));
+    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/forms')[1]?.body).toEqual({ form: '1099-MISC', issuer: 'City Credit Union', status: 'expected' }));
+  });
+
+  it('records a payment from its transaction, and a refund as one', async () => {
+    const user = userEvent.setup();
+    show(PATH, {
+      'GET /tax-filings/:uuid/payment-candidates': { transactions: [{ uuid: uuidFor(130, 30), transaction_date: '2026-09-15', amount: '-750.00', name: 'IRS', account_name: 'Everyday' }, { uuid: uuidFor(130, 31), transaction_date: '2027-03-20', amount: '4050.00', name: 'IRS TREAS 310', account_name: 'Everyday' }] },
+      'POST /tax-filings/:uuid/payments': filingDetail({ payments: [taxPayment()] }),
+    });
+    const payments = await table('Payments and refunds');
+    await user.click(payments.getByRole('button', { name: 'Add' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await waitFor(() => expect(dialog.getByText('Picking one fills in its day and amount.')).toBeInTheDocument());
+    await choose(user, dialog.getByRole('combobox', { name: 'Transaction' }), /IRS TREAS 310/);
+    expect(dialog.getByRole('combobox', { name: 'What it is' })).toHaveTextContent('Refund received');
+    await choose(user, dialog.getByRole('combobox', { name: 'Transaction' }), /\$750\.00 · IRS/);
+    expect(dialog.getByRole('combobox', { name: 'What it is' })).toHaveTextContent('Estimated payment');
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.calls('POST /tax-filings/:uuid/payments')[0]?.body).toEqual({ jurisdiction: 'federal', kind: 'estimated', paid_on: '2026-09-15', amount: 750, transaction_uuid: uuidFor(130, 30) }));
+    // The answer is on the page without another read.
+    expect(await payments.findByText('Sep 15, 2026')).toBeInTheDocument();
+  });
+
+  it('records a return with tax owed below zero, asks for its day, and an extension without figures', async () => {
+    const user = userEvent.setup();
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ returns: [filedReturn({ refund: -90 })] }), 'PUT /tax-filings/:uuid/returns/:jurisdiction': filingDetail() });
+    await user.click(await screen.findByRole('button', { name: 'Edit the federal return' }));
+    let dialog = within(await screen.findByRole('dialog'));
+    expect(dialog.getByRole('textbox', { name: 'Refund or amount owed' })).toHaveValue('90.00');
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/returns/:jurisdiction')[0]?.body).toMatchObject({ status: 'filed', filed_on: '2027-03-02', total_tax: 13_950, refund: -90 }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: 'Record the state return' }));
+    dialog = within(await screen.findByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(await dialog.findByText('Pick the day it was filed.')).toBeInTheDocument();
+    await user.click(dialog.getByRole('radio', { name: 'Extension only' }));
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/returns/:jurisdiction')[1]).toMatchObject({ body: { status: 'extension', filed_on: null } }));
+  });
+
+  it('puts a document it suggests on the year', async () => {
+    const user = userEvent.setup();
+    const link = { uuid: uuidFor(130, 40), name: '2026 1099-INT.pdf', file_extension: '.pdf', folder_name: '1099s' };
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ suggested_documents: [link] }), 'POST /documents/:uuid/links': apiError(409, 'It is on it already.', 'ALREADY_LINKED') });
+    await user.click(await screen.findByRole('button', { name: 'Add 2026 1099-INT.pdf to this year' }));
+    await waitFor(() => expect(api.calls('POST /documents/:uuid/links')[0]?.body).toEqual({ kind: 'tax_filing', record_uuid: FILING_2026 }));
+    expect(toast.error).toHaveBeenCalled();
+  });
+
+  it('deletes the year after a confirmation, and says when there is none', async () => {
+    const user = userEvent.setup();
+    show(PATH, { 'DELETE /tax-filings/:uuid': { deleted: true, uuid: FILING_2026 } });
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('2026 taxes deleted'));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Tax filings' })).toBeInTheDocument();
+  });
+
+  it('says the year isn’t there', async () => {
+    show(PATH, { 'GET /tax-filings/:uuid': apiError(404, 'Tax filing not found', 'TAX_FILING_NOT_FOUND') });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Tax year not found' })).toBeInTheDocument();
+  });
+});
+
+describe('Starting and editing a tax year', () => {
+  it('starts from how the household last filed, and sends nothing for the boxes left empty', async () => {
+    const user = userEvent.setup();
+    show('/paychecks/tax-filings/new/2027', { 'GET /household-people': { people: [] }, 'POST /tax-filings': filingDetail() });
+    expect(await screen.findByRole('textbox', { name: 'State' })).toHaveValue('GA');
+    // Georgia's rules aren't here: its rate is asked for.
+    expect(screen.getByRole('textbox', { name: 'State tax rate' })).toHaveValue('5.19');
+    await user.click(screen.getByRole('button', { name: 'Start 2027' }));
+    await waitFor(() =>
+      expect(api.calls('POST /tax-filings')[0]?.body).toEqual({ tax_year: 2027, filing_status: 'single', person_uuid: alex.uuid, state: 'GA', state_rate_percent: 5.19, filers_65: 0, children: 2, notes: '', amounts: {} }),
+    );
+  });
+
+  it('opens a year begun already', async () => {
+    show('/paychecks/tax-filings/new/2026');
+    expect(await screen.findByRole('heading', { level: 1, name: '2026 taxes' })).toBeInTheDocument();
+  });
+
+  it('shows only typed figures as typed, says what an empty box counts as, and sends the ones kept', async () => {
+    const user = userEvent.setup();
+    show(`${PATH}/edit`, { 'PUT /tax-filings/:uuid': filingDetail() });
+    const interest = await screen.findByRole('textbox', { name: 'Interest' });
+    expect(interest).toHaveValue('500.00');
+    expect(interest).toHaveAccessibleDescription(/Your records: \$420\.00\./);
+    expect(screen.getByRole('textbox', { name: 'Mortgage interest' })).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: 'Mortgage interest' })).toHaveAccessibleDescription(/Your records: \$3,000\.00\./);
+    await user.clear(interest);
+    await user.type(screen.getByRole('textbox', { name: 'Gifts to charity' }), '1,200');
+    await user.clear(screen.getByRole('textbox', { name: 'Children under 17' }));
+    await user.type(screen.getByRole('textbox', { name: 'Children under 17' }), 'two');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Enter a whole number, 0 to 20.')).toBeInTheDocument();
+    await user.clear(screen.getByRole('textbox', { name: 'Children under 17' }));
+    await user.type(screen.getByRole('textbox', { name: 'Children under 17' }), '2');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid')[0]?.body).toMatchObject({ filing_status: 'married', person_uuid: null, state: 'SC', state_rate_percent: null, children: 2, amounts: { charitable_gifts: 1200 } }));
+    expect((api.calls('PUT /tax-filings/:uuid')[0]?.body as { amounts: object }).amounts).toEqual({ charitable_gifts: 1200 });
+  });
+});

@@ -18,7 +18,7 @@ import {
   type RecordDocumentKind,
   type UploadFolder,
 } from '../../services/api';
-import { documentKeys, paycheckKeys, w2Keys } from './keys';
+import { documentKeys, paycheckKeys, stockGrantKeys, taxFilingKeys, w2Keys } from './keys';
 
 type QueryOverrides = { meta?: Record<string, unknown>; staleTime?: number; enabled?: boolean };
 
@@ -29,13 +29,16 @@ const showsDocuments = (root: readonly unknown[]) => (query: { queryKey: readonl
 
 /**
  * After a document write: the library with every record's documents (`documentKeys.all`), and the
- * paycheck and W-2 pages that count them. The rest of the paychecks (employers, categories,
+ * paycheck, W-2, stock grant and tax filing pages that count them (a grant's first upload makes its
+ * folder, and a filing suggests the year's documents). The rest of the paychecks (employers, categories,
  * the summary) and the pay years don't show documents.
  */
 export function invalidateDocuments(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: documentKeys.all });
   void queryClient.invalidateQueries({ predicate: showsDocuments(paycheckKeys.all) });
   void queryClient.invalidateQueries({ predicate: showsDocuments(w2Keys.all) });
+  void queryClient.invalidateQueries({ queryKey: stockGrantKeys.all });
+  void queryClient.invalidateQueries({ queryKey: taxFilingKeys.all });
 }
 
 function useDocumentWrite<A, R>(write: (args: A) => Promise<R>, errorMessage?: string) {

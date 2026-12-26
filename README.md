@@ -31,8 +31,11 @@ the right.
 
 ![The money flow report: two salaries flowing into income, then out to categories such as housing, food, family and savings](docs/screenshots/money-flow.png)
 
+**Pay and taxes.** Paychecks, stock grants (RSUs), W-2s and each year's tax filing, with an estimate
+of the tax for the year not filed yet and the next.
+
 **Retirement.** When the household can retire and how long the savings last, tested across
-many simulated markets.
+many simulated markets. Company shares still to vest stay out of the answer unless you count them.
 
 ![The retirement plan's overview: planned and earliest retirement ages, how long the money lasts, how often the plan holds, and a chart of total savings](docs/screenshots/retirement.png)
 

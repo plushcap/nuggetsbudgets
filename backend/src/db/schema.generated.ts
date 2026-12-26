@@ -179,6 +179,10 @@ export interface Accounts {
   retirement_facts_updated_by_user_id: number | null;
   routing_number: string | null;
   simplefin_connection_id: number | null;
+  /**
+   * The bank's page to download the account's statements from.
+   */
+  statements_url: string | null;
   subtype: string | null;
   /**
    * For a mixed account (tax_treatment mixed, and only then): the balance by treatment, in percent, {"traditional": 55, "roth": 35, "taxable": 10} (taxSplitSchema in @nuggets/shared: summing to 100, two parts or more).
@@ -266,6 +270,9 @@ export interface AttachmentLinks {
   loan_id: number | null;
   merchant_id: number | null;
   paycheck_id: number | null;
+  stock_grant_id: number | null;
+  stock_vest_id: number | null;
+  tax_filing_id: number | null;
   tenant_id: Generated<number>;
   transaction_id: number | null;
   uuid: Generated<string>;
@@ -774,6 +781,14 @@ export interface DividendRecords {
 }
 
 export interface DocumentFolders {
+  /**
+   * The account whose folder it is: where its documents go when an upload names no folder. Stays with the folder when it is renamed or moved; nulled when the account is deleted.
+   */
+  account_id: number | null;
+  /**
+   * The budget item whose folder it is, as account_id is an account's.
+   */
+  budget_item_id: number | null;
   created_at: Generated<Timestamp>;
   /**
    * A default folder's key (DOCUMENT_FOLDER_DEFAULTS): where a record's documents go when an upload names no folder. Stays with the folder when it is renamed or moved.
@@ -786,6 +801,10 @@ export interface DocumentFolders {
    * Its place among the folders in the same parent, 0 first; ties by name.
    */
   sort_order: Generated<number>;
+  /**
+   * The stock grant whose folder it is, as account_id is an account's: its documents and its vests' go in it.
+   */
+  stock_grant_id: number | null;
   tenant_id: Generated<number>;
   updated_at: Generated<Timestamp>;
   uuid: Generated<string>;
@@ -2021,6 +2040,51 @@ export interface SocialSecurityStatements {
   uuid: Generated<string>;
 }
 
+export interface StockGrants {
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  employer_id: number;
+  grant_date: string;
+  grant_number: string | null;
+  id: Generated<number>;
+  notes: string | null;
+  person_id: number;
+  security_id: number;
+  /**
+   * The shares granted. Its vests (stock_vests) add up to this at most.
+   */
+  shares: Numeric;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface StockVests {
+  created_at: Generated<Timestamp>;
+  /**
+   * The last day worked, when the job ended before the vest: the shares never came.
+   */
+  forfeited_on: string | null;
+  grant_id: number;
+  holding_event_id: number | null;
+  id: Generated<number>;
+  paycheck_id: number | null;
+  /**
+   * The share's price the employer valued the vest at, once it has vested.
+   */
+  price_per_share: Numeric | null;
+  shares: Numeric;
+  /**
+   * The shares kept back to pay its tax; the rest reached the brokerage account.
+   */
+  shares_withheld: Numeric | null;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+  vest_date: string;
+}
+
 export interface StoredImages {
   byte_size: number;
   created_at: Generated<Timestamp>;
@@ -2188,6 +2252,57 @@ export interface TagsWithHierarchy {
   uuid: string | null;
 }
 
+export interface TaxFilingAmounts {
+  amount: Numeric;
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  line: string;
+  tax_filing_id: number;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+}
+
+export interface TaxFilings {
+  /**
+   * Children under 17 at the year's end, for the child tax credit.
+   */
+  children: Generated<number>;
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  filers_65: Generated<number>;
+  filing_status: string;
+  id: Generated<number>;
+  notes: string | null;
+  /**
+   * Whose single return it is; null counts everyone's pay.
+   */
+  person_id: number | null;
+  state: string | null;
+  /**
+   * The state's rate on federal taxable income, for a state whose rules the app doesn't have.
+   */
+  state_rate_percent: Numeric | null;
+  tax_year: number;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface TaxForms {
+  account_id: number | null;
+  created_at: Generated<Timestamp>;
+  form: string;
+  id: Generated<number>;
+  issuer: string | null;
+  status: string;
+  tax_filing_id: number;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+}
+
 export interface TaxLots {
   account_id: number;
   acquisition_date: string;
@@ -2208,6 +2323,43 @@ export interface TaxLots {
   shares_remaining: Numeric;
   tenant_id: Generated<number>;
   total_cost_basis: Numeric;
+  updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+}
+
+export interface TaxPayments {
+  amount: Numeric;
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  jurisdiction: string;
+  kind: string;
+  paid_on: string;
+  tax_filing_id: number;
+  tenant_id: Generated<number>;
+  /**
+   * The transaction it is; a payment outlives its transaction.
+   */
+  transaction_id: number | null;
+  updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+}
+
+export interface TaxReturns {
+  adjusted_gross_income: Numeric | null;
+  created_at: Generated<Timestamp>;
+  filed_on: string | null;
+  id: Generated<number>;
+  jurisdiction: string;
+  /**
+   * What came back, or below 0 what was owed.
+   */
+  refund: Numeric | null;
+  status: string;
+  tax_filing_id: number;
+  taxable_income: Numeric | null;
+  tenant_id: Generated<number>;
+  total_payments: Numeric | null;
+  total_tax: Numeric | null;
   updated_at: Generated<Timestamp>;
   uuid: Generated<string>;
 }
@@ -2647,6 +2799,8 @@ export interface DB {
   security_prices: SecurityPrices;
   sessions: Sessions;
   social_security_statements: SocialSecurityStatements;
+  stock_grants: StockGrants;
+  stock_vests: StockVests;
   stored_images: StoredImages;
   system_settings: SystemSettings;
   tag_exclusions: TagExclusions;
@@ -2656,7 +2810,12 @@ export interface DB {
   taggings: Taggings;
   tags: Tags;
   tags_with_hierarchy: TagsWithHierarchy;
+  tax_filing_amounts: TaxFilingAmounts;
+  tax_filings: TaxFilings;
+  tax_forms: TaxForms;
   tax_lots: TaxLots;
+  tax_payments: TaxPayments;
+  tax_returns: TaxReturns;
   tenant_settings: TenantSettings;
   tenant_users: TenantUsers;
   tenants: Tenants;

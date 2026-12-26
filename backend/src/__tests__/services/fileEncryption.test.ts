@@ -26,8 +26,15 @@ import { UploadChangedError, bundleChunks, checkSignedTail, extractBundle, hashB
  */
 
 const OLD_SECRET = randomBytes(32).toString('base64');
-const NEW_SECRET = randomBytes(32).toString('base64');
 const key = uploadKeyFrom(OLD_SECRET);
+// Another key, with another id: an id is one byte, so two random keys share one once in 256 runs,
+// and the error can't then say that another key sealed the file.
+const NEW_SECRET = (() => {
+  for (;;) {
+    const secret = randomBytes(32).toString('base64');
+    if (uploadKeyFrom(secret).keyId !== key.keyId) return secret;
+  }
+})();
 const newKey = uploadKeyFrom(NEW_SECRET);
 const PDF = Buffer.concat([Buffer.from('%PDF-1.7\n'), randomBytes(4096)]);
 

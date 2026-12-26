@@ -27,7 +27,7 @@ type PriceRow = { date: string; close: string; volume: number | null };
  * ledger's sync at that batch on every run. A volume that isn't a whole number bigint holds is
  * written as none, the close kept.
  */
-function priceRow(q: EodQuote): PriceRow | null {
+export function priceRow(q: EodQuote): PriceRow | null {
   if (!isCalendarDate(q.date) || !Number.isFinite(q.close) || q.close <= 0) return null;
   let units: bigint;
   try {

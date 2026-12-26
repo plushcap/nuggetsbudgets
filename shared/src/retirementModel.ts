@@ -442,6 +442,39 @@ export interface RetirementModelCashFlow {
   survivor_percent: number | null;
 }
 
+/** A stock's price over the past year, in cents (which may have a fraction). */
+export interface RetirementModelStockPrice {
+  latest_cents: number;
+  latest_date: string;
+  median_cents: number;
+  average_cents: number;
+  /** How many days had a close, and the first of them. */
+  closes: number;
+  since: string;
+}
+
+/** The household's stock grants as a plan reads them (retirementStock.ts): what is still to vest, and each stock's price. The shares already held are single stocks' (RetirementModelSingleStock). */
+export interface RetirementModelStockGrants {
+  /** The stocks granted, each with its price; null without one. */
+  securities: { uuid: string; ticker: string; name: string; price: RetirementModelStockPrice | null }[];
+  /** The upcoming vests, by day: not the household's yet, so in no balance. */
+  vests: { person_uuid: string; security_uuid: string; vest_date: string; shares: number }[];
+}
+
+/**
+ * One company's stock held directly, or granted: what the plan's fall in its price takes
+ * (retirementStock.ts), and what the market simulation's swings of its own move (retirementOwnStock.ts).
+ */
+export interface RetirementModelSingleStock {
+  uuid: string;
+  ticker: string;
+  name: string;
+  /** The standard deviation of its return, in percent a year, measured from its closes; null without enough of them. */
+  volatility_percent: number | null;
+  /** What each account holds of it, part of its balance. */
+  holdings: { account_uuid: string; value_cents: number }[];
+}
+
 export interface RetirementModel {
   /** The household's today. */
   start_date: string;
@@ -452,6 +485,10 @@ export interface RetirementModel {
   cash_flows: RetirementModelCashFlow[];
   /** The effective settings: the defaults, the base's and the scenario's, merged. */
   settings: RetirementPlanSettings;
+  /** Absent: the household has no stock grants. */
+  stock_grants?: RetirementModelStockGrants | undefined;
+  /** Absent: no single company's stock is held or granted. */
+  single_stocks?: RetirementModelSingleStock[] | undefined;
 }
 
 /** An amount for each treatment an account can have in a projection. */
@@ -540,10 +577,13 @@ export interface ProjectionYear {
   balances: TreatmentCents;
   total_balance_cents: number;
   income: {
+    /** With a layoff's severance. */
     salary_cents: number;
     social_security_cents: number;
     pension_annuity_cents: number;
     other_cents: number;
+    /** The stock grants' vests the plan counts (retirementStock.ts), before tax. Absent: none this year. */
+    stock_vests_cents?: number | undefined;
     total_cents: number;
   };
   /**

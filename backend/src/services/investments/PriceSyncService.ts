@@ -9,6 +9,7 @@ import { createLogger } from '../../utils/logger.js';
 import { publicErrorMessage } from '../../utils/apiError.js';
 import { calendarDateIn } from '../../utils/calendarDate.js';
 import { PriceIngestFailure, PriceIngestService } from './PriceIngestService.js';
+import { PriceHistoryService } from './PriceHistoryService.js';
 import { PortfolioValuationService } from './PortfolioValuationService.js';
 
 const logger = createLogger({ service: 'PriceSyncService' });
@@ -65,7 +66,8 @@ export class PriceSyncService {
   constructor(
     private readonly priceIngest = new PriceIngestService(),
     private readonly valuation = new PortfolioValuationService(),
-    private readonly pool: Pool = appPool
+    private readonly pool: Pool = appPool,
+    private readonly history = new PriceHistoryService()
   ) {}
 
   /**
@@ -299,6 +301,8 @@ export class PriceSyncService {
         if (ing.busy > 0) {
           errors.push(`${t.name}: ${ing.busy} securities' prices were not saved, because another change to them was being saved at the same time; the next run will try again`);
         }
+        // The granted stocks' past year, once: a miss is for the next run, never this ledger's failure.
+        await this.history.fillYear(t.id).catch((err: unknown) => logger.warn({ err, tenantId: t.id }, 'Could not fill the granted stocks’ price history'));
         // A value too large to snapshot is skipped, and logged, without failing the ledger.
         const snapshot = await withTenant(t.id, () => this.valuation.upsertSnapshot(today, method));
         if (snapshot.snapshot_written) snapshots++;

@@ -66,7 +66,8 @@ function lockSplits(parentId: number): Promise<{ id: number; uuid: string }[]> {
  *   - their attachments, what Agent Chat links to them, and their notes (annotations, and the notes field, each on a line of its
  *     own after the parent's). The pages never show a split's, only its parent's;
  *   - their paycheck links, one to a paycheck, unless the parent or a split that stays is linked to
- *     it already. The paycheck's page compares what its deposits add up to with its net pay.
+ *     it already. The paycheck's page compares what its deposits add up to with its net pay;
+ *   - one's link from a tax filing's payment, unless the parent has one: a transaction is one payment.
  * What says how a split was filed goes with it: its description, tags, category, and link to a bill
  * (or that it isn't the bill's payment). The bill it paid would be unpaid again without a word, and
  * on the parent the link would count the other splits' money toward it: so that is a 409
@@ -100,6 +101,11 @@ async function deleteSplits(parentId: number, ids: readonly number[], unlinkBill
                        WHERE k.paycheck_id = d.paycheck_id AND t.id <> ALL (${[...ids]}::int[])
                          AND (t.id = ${parentId} OR t.parent_transaction_id = ${parentId}))
               GROUP BY d.paycheck_id)
+    `.execute(db);
+    await sql`
+      UPDATE tax_payments SET transaction_id = ${parentId}
+       WHERE id = (SELECT min(p.id) FROM tax_payments p WHERE p.transaction_id = ANY (${[...ids]}::int[]))
+         AND NOT EXISTS (SELECT 1 FROM tax_payments k WHERE k.transaction_id = ${parentId})
     `.execute(db);
   });
   await db.deleteFrom('transactions').where('id', 'in', ids).execute();

@@ -50,7 +50,14 @@ import type {
   RetirementTaxMode,
   SpendingAmountBasis,
   SpendingFate,
+  TaxFilingDetail,
+  TaxForm,
+  TaxJurisdiction,
+  TaxLine,
+  TaxPaymentKind,
+  TaxReturnStatus,
 } from '@nuggets/shared';
+import { TAX_LINES } from '@nuggets/shared';
 import { todayLocal } from '../utils/dateUtils';
 
 // ====================================================================
@@ -1009,9 +1016,54 @@ export interface RetirementAssumptionsFormData {
   spending_curve: RetirementSpendingCurve;
   phases: { slow_go_age: string; slow_go_percent: string; no_go_age: string; no_go_percent: string };
   min_ending_balance: number | null;
-  simulation: { paths: string; seed: string; target_success_percent: string };
+  simulation: { paths: string; seed: string; target_success_percent: string; single_stock_swings: boolean };
   /** After a death in the plan: the household's spending, as a percent of what it would have been. */
   survivor_spending_percent: string;
+}
+
+/** What a layoff's next job pays: as much as this one, another amount, or there is none. */
+export type RetirementNextJob = 'same' | 'other' | 'none';
+
+/**
+ * A plan's stock grants and a layoff to try (Job & stock tab). The maps are by person or by stock:
+ * '' for none.
+ */
+export interface RetirementWorkFormData {
+  count: RetirementPlanSettings['stock_grants']['count'];
+  count_until: string;
+  last_days: Record<string, string>;
+  price: RetirementPlanSettings['stock_grants']['price'];
+  own_prices: Record<string, string>;
+  price_drops: Record<string, string>;
+  after_vest: RetirementPlanSettings['stock_grants']['after_vest'];
+  laid_off: boolean;
+  person_uuid: string;
+  last_day: string;
+  severance: number | null;
+  months_without_pay: string;
+  next_job: RetirementNextJob;
+  next_salary: number | null;
+}
+
+/** The form for a plan's effective settings: a box for each person with shares to vest and each stock. */
+export function createRetirementWorkForm({ stock_grants: grants, layoff }: RetirementPlanSettings, vesting: readonly string[], granted: readonly string[], falling: readonly string[], working: readonly string[]): RetirementWorkFormData {
+  const boxes = (uuids: readonly string[], value: (uuid: string) => string | number | undefined) => Object.fromEntries(uuids.map((uuid) => [uuid, String(value(uuid) ?? '')]));
+  return {
+    count: grants.count,
+    count_until: grants.count_until ?? '',
+    last_days: boxes(vesting, (uuid) => grants.last_days[uuid]),
+    price: grants.price,
+    own_prices: boxes(granted, (uuid) => grants.own_prices[uuid]),
+    price_drops: boxes(falling, (uuid) => grants.price_drops[uuid]),
+    after_vest: grants.after_vest,
+    laid_off: layoff.enabled,
+    person_uuid: layoff.person_uuid ?? working[0] ?? '',
+    last_day: layoff.last_day ?? '',
+    severance: Number(layoff.severance) || null,
+    months_without_pay: text(layoff.months_without_pay),
+    next_job: layoff.next_salary === null ? 'same' : Number(layoff.next_salary) === 0 ? 'none' : 'other',
+    next_salary: Number(layoff.next_salary) || null,
+  };
 }
 
 const text = (value: number): string => String(value);
@@ -1056,6 +1108,7 @@ export const createRetirementAssumptionsForm = (settings: RetirementPlanSettings
     paths: text(settings.simulation.paths),
     seed: text(settings.simulation.seed),
     target_success_percent: text(settings.simulation.target_success_percent),
+    single_stock_swings: settings.simulation.single_stock_swings,
   },
   survivor_spending_percent: text(settings.survivor_spending_percent),
 });
@@ -1278,3 +1331,120 @@ export const createDefaultW2Form = (taxYear: string, values: Partial<Pick<W2Form
 export interface DocumentFolderNameFormData {
   name: string;
 }
+
+// ====================================================================
+// Stock grants (RSUs)
+// ====================================================================
+
+/** One vest of a grant's form: its uuid when it is saved already (it keeps what is recorded on it), its day and its shares as typed. */
+export interface StockVestRowFormData {
+  uuid: string | null;
+  vest_date: string;
+  shares: string;
+}
+
+export interface StockGrantFormData {
+  person_uuid: string;
+  employer_uuid: string;
+  security_uuid: string;
+  grant_date: string;
+  grant_number: string;
+  /** Share counts are text, sent as typed: the API reads them exactly. */
+  shares: string;
+  vests: StockVestRowFormData[];
+  notes: string;
+}
+
+export const createDefaultStockVestRow = (vestDate = '', shares = ''): StockVestRowFormData => ({ uuid: null, vest_date: vestDate, shares });
+
+export const createDefaultStockGrantForm = (values: Partial<Pick<StockGrantFormData, 'person_uuid' | 'employer_uuid' | 'security_uuid'>> = {}): StockGrantFormData => ({
+  person_uuid: '',
+  employer_uuid: '',
+  security_uuid: '',
+  grant_date: '',
+  grant_number: '',
+  shares: '',
+  vests: [],
+  notes: '',
+  ...values,
+});
+
+/** What happened when a vest's day came: blank for what isn't known yet, 'none' for no link. */
+export interface StockVestFactsFormData {
+  price_per_share: number | null;
+  shares_withheld: string;
+  paycheck_uuid: string;
+  holding_event_uuid: string;
+}
+
+// ====================================================================
+// Tax filings
+// ====================================================================
+
+/** A year's settings and typed figures. A figure left null is worked out from the ledger's records. */
+export interface TaxFilingFormData {
+  filing_status: TaxFilingDetail['filing']['filing_status'];
+  /** A person's uuid, or 'everyone'. Read only for a single return. */
+  person: string;
+  state: string;
+  /** In percent, as typed; read only for a state whose rules the app doesn't have. */
+  state_rate_percent: string;
+  /** Filers 65 or older: '0', '1' or '2'. */
+  filers_65: string;
+  children: string;
+  notes: string;
+  amounts: Record<TaxLine, number | null>;
+}
+
+export const createDefaultTaxFilingForm = (): TaxFilingFormData => ({
+  filing_status: 'married',
+  person: 'everyone',
+  state: '',
+  state_rate_percent: '',
+  filers_65: '0',
+  children: '0',
+  notes: '',
+  amounts: Object.fromEntries(TAX_LINES.map((line) => [line, null])) as Record<TaxLine, number | null>,
+});
+
+/** A return filed, or its extension. `refund` is never below zero: `outcome` says which way it went. */
+export interface TaxReturnFormData {
+  status: TaxReturnStatus;
+  filed_on: string;
+  adjusted_gross_income: number | null;
+  taxable_income: number | null;
+  total_tax: number | null;
+  total_payments: number | null;
+  outcome: 'refund' | 'owed';
+  refund: number | null;
+}
+
+export const createDefaultTaxReturnForm = (): TaxReturnFormData => ({
+  status: 'filed',
+  filed_on: '',
+  adjusted_gross_income: null,
+  taxable_income: null,
+  total_tax: null,
+  total_payments: null,
+  outcome: 'refund',
+  refund: null,
+});
+
+/** Money sent to a tax office or refunded by it. `transaction` is its uuid, or 'none'. */
+export interface TaxPaymentFormData {
+  jurisdiction: TaxJurisdiction;
+  kind: TaxPaymentKind;
+  paid_on: string;
+  amount: number | null;
+  transaction: string;
+}
+
+export const createDefaultTaxPaymentForm = (today = ''): TaxPaymentFormData => ({ jurisdiction: 'federal', kind: 'estimated', paid_on: today, amount: null, transaction: 'none' });
+
+/** A form to expect that the ledger's records don't show. */
+export interface TaxFormFormData {
+  form: TaxForm;
+  issuer: string;
+}
+
+export const createDefaultTaxFormForm = (): TaxFormFormData => ({ form: '1099-MISC', issuer: '' });

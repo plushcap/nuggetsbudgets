@@ -5,6 +5,7 @@ import { ResponsiveLine, type LineCustomSvgLayerProps } from '@nivo/line';
 import {
   DEFAULT_RETIREMENT_SETTINGS,
   RETIREMENT_RETURN_RISK,
+  ownSwingStocks,
   SIMULATION_METHOD_TEXT,
   SIMULATION_NOISE_PATHS,
   SIMULATION_NOISE_POINTS,
@@ -212,6 +213,19 @@ export const riskText = (): string => {
   return `Volatility a year: stock ${v.stock}%, bonds ${v.bond}%, cash ${v.cash}%. Correlations: stock and bonds ${c.stock_bond}, stock and cash ${c.stock_cash}, bonds and cash ${c.bond_cash}.`;
 };
 
+/** The single stocks the simulation gives swings of their own, as sentences; null with none. */
+export function ownSwingText(model: RetirementModel): string | null {
+  const stocks = ownSwingStocks(model);
+  if (stocks.length === 0) return null;
+  return stocks
+    .map((stock) => {
+      const size = stock.share > 0 ? `${stock.ticker} is ${Math.round(stock.share * 100)}% of the plan’s savings` : `The plan keeps the ${stock.ticker} shares that vest`;
+      const volatility = stock.measured ? `${stock.volatility_percent}% a year by its own prices` : `taken as ${stock.volatility_percent}% a year, without enough prices to measure it`;
+      return `${size}, so it also swings by itself: its volatility is ${volatility}.`;
+    })
+    .join(' ');
+}
+
 interface SimulationMethodProps {
   model: RetirementModel;
   /** The plan shown: the base, or a scenario of it. */
@@ -247,6 +261,7 @@ export const SimulationMethod: React.FC<SimulationMethodProps> = ({ model, plan,
   const update = useUpdateRetirementPlanMutation();
   const { paths, seed } = model.settings.simulation;
   const isScenario = plan.uuid !== base.uuid;
+  const ownSwings = ownSwingText(model);
   const ownSeed = isScenario && objectOf(plan.settings.simulation)['seed'] !== undefined;
 
   const runAgain = async () => {
@@ -285,6 +300,11 @@ export const SimulationMethod: React.FC<SimulationMethodProps> = ({ model, plan,
           {riskText()} {paths.toLocaleString('en-US')} paths, seed {seed}. Run again draws new markets. Differences under about {SIMULATION_NOISE_POINTS} points are noise at{' '}
           {SIMULATION_NOISE_PATHS.toLocaleString('en-US')} paths: runs with other seeds can differ by that much.
         </Text>
+        {ownSwings && (
+          <Text as="span" className="block" size="2">
+            {ownSwings} Turn this off under Market risk on the Assumptions tab.
+          </Text>
+        )}
         <Text as="span" className="block" size="2">
           {isScenario
             ? `Run again sets the seed of the base plan, ${base.name}, which its scenarios share, so this scenario and the base are compared on the same markets.${ownSeed ? ' This scenario’s own seed is cleared, so it takes the new one too.' : ''}`

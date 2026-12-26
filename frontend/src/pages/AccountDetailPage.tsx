@@ -43,6 +43,7 @@ import { INVESTMENT_RECONCILIATION_PATH, bankTotalIncludesHoldings } from '../ut
 import { formatCalendarDate, formatInstantDate, MONTH_DAY, mediumDate } from '../utils/dateUtils';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
 import { EMPTY_LIST } from '../utils/emptyList';
+import ExternalSiteLink from '../components/ExternalSiteLink';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -674,6 +675,9 @@ const AccountDetailPage: React.FC = () => {
               </DropdownMenu.Trigger>
               <DropdownMenu.Content align="end" sideOffset={6}>
                 <DropdownMenu.Item onSelect={() => navigate(`/accounts/edit/${account.uuid}`)}>Edit account</DropdownMenu.Item>
+                {!account.statements_url && (
+                  <DropdownMenu.Item onSelect={() => navigate(`/accounts/edit/${account.uuid}`)}>Add a statements link</DropdownMenu.Item>
+                )}
                 {connected && (
                   <DropdownMenu.Item onSelect={() => void handleSyncAccount()} disabled={syncMutation.isPending}>
                     {syncMutation.isPending ? 'Syncing…' : 'Sync transactions'}
@@ -692,6 +696,7 @@ const AccountDetailPage: React.FC = () => {
                 )}
               </DropdownMenu.Content>
             </DropdownMenu.Root>
+            <ExternalSiteLink url={account.statements_url} label="Statements" describedAs={`${account.name}: statements`} />
             <Button size="3" variant="soft" color="gray" onClick={() => setAdjustBalanceOpen(true)}>
               Adjust balance
             </Button>

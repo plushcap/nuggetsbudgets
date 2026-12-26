@@ -1,12 +1,12 @@
 import { householdRetirementMonthIndex, maxSustainableSpending, projectRetirement, spendingReportRow, type ProjectionOptions } from './retirementEngine.js';
 import type { ProjectionYear, RetirementModel, SustainableSpending } from './retirementModel.js';
+import { marketPaths, ownSwingStocks, realMeans, type OwnSwingStock } from './retirementOwnStock.js';
 import {
   SIMULATION_PATHS_MAX,
   SIMULATION_PATHS_MIN,
   SIMULATION_SEED_MAX,
   SIMULATION_TARGET_MAX,
   SIMULATION_TARGET_MIN,
-  settingsReturns,
 } from './retirementSettings.js';
 
 /**
@@ -32,6 +32,7 @@ import {
  *   e^{σ²} = (1 + √(1 + 4v²/(1 + g)²)) / 2.
  * - **Correlated** through the classes' correlation matrix, applied to the normals (the log
  *   returns) by its Cholesky factor.
+ * - **A single stock held in size** swings by itself on top of the stock class (retirementOwnStock.ts).
  * - **The first, part year** draws for its months (μt, σ√t, t = months / 12), handed to the
  *   engine as the annual rate the engine compounds for those months.
  * - **Inflation is fixed** at the plan's rate: only returns vary. The volatilities are of nominal
@@ -104,6 +105,7 @@ export const SIMULATION_METHOD_TEXT =
   'A Monte Carlo simulation: the plan is projected once on each of many market paths. Each year of a path draws a real return for stock, bonds and cash at random, ' +
   'lognormal and correlated, centred so each class’s median return is the return set’s and spread by each class’s volatility. ' +
   'An account holding a mix is kept at its mix each year, so its median grows a little faster than the steady-returns line (about a quarter of a point a year for 60/40 stock and bonds): the classes don’t fall together. ' +
+  'One company’s stock that is a large part of the savings also gets swings of its own, sized from its own prices. ' +
   'Inflation, spending and income stay as planned; only returns vary. ' +
   'The draws come from a seed, so the same seed gives the same run; results vary with each run and over time. The spending supported is solved on the same paths.';
 
@@ -178,6 +180,8 @@ export interface RetirementSimulation {
   confidence_spending: SustainableSpending | null;
   /** The return model: the real geometric means each class's draws are centred on, and the risk used. */
   returns: { real_geometric_percent: { stock: number; bond: number; cash: number }; risk: RetirementReturnRisk };
+  /** The single stocks given swings of their own beyond the market's, the largest first (retirementOwnStock.ts). */
+  own_swing_stocks: OwnSwingStock[];
 }
 
 // ---------------------------------------------------------------------------
@@ -288,14 +292,6 @@ export function lognormalSigma(g: number, volatility: number): number {
   const m = 1 + g;
   const u = (1 + Math.sqrt(1 + (4 * volatility * volatility) / (m * m))) / 2;
   return Math.sqrt(Math.log(u));
-}
-
-/** The classes' real geometric means, as fractions: the return set's nominal returns at the plan's inflation. */
-function realMeans(model: RetirementModel): { stock: number; bond: number; cash: number } {
-  const returns = settingsReturns(model.settings);
-  const i = model.settings.inflation_percent / 100;
-  const real = (nominalPercent: number) => (1 + nominalPercent / 100) / (1 + i) - 1;
-  return { stock: real(returns.stock_percent), bond: real(returns.bond_percent), cash: real(returns.cash_percent) };
 }
 
 /** `paths` × `years` real returns per class, path by path (index path × years + year); a path's years are its own stream's (createPathRandom). */
@@ -415,12 +411,7 @@ export function simulateRetirement(input: RetirementModel, options: SimulationOp
   const deterministic = projectRetirement(model);
   const years = deterministic.years.length;
   const calendar = deterministic.years.map((y) => y.year);
-  const returns = simulateReturns(means, risk, { paths, years, seed, firstYearMonths: deterministic.years[0]?.months ?? 12 });
-  const pathOf = (p: number): NonNullable<ProjectionOptions['returns_path']> => ({
-    stock: returns.stock.subarray(p * years, (p + 1) * years),
-    bond: returns.bond.subarray(p * years, (p + 1) * years),
-    cash: returns.cash.subarray(p * years, (p + 1) * years),
-  });
+  const pathOf = marketPaths(model, risk, { paths, years, seed, firstYearMonths: deterministic.years[0]?.months ?? 12 });
 
   const first = model.people.find((person) => person.in_plan);
   const balances = new Float64Array(paths * years);
@@ -506,8 +497,12 @@ export function simulateRetirement(input: RetirementModel, options: SimulationOp
       real_geometric_percent: { stock: means.stock * 100, bond: means.bond * 100, cash: means.cash * 100 },
       risk,
     },
+    own_swing_stocks: ownSwingStocks(model),
   };
 }
+
+/** The share of the model's markets it holds in, 0 to 1, without the rest of a run's answer. */
+export const successRate = (model: RetirementModel): number => simulateRetirement(model, { solve_spending: false }).success_rate;
 
 /**
  * The most spending at which at least `target` percent of the paths succeed: the scale searched as

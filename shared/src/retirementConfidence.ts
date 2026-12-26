@@ -1,8 +1,9 @@
 import { addMonthsToDay, monthIndexOf } from './retirementDates.js';
-import { earliestRetirement, personWorks, projectRetirement, type ProjectionOptions } from './retirementEngine.js';
+import { earliestRetirement, personWorks, projectRetirement } from './retirementEngine.js';
 import type { EarliestRetirement, RetirementModel, RetirementModelPerson } from './retirementModel.js';
-import { SIMULATION_PATHS_MIN, SIMULATION_TARGET_MAX, SIMULATION_TARGET_MIN, settingsReturns } from './retirementSettings.js';
-import { RETIREMENT_RETURN_RISK, collapseSpending, simulateReturns, type RetirementReturnRisk } from './retirementSimulation.js';
+import { marketPaths } from './retirementOwnStock.js';
+import { SIMULATION_PATHS_MIN, SIMULATION_TARGET_MAX, SIMULATION_TARGET_MIN } from './retirementSettings.js';
+import { RETIREMENT_RETURN_RISK, collapseSpending, type RetirementReturnRisk } from './retirementSimulation.js';
 import { deathMonthIndex } from './retirementSocialSecurity.js';
 import { SIMULATION_WORK_BUDGET, simulationPathWork } from './retirementLimits.js';
 
@@ -16,7 +17,7 @@ import { SIMULATION_WORK_BUDGET, simulationPathWork } from './retirementLimits.j
  * - **Both retire (joint):** with two or more working people, the earliest month at which all of
  *   them retire together, the same month: the household's date.
  *
- * The method: the market paths are drawn once (simulateReturns, the plan's seed) and every
+ * The method: the market paths are drawn once (marketPaths, the plan's seed) and every
  * candidate month is judged on the same paths (common random numbers), so the answer moves only
  * with the month. A candidate passes when at least the target share of paths succeeds (each run
  * stopping at its first shortfall, and the count stopping once the outcome is certain). The month
@@ -167,25 +168,14 @@ export interface PathJudge {
 }
 
 /**
- * The paths a model's variants are judged on: the plan's seed, its return set's real returns and
+ * The paths a model's variants are judged on (marketPaths): the plan's seed, its return set's real returns and
  * `risk`, `paths` of them (the seed's first ones: the same markets as its simulation's). The
  * variants must keep the model's horizon (its people's planning and death ages).
  */
 export function pathJudge(model: RetirementModel, paths: number, seed: number, risk: RetirementReturnRisk): PathJudge {
   const base = projectRetirement(model);
   const years = base.years.length;
-  const returnsOf = settingsReturns(model.settings);
-  const real = (nominal: number) => (1 + nominal / 100) / (1 + model.settings.inflation_percent / 100) - 1;
-  const returns = simulateReturns(
-    { stock: real(returnsOf.stock_percent), bond: real(returnsOf.bond_percent), cash: real(returnsOf.cash_percent) },
-    risk,
-    { paths, years, seed, firstYearMonths: base.years[0]?.months ?? 12 },
-  );
-  const pathOf = (p: number): NonNullable<ProjectionOptions['returns_path']> => ({
-    stock: returns.stock.subarray(p * years, (p + 1) * years),
-    bond: returns.bond.subarray(p * years, (p + 1) * years),
-    cash: returns.cash.subarray(p * years, (p + 1) * years),
-  });
+  const pathOf = marketPaths(model, risk, { paths, years, seed, firstYearMonths: base.years[0]?.months ?? 12 });
   const succeedsOn = (variant: RetirementModel, p: number): boolean => projectRetirement(variant, { stop_at_shortfall: true, returns_path: pathOf(p) }).summary.success;
   return {
     paths,

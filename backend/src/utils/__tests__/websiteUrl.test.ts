@@ -33,6 +33,9 @@ describe('websiteUrlProblem', () => {
   it('refuses something that is not an address, or too long', () => {
     expect(websiteUrlProblem('not a url at all').problem).toBe('This isn’t a website address.');
     expect(websiteUrlProblem(`https://example.com/${'a'.repeat(2048)}`).problem).toMatch(/up to 2048/);
+    // Short enough as typed, but not once it is the address that gets stored.
+    expect(websiteUrlProblem(`example.com/${'a'.repeat(2030)}`).problem).toMatch(/up to 2048/);
+    expect(websiteUrlProblem(`https://example.com/?q=${'é'.repeat(1000)}`).problem).toMatch(/up to 2048/);
   });
 
   it('gives a link only for a stored value that is a website', () => {

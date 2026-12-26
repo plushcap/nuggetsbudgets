@@ -30,6 +30,8 @@ Read `warnings` and `assumed`, and tell the user which ones could change the ans
 - **Spending that is too low** (`SPENDING_UNDERSTATED`): unreviewed transactions or archived items are left out. Also check large `one_offs` and items with `short_history`.
 - **Contributions over the legal limit** (`CONTRIBUTION_CAPPED`): the plan uses the lower amount.
 - **Old facts**: the `_as_of` dates on mixes and tax splits, and the date on any Social Security statement. Ask for a new statement after a year.
+- **Shares still to vest** (`settings.stock_grants.count`): `none` unless the user chose otherwise, because unvested shares can be lost with the job. Say which way the answer you give counts them. To compare, use a scenario that sets the other.
+- **One stock that is a large part of the savings** (`own_swing_stocks` in the simulation): it swings by itself, which lowers the chance. Tell the user how much of the plan rests on it.
 - **A benefit nobody entered**: no Social Security amount usually means missing, not zero.
 
 An input that is wrong matters more than any what-if. Offer to fix it first.
@@ -40,7 +42,7 @@ Never change the base plan to answer a question.
 
 1. Check whether a scenario for this already exists.
 2. `create_retirement_plan` with `parent_plan_uuid` set to the base plan. Use a clear name, such as "Retire at 60". This needs level 3 and adds something the user will see, so tell them.
-3. Change one thing, on the scenario's uuid: `set_retirement_plan_person` for ages and pay, `set_retirement_spending_fate` for a budget item, `create_retirement_cash_flow` for a one-time or recurring amount, `set_retirement_account_settings` for contributions, or `update_retirement_plan` for the assumptions. Send only the fields that change.
+3. Change one thing, on the scenario's uuid: `set_retirement_plan_person` for ages and pay, `set_retirement_spending_fate` for a budget item, `create_retirement_cash_flow` for a one-time or recurring amount, `set_retirement_account_settings` for contributions, or `update_retirement_plan` for the assumptions, a layoff (`layoff`), or a fall in a stock's price (`stock_grants.price_drops`). Send only the fields that change.
 4. Run the projection for the base and the scenario with `simulate: true` and the same `seed`, and compare the same fields.
 5. `success_rate` is a share from 0 to 1, and `noise_points` is in percentage points. Multiply the difference in success by 100, and if it is within `noise_points`, say there is no real difference.
 

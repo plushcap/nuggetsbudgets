@@ -82,6 +82,8 @@ import {
   type CashFlowRow,
 } from './RetirementPlanService.js';
 import { accountReading, planAccountInclusion, readSplit } from './accountReading.js';
+import { grantedSecurities, planStockGrants } from '../stockGrants/planStockGrants.js';
+import { planSingleStocks } from '../stockGrants/planSingleStocks.js';
 import { accountHoldings, chooseAllocation, storedMix, type AccountHoldings } from '../investments/AccountAllocationService.js';
 
 const logger = createLogger({ service: 'RetirementModelService' });
@@ -513,7 +515,7 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
 
   // Accounts.
   const balances = await accountBalanceService.tryGetBalances(accounts.map((a) => a.id));
-  const { priced: holdings } = await accountHoldings(accounts.map((a) => a.id));
+  const { priced: holdings, securities: heldSecurities } = await accountHoldings(accounts.map((a) => a.id));
   const accountRowOf = new Map(merged.accounts.map((r) => [r.account_uuid, r]));
   const modelAccounts: RetirementModelAccount[] = [];
   const accountsMeta: RetirementModelAnswer['accounts'] = [];
@@ -771,6 +773,10 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
         .map((f) => ({ base_cash_flow_uuid: f.overrides_cash_flow_uuid as string, exclusion_uuid: f.uuid }))
     : [];
 
+  const accountUuids = new Map(accounts.map((a) => [a.id, a.uuid]));
+  const granted = await grantedSecurities();
+  const stockGrants = await planStockGrants(today, granted);
+  const singleStocks = await planSingleStocks(today, granted, accountUuids, heldSecurities);
   const model: RetirementModel = {
     start_date: today,
     people: modelPeople,
@@ -778,6 +784,8 @@ export async function buildRetirementModel(planUuid: string): Promise<Retirement
     spending: modelSpending,
     cash_flows: modelFlows,
     settings,
+    ...(stockGrants && { stock_grants: stockGrants }),
+    ...(singleStocks.length > 0 && { single_stocks: singleStocks }),
   };
   // What the model itself may not mean (a death age already passed, a pension that stops at a death,
   // a surplus with nowhere to go) runs the projection once, in the routes' worker: not for a plan past

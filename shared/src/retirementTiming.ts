@@ -2,7 +2,7 @@ import { monthIndexOf } from './retirementDates.js';
 import type { RetirementMilestone, RetirementModel, RetirementModelCashFlow, RetirementModelPerson } from './retirementModel.js';
 import { DEFAULT_RETIREMENT_SETTINGS, type RetirementPlanSettings } from './retirementSettings.js';
 import type { EarningsYear } from './socialSecurityEarnings.js';
-import { hasWages } from './retirementWork.js';
+import { hasWages, jobChangeOf, type JobChange } from './retirementWork.js';
 
 /**
  * When things happen in a projection: each person's retirement and death, the household's
@@ -163,7 +163,7 @@ export function partTimeEarnings(model: PlanOfPerson, person: RetirementModelPer
   return out;
 }
 
-/** A person with their part-time pay attached, as their earnings record reads them. */
-export function withPartTimeEarnings<P extends RetirementModelPerson>(model: PlanOfPerson, person: P, override?: TimingOverride | null): P & { part_time_earnings: EarningsYear[] } {
-  return { ...person, part_time_earnings: partTimeEarnings(model, person, override) };
+/** A person with their part-time pay, and the plan's layoff of them, attached, as their earnings record reads them. */
+export function withPartTimeEarnings<P extends RetirementModelPerson>(model: PlanOfPerson, person: P, override?: TimingOverride | null): P & { part_time_earnings: EarningsYear[]; job_change: JobChange | null } {
+  return { ...person, part_time_earnings: partTimeEarnings(model, person, override), job_change: jobChangeOf(model.settings, person.uuid) };
 }

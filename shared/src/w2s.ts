@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { attachmentResponseSchema } from './attachments.js';
-import { moneyInput, queryInt, queryPage, queryUuid } from './primitives.js';
+import { centsInput, optionalText, queryInt, queryPage, queryUuid } from './primitives.js';
 import { instant, nullableResponseAmount, responseAmount, responseCount } from './responses.js';
 
 /**
@@ -118,14 +118,6 @@ export const einInput = z
   .regex(/^(?:[0-9]{2}-?[0-9]{7})?$/, EIN_MESSAGE)
   .transform((ein) => (ein === '' ? null : `${ein.replace('-', '').slice(0, 2)}-${ein.replace('-', '').slice(2)}`));
 
-/** Text the employer printed that may be left blank: trimmed, empty is none (null). */
-const optionalText = (max: number, message: string) =>
-  z
-    .string()
-    .trim()
-    .max(max, message)
-    .transform((text) => (text === '' ? null : text));
-
 /** Notes: trimmed, blank is none (null). */
 const notesText = optionalText(1000, 'Notes must be 1000 characters or fewer.').nullable();
 
@@ -135,8 +127,7 @@ const notesText = optionalText(1000, 'Notes must be 1000 characters or fewer.').
  * only what they name (NaN is neither negative nor over 2 decimals).
  */
 const boxAmount = (what: string) =>
-  moneyInput(`${what} must be a number with at most 2 decimals.`)
-    .refine((value) => !/\.\d{3,}$/.test(String(value).trim()), `${what} must be a number with at most 2 decimals.`)
+  centsInput(`${what} must be a number with at most 2 decimals.`)
     .refine((value) => !(Number(value) < 0), `${what} is never negative: enter it as the W-2 prints it.`);
 
 /** Box 12: a code and its amount. */

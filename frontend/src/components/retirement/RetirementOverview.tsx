@@ -35,12 +35,13 @@ import { readStoredJson, writeStoredJson } from '../../utils/storage';
 import { BurnDownChart, IncomeSpendingChart, balanceSeries, type YearMarker } from './RetirementCharts';
 import { useRetirementProjection, useRetirementSimulation, useRetirementSolved, useRetirementConfidence, useRetirementWays } from './useRetirementProjection';
 import { SimulationFanChart, SimulationMethod } from './RetirementSimulation';
+import StockGrantsAnswer from './StockGrantsAnswer';
 import RetirementGlossary from './RetirementGlossary';
 import ScenarioComparisonTable from './ScenarioComparisonTable';
 import { RetryButton } from './WorkerFailure';
 import { DOLLAR_BASES, byYearInDollars, dollarsFileTag, dollarsNote, dollarsText, planStartYear, type DollarBasis } from './retirementDollars';
 import { TREATMENT_SHORT, addMonthsToDay, csvWholeAmount, percentText, projectedMoney } from './retirementText';
-import { keyYears, planHolds, tabWords, thingsToCheck } from './overviewFigures';
+import { firstRetiredYear, keyYears, planHolds, tabWords, thingsToCheck } from './overviewFigures';
 import { OverviewBand, PlanGapSection, ThingsToCheck, type Way } from './OverviewParts';
 import { usePlanChanges } from './planChanges';
 import type { RetirementTab, RetirementTabProps } from './types';
@@ -105,6 +106,7 @@ const CSV_COLUMNS: CsvColumn<ProjectionYear>[] = [
   { name: 'social_security', value: money((y) => y.income.social_security_cents) },
   { name: 'pension_annuity', value: money((y) => y.income.pension_annuity_cents) },
   { name: 'other_income', value: money((y) => y.income.other_cents) },
+  { name: 'stock_vests', value: money((y) => y.income.stock_vests_cents ?? 0) },
   { name: 'income_total', value: money((y) => y.income.total_cents) },
   { name: 'spending_essential', value: money((y) => y.spending.essential_cents) },
   { name: 'spending_optional', value: money((y) => y.spending.optional_cents) },
@@ -363,7 +365,7 @@ const YearTable: React.FC<YearTableProps> = (props) => {
   const agesLabel = 'Ages';
   const figures = allYears.some((y) => y.shortfall_cents > 0) ? [...YEAR_FIGURES, SHORT_FIGURE] : YEAR_FIGURES;
   // The first year of retirement, tinted: where the table turns from saving to drawing.
-  const firstRetired = allYears.find((y) => y.income.salary_cents === 0 && y.withdrawals_total_cents > 0)?.year;
+  const firstRetired = firstRetiredYear(allYears)?.year;
   const options = yearExtraColumns(allYears);
   const extra = options.filter((o) => chosen.includes(o.key));
   const actions = (
@@ -713,6 +715,8 @@ const RetirementOverview: React.FC<RetirementTabProps> = (props) => {
           onUseEarliest={(way: Way) => void changes.apply(way.change, 'Retirement ages saved to this plan')}
         />
       )}
+
+      <StockGrantsAnswer model={answer.model} run={run} settingsHref={tabHref('work')} />
 
       <ThingsToCheck items={checks} tabHref={tabHref} />
 

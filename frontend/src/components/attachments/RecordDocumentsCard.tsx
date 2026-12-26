@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import { Button, Flex, Select, Text } from '@radix-ui/themes';
 import { Library } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { DOCUMENT_DEFAULT_FOLDER_KEYS } from '@nuggets/shared';
 import {
   useDeleteDocumentMutation,
   useDocumentFoldersQuery,
@@ -12,7 +11,7 @@ import {
 } from '../../hooks/queries';
 import type { UseConfirmationReturn } from '../../hooks/useConfirmation';
 import type { Attachment, RecordDocumentKind } from '../../services/api';
-import { folderByKey, folderTree, TOP_FOLDER } from '../../utils/documentFolders';
+import { folderTree, TOP_FOLDER } from '../../utils/documentFolders';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
@@ -23,6 +22,9 @@ import AddFromLibraryDialog from './AddFromLibraryDialog';
 const PDF_OR_PICTURE = ['.pdf', '.jpg', '.jpeg', '.png'];
 /** Receipts and statements are often spreadsheets or Word files too. */
 const ANY_DOCUMENT = [...PDF_OR_PICTURE, '.xls', '.xlsx', '.doc', '.docx'];
+
+/** The picker's value for the folder the upload makes. */
+const NEW_FOLDER = 'new';
 
 /** Each kind's card: its title, what to drop on it, and the extensions it takes (with their dot). */
 const CARDS: Record<RecordDocumentKind, { title: string; description: string; extensions: readonly string[] }> = {
@@ -36,6 +38,9 @@ const CARDS: Record<RecordDocumentKind, { title: string; description: string; ex
   },
   loan: { title: 'Documents', description: 'Drop the loan agreement or a statement here.', extensions: ANY_DOCUMENT },
   w2: { title: 'Documents', description: 'Drop the W-2 here: its PDF, or a photo of it.', extensions: PDF_OR_PICTURE },
+  stock_grant: { title: 'Documents', description: 'Drop the grant’s statement or agreement here.', extensions: ANY_DOCUMENT },
+  stock_vest: { title: 'Documents', description: 'Drop the vest’s confirmation here.', extensions: ANY_DOCUMENT },
+  tax_filing: { title: 'Documents', description: 'Drop the return, a 1099 or another tax form here.', extensions: ANY_DOCUMENT },
 };
 
 interface RecordDocumentsCardProps {
@@ -48,7 +53,7 @@ interface RecordDocumentsCardProps {
 /**
  * The one card a record's page has for its documents (a transaction's receipts, an account's
  * statements, a budget item's receipts with its transactions', a paycheck's stub, a W-2, a loan's agreement): dropped on the card or picked, into a folder of the
- * documents library (the record's kind's folder unless another is chosen), or picked from the
+ * documents library (the record's default one unless another is chosen), or picked from the
  * library; opened; taken off the record (it stays in the library); or deleted everywhere. Each
  * change is toasted. It reads the record's documents itself; a list that didn't load shows in the
  * card, with a retry, not as a toast.
@@ -65,15 +70,16 @@ const RecordCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, conf
   const remove = useDeleteDocumentMutation();
   const foldersQuery = useDocumentFoldersQuery({ meta: { suppressErrorToast: true } });
   const tree = useMemo(() => folderTree(foldersQuery.data?.folders ?? []), [foldersQuery.data]);
-  const defaultFolder = folderByKey(foldersQuery.data?.folders ?? [], DOCUMENT_DEFAULT_FOLDER_KEYS[kind]);
-  // Undefined until someone picks one: the server's default (the kind's folder) until then.
+  const byDefault = documents.data?.upload_folder;
+  const newFolder = byDefault?.new_folder_name ?? null;
+  // Undefined until someone picks one: the server's default until then, which may be a folder the upload makes.
   const [picked, setPicked] = useState<string | undefined>(undefined);
   const [libraryOpen, setLibraryOpen] = useState(false);
-  const shown = picked ?? defaultFolder?.uuid ?? TOP_FOLDER;
+  const shown = picked ?? (newFolder === null ? (byDefault?.folder_uuid ?? TOP_FOLDER) : NEW_FOLDER);
 
   const send = async (files: File[]) => {
     try {
-      await upload.mutateAsync({ kind, uuid: recordUuid, files, folder: picked === undefined ? undefined : picked === TOP_FOLDER ? null : picked });
+      await upload.mutateAsync({ kind, uuid: recordUuid, files, folder: picked === undefined || picked === NEW_FOLDER ? undefined : picked === TOP_FOLDER ? null : picked });
       toast.success(files.length === 1 ? '1 file uploaded' : `${files.length} files uploaded`);
     } catch (error) {
       logger.error({ err: error, kind, recordUuid }, 'Failed to upload documents');
@@ -138,14 +144,22 @@ const RecordCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, conf
           </Button>
         }
         toolbar={
-          foldersQuery.data ? (
+          foldersQuery.data && byDefault ? (
             <Flex align="center" gap="2" pb="2">
               <Text as="label" htmlFor={folderId} size="1" color="gray" className="whitespace-nowrap">
                 Uploads go to
               </Text>
-              <Select.Root size="1" value={shown} onValueChange={setPicked}>
-                <Select.Trigger id={folderId} variant="ghost" />
+              <Select.Root size="1" value={shown} onValueChange={(value) => setPicked(value === NEW_FOLDER ? undefined : value)}>
+                {/* A long folder path is cut to the card's width. */}
+                <Flex minWidth="0">
+                  <Select.Trigger id={folderId} variant="ghost" className="box-border! max-w-full" />
+                </Flex>
                 <Select.Content>
+                  {newFolder !== null && (
+                    <Select.Item value={NEW_FOLDER}>
+                      {[tree.find((node) => node.folder.uuid === byDefault.folder_uuid)?.path, newFolder].filter(Boolean).join(' › ')} (new folder)
+                    </Select.Item>
+                  )}
                   <Select.Item value={TOP_FOLDER}>Documents (no folder)</Select.Item>
                   {tree.map((node) => (
                     <Select.Item key={node.folder.uuid} value={node.folder.uuid}>

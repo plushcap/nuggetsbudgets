@@ -234,6 +234,9 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['* /api/paycheck-categories/*', 'member'], // reading the tree; its changes are above
   ['* /api/paycheck-category-rules/*', 'member'], // an import makes them
   ['* /api/w2s/*', 'member'], // W-2s' boxes: shared household data, as paychecks are
+  ['* /api/stock-grants/*', 'member'], // stock grants and their vests, as W-2s are
+  ['* /api/stock-vests/*', 'member'],
+  ['* /api/tax-filings/*', 'member'], // tax filings: shared household data, as W-2s are
   ['* /api/pay-years/*', 'member'], // a person's year of pay, read and closed by any member; reopening is above
   ['* /api/notifications/*', 'member'],
   ['* /api/export/*', 'member'],
