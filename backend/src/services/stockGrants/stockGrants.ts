@@ -464,12 +464,14 @@ interface StoredVest {
   state: VestState;
 }
 
+/** A grant's vests, locked to change them: deleting a paycheck or an event takes its link off a vest without the grant's lock. */
 async function storedVests(grantId: number): Promise<StoredVest[]> {
   const rows = await getDb()
     .selectFrom('stock_vests')
     .select(['id', 'uuid', 'vest_date', 'shares', 'price_per_share', 'shares_withheld', 'forfeited_on', 'paycheck_id', 'holding_event_id'])
     .where('grant_id', '=', grantId)
     .orderBy('id')
+    .forUpdate()
     .execute();
   return rows.map((row) => ({
     id: row.id,
@@ -711,7 +713,8 @@ export async function splitUpcomingVests(securityId: number, date: string, numer
       await getDb().updateTable('stock_vests').set({ shares: shareText(next) }).where('id', '=', vest.id).execute();
     }
     if (vests.length === 0 && added === 0n) continue;
-    const total = shares(grant.shares) + added;
+    const split = shares(grant.shares) + added;
+    const total = split > 0n ? split : 1n;
     assertFits(total, SHARES, 'A grant\'s shares after the split');
     await getDb().updateTable('stock_grants').set({ shares: shareText(total) }).where('id', '=', grant.id).execute();
     changed += vests.length;

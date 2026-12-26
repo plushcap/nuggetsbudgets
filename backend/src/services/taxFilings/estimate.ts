@@ -25,6 +25,9 @@ import { recordedLines, vestsOutsidePay, type VestOutsidePay } from './records.j
 /** The lines a year not begun takes from the filing before it. Not sales: a gain isn't a habit. */
 const CARRIED: readonly TaxLine[] = ['interest', 'dividends', 'qualified_dividends', 'mortgage_interest', 'property_taxes', 'charitable_gifts', 'other_itemized'];
 
+/** The year's last estimated payment is due January 15 of the next, or a few days on over a weekend and a holiday. */
+const LAST_ESTIMATED_DAY = '01-18';
+
 type Line = { cents: number; source: TaxEstimateLine['source']; insteadOf: number | null };
 
 interface YearInputs {
@@ -180,6 +183,9 @@ function inputFor({ filing, jobs, lines, statePaid }: Pick<YearInputs, 'filing' 
   const known = (line: TaxLine): number | null => (lines[line].source === 'none' ? null : lines[line].cents);
   const paid = (jurisdiction: 'federal' | 'state', kind: 'estimated' | 'extension'): number =>
     sum(filing.payments.filter((payment) => payment.jurisdiction === jurisdiction && payment.kind === kind).map((payment) => payment.cents));
+  const onTime = sum(
+    filing.payments.filter((payment) => payment.jurisdiction === 'federal' && payment.kind === 'estimated' && payment.paid_on <= `${filing.tax_year + 1}-${LAST_ESTIMATED_DAY}`).map((payment) => payment.cents),
+  );
   return {
     year: filing.tax_year,
     status: filing.filing_status,
@@ -206,8 +212,8 @@ function inputFor({ filing, jobs, lines, statePaid }: Pick<YearInputs, 'filing' 
     federal_withheld: sum(jobs.map((job) => job.federalWithheld)) + amount('other_federal_withheld'),
     state_withheld: sum(jobs.map((job) => job.stateWithheld)) + amount('other_state_withheld'),
     // Paid before the return: not the balance sent with it, nor a refund.
-    federal_payments: paid('federal', 'estimated'),
-    federal_late_payments: paid('federal', 'extension'),
+    federal_payments: onTime,
+    federal_late_payments: paid('federal', 'estimated') - onTime + paid('federal', 'extension'),
     state_payments: paid('state', 'estimated') + paid('state', 'extension'),
     state_paid_in_year: statePaid,
     prior_year_tax: known('prior_year_tax'),

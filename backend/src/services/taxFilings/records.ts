@@ -1,6 +1,7 @@
 import { sql } from 'kysely';
 import { accountType, isTaxAdvantaged, loanKind, loanTermsOf, loanYears, paycheckCountsAs, projectLoan, type TaxForm } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
+import { addDays } from '../../utils/calendarDate.js';
 import { PER_SHARE, SHARES, numericUnits, shareValueToCents } from '../../utils/decimal.js';
 import { numericToCents, toCents } from '../../utils/money.js';
 import { countedDividends } from '../dividends/dividendYear.js';
@@ -73,8 +74,35 @@ export async function recordedLines(year: number, today: string): Promise<Record
   return { ...(await investmentLines(year)), ...(interest === undefined ? {} : { mortgage_interest: interest }) };
 }
 
-/** How long before and after a vest the paystub that pays it is dated; one entered ahead of a vest to come is dated on its day or after. */
+/** How long before and after a vest the paystub that pays it is dated. */
 const VEST_STUB_DAYS = { before: 7, after: 45 };
+/** Vests this close together may be paid by one paystub. */
+const SAME_STUB_DAYS = 7;
+
+/** A vest day of one job, and the days its paystubs of vest pay that name no vest are dated. */
+interface JobVests {
+  vestDays: ReadonlySet<string>;
+  /** Those with a vest that names its paystub. */
+  linkedDays: ReadonlySet<string>;
+  stubDays: readonly string[];
+}
+
+/**
+ * The vest days of a job that a paystub on file pays: those linked to one, and for each other stub of
+ * vest pay the latest day before it no stub has yet, with any just before that; with none, one just after it.
+ */
+export function paidVestDays({ vestDays, linkedDays, stubDays }: JobVests): Set<string> {
+  const days = [...vestDays].sort();
+  const paid = new Set(linkedDays);
+  for (const stub of [...stubDays].sort()) {
+    const open = days.filter((day) => !paid.has(day) && day >= addDays(stub, -VEST_STUB_DAYS.after));
+    const latest = open.filter((day) => day <= stub).pop();
+    const after = open.find((day) => day > stub && day <= addDays(stub, VEST_STUB_DAYS.before));
+    const pays = latest === undefined ? open.filter((day) => day === after) : open.filter((day) => day <= latest && day >= addDays(latest, -SAME_STUB_DAYS));
+    for (const day of pays) paid.add(day);
+  }
+  return paid;
+}
 
 /**
  * A year's vest that its pay on file doesn't have: one still to come, or one that has happened, with no
@@ -89,38 +117,36 @@ export interface VestOutsidePay {
 }
 
 export async function vestsOutsidePay(year: number, today: string): Promise<VestOutsidePay[]> {
-  const { rows } = await sql<{ person_id: number; person_uuid: string; person_name: string; employer_uuid: string; employer_name: string; security_id: number; vest_date: string; shares: string; price_per_share: string | null }>`
-    WITH vests AS (
-      SELECT v.id, v.vest_date, v.shares, v.price_per_share, v.paycheck_id, g.person_id, g.employer_id, g.security_id,
-             v.vest_date - CASE WHEN v.vest_date > ${today}::date THEN 0 ELSE ${VEST_STUB_DAYS.before}::int END AS stub_from,
-             v.vest_date + ${VEST_STUB_DAYS.after}::int AS stub_to
-        FROM stock_vests v
-        JOIN stock_grants g ON g.id = v.grant_id
-       WHERE v.forfeited_on IS NULL
-    ), paid AS (
-      -- The days whose vests have a paystub: one linked, else the nearest to a stub of vest pay that names none.
-      SELECT person_id, employer_id, vest_date FROM vests WHERE paycheck_id IS NOT NULL
-      UNION
-      SELECT p.person_id, p.employer_id,
-             (SELECT v.vest_date FROM vests v
-               WHERE v.person_id = p.person_id AND v.employer_id = p.employer_id AND v.paycheck_id IS NULL AND p.pay_date BETWEEN v.stub_from AND v.stub_to
-               ORDER BY abs(p.pay_date - v.vest_date), v.vest_date LIMIT 1)
-        FROM paychecks p
-       WHERE NOT EXISTS (SELECT 1 FROM vests v WHERE v.paycheck_id = p.id)
-         AND EXISTS (SELECT 1 FROM paycheck_line_items l JOIN paycheck_categories c ON c.id = l.category_id
-                      WHERE l.paycheck_id = p.id AND c.counts_as = ${paycheckCountsAs.enum.stock_vest_pay})
-    )
-    SELECT h.id AS person_id, h.uuid AS person_uuid, h.name AS person_name, e.uuid AS employer_uuid, e.name AS employer_name,
-           v.security_id, v.vest_date, v.shares, v.price_per_share
-      FROM vests v
-      JOIN household_people h ON h.id = v.person_id
-      JOIN employers e ON e.id = v.employer_id
-     WHERE v.vest_date BETWEEN ${`${year}-01-01`}::date AND ${`${year}-12-31`}::date
-       AND NOT EXISTS (SELECT 1 FROM paid d WHERE d.person_id = v.person_id AND d.employer_id = v.employer_id AND d.vest_date = v.vest_date)
-       AND (v.vest_date > ${today}::date
-            OR NOT EXISTS (SELECT 1 FROM w2s w WHERE w.person_id = v.person_id AND w.employer_id = v.employer_id AND w.tax_year = ${year}))
+  // Every year's: a vest in December may be paid in January.
+  const { rows: all } = await sql<{ person_id: number; person_uuid: string; person_name: string; employer_id: number; employer_uuid: string; employer_name: string; security_id: number; vest_date: string; shares: string; price_per_share: string | null; linked: boolean; has_w2: boolean }>`
+    SELECT h.id AS person_id, h.uuid AS person_uuid, h.name AS person_name, e.id AS employer_id, e.uuid AS employer_uuid, e.name AS employer_name,
+           g.security_id, v.vest_date, v.shares, v.price_per_share, v.paycheck_id IS NOT NULL AS linked,
+           EXISTS (SELECT 1 FROM w2s w WHERE w.person_id = g.person_id AND w.employer_id = g.employer_id AND w.tax_year = ${year}) AS has_w2
+      FROM stock_vests v
+      JOIN stock_grants g ON g.id = v.grant_id
+      JOIN household_people h ON h.id = g.person_id
+      JOIN employers e ON e.id = g.employer_id
+     WHERE v.forfeited_on IS NULL
      ORDER BY v.vest_date, v.id
   `.execute(getDb());
+  const inYear = all.filter((row) => row.vest_date.startsWith(`${year}-`) && !(row.has_w2 && row.vest_date <= today));
+  if (inYear.length === 0) return [];
+  const { rows: stubs } = await sql<{ person_id: number; employer_id: number; pay_date: string }>`
+    SELECT p.person_id, p.employer_id, p.pay_date
+      FROM paychecks p
+     WHERE NOT EXISTS (SELECT 1 FROM stock_vests v WHERE v.paycheck_id = p.id)
+       AND EXISTS (SELECT 1 FROM paycheck_line_items l JOIN paycheck_categories c ON c.id = l.category_id
+                    WHERE l.paycheck_id = p.id AND c.counts_as = ${paycheckCountsAs.enum.stock_vest_pay})
+  `.execute(getDb());
+  const jobOf = (row: { person_id: number; employer_id: number }) => `${row.person_id}:${row.employer_id}`;
+  const paid = new Map(
+    [...new Set(inYear.map(jobOf))].map((job) => {
+      const vests = all.filter((row) => jobOf(row) === job);
+      const linked = vests.filter((row) => row.linked);
+      return [job, paidVestDays({ vestDays: new Set(vests.map((row) => row.vest_date)), linkedDays: new Set(linked.map((row) => row.vest_date)), stubDays: stubs.filter((row) => jobOf(row) === job).map((row) => row.pay_date) })];
+    }),
+  );
+  const rows = inYear.filter((row) => !paid.get(jobOf(row))?.has(row.vest_date));
   const prices = await stockPricesOf([...new Set(rows.map((row) => row.security_id))], today);
   return rows.map((row) => {
     const price = prices.get(row.security_id);

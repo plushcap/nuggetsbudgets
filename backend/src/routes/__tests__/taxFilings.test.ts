@@ -12,6 +12,7 @@ import type { TenantRequest } from '../../middleware/tenant.js';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { TaxEstimator } from '../../services/taxFilings/estimate.js';
 import { paydaysToCome } from '../../services/taxFilings/pay.js';
+import { paidVestDays } from '../../services/taxFilings/records.js';
 import { readFilings } from '../../services/taxFilings/filingRows.js';
 
 /**
@@ -192,18 +193,49 @@ describe('tax filing routes', () => {
 });
 
 describe('paydaysToCome', () => {
+  const left = (perYear: number, year: number, ...paydays: string[]) => paydaysToCome(paydays, perYear, year);
+
   it('counts a monthly or half-monthly year by its months, whatever the days', () => {
-    const left = (last: string, previous: string | null, perYear: number, year = 2026) => paydaysToCome({ last, previous }, perYear, year);
-    expect([left('2026-10-01', '2026-09-01', 12), left('2026-10-01', '2026-09-01', 12, 2027)]).toEqual([2, 12]);
-    expect([left('2026-10-30', '2026-09-30', 12), left('2026-12-31', '2026-11-30', 12)]).toEqual([2, 0]);
-    // The 1st and 15th, the 15th and last, the 5th and 20th.
-    expect([left('2026-12-01', '2026-11-15', 24), left('2026-12-15', '2026-12-01', 24), left('2026-12-15', '2026-12-01', 24, 2027)]).toEqual([1, 0, 24]);
-    expect([left('2026-12-15', '2026-11-30', 24), left('2026-12-31', '2026-12-15', 24), left('2027-01-15', '2026-12-31', 24, 2027)]).toEqual([1, 0, 23]);
-    expect([left('2026-11-20', '2026-11-05', 24), left('2026-12-04', '2026-11-20', 24)]).toEqual([2, 1]);
+    expect([left(12, 2026, '2026-09-30', '2026-10-30'), left(12, 2026, '2026-11-30', '2026-12-31'), left(12, 2027, '2026-10-30')]).toEqual([2, 0, 12]);
+    // The 15th and last, the 5th and 20th.
+    expect([left(24, 2026, '2026-11-30', '2026-12-15'), left(24, 2026, '2026-12-15', '2026-12-31'), left(24, 2027, '2026-12-31', '2027-01-15')]).toEqual([1, 0, 23]);
+    expect([left(24, 2026, '2026-11-05', '2026-11-20'), left(24, 2026, '2026-11-20', '2026-12-04')]).toEqual([2, 1]);
     // One paystub on file, or a gap before it: by the day.
-    expect([left('2026-12-15', null, 24), left('2026-12-30', '2026-10-15', 24)]).toEqual([1, 0]);
-    // Every two weeks, by the days themselves.
-    expect([left('2026-12-04', '2026-11-20', 26), left('2026-12-11', '2026-11-27', 26, 2027), left('2026-12-18', '2026-12-04', 26, 2027)]).toEqual([1, 26, 27]);
+    expect([left(24, 2026, '2026-12-15'), left(24, 2026, '2026-10-15', '2026-12-30')]).toEqual([1, 0]);
+  });
+
+  it('expects January 1’s in December for a job paid on the 1st, unless one is dated that day', () => {
+    // November 1 is a Sunday: paid October 30.
+    expect([left(12, 2026, '2026-09-01', '2026-10-01'), left(12, 2026, '2026-10-01', '2026-10-30'), left(12, 2026, '2026-12-01'), left(12, 2026, '2026-12-01', '2026-12-31')]).toEqual([3, 2, 1, 0]);
+    expect([left(24, 2026, '2026-10-01', '2026-10-15', '2026-10-30'), left(24, 2026, '2026-11-13', '2026-12-01'), left(24, 2026, '2026-12-01', '2026-12-15'), left(24, 2026, '2026-12-01', '2026-12-15', '2026-12-31')]).toEqual([4, 2, 1, 0]);
+    expect(left(24, 2027, '2026-12-01', '2026-12-15')).toBe(24);
+    expect([left(12, 2026, '2026-01-01', '2026-12-01'), left(24, 2026, '2026-01-01', '2026-12-01', '2026-12-15')]).toEqual([0, 0]);
+  });
+
+  it('counts a weekly or two-weekly year by its days', () => {
+    // January 1, 2027 is a payday: paid the day before.
+    expect([left(26, 2026, '2026-11-20', '2026-12-04'), left(26, 2026, '2026-12-18'), left(26, 2027, '2026-12-18')]).toEqual([2, 1, 26]);
+    // 53 Thursdays in 2026.
+    expect([left(52, 2026, '2025-12-25'), left(52, 2026, '2026-12-17')]).toEqual([53, 2]);
+  });
+});
+
+describe('paidVestDays', () => {
+  const paid = (vestDays: string[], stubDays: string[], linkedDays: string[] = []) => [...paidVestDays({ vestDays: new Set(vestDays), linkedDays: new Set(linkedDays), stubDays })].sort();
+
+  it('gives each stub the latest vest before it no other has', () => {
+    // Paid at the month's end, a day before the next vest.
+    expect(paid(['2026-06-01', '2026-07-01', '2026-08-01'], ['2026-06-30', '2026-07-31'])).toEqual(['2026-06-01', '2026-07-01']);
+    expect(paid(['2026-10-15', '2026-11-15'], ['2026-11-10', '2026-11-30'])).toEqual(['2026-10-15', '2026-11-15']);
+    // A stub missing leaves its own vest, not the last one.
+    expect(paid(['2026-02-15', '2026-03-15', '2026-04-15'], ['2026-03-20', '2026-04-20'])).toEqual(['2026-03-15', '2026-04-15']);
+    expect(paid(['2026-02-15', '2026-03-15'], ['2026-03-20'], ['2026-03-15'])).toEqual(['2026-02-15', '2026-03-15']);
+  });
+
+  it('takes one stub for vests of the same days, one dated just before its vest, and none too far off', () => {
+    expect(paid(['2026-05-15', '2026-05-21'], ['2026-05-29'])).toEqual(['2026-05-15', '2026-05-21']);
+    expect(paid(['2026-05-15'], ['2026-05-14'])).toEqual(['2026-05-15']);
+    expect(paid(['2026-05-15'], ['2026-05-01', '2026-07-01'])).toEqual([]);
   });
 });
 
@@ -315,7 +347,7 @@ describe('the estimate, on 2026-12-26', () => {
     };
     const vestOn = (date: string) => one(tenant, `INSERT INTO stock_vests (grant_id, vest_date, shares) SELECT id, $1::date, 10 FROM stock_grants RETURNING id, uuid`, [date]);
     const remove = (table: 'stock_vests' | 'paychecks', id: number) => tenant.pool.query(`DELETE FROM ${table} WHERE id = $1`, [id]);
-    // Both vests are within 45 days of the one paystub: it is the later one's, linked or not.
+    // Both vests are within 45 days of the one paystub: it is the later one’s, linked or not.
     const near = await vestOn('2026-12-14');
     expect(await wages()).toEqual([37000.01 + 20 * 90, 0]);
     await tenant.pool.query(`UPDATE stock_vests SET paycheck_id = (SELECT id FROM paychecks WHERE pay_date = '2026-12-16') WHERE id = $1`, [near.id]);
@@ -325,9 +357,17 @@ describe('the estimate, on 2026-12-26', () => {
     const ahead = await vestOn('2026-12-30');
     expect(await wages()).toEqual([37000.01, 1]);
     await pay('2026-12-30', [['regular_pay', 0.01], ['stock_vest', 900]]);
-    expect(await wages()).toEqual([37900.02 - 4500, 0]);
+    expect(await wages()).toEqual([37900.02, 0]);
     await tenant.pool.query(`DELETE FROM paychecks WHERE pay_date = '2026-12-30'`);
     await remove('stock_vests', ahead.id);
+  });
+
+  it('counts an estimated payment sent after its last due day toward the tax, not the penalty check', async () => {
+    const before = (await estimate(2026)).without_vests;
+    await tenant.pool.query(`INSERT INTO tax_payments (tax_filing_id, jurisdiction, kind, paid_on, amount) VALUES ($1, 'federal', 'estimated', '2027-01-15', 10), ($1, 'federal', 'estimated', '2027-04-10', 20)`, [filings[0]!.id]);
+    const after = (await estimate(2026)).without_vests;
+    expect([after.paid - before.paid, after.underpayment.paid - before.underpayment.paid]).toEqual([3000, 1000]);
+    await tenant.pool.query(`DELETE FROM tax_payments WHERE kind = 'estimated' AND amount IN (10, 20)`);
   });
 
   it('deducts state tax in the year it was sent, whichever year it was for', async () => {

@@ -234,6 +234,26 @@ describe('stock grant routes', () => {
     });
   });
 
+  it('changes a vest while its paycheck is being deleted', async () => {
+    const { grant } = await create();
+    const uuid = grant.vests[0]!.uuid;
+    const stub = await one(tenant, `INSERT INTO paychecks (person_id, employer_id, pay_date, gross_pay, net_pay) VALUES ($1, $2, $3, 0, 0) RETURNING id, uuid`, [person.id, employer.id, day(-27)]);
+    await patch(uuid, { paycheck_uuid: stub.uuid }).expect(200);
+    const client = await tenant.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('DELETE FROM paychecks WHERE id = $1', [stub.id]);
+      const priced = patch(uuid, { price_per_share: 5 }).then((res) => res);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await client.query('COMMIT');
+      const res = await priced;
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.vest).toMatchObject({ price_per_share: 5, paycheck: null });
+    } finally {
+      client.release();
+    }
+  });
+
   describe('the last day at a job', () => {
     it('forfeits that person’s later vests from that employer, moves, and is taken back', async () => {
       const worker = await newPerson('Leaver');
