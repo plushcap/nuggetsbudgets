@@ -48,7 +48,10 @@ const PATHS = 1_000;
 const simulate = (m: RetirementModel) => simulateRetirement(m, { paths: PATHS, seed: 7, solve_spending: false });
 const pathsOf = (m: RetirementModel, paths = PATHS, years = 30, firstYearMonths = 12) => marketPaths(m, RETIREMENT_RETURN_RISK, { paths, years, seed: 7, firstYearMonths });
 const mean = (xs: readonly number[]) => xs.reduce((sum, x) => sum + x, 0) / xs.length;
-const sd = (xs: readonly number[]) => Math.sqrt(mean(xs.map((x) => (x - mean(xs)) ** 2)));
+const sd = (xs: readonly number[]) => {
+  const middle = mean(xs);
+  return Math.sqrt(mean(xs.map((x) => (x - middle) ** 2)));
+};
 
 describe('a single stock’s own swings', () => {
   it('lower the chance a plan leaning on one stock holds, and widen its outcomes', () => {
