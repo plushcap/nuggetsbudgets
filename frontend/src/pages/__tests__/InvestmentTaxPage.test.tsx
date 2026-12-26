@@ -235,7 +235,7 @@ describe('InvestmentTaxPage', () => {
     const rows = (name: string) => within(tableOf(name)).getAllByRole('row').slice(1).map((row) => row.textContent);
     await screen.findByRole('region', { name: 'Dividends by account' });
     expect(rows('Dividends by account')).toEqual(['Brokerage2 payments found$16.75Qualified $12.50Enter', 'RothRetirement account: not taxed as it’s paid$90.00']);
-    expect(rows('Dividends by fund')).toEqual(['AAAMade-up Market ETF$12.50100%Set', 'UnnamedThe bank’s text names no fund$4.25']);
+    expect(rows('Dividends by fund')).toEqual(['AAAMade-up Market ETF$12.50100%Set', 'UnnamedNo fund known for these payments$4.25']);
     // The list links each payment to its transaction, but one entered by hand.
     expect(within(tableOf('Dividend income')).getByRole('link', { name: 'AAA' })).toHaveAttribute('href', `/transactions/${PAYMENT}`);
     expect(within(tableOf('Dividend income')).queryByRole('link', { name: 'Unnamed' })).toBeNull();

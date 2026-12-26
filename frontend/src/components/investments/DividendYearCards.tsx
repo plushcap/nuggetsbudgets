@@ -83,7 +83,7 @@ const DividendYearCards: React.FC<{ year: DividendYear }> = ({ year }) => {
                   <Flex direction="column">
                     <Text weight="medium">{fund.security?.ticker ?? 'Unnamed'}</Text>
                     <Text color="gray" weight="regular" className="note-text">
-                      {fund.security?.name ?? 'The bank’s text names no fund'}
+                      {fund.security?.name ?? 'No fund known for these payments'}
                     </Text>
                   </Flex>
                 </Table.RowHeaderCell>
