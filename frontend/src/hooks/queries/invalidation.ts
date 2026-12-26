@@ -47,8 +47,10 @@ const TRANSACTION_DERIVED = [
   reportKeys.all,
   investmentKeys.all,
   retirementKeys.models(),
-  // A budget item lists the documents of the transactions filed under it.
+  // A budget item lists the documents of the transactions filed under it, and a merge, a split or a
+  // delete moves or takes the links the Documents page names.
   documentKeys.records('budget_item'),
+  documentKeys.lists(),
 ];
 
 /**

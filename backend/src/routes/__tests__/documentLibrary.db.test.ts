@@ -260,6 +260,21 @@ describe('the documents library', () => {
     expect(links.rows).toEqual([{ merchant_id: to }]);
   });
 
+  it('leaves out of a merge a document being deleted meanwhile, and moves the rest', async () => {
+    const [gone, kept] = await upload(['race-gone.pdf', 'race-kept.pdf']);
+    const ids = async (sqlText: string) => (await tenant.pool.query<{ id: number }>(sqlText)).rows[0]!.id;
+    const from = await ids(`INSERT INTO merchants (name) VALUES ('Made-up Source 2') RETURNING id`);
+    const to = await ids(`INSERT INTO merchants (name) VALUES ('Made-up Target 2') RETURNING id`);
+    const goneId = await ids(`SELECT id FROM attachments WHERE uuid = '${gone!.uuid}'`);
+    const keptId = await ids(`SELECT id FROM attachments WHERE uuid = '${kept!.uuid}'`);
+    await tenant.pool.query('INSERT INTO attachment_links (attachment_id, merchant_id) VALUES ($1, $3), ($2, $3)', [goneId, keptId, from]);
+    await racing('DELETE FROM attachments WHERE id = $1', [goneId], () =>
+      withTenant(tenant.tenantId, () => moveDocumentLinks('merchant_id', [from], to))
+    );
+    const links = await tenant.pool.query('SELECT attachment_id, merchant_id FROM attachment_links WHERE merchant_id IN ($1, $2)', [from, to]);
+    expect(links.rows).toEqual([{ attachment_id: keptId, merchant_id: to }]);
+  });
+
   it('answers 404, not a failure, for documents filed into a folder deleted meanwhile', async () => {
     const [document] = await upload(['race-folder.pdf']);
     const folder = (await request(app).post('/api/documents/folders').send({ name: 'Made-up race folder' }).expect(201)).body as DocumentFolder;
