@@ -320,6 +320,7 @@ export class SecurityService {
         is_pass_through: input.is_pass_through,
         track_underlying_holdings: input.track_underlying_holdings,
         expense_ratio_percentage: expenseRatioText(input.expense_ratio_percentage),
+        qualified_dividend_percent: input.qualified_dividend_percent ?? null,
         notes: input.notes ?? null,
       })
       .returningAll()
@@ -342,6 +343,7 @@ export class SecurityService {
       if (input[k] !== undefined) patch[k] = input[k];
     }
     if (input.expense_ratio_percentage !== undefined) patch.expense_ratio_percentage = expenseRatioText(input.expense_ratio_percentage);
+    if (input.qualified_dividend_percent !== undefined) patch.qualified_dividend_percent = input.qualified_dividend_percent;
     if (typeof input.exchange === 'string') patch.exchange = storedExchange(input.exchange);
     const write = async () => {
       const row = await getDb().updateTable('securities').set(patch).where('uuid', '=', uuid).returningAll().executeTakeFirst();

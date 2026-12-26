@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import { setTransactionTaxType } from '../services/dividends/taxTypes.js';
 import { tenantHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
 import {
@@ -38,7 +39,7 @@ import {
   updateTransaction,
   type SplitInput,
 } from '../services/transactions/index.js';
-import { transactionCategorySetSchema, type TransactionCategorySetInput } from '@nuggets/shared';
+import { transactionCategorySetSchema, transactionTaxTypeSetSchema, type TransactionCategorySetInput, type TransactionTaxTypeSetInput } from '@nuggets/shared';
 import { setTransactionCategory } from '../services/transactions/categories.js';
 
 /**
@@ -94,6 +95,11 @@ export function createTransactionsRoutes(): Router {
   // page's previous and next). The filters are /paginated's, checked the same way.
   router.get('/:uuid/neighbours', validateQuery(transactionNeighboursQuerySchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json(await transactionNeighbours(String(req.params.uuid), parsedQuery(req, transactionNeighboursQuerySchema)));
+  }));
+
+  // What a person says the transaction is for taxes, or (null) back to what is found.
+  router.put('/:uuid/tax-type', validateBody(transactionTaxTypeSetSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await setTransactionTaxType(String(req.params.uuid), req.body as TransactionTaxTypeSetInput, req.user.userId));
   }));
 
   // A person's category for the transaction, or (null) back to the rules and its budget item's.

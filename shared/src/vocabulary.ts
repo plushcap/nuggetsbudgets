@@ -1,3 +1,4 @@
+import { TAX_TYPES } from './dividendApi.js';
 import { TAX_FILING_STATUSES, TAX_FORMS, TAX_FORM_STATUSES, TAX_JURISDICTIONS, TAX_LINES, TAX_PAYMENT_KINDS, TAX_RETURN_STATUSES } from './taxFilings.js';
 import { TAG_RULE_APPLIES_TO, TAG_RULE_MODES, TAG_RULE_PROBLEMS } from './tagRules.js';
 import { CATEGORY_DESIGNATIONS } from './categories.js';
@@ -295,6 +296,7 @@ export const TAX_FILING_VOCABULARIES = {
   'tax_payments.kind': TAX_PAYMENT_KINDS,
   'tax_forms.form': TAX_FORMS,
   'tax_forms.status': TAX_FORM_STATUSES,
+  'transaction_tax_types.tax_type': TAX_TYPES,
 } as const satisfies Record<string, readonly string[]>;
 
 /**

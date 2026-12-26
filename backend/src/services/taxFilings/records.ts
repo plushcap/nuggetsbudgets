@@ -3,6 +3,7 @@ import { accountType, isTaxAdvantaged, loanKind, loanTermsOf, loanYears, project
 import { getDb } from '../../db/withTenant.js';
 import { PER_SHARE, SHARES, numericUnits, shareValueToCents } from '../../utils/decimal.js';
 import { numericToCents, toCents } from '../../utils/money.js';
+import { countedDividends } from '../dividends/dividendYear.js';
 import { LoanService } from '../loans/LoanService.js';
 import { stockPricesOf } from '../stockGrants/stockPrices.js';
 
@@ -29,12 +30,6 @@ async function taxableAccountIds(): Promise<number[]> {
 async function investmentLines(year: number): Promise<RecordedLines> {
   const accounts = await taxableAccountIds();
   const [from, to] = [`${year}-01-01`, `${year}-12-31`];
-  const { rows: dividends } = await sql<{ total: string | null; qualified: string | null }>`
-    SELECT sum(d.total_amount) AS total, sum(d.total_amount) FILTER (WHERE d.is_qualified) AS qualified
-      FROM dividend_records d
-      JOIN holding_events e ON e.id = d.event_id
-     WHERE d.account_id = ANY (${accounts}::int[]) AND COALESCE(d.pay_date, e.event_date) BETWEEN ${from}::date AND ${to}::date
-  `.execute(getDb());
   // A wash sale's loss counts later, with the shares bought back.
   const { rows: sales } = await sql<{ long: boolean; gain: string }>`
     SELECT c.is_long_term AS long, sum(c.realized_gain_loss + c.disallowed_loss) AS gain
@@ -44,12 +39,14 @@ async function investmentLines(year: number): Promise<RecordedLines> {
      GROUP BY c.is_long_term
   `.execute(getDb());
   const lines: RecordedLines = {};
-  const paid = dividends[0];
-  if (paid?.total != null) {
-    lines.dividends = numericToCents(paid.total);
-    lines.qualified_dividends = numericToCents(paid.qualified);
-  }
   for (const sale of sales) lines[sale.long ? 'long_term_gains' : 'short_term_gains'] = numericToCents(sale.gain);
+  const paid = await countedDividends(year);
+  if (paid) {
+    lines.dividends = paid.ordinary;
+    lines.qualified_dividends = paid.qualified;
+    // A fund's capital gain distributions are long-term gains, however long it was held.
+    if (paid.gains !== 0) lines.long_term_gains = (lines.long_term_gains ?? 0) + paid.gains;
+  }
   return lines;
 }
 

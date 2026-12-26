@@ -131,6 +131,11 @@ export const securityCreateSchema = z.object({
   is_pass_through: z.boolean().default(false),
   track_underlying_holdings: z.boolean().default(false),
   expense_ratio_percentage: expenseRatioInput().nullable().optional(),
+  /** How much of its dividends is qualified, in percent; null when nobody has said. */
+  qualified_dividend_percent: decimalInput(2, 'qualified_dividend_percent must be from 0 to 100, with at most 2 decimals', { precision: 5 })
+    .refine((percent) => Number(percent) >= 0 && Number(percent) <= 100, 'qualified_dividend_percent must be from 0 to 100, with at most 2 decimals')
+    .nullable()
+    .optional(),
   notes: z.string().nullable().optional(),
 });
 export type SecurityCreateInput = z.infer<typeof securityCreateSchema>;
@@ -172,6 +177,7 @@ export const securityResponseSchema = z.object({
   is_pass_through: z.boolean(),
   track_underlying_holdings: z.boolean(),
   expense_ratio_percentage: nullableResponseDecimal,
+  qualified_dividend_percent: nullableResponseDecimal,
   notes: z.string().nullable(),
   last_price_update_at: nullableInstant,
   last_composition_update_at: nullableInstant,

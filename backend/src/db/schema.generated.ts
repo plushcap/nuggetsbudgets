@@ -762,6 +762,18 @@ export interface DeploymentUsers {
   uuid: Generated<string>;
 }
 
+export interface DividendFundNames {
+  account_id: number;
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  name_key: string;
+  security_id: number;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  user_id: number | null;
+  uuid: Generated<string>;
+}
+
 export interface DividendRecords {
   account_id: number;
   amount_per_share: Numeric | null;
@@ -777,6 +789,20 @@ export interface DividendRecords {
   tenant_id: Generated<number>;
   total_amount: Numeric;
   updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+}
+
+export interface DividendStatements {
+  account_id: number;
+  capital_gain_distributions: Generated<Numeric>;
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  ordinary_dividends: Numeric;
+  qualified_dividends: Numeric;
+  tax_year: number;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  user_id: number | null;
   uuid: Generated<string>;
 }
 
@@ -1911,6 +1937,10 @@ export interface Securities {
   last_price_update_at: Timestamp | null;
   name: string;
   notes: string | null;
+  /**
+   * How much of its dividends is qualified, in percent; null when nobody has said.
+   */
+  qualified_dividend_percent: Numeric | null;
   security_type: Generated<string>;
   tenant_id: Generated<number>;
   ticker: string;
@@ -2500,6 +2530,17 @@ export interface Transactions {
   uuid: Generated<string>;
 }
 
+export interface TransactionTaxTypes {
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  tax_type: string;
+  tenant_id: Generated<number>;
+  transaction_id: number;
+  updated_at: Generated<Timestamp>;
+  user_id: number | null;
+  uuid: Generated<string>;
+}
+
 export interface UserProfileImages {
   byte_size: number;
   created_at: Generated<Timestamp>;
@@ -2745,7 +2786,9 @@ export interface DB {
   data_freshness_thresholds: DataFreshnessThresholds;
   deployment: Deployment;
   deployment_users: DeploymentUsers;
+  dividend_fund_names: DividendFundNames;
   dividend_records: DividendRecords;
+  dividend_statements: DividendStatements;
   document_folders: DocumentFolders;
   employers: Employers;
   fund_compositions: FundCompositions;
@@ -2820,6 +2863,7 @@ export interface DB {
   tenant_users: TenantUsers;
   tenants: Tenants;
   transaction_categories: TransactionCategories;
+  transaction_tax_types: TransactionTaxTypes;
   transactions: Transactions;
   user_profile_images: UserProfileImages;
   users: Users;

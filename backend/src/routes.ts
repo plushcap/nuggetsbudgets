@@ -58,6 +58,7 @@ import {
 import { createW2Routes } from './routes/w2s.js';
 import { createStockGrantRoutes, createStockVestRoutes } from './routes/stockGrants.js';
 import { createTaxFilingRoutes } from './routes/taxFilings.js';
+import { createDividendRoutes } from './routes/dividends.js';
 import { createPayYearRoutes } from './routes/payYears.js';
 import { largeJsonParser } from './middleware/largeJsonBody.js';
 import { createOneDriveCallbackRoutes, createOneDriveRoutes } from './routes/onedrive.js';
@@ -232,6 +233,7 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   app.use('/api/stock-grants', authenticateToken, resolveTenant, requireTenantMember, ids(createStockGrantRoutes()));
   app.use('/api/stock-vests', authenticateToken, resolveTenant, requireTenantMember, ids(createStockVestRoutes()));
   app.use('/api/tax-filings', authenticateToken, resolveTenant, requireTenantMember, ids(createTaxFilingRoutes()));
+  app.use('/api/dividends', authenticateToken, resolveTenant, requireTenantMember, ids(createDividendRoutes()));
   // Pay years: a person's year of pay from their W-2s and paychecks, compared box by box, and
   // closable (members close an ended year, ledger admins reopen: the route's guard). The MCP
   // tools read them (TOKEN_ROUTES).
