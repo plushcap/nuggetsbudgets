@@ -215,8 +215,8 @@ describe('paydaysToCome', () => {
   it('counts a weekly or two-weekly year by its days', () => {
     // January 1, 2027 is a payday: paid the day before.
     expect([left(26, 2026, '2026-11-20', '2026-12-04'), left(26, 2026, '2026-12-18'), left(26, 2027, '2026-12-18')]).toEqual([2, 1, 26]);
-    // 53 Thursdays in 2026.
-    expect([left(52, 2026, '2025-12-25'), left(52, 2026, '2026-12-17')]).toEqual([53, 2]);
+    // 53 Thursdays in 2026, the first paid in 2025.
+    expect([left(52, 2026, '2025-12-25'), left(52, 2026, '2026-12-17')]).toEqual([52, 2]);
   });
 });
 
