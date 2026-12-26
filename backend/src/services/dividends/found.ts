@@ -170,9 +170,11 @@ export async function paidDividends(found: readonly AccountDividends[], securiti
       if (record.account_id !== account.id) continue;
       const cents = numericToCents(record.amount);
       const same = left
-        .map(({ dividend, transaction }, at) => ({ at, days: Math.abs(daysBetween(transaction.date, record.date)), fits: transaction.cents === cents && (dividend.securityId === null || dividend.securityId === record.security_id) }))
+        .map(({ dividend, transaction }, at) => ({ at, days: Math.abs(daysBetween(transaction.date, record.date)), fits: transaction.cents === cents && (dividend.securityId === null || dividend.securityId === record.security_id), named: dividend.securityId !== null }))
         // The earliest that fits: taking the nearest could leave a later record without its own.
-        .filter(({ days, fits }) => fits && days <= SAME_DIVIDEND_DAYS)[0];
+        .filter(({ days, fits }) => fits && days <= SAME_DIVIDEND_DAYS)
+        // One that names the security before one that names none.
+        .sort((a, b) => Number(b.named) - Number(a.named))[0];
       const [matched] = same ? left.splice(same.at, 1) : [];
       paid.push({
         account,

@@ -63,9 +63,11 @@ const FUND_WORDS = /\b(ETFS?|FUND|INDEXFUND)\b/i;
 const DIVIDEND_WORD = /\bdividends?\b/i;
 /** Text that calls the payment a dividend, whatever else it names: "Qualified dividend", "DIVIDEND RECEIVED", or that word alone. */
 const CALLED_DIVIDEND = /\b(?:qualified|ordinary|cash|reinvested)\s+dividends?\b|\bdividends?\s+(?:received|paid|payments?|payouts?|reinv\w*|allocation)\b|^[^a-z]*dividends?[^a-z]*$/i;
+/** The word before or after a name, so not a part of it: "High Dividend Yield" is another fund than "High-Yield". */
+const DIVIDEND_AT_AN_END = /^\W*dividends?\b|\bdividends?\W*$/i;
 /** The words such text adds around the payer's name. */
 const DIVIDEND_WORDS = /\b(?:qualified|ordinary|cash|reinv\w*|dividends?|received|paid|payments?|payouts?|allocation|sweep|of|on|from|revers\w*|cancel\w*|correct\w*|adjust\w*)\b/gi;
-/** Money out that takes something back. */
+/** Text of a row that takes an earlier one back. */
 const TAKEN_BACK_WORDS = /\b(?:revers\w*|cancel\w*|correct\w*|adjust\w*)\b/i;
 /** Text of money out that bought shares, so isn't a dividend taken back. */
 const BOUGHT_WORDS = /\b(?:reinv\w*|bought|buy|purchased?)\b/i;
@@ -114,7 +116,8 @@ export function securityNamed(text: string, securities: readonly DividendSecurit
 /** The security a row's text names, with or without the words that call it a dividend. */
 function payerOf(text: string, securities: readonly DividendSecurity[], names: ReadonlyMap<string, number>): number | null {
   const named = names.get(fundNameKey(text)) ?? securityNamed(text, securities);
-  return named === null && DIVIDEND_WORD.test(text) ? securityNamed(text.replace(DIVIDEND_WORDS, ' '), securities) : named;
+  const added = CALLED_DIVIDEND.test(text) || DIVIDEND_AT_AN_END.test(text) || TAKEN_BACK_WORDS.test(text);
+  return named === null && added ? securityNamed(text.replace(DIVIDEND_WORDS, ' '), securities) : named;
 }
 
 /** Whether `text` says more than that it is a dividend, so it can stand for one fund: "DIVIDEND RECEIVED" is every fund's. */
@@ -129,8 +132,9 @@ export function namesPayer(text: string): boolean {
 function saysDividend(text: string, payer: DividendSecurity | undefined): boolean | 'maybe' {
   if (!DIVIDEND_WORD.test(text)) return false;
   const other = OTHER_WORDS.test(text);
-  if (CALLED_DIVIDEND.test(text)) return other ? 'maybe' : true;
+  if (CALLED_DIVIDEND.test(text)) return other || TAKEN_BACK_WORDS.test(text) ? 'maybe' : true;
   if (other) return false;
+  if (TAKEN_BACK_WORDS.test(text)) return 'maybe';
   if (!payer) return 'maybe';
   return DIVIDEND_WORD.test(payer.name) ? false : true;
 }
@@ -201,7 +205,7 @@ export function findDividends(
     else if (gone.has(row.id)) continue;
     else if (doubtful.has(row.id)) ask(paid);
     else if (says === true) settle(paid, 'text');
-    else if (OTHER_WORDS.test(row.text)) {
+    else if (OTHER_WORDS.test(row.text) || TAKEN_BACK_WORDS.test(row.text)) {
       if (says === 'maybe') ask(paid);
     } else if (purchases.has(matchKey(row)) && (securityId !== null || paid.isFund || says === 'maybe')) {
       const others = paired.get(paid.fund);
@@ -258,21 +262,21 @@ export function findDividends(
 function takenBack(inOrder: readonly DividendCandidate[], payerOfRow: (row: DividendCandidate) => DividendSecurity | undefined): { gone: Set<number>; doubtful: Set<number> } {
   const gone = new Set<number>();
   const doubtful = new Set<number>();
-  /** The payments called a dividend so far, by amount, oldest first. */
+  /** The payments so far that are called a dividend or name a security, by amount, oldest first. */
   const payments = new Map<number, DividendCandidate[]>();
   // Of one day's rows the payments go first, whatever order the bank sent them in.
   const byDay = [...inOrder].sort((a, b) => (a.date === b.date ? Number(a.cents < 0) - Number(b.cents < 0) || a.id - b.id : a.date < b.date ? -1 : 1));
   for (const row of byDay) {
     const payer = payerOfRow(row);
-    const reversal = row.cents < 0 && DIVIDEND_WORD.test(row.text) && TAKEN_BACK_WORDS.test(row.text);
-    if (!reversal && saysDividend(row.text, payer) !== true) continue;
+    const reversal = TAKEN_BACK_WORDS.test(row.text) && (DIVIDEND_WORD.test(row.text) || payer !== undefined);
     if (row.cents > 0) {
+      if (reversal || (!payer && saysDividend(row.text, payer) !== true)) continue;
       const same = payments.get(row.cents);
       if (same) same.push(row);
       else payments.set(row.cents, [row]);
       continue;
     }
-    if (BOUGHT_WORDS.test(row.text) && !reversal) continue;
+    if (!reversal && (BOUGHT_WORDS.test(row.text) || saysDividend(row.text, payer) !== true)) continue;
     const same = payments.get(-row.cents) ?? [];
     let at = same.length - 1;
     while (at >= 0 && !(fundNameKey(same[at]?.text ?? '') === fundNameKey(row.text) || (payer ? payerOfRow(same[at] ?? row)?.id === payer.id : reversal && !namesPayer(row.text)))) at -= 1;

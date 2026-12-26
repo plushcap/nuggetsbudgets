@@ -86,6 +86,13 @@ describe('findDividends', () => {
   it('knows a dividend taken back in other words, and asks about one paid and bought back alike', () => {
     const paid = row('2026-03-02', 5000, 'DIVIDEND RECEIVED AAAX');
     for (const text of ['DIVIDEND REVERSAL AAAX', 'DIVIDEND REVERSAL']) expect(findDividends([row('2026-03-02', -5000, text), paid], HELD)).toEqual({ dividends: [], possible: [] });
+    // The payment, or what takes it back, may only name the fund.
+    const plain = row('2026-02-02', 4000, 'VANGUARD TOTAL STOCK MARKET ETF');
+    expect(findDividends([plain, row('2026-02-04', -4000, 'DIVIDEND REVERSAL AAAX')], HELD)).toEqual({ dividends: [], possible: [] });
+    expect(findDividends([paid, row('2026-03-04', -5000, 'REVERSAL AAAX')], HELD)).toEqual({ dividends: [], possible: [] });
+    // Taking back a reinvestment pays no second dividend.
+    const cancel = row('2026-03-03', 5000, 'CANCEL DIVIDEND REINVESTMENT AAAX');
+    expect(findDividends([paid, row('2026-03-02', -5000, 'DIVIDEND REINVESTMENT AAAX'), cancel], HELD)).toMatchObject({ dividends: [{ transactionId: paid.id }], possible: [{ transactionId: cancel.id }] });
     // Another fund's, or another amount, takes nothing back.
     for (const back of [row('2026-03-05', -5000, 'DIVIDEND REVERSAL CCCX'), row('2026-03-05', -4000, 'DIVIDEND REVERSAL AAAX')]) expect(findDividends([paid, back], HELD).dividends).toHaveLength(1);
     // A person's answer stands, and the reversal takes back that payment, not an earlier one.
@@ -104,6 +111,8 @@ describe('findDividends', () => {
       const sale = row('2026-03-02', 2_500_000, text);
       expect(findDividends([sale], HELD)).toEqual({ dividends: [], possible: [{ transactionId: sale.id, securityId: null }] });
     }
+    const highYield = { id: 10, ticker: 'FFFX', name: 'Vanguard High-Yield Corporate Fund', isFund: true };
+    expect(findDividends([row('2026-03-02', 2_500_000, 'VANGUARD HIGH DIVIDEND YIELD ETF')], [highYield]).dividends).toEqual([]);
     const growth = { id: 9, ticker: 'EEEX', name: 'Dividend Growth Fund', isFund: true };
     expect(findDividends([row('2026-03-02', 2_500_000, 'DIVIDEND GROWTH FUND SOLD')], [growth]).dividends).toEqual([]);
     // A company's stock that has paid one isn't assumed to pay another when only its name is there.
