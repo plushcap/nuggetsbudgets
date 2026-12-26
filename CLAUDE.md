@@ -463,7 +463,8 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   budget item, merchant or goal is refused while one is on it); a split that goes, or a merchant
   merged away, moves its links to what stays (`moveDocumentLinks`). Only deleting the document
   (`DELETE /api/documents/:uuid` or `/api/attachments/:uuid`) removes its file; files no row names
-  go in the daily retention job (`purgeOrphanAttachmentFiles`). A file is stored sealed
+  go in the daily retention job (`purgeOrphanAttachmentFiles`). A budget item's list (`budgetItemDocuments.ts`)
+  has the documents on its transactions too, each once: worked out when read, never linked to it. A file is stored sealed
   (`services/attachments/fileEncryption.ts`), read through `readStoredFile`, and goes into a
   backup decrypted, inside the age file. A new record kind gets a column in `attachment_links`
   and its CHECK, `KIND_FIELDS` and `DOCUMENT_RECORD_KINDS` (`attachmentOwners.db.test.ts`).

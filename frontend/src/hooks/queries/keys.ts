@@ -273,5 +273,6 @@ export const documentKeys = {
   folders: () => [...documentKeys.all, 'folders'] as const,
   lists: () => [...documentKeys.all, 'list'] as const,
   list: (params: Record<string, unknown>) => [...documentKeys.lists(), params] as const,
-  record: (kind: string, uuid: string) => [...documentKeys.all, 'record', kind, uuid] as const,
+  records: (kind: string) => [...documentKeys.all, 'record', kind] as const,
+  record: (kind: string, uuid: string) => [...documentKeys.records(kind), uuid] as const,
 };

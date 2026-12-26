@@ -20,6 +20,7 @@ import {
 } from '../hooks/queries';
 import { useChartTheme } from '../hooks/useChartTheme';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
+import { useConfirmation } from '../hooks/useConfirmation';
 import { useSeededState } from '../hooks/useSeededState';
 import { usePageInRange } from '../hooks/usePageInRange';
 import { SMALLEST_TRANSACTION_PAGE_SIZE, TRANSACTION_PAGE_SIZES, useTransactionPageSize } from '../hooks/useTransactionPageSize';
@@ -34,6 +35,8 @@ import DetailLayout from '../components/DetailLayout';
 import SectionCard from '../components/SectionCard';
 import ChartFigure from '../components/ChartFigure';
 import AllocationBar from '../components/AllocationBar';
+import ConfirmationDialog from '../components/ConfirmationDialog';
+import RecordDocumentsCard from '../components/attachments/RecordDocumentsCard';
 import ProgressBar from '../components/ProgressBar';
 import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
 import { categoryPathOfId } from '../utils/categoryTree';
@@ -359,6 +362,7 @@ const ViewBudgetItemPage: React.FC = () => {
   // Moving money between this month's items: the Budget page's own dialog, which wants the
   // period's items. They are asked for when it opens.
   const [transferOpen, setTransferOpen] = useState(false);
+  const { dialogProps, confirmAsync } = useConfirmation();
   const periodItemsQuery = useBudgetPeriodItemsQuery(currentPeriodUuid, undefined, { enabled: transferOpen && !!currentPeriodUuid });
   const periodItems: BudgetPeriodItem[] = periodItemsQuery.data?.data ?? EMPTY_LIST;
   const ownPeriodItem = periodItems.find((periodItem) => periodItem.budget_item_uuid === budgetItem?.uuid);
@@ -916,6 +920,8 @@ const ViewBudgetItemPage: React.FC = () => {
             </ChartFigure>
           )}
 
+          <RecordDocumentsCard kind="budget_item" recordUuid={budgetItem.uuid} confirmAsync={confirmAsync} />
+
           <TableCard
             title="Activity"
             note={activityNote}
@@ -973,6 +979,7 @@ const ViewBudgetItemPage: React.FC = () => {
       </PageStack>
 
       {rowActions.dialog}
+      <ConfirmationDialog {...dialogProps} />
 
       {currentPeriodUuid && (
         <BudgetTransferModal

@@ -158,7 +158,7 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   app.use('/api/reports', authenticateToken, resolveTenant, requireTenantMember, ids(createReportsRoutes()));
   app.use('/api/institutions', authenticateToken, resolveTenant, requireTenantMember, ids(createInstitutionsRoutes()));
   app.use('/api/merchants', authenticateToken, resolveTenant, requireTenantMember, ids(createMerchantsRoutes()));
-  // Detail-page summaries, one request each: their own prefixes and modules.
+  // Detail-page summaries, one request each (a budget item's documents too): their own prefixes and modules.
   app.use('/api/budget-items', authenticateToken, resolveTenant, requireTenantMember, ids(createBudgetItemHistoryRoutes()));
   app.use('/api/merchant-spending', authenticateToken, resolveTenant, requireTenantMember, ids(createMerchantSpendingRoutes()));
   app.use('/api/accounts', authenticateToken, resolveTenant, requireTenantMember, ids(createAccountsRoutes()));
