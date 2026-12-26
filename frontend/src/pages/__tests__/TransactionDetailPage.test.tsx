@@ -605,7 +605,7 @@ describe('TransactionDetailPage as a record', () => {
 
   it('lists its attachments, each with its own View and Delete', async () => {
     attachmentsData = [
-      { uuid: 'att-1', name: 'receipt.pdf', original_filename: 'receipt.pdf', file_extension: 'pdf', file_size: 2048, date_uploaded: '2026-05-02T12:00:00.000Z' },
+      { uuid: 'att-1', name: 'receipt.pdf', original_filename: 'receipt.pdf', file_extension: 'pdf', file_size: 2048, date_uploaded: '2026-05-02T12:00:00.000Z', on_record: true, transactions: [] },
     ];
     renderPage('/');
     const files = within(await screen.findByRole('list', { name: 'Attachments' }));

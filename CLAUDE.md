@@ -463,15 +463,16 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   budget item, merchant or goal is refused while one is on it); a split that goes, or a merchant
   merged away, moves its links to what stays (`moveDocumentLinks`). Only deleting the document
   (`DELETE /api/documents/:uuid` or `/api/attachments/:uuid`) removes its file; files no row names
-  go in the daily retention job (`purgeOrphanAttachmentFiles`). A file is stored sealed
+  go in the daily retention job (`purgeOrphanAttachmentFiles`). A budget item's list (`budgetItemDocuments.ts`)
+  has the documents on its transactions too, each once: worked out when read, never linked to it. A file is stored sealed
   (`services/attachments/fileEncryption.ts`), read through `readStoredFile`, and goes into a
   backup decrypted, inside the age file. A new record kind gets a column in `attachment_links`
   and its CHECK, `KIND_FIELDS` and `DOCUMENT_RECORD_KINDS` (`attachmentOwners.db.test.ts`).
   An upload that names no folder goes in its kind's default one, or, for the kinds in
-  `RECORD_FOLDERS` (`services/attachments/recordFolders.ts`: accounts, budget items), in the record's own under
-  it, made at its first upload and known by its column in `document_folders` (`account_id`, `budget_item_id`),
-  never by its name: a rename or a move keeps it. A page reads where from `upload_folder` in the
-  record's documents answer, never works it out.
+  `RECORD_FOLDERS` (`services/attachments/recordFolders.ts`: accounts, budget items), in the
+  record's own under it, made at its first upload and known by its column in `document_folders`
+  (`account_id`, `budget_item_id`), never by its name: a rename or a move keeps it. A page reads
+  where from `upload_folder` in the record's documents answer, never works it out.
 
 ### Security (financial app)
 - Parameterized queries only (Kysely / `sql` templates). Never interpolate input into

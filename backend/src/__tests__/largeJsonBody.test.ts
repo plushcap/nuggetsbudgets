@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import type express from 'express';
 import request from 'supertest';
 import { createApp } from '../app.js';
@@ -11,8 +12,8 @@ vi.hoisted(() => {
 });
 
 /**
- * The JSON bodies over the app's 1 MB (middleware/largeJsonBody.ts): a paycheck's or a W-2's
- * document as base64, on its route and on the MCP endpoint. The app's parser leaves those paths alone, so a
+ * The JSON bodies over the app's 1 MB (middleware/largeJsonBody.ts): a document as
+ * base64, on the library's route or a record's, and on the MCP endpoint. The app's parser leaves those paths alone, so a
  * caller who isn't signed in is answered 401 without the body being read, and their routes read
  * up to 8 MB after their guards; every other path still refuses more than 1 MB (413).
  */
@@ -43,11 +44,17 @@ describe('large JSON bodies', () => {
     mountRoutes(app, { lifecycleService: lifecycleStub });
   });
 
-  it('are the paycheck and W-2 document routes’ and the MCP endpoint’s, as Express routes them', () => {
+  it('are the document routes’ and the MCP endpoint’s, as Express routes them', () => {
     expect(takesLargeJsonBody(`/api/paychecks/${UUID}/attachments/base64`)).toBe(true);
     expect(takesLargeJsonBody(`/API/Paychecks/${UUID}/attachments/BASE64/`)).toBe(true);
     expect(takesLargeJsonBody(`/api/w2s/${UUID}/attachments/base64`)).toBe(true);
     expect(takesLargeJsonBody('/api/mcp')).toBe(true);
+    expect(takesLargeJsonBody('/api/documents/base64')).toBe(true);
+    // Every base64 route the app has (the snapshot lists them all): one added is added here too.
+    const routes = readFileSync(new URL('./__snapshots__/route-authorization.routes.txt', import.meta.url), 'utf8');
+    const base64 = [...routes.matchAll(/POST +(\/\S+\/base64)$/gm)].map((match) => String(match[1]).replace(':uuid', UUID));
+    expect(base64.length).toBeGreaterThanOrEqual(7);
+    for (const path of base64) expect(takesLargeJsonBody(path), path).toBe(true);
     expect(takesLargeJsonBody('/api/mcp/')).toBe(true);
     for (const path of [`/api/paychecks/${UUID}`, `/api/paychecks/${UUID}/attachments`, `/api/paychecks/${UUID}/attachments/base64/x`, `/api/w2s/${UUID}`, `/api/w2s/${UUID}/attachments`, '/api/mcpx', '/api/merchants', '/api/x/api/mcp']) {
       expect(takesLargeJsonBody(path), path).toBe(false);

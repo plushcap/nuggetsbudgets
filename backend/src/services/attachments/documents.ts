@@ -1,7 +1,7 @@
 import path from 'path';
 import fs, { promises as fsp } from 'fs';
 import multer from 'multer';
-import type { AttachmentListResponse, AttachmentResponse, DocumentBase64Body, DocumentRecordKind } from '@nuggets/shared';
+import type { AttachmentListAnswer, AttachmentResponse, DocumentBase64Body, DocumentRecordKind, RecordAttachmentAnswer } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { DomainError } from '../domainErrors.js';
 import { loanNotFound } from '../loans/LoanError.js';
@@ -36,6 +36,8 @@ export interface DocumentRecord {
   /** What a log line calls one ("Paycheck"), and the field its id goes in ("paycheckId"). */
   readonly noun: string;
   readonly logKey: string;
+  /** Its list, when it isn't only the documents on the record itself (a budget item's: budgetItemDocuments.ts). */
+  readonly list?: (id: number) => Promise<RecordAttachmentAnswer[]>;
 }
 
 /** A transaction's documents (its receipts): /api/transactions/:uuid/attachments. */
@@ -102,16 +104,20 @@ export const documentUpload = multer({
   fileFilter: (_req, file, cb) => cb(null, ALLOWED_EXTENSIONS.includes(path.extname(file.originalname).toLowerCase())),
 });
 
-/** Record `id`'s documents, newest first, as an attachment is answered (on the request's transaction, getDb()). */
-export async function listDocuments(record: DocumentRecord, id: number): Promise<AttachmentResponse[]> {
-  const rows = await getDb()
-    .selectFrom('attachment_links as l')
-    .innerJoin('attachments as a', 'a.id', 'l.attachment_id')
+/** Attachments with their folders, the columns an answer carries: what a record's list reads. */
+export const attachmentRows = () =>
+  getDb()
+    .selectFrom('attachments as a')
     .leftJoin('document_folders as f', 'f.id', 'a.folder_id')
     .select([
       'a.uuid', 'a.name', 'a.original_filename', 'a.safe_filename', 'a.file_extension', 'a.file_size', 'a.mime_type',
       'a.date_uploaded', 'a.bill_date', 'a.notes', 'a.attachment_type', 'a.created_at', 'f.uuid as folder_uuid',
-    ])
+    ]);
+
+/** Record `id`'s documents, newest first, as an attachment is answered (on the request's transaction, getDb()). */
+export async function listDocuments(record: DocumentRecord, id: number): Promise<AttachmentResponse[]> {
+  const rows = await attachmentRows()
+    .innerJoin('attachment_links as l', 'l.attachment_id', 'a.id')
     .where(`l.${KIND_FIELDS[record.kind]}`, '=', id)
     .orderBy('a.created_at', 'desc')
     .orderBy('a.id', 'desc')
@@ -130,9 +136,9 @@ export function attachmentAnswer<Row extends { file_size: string | number | bigi
 }
 
 /** GET …/:uuid/attachments: the documents of the record `uuid` names and where its next upload goes, or its 404. */
-export async function listRecordDocuments(record: DocumentRecord, uuid: string): Promise<AttachmentListResponse> {
+export async function listRecordDocuments(record: DocumentRecord, uuid: string): Promise<AttachmentListAnswer> {
   const id = await recordId(record, uuid);
-  return { attachments: await listDocuments(record, id), upload_folder: await describeUploadFolder(record.kind, id) };
+  return { attachments: await (record.list ? record.list(id) : listDocuments(record, id)), upload_folder: await describeUploadFolder(record.kind, id) };
 }
 
 /** Files an upload has written and checked, attached to record `id` in ledger `tenantId` (checked again as they go in). */

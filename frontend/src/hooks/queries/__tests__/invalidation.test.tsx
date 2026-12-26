@@ -5,12 +5,12 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { useRemoveTagFromTransactionMutation, useSplitTransactionMutation, useUnsplitTransactionMutation } from '../transactions';
 import { useAdjustBalanceMutation } from '../accounts';
 import { useCreateManagedBudgetPeriodMutation, useDeleteBudgetItemMutation, useDeleteBudgetPeriodMutation } from '../budgets';
-import { useDeleteMerchantMutation } from '../referenceData';
+import { useDeleteMerchantMutation, useUpdateMerchantMutation } from '../referenceData';
 import { invalidateTransactionData } from '../invalidation';
 import { authKeys } from '../auth';
 import { billKeys } from '../bills';
 import { budgetKeys, chatKeys, documentKeys, goalKeys, merchantKeys, netWorthKeys, paycheckKeys, reportKeys, settingsKeys, tagKeys, transactionKeys } from '../keys';
-import { adjustAccountBalance, createManagedBudgetPeriod, deleteBudgetItem, deleteBudgetPeriod, deleteMerchant, removeTagFromTransaction, splitTransaction, unsplitTransaction } from '../../../services/api';
+import { adjustAccountBalance, createManagedBudgetPeriod, deleteBudgetItem, deleteBudgetPeriod, deleteMerchant, removeTagFromTransaction, splitTransaction, unsplitTransaction, updateMerchant } from '../../../services/api';
 
 vi.mock('../../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../services/api')>();
@@ -24,6 +24,7 @@ vi.mock('../../../services/api', async (importOriginal) => {
     deleteBudgetPeriod: vi.fn(),
     deleteBudgetItem: vi.fn(),
     deleteMerchant: vi.fn(),
+    updateMerchant: vi.fn(),
   };
 });
 
@@ -36,6 +37,9 @@ const derived = [
   [...netWorthKeys.all, 'current'],
   goalKeys.list(),
   reportKeys.sankey(undefined, {}),
+  // A budget item's documents are its transactions' too, and the library names each one's records.
+  documentKeys.record('budget_item', 'b-1'),
+  documentKeys.list({}),
 ];
 const unrelated = [authKeys.me(), [...settingsKeys.all, 'app']];
 
@@ -96,6 +100,19 @@ describe('invalidateTransactionData', () => {
   });
 
   // The net-worth report kept the old total after Adjust Balance.
+  it('refreshes the document lists, which name the merchants, after a merchant is renamed', async () => {
+    vi.mocked(updateMerchant).mockResolvedValue(undefined as never);
+    const client = seeded();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useUpdateMerchantMutation(), { wrapper });
+
+    await result.current.mutateAsync({ uuid: 'm-1', data: { name: 'Made-up shop' } } as never);
+
+    expect(invalidated(client, documentKeys.record('budget_item', 'b-1'))).toBe(true);
+  });
+
   it('refreshes net worth and every derived total after a balance adjustment', async () => {
     vi.mocked(adjustAccountBalance).mockResolvedValue(undefined as never);
     const client = seeded();

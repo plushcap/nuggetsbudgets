@@ -17,7 +17,7 @@ import {
   getTagSummary, getTagSummaries, getTagTransactions, getTagBreakdown, getTagTimeseries,
 } from '../../services/api';
 import {
-  institutionKeys, accountKeys, budgetKeys, categoryKeys, chatKeys, merchantKeys, reportKeys, tagKeys, tagRuleKeys, transactionKeys,
+  institutionKeys, accountKeys, budgetKeys, categoryKeys, chatKeys, documentKeys, merchantKeys, reportKeys, tagKeys, tagRuleKeys, transactionKeys,
 } from './keys';
 import { invalidateKeys, invalidateRetirementModels } from './invalidation';
 
@@ -142,6 +142,8 @@ function useInvalidateMerchants() {
   return () => {
     void qc.invalidateQueries({ queryKey: merchantKeys.all });
     void qc.invalidateQueries({ queryKey: transactionKeys.all });
+    // The document lists name the merchants.
+    void qc.invalidateQueries({ queryKey: documentKeys.all });
   };
 }
 export function useCreateMerchantMutation() {
@@ -159,7 +161,7 @@ export function useDeleteMerchantMutation() {
     mutationFn: ({ uuid, replacementMerchantUuid }: { uuid: string; replacementMerchantUuid?: string }) => deleteMerchant(uuid, replacementMerchantUuid),
     // A rule naming it is pointed at the merchant kept, or turned off with a problem, and so is what
     // conversations link to.
-    onSuccess: (_answer, { uuid }) => invalidateKeys(qc, [merchantKeys.all, transactionKeys.all, tagRuleKeys.all, chatKeys.all], uuid),
+    onSuccess: (_answer, { uuid }) => invalidateKeys(qc, [merchantKeys.all, transactionKeys.all, tagRuleKeys.all, chatKeys.all, documentKeys.all], uuid),
   });
 }
 export function useCreateMerchantRuleMutation() {
