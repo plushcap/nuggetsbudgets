@@ -49,10 +49,11 @@ import FormSection, { FORM_GRID, FormField, fieldHintId } from '../FormSection';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
 import Notice from '../Notice';
 import PageLoader from '../PageLoader';
-import RadixDatePicker, { INVALID_TYPED_DATE_MESSAGE } from '../RadixDatePicker';
+import RadixDatePicker from '../RadixDatePicker';
 import SectionCard from '../SectionCard';
 import { Money, ledgerMoney } from '../LedgerMoneyFormat';
 import { fieldErrorDescribedBy, fieldErrorProps } from '../forms/FieldError';
+import { optionalDay } from '../forms/typedDates';
 import { UNREADABLE_AMOUNT_MESSAGE, nullableAmountInput } from '../forms/optionalAmount';
 import { EmployerField, NoHouseholdPeopleNotice, PersonField } from '../payRecords/PayRecordFields';
 import { PayYearRefusalNotice } from '../payYears/PayYearLock';
@@ -85,8 +86,6 @@ export function staleReference(error: unknown): { kind: 'line_item'; index: numb
   if (field === 'employer_uuid') return { kind: 'employer' };
   return { kind: 'other' };
 }
-
-const optionalDay = z.string().refine((value) => value === '' || isCalendarDay(value), INVALID_TYPED_DATE_MESSAGE);
 
 const lineItemSchema = z.object({
   category_uuid: z

@@ -9,10 +9,13 @@ import PageHeader from '../PageHeader';
 const RECORDS = {
   paycheck: { list: 'Paychecks', title: 'Paycheck not found', path: '/paychecks', back: 'Back to paychecks' },
   w2: { list: 'W-2s', title: 'W-2 not found', path: '/paychecks/w2s', back: 'Back to W-2s' },
+  stockGrant: { list: 'Stock grants', title: 'Stock grant not found', path: '/paychecks/stock-grants', back: 'Back to stock grants' },
+  taxFiling: { list: 'Tax filings', title: 'Tax year not found', path: '/paychecks/tax-filings', back: 'Back to tax filings' },
+  stockVest: { list: 'Stock grants', title: 'Vest not found', path: '/paychecks/stock-grants', back: 'Back to stock grants' },
 } as const;
 
 /**
- * A paycheck's or W-2's page when there is none by its uuid: the header, and a line saying it may
+ * A paycheck's, W-2's, stock grant's, vest's or tax year's page when there is none by its uuid: the header, and a line saying it may
  * have been deleted, each with the way back to its list. The page puts it in its own PageContainer.
  */
 const PayRecordNotFound: React.FC<{ record: keyof typeof RECORDS }> = ({ record }) => {

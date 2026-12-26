@@ -38,6 +38,9 @@ const CARDS: Record<RecordDocumentKind, { title: string; description: string; ex
   },
   loan: { title: 'Documents', description: 'Drop the loan agreement or a statement here.', extensions: ANY_DOCUMENT },
   w2: { title: 'Documents', description: 'Drop the W-2 here: its PDF, or a photo of it.', extensions: PDF_OR_PICTURE },
+  stock_grant: { title: 'Documents', description: 'Drop the grant’s statement or agreement here.', extensions: ANY_DOCUMENT },
+  stock_vest: { title: 'Documents', description: 'Drop the vest’s confirmation here.', extensions: ANY_DOCUMENT },
+  tax_filing: { title: 'Documents', description: 'Drop the return, a 1099 or another tax form here.', extensions: ANY_DOCUMENT },
 };
 
 interface RecordDocumentsCardProps {
@@ -76,7 +79,7 @@ const RecordCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, conf
 
   const send = async (files: File[]) => {
     try {
-      await upload.mutateAsync({ kind, uuid: recordUuid, files, folder: picked === undefined ? undefined : picked === TOP_FOLDER ? null : picked });
+      await upload.mutateAsync({ kind, uuid: recordUuid, files, folder: picked === undefined || picked === NEW_FOLDER ? undefined : picked === TOP_FOLDER ? null : picked });
       toast.success(files.length === 1 ? '1 file uploaded' : `${files.length} files uploaded`);
     } catch (error) {
       logger.error({ err: error, kind, recordUuid }, 'Failed to upload documents');

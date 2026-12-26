@@ -6,7 +6,7 @@ import { ancestry, lockFolderTree, nextPlaceIn } from './folderTree.js';
  * Where a record's documents go when an upload names no folder: its kind's default folder
  * (DOCUMENT_DEFAULT_FOLDER_KEYS), or, for the kinds in {@link RECORD_FOLDERS}, a folder of the
  * record's own in it (an account's: Accounts › "••1009 Everyday Checking"; a budget
- * item's: Bills › "Streaming").
+ * item's: Bills › "Streaming"; a stock grant's: RSUs › "2025.05", which its vests' go in too).
  *
  * A record's folder is made at its first such upload, and is found by the record's column of
  * document_folders, never by its name or its place: renamed or moved, it stays the record's.
@@ -21,10 +21,18 @@ import { ancestry, lockFolderTree, nextPlaceIn } from './folderTree.js';
 
 interface RecordFolder {
   /** The document_folders column that names the record. */
-  readonly column: 'account_id' | 'budget_item_id';
+  readonly column: 'account_id' | 'budget_item_id' | 'stock_grant_id';
+  /** For a kind whose documents go in another record's folder: that record's id. */
+  readonly ownerOf?: (id: number) => Promise<number | null>;
   /** What its folder is called when it is made. */
   readonly name: (id: number) => Promise<string | null>;
 }
+
+const stockGrantFolder: RecordFolder = {
+  column: 'stock_grant_id',
+  // Its year and month.
+  name: async (id) => (await getDb().selectFrom('stock_grants').select('grant_date').where('id', '=', id).executeTakeFirst())?.grant_date.slice(0, 7).replace('-', '.') ?? null,
+};
 
 const RECORD_FOLDERS: Partial<Record<DocumentRecordKind, RecordFolder>> = {
   account: {
@@ -42,6 +50,11 @@ const RECORD_FOLDERS: Partial<Record<DocumentRecordKind, RecordFolder>> = {
     column: 'budget_item_id',
     name: async (id) => (await getDb().selectFrom('budget_items').select('name').where('id', '=', id).executeTakeFirst())?.name ?? null,
   },
+  stock_grant: stockGrantFolder,
+  stock_vest: {
+    ...stockGrantFolder,
+    ownerOf: async (id) => (await getDb().selectFrom('stock_vests').select('grant_id').where('id', '=', id).executeTakeFirst())?.grant_id ?? null,
+  },
 };
 
 interface Folder {
@@ -50,7 +63,7 @@ interface Folder {
 }
 
 /** The columns that name a folder's record: a folder with none of them is no one's. */
-const RECORD_COLUMNS = Object.values(RECORD_FOLDERS).map((own) => own.column);
+const RECORD_COLUMNS = [...new Set(Object.values(RECORD_FOLDERS).map((own) => own.column))];
 
 /** Where an upload goes. */
 interface DefaultFolder {
@@ -58,6 +71,8 @@ interface DefaultFolder {
   folder: Folder | null;
   /** The name of the record's own folder, still to be made. */
   newName: string | null;
+  /** The record the folder is, or will be, of: a vest's is its grant. */
+  ownerId: number;
   /** `folder` has the record's name and is no one's yet: the upload makes it the record's. */
   adopt: boolean;
 }
@@ -72,15 +87,16 @@ const folders = () => getDb().selectFrom('document_folders').select(['id', 'uuid
 
 /** Where record `id` of `kind`'s documents go by default; nothing is written. On the caller's transaction (getDb()). */
 async function findDefaultFolder(kind: DocumentRecordKind, id: number): Promise<DefaultFolder> {
-  const existing = (folder: Folder | null): DefaultFolder => ({ folder, newName: null, adopt: false });
   const own = RECORD_FOLDERS[kind];
-  const mine = own && (await folders().where(own.column, '=', id).executeTakeFirst());
+  const ownerId = (await own?.ownerOf?.(id)) ?? id;
+  const existing = (folder: Folder | null): DefaultFolder => ({ folder, newName: null, adopt: false, ownerId });
+  const mine = own && (await folders().where(own.column, '=', ownerId).executeTakeFirst());
   if (mine) return existing(mine);
   const key = DOCUMENT_DEFAULT_FOLDER_KEYS[kind];
   const parent = key === null ? null : ((await folders().where('default_key', '=', key).executeTakeFirst()) ?? null);
   // A kind's folder moved to the deepest level can't hold any: its records share it.
   if (!own || !parent || (await ancestry(parent.id)).length >= DOCUMENT_FOLDER_MAX_DEPTH) return existing(parent);
-  const recordName = await own.name(id);
+  const recordName = await own.name(ownerId);
   if (recordName === null) return existing(parent);
 
   // A folder of its name there that is no one's becomes it; one that is another's gives this one a number.
@@ -89,11 +105,11 @@ async function findDefaultFolder(kind: DocumentRecordKind, id: number): Promise<
   const byName = new Map(siblings.map((folder) => [folder.name, folder]));
   const same = byName.get(name);
   if (same && same.default_key === null && RECORD_COLUMNS.every((column) => same[column] === null)) {
-    return { folder: { id: same.id, uuid: same.uuid }, newName: null, adopt: true };
+    return { folder: { id: same.id, uuid: same.uuid }, newName: null, adopt: true, ownerId };
   }
   let free = name;
   for (let n = 2; byName.has(free); n++) free = folderName(name, ` (${n})`);
-  return { folder: parent, newName: free, adopt: false };
+  return { folder: parent, newName: free, adopt: false, ownerId };
 }
 
 /** The folder record `id` of `kind`'s upload goes in, its own made now if it has none yet. On the upload's transaction. */
@@ -107,14 +123,14 @@ export async function defaultUploadFolder(kind: DocumentRecordKind, id: number):
   // Two first uploads at once: the second finds the first one's folder. The lock lasts while the
   // upload's files are written: a failed one leaves no empty folder.
   await lockFolderTree();
-  const { folder, newName, adopt } = await findDefaultFolder(kind, id);
+  const { folder, newName, adopt, ownerId } = await findDefaultFolder(kind, id);
   const own = RECORD_FOLDERS[kind];
   if (!own || !folder) return folder;
-  if (adopt) await getDb().updateTable('document_folders').set({ [own.column]: id }).where('id', '=', folder.id).execute();
+  if (adopt) await getDb().updateTable('document_folders').set({ [own.column]: ownerId }).where('id', '=', folder.id).execute();
   if (newName === null) return folder;
   return getDb()
     .insertInto('document_folders')
-    .values({ name: newName, parent_id: folder.id, sort_order: nextPlaceIn(folder.id), [own.column]: id })
+    .values({ name: newName, parent_id: folder.id, sort_order: nextPlaceIn(folder.id), [own.column]: ownerId })
     .returning(['id', 'uuid'])
     .executeTakeFirstOrThrow();
 }

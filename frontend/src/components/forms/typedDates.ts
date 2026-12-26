@@ -1,4 +1,6 @@
 import type { FieldError, FieldErrors, FieldValues, Resolver } from 'react-hook-form';
+import { z } from 'zod';
+import { isCalendarDay } from '@nuggets/shared';
 import { INVALID_TYPED_DATE_MESSAGE, isTypedDateValid } from '../RadixDatePicker';
 
 /**
@@ -19,3 +21,16 @@ export function withTypedDates<T extends FieldValues, C, R>(resolver: Resolver<T
     return { values: {}, errors: errors as FieldErrors<T> };
   };
 }
+
+/** What is wrong with a day a form needs: `missing` when it is empty, the picker's message for text it couldn't read; null for a day. */
+export const requiredDayProblem = (value: string, missing: string): string | null => (value === '' ? missing : isCalendarDay(value) ? null : INVALID_TYPED_DATE_MESSAGE);
+
+/** A day a form needs, in its schema. */
+export const requiredDay = (missing: string) =>
+  z.string().superRefine((value, ctx) => {
+    const problem = requiredDayProblem(value, missing);
+    if (problem) ctx.addIssue({ code: 'custom', message: problem });
+  });
+
+/** A day that may be left empty, in a form's schema. */
+export const optionalDay = z.string().refine((value) => value === '' || isCalendarDay(value), INVALID_TYPED_DATE_MESSAGE);

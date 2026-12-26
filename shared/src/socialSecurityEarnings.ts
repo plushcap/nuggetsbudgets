@@ -1,5 +1,6 @@
 import { monthIndexOf, previousDay } from './retirementDates.js';
 import { fullRetirementAgeMonths } from './socialSecurity.js';
+import { salaryForMonths, type JobChange } from './retirementWork.js';
 
 /**
  * Social Security's benefit at full retirement age (the primary insurance amount, PIA) from a
@@ -265,6 +266,8 @@ export interface EarningsPerson {
    * retirement age. Absent: none.
    */
   part_time_earnings?: readonly EarningsYear[] | undefined;
+  /** The plan's layoff of them (retirementWork.ts), across which their salary stops and starts. Absent or null: none. */
+  job_change?: JobChange | null | undefined;
 }
 
 /**
@@ -330,13 +333,11 @@ export function plannedEarnings(record: SsEarningsRecord, person: EarningsPerson
   const annual = person.annual_salary_cents;
   if (annual <= 0) return withPartTime();
   // Raises on the salary, from the plan's start year (none before it).
-  const growth = (person.salary_growth_percent ?? 0) / 100;
   const startYear = startDate ? Number(startDate.slice(0, 4)) : Number.POSITIVE_INFINITY;
   const stopYear = Math.floor(stopIndex / 12);
   for (let year = lastPostedYear(record) + 1; year <= stopYear; year += 1) {
-    const months = year < stopYear ? 12 : stopIndex - stopYear * 12;
-    const pay = annual * (1 + growth) ** Math.max(0, year - startYear);
-    if (months > 0) out.push({ year, cents: Math.round((pay * months) / 12) });
+    const cents = Math.round(salaryForMonths(person, person.job_change, year, year * 12, Math.min((year + 1) * 12, stopIndex), startYear));
+    if (cents > 0) out.push({ year, cents });
   }
   return withPartTime();
 }

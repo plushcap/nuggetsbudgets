@@ -12,7 +12,7 @@ export const LARGE_JSON_LIMIT = '8mb';
 
 /** The paths, as Express routes them: case-insensitively, with or without a trailing slash. */
 const LARGE_JSON_PATHS: readonly RegExp[] = [
-  /^\/api\/(?:accounts|budget-items|loans|paychecks|transactions|w2s)\/[^/]+\/attachments\/base64\/?$/i,
+  /^\/api\/(?:accounts|budget-items|loans|paychecks|stock-grants|stock-vests|tax-filings|transactions|w2s)\/[^/]+\/attachments\/base64\/?$/i,
   /^\/api\/documents\/base64\/?$/i,
   /^\/api\/mcp(?:\/|$)/i,
 ];

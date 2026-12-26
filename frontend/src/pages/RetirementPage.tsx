@@ -20,6 +20,7 @@ import RetirementHealthcare from '../components/retirement/RetirementHealthcare'
 import RetirementSpending from '../components/retirement/RetirementSpending';
 import RetirementCashFlows from '../components/retirement/RetirementCashFlows';
 import RetirementAccounts from '../components/retirement/RetirementAccounts';
+import RetirementWork from '../components/retirement/RetirementWork';
 import RetirementAssumptions from '../components/retirement/RetirementAssumptions';
 import { HOUSEHOLD_PEOPLE_PATH } from '../components/retirement/retirementText';
 import { scenarioChanges, scenarioChangesText, type ScenarioChangeLine } from '../components/retirement/scenarioChanges';
@@ -54,6 +55,7 @@ const TABS: readonly ParamTab<RetirementTab>[] = [
   { value: 'spending', label: 'Spending' },
   { value: 'events', label: 'Income & events' },
   { value: 'accounts', label: 'Accounts' },
+  { value: 'work', label: 'Job & stock' },
   { value: 'assumptions', label: 'Assumptions' },
 ];
 
@@ -228,6 +230,9 @@ const RetirementPage: React.FC = () => {
         </ParamTabPanel>
         <ParamTabPanel value="accounts">
           <RetirementAccounts {...tab} />
+        </ParamTabPanel>
+        <ParamTabPanel value="work">
+          <RetirementWork {...tab} />
         </ParamTabPanel>
         <ParamTabPanel value="assumptions">
           <RetirementAssumptions {...tab} />

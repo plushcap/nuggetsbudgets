@@ -37,7 +37,7 @@ describe('documents and the records they are on', () => {
   const stored: string[] = [];
   type Row = { id: number; uuid: string };
   type Owners = Partial<Record<(typeof OWNER_COLUMNS)[number], number>>;
-  const OWNER_COLUMNS = ['transaction_id', 'budget_item_id', 'merchant_id', 'holding_event_id', 'paycheck_id', 'goal_id', 'w2_id', 'account_id', 'loan_id'] as const;
+  const OWNER_COLUMNS = ['transaction_id', 'budget_item_id', 'merchant_id', 'holding_event_id', 'paycheck_id', 'goal_id', 'w2_id', 'account_id', 'loan_id', 'stock_grant_id', 'stock_vest_id', 'tax_filing_id'] as const;
 
   const one = async <T = Row>(text: string, params: unknown[] = []) => (await tenant.pool.query(text, params)).rows[0] as T;
 

@@ -2,7 +2,7 @@ import type { RetirementModelAnswer, RetirementPlan, RetirementProjection, Retir
 import type { WorkerAnswer } from './useRetirementProjection';
 
 /** The retirement page's tabs, as the address names them (`?tab=`). */
-export type RetirementTab = 'overview' | 'people' | 'social-security' | 'healthcare' | 'spending' | 'events' | 'accounts' | 'assumptions';
+export type RetirementTab = 'overview' | 'people' | 'social-security' | 'healthcare' | 'spending' | 'events' | 'accounts' | 'work' | 'assumptions';
 
 /** What each tab of the retirement page is given. */
 export interface RetirementTabProps {

@@ -12,7 +12,7 @@ import type { DocumentRecordKind } from '@nuggets/shared';
 /**
  * The ledger's documents (the library: services/attachments/library.ts): files, each in a folder or
  * none, on any number of records (attachment_links: transactions, accounts, budget items,
- * merchants, holding events, paychecks, W-2s, goals, loans).
+ * merchants, holding events, paychecks, W-2s, goals, loans, stock grants and their vests).
  * The rows are tenant-scoped (RLS): every statement runs on getDb(), under the ledger. The
  * bytes live flat in the uploads directory, named by the row's database-generated
  * safe_filename (`<uuid>_<sanitized-original>`), encrypted (fileEncryption.ts): they are
@@ -112,6 +112,9 @@ export const OWNER_TABLES = {
   account_id: 'accounts',
   goal_id: 'goals',
   loan_id: 'loans',
+  stock_grant_id: 'stock_grants',
+  stock_vest_id: 'stock_vests',
+  tax_filing_id: 'tax_filings',
 } as const;
 export type OwnerField = keyof typeof OWNER_TABLES;
 export type OwnerIds = Partial<Record<OwnerField, number>>;
@@ -127,6 +130,9 @@ export const KIND_FIELDS: Readonly<Record<DocumentRecordKind, OwnerField>> = {
   goal: 'goal_id',
   loan: 'loan_id',
   holding_event: 'holding_event_id',
+  stock_grant: 'stock_grant_id',
+  stock_vest: 'stock_vest_id',
+  tax_filing: 'tax_filing_id',
 };
 const FIELD_KINDS = Object.fromEntries(Object.entries(KIND_FIELDS).map(([kind, field]) => [field, kind])) as Record<OwnerField, DocumentRecordKind>;
 
@@ -156,7 +162,7 @@ async function ownersStillThere<T>(entityIds: OwnerIds, write: () => Promise<T>)
     return await write();
   } catch (err) {
     if (violates(err, 'foreignKey', 'attachments_folder_id_fkey')) throw new AttachmentError(404, 'Folder not found');
-    const gone = (Object.keys(entityIds) as OwnerField[]).find((field) => violates(err, 'foreignKey', [`attachment_links_${field}_fkey`, `document_folders_${field}_fkey`]));
+    const gone = (Object.keys(entityIds) as OwnerField[]).find((field) => violates(err, 'foreignKey', [`attachment_links_${field}_fkey`, `document_folders_${field}_fkey`]) || (field === 'stock_vest_id' && violates(err, 'foreignKey', 'document_folders_stock_grant_id_fkey')));
     if (gone === undefined) throw err;
     throw new AttachmentError(404, `Referenced ${gone.replace(/_id$/, '')} not found`);
   }

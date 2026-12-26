@@ -7,6 +7,7 @@ import { Button, Flex, Grid, Heading, Link as TextLink, Table, Text } from '@rad
 import {
   RETIREMENT_FIGURES,
   RETIREMENT_RETURN_RISK,
+  SINGLE_STOCK_MIN_SHARE,
   oldestFigureAsOf,
   RETIREMENT_RETURN_SETS,
   RETIREMENT_RETURN_SET_IDS,
@@ -85,18 +86,21 @@ const assumptionsSchema = z
       paths: numberText('Paths', SIMULATION_PATHS_MIN, SIMULATION_PATHS_MAX, { decimals: 0 }),
       seed: numberText('Seed', 1, SIMULATION_SEED_MAX, { decimals: 0 }),
       target_success_percent: numberText('Confidence', SIMULATION_TARGET_MIN, SIMULATION_TARGET_MAX, { decimals: 2 }),
+      single_stock_swings: z.boolean(),
     }),
     survivor_spending_percent: numberText('Survivor spending', 0, 100, { decimals: 3 }),
   })
   .refine((v) => Number(v.phases.slow_go_age) < Number(v.phases.no_go_age), { message: 'The slow-go age comes before the no-go age', path: ['phases', 'no_go_age'] });
 
-/** The form's values as a whole settings document. */
-function settingsOf(form: RetirementAssumptionsFormData): RetirementPlanSettings {
+/** The settings the Social Security, Healthcare, Spending and Job & stock tabs save, not this one. */
+const OTHER_TABS_SETTINGS = ['ss_cut', 'healthcare_extra_inflation_percent', 'spending_curve', 'phases', 'survivor_spending_percent', 'stock_grants', 'layoff'] as const satisfies readonly (keyof RetirementPlanSettings)[];
+
+/** The form's values as the settings this tab saves: every one another tab doesn't. */
+function settingsOf(form: RetirementAssumptionsFormData): Omit<RetirementPlanSettings, (typeof OTHER_TABS_SETTINGS)[number]> {
   const n = (text: string) => Number(text);
   const map = <K extends string>(record: Record<K, string>) => Object.fromEntries(Object.entries(record).map(([k, v]) => [k, n(v as string)])) as Record<K, number>;
   return {
     inflation_percent: n(form.inflation_percent),
-    healthcare_extra_inflation_percent: n(form.healthcare_extra_inflation_percent),
     education_extra_inflation_percent: n(form.education_extra_inflation_percent),
     return_set: form.return_set,
     custom_returns: map(form.custom_returns),
@@ -106,12 +110,13 @@ function settingsOf(form: RetirementAssumptionsFormData): RetirementPlanSettings
     taxable_gains_share_percent: n(form.taxable_gains_share_percent),
     effective_tax_percent: map(form.effective_tax_percent),
     social_security_enabled: form.social_security_enabled,
-    ss_cut: { enabled: form.ss_cut.enabled, from_year: n(form.ss_cut.from_year), percent: n(form.ss_cut.percent) },
-    spending_curve: form.spending_curve,
-    phases: map(form.phases),
     target: { min_ending_balance: (form.min_ending_balance ?? 0).toFixed(2) },
-    simulation: map(form.simulation),
-    survivor_spending_percent: n(form.survivor_spending_percent),
+    simulation: {
+      paths: n(form.simulation.paths),
+      seed: n(form.simulation.seed),
+      target_success_percent: n(form.simulation.target_success_percent),
+      single_stock_swings: form.simulation.single_stock_swings,
+    },
   };
 }
 
@@ -138,6 +143,9 @@ export const MethodNotes: React.FC = () => (
     </Text>
     <Text as="p" size="2">
       Taxes, with the federal brackets (the default): each year’s federal income tax on wages (less pre-tax contributions), taxable pensions and other income, traditional withdrawals and the taxable part of Social Security, after the standard deduction (more at 65, and the senior deduction for 2025 to 2028); long-term gains on taxable-account withdrawals stacked on top at 0, 15 and 20%; the 3.8% net investment income tax; payroll tax on wages; and the state rate on federal taxable income. A married couple files jointly while both live, the survivor single (an unmarried couple files two single returns). Required minimum distributions come out of traditional money from 72 (born before 1951), 73 (born 1951–1959) or 75 (born 1960 or later), by the Uniform Lifetime Table, and what isn’t spent is saved after its tax. A part first year is taxed as its share of a whole year at the same pace, but a one-off sum is taxed whole. Payroll tax is on each person’s wages and part-time pay less their HSA contributions; an employer’s Roth match is taxed as income. The withdrawal is solved so that what is left after its tax covers the need. With flat rates instead, each kind of income and withdrawal is taxed at its own rate, and there are no required distributions.
+    </Text>
+    <Text as="p" size="2">
+      Shares still to vest count only if Job &amp; stock says so. A counted vest is wages in the year it falls in, at one share price in today’s dollars (it keeps up with inflation and no more), while its owner works. It is taxed with the salary, and isn’t counted for contributions or Social Security. Sold, its cash joins the year’s money; kept, what is left after tax withholding grows as stock. A layoff stops the salary, the contributions and the vests after the last day, adds the severance as wages, and starts the next job’s pay after the months without pay; contributions don’t start again. Grants you may get in future aren’t counted: add them as an income under Income &amp; events.
     </Text>
     <Text as="p" size="2">
       The plan holds when no year is short and the ending balance meets the target. The earliest retirement is searched month by month; the spending supported scales optional spending (or, if essential spending alone fails, all of it) until the plan only just holds.
@@ -222,9 +230,6 @@ export const TaxTablesCard: React.FC = () => {
   );
 };
 
-/** The settings the Social Security, Healthcare and Spending tabs save, not this one. */
-const OTHER_TABS_SETTINGS: readonly string[] = ['ss_cut', 'healthcare_extra_inflation_percent', 'spending_curve', 'phases', 'survivor_spending_percent'];
-
 /** Where a plan's unsaved Assumptions edits are kept for the tab's session (session storage): one draft a plan. */
 const draftKey = (planUuid: string): string => `retirement.assumptionsDraft.${planUuid}`;
 
@@ -260,21 +265,16 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
     writeStored('session', key, null);
     reset(initial);
   };
-  const [returnSet, taxMode, ssEnabled] = useWatch({ control, name: ['return_set', 'tax_mode', 'social_security_enabled'] });
+  const [returnSet, taxMode, ssEnabled, ownSwings] = useWatch({ control, name: ['return_set', 'tax_mode', 'social_security_enabled', 'simulation.single_stock_swings'] });
   const { errors } = formState;
   // The settings other tabs own (the trust-fund cut on Social Security, the curve on Spending):
   // neither counted here nor dropped by Use base.
-  const otherTabs = (key: string) => OTHER_TABS_SETTINGS.includes(key);
+  const otherTabs = (key: string) => (OTHER_TABS_SETTINGS as readonly string[]).includes(key);
   const scenarioChanges = isScenario ? Object.keys(plan.settings).filter((k) => !otherTabs(k)).length : 0;
 
   const save = async (values: RetirementAssumptionsFormData) => {
-    // The trust-fund allowance (Social Security), healthcare's inflation (Healthcare) and the spending curve (Spending) are saved on
-    // their own tabs: the plan's own, never a draft's older copy.
-    const next = {
-      ...settingsOf(values),
-      ss_cut: effective.ss_cut,
-      healthcare_extra_inflation_percent: effective.healthcare_extra_inflation_percent,
-      spending_curve: effective.spending_curve, phases: effective.phases, survivor_spending_percent: effective.survivor_spending_percent };
+    // The other tabs' settings are the plan's own, never a draft's older copy.
+    const next = { ...effective, ...settingsOf(values) };
     const settings = storedSettings(next, base, isScenario);
     try {
       // As of the plan read: a save of someone else's since is refused (STALE_WRITE), not overwritten.
@@ -317,7 +317,7 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
           </Notice>
         )}
         <Notice variant="bar" tone="info" title="Social Security moved to its own tab" actions={<NoticeLink to={tabHref('social-security')}>Social Security →</NoticeLink>}>
-          The trust-fund allowance, claim ages and statements are on Social Security; healthcare’s inflation is on Healthcare; the spending curve is on Spending.
+          The trust-fund allowance, claim ages and statements are on Social Security; healthcare’s inflation is on Healthcare; the spending curve is on Spending; stock grants and a layoff are on Job &amp; stock.
         </Notice>
         <FormCard onSubmit={handleSubmit(save)} label="Assumptions">
           <FormSection heading="title" title="Inflation" columns={2}>
@@ -423,6 +423,16 @@ const RetirementAssumptions: React.FC<RetirementTabProps> = ({ answer, plan, bas
               label="Leave at least"
               hint="A legacy or a cushion, in today’s dollars. Empty for nothing."
               error={errors.min_ending_balance}
+            />
+            <ToggleField
+              label="Let a large holding of one stock swing by itself"
+              hint={
+                ownSwings
+                  ? `One company’s stock that is ${SINGLE_STOCK_MIN_SHARE * 100}% or more of the savings moves with the market and on its own too, by how much its price has moved.`
+                  : 'Off: every stock moves as the whole market does, so a plan that leans on one company looks safer than it is.'
+              }
+              checked={ownSwings}
+              onCheckedChange={(checked) => setValue('simulation.single_stock_swings', checked, { shouldDirty: true })}
             />
           </FormSection>
           {formState.isDirty && (

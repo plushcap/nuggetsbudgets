@@ -56,6 +56,8 @@ import {
   createPaychecksRoutes,
 } from './routes/paychecks.js';
 import { createW2Routes } from './routes/w2s.js';
+import { createStockGrantRoutes, createStockVestRoutes } from './routes/stockGrants.js';
+import { createTaxFilingRoutes } from './routes/taxFilings.js';
 import { createPayYearRoutes } from './routes/payYears.js';
 import { largeJsonParser } from './middleware/largeJsonBody.js';
 import { createOneDriveCallbackRoutes, createOneDriveRoutes } from './routes/onedrive.js';
@@ -227,6 +229,9 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   // W-2s: each employer's statement of a person's pay and withholding for a tax year, as its
   // boxes. Shared household data, any member's. The MCP tools reach most (TOKEN_ROUTES).
   app.use('/api/w2s', authenticateToken, resolveTenant, requireTenantMember, ids(createW2Routes()));
+  app.use('/api/stock-grants', authenticateToken, resolveTenant, requireTenantMember, ids(createStockGrantRoutes()));
+  app.use('/api/stock-vests', authenticateToken, resolveTenant, requireTenantMember, ids(createStockVestRoutes()));
+  app.use('/api/tax-filings', authenticateToken, resolveTenant, requireTenantMember, ids(createTaxFilingRoutes()));
   // Pay years: a person's year of pay from their W-2s and paychecks, compared box by box, and
   // closable (members close an ended year, ledger admins reopen: the route's guard). The MCP
   // tools read them (TOKEN_ROUTES).

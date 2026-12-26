@@ -312,6 +312,9 @@ const LINK_LABELS: Readonly<Record<DocumentRecordKind, { joins?: RawBuilder<unkn
   goal: { label: sql`r.name` },
   loan: { label: sql`r.name` },
   holding_event: { label: sql`concat_ws(' · ', r.event_date::text, r.event_type)` },
+  stock_grant: { joins: sql`JOIN securities s ON s.id = r.security_id`, label: sql`concat_ws(' · ', s.ticker || ' grant', r.grant_date::text, '#' || r.grant_number)` },
+  stock_vest: { joins: sql`JOIN stock_grants g ON g.id = r.grant_id JOIN securities s ON s.id = g.security_id`, label: sql`concat_ws(' · ', s.ticker || ' vest', r.vest_date::text)` },
+  tax_filing: { label: sql`r.tax_year::text || ' taxes'` },
 };
 
 interface LinkRow {

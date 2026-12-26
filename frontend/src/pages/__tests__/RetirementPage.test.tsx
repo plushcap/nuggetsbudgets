@@ -448,9 +448,10 @@ describe('RetirementPage', () => {
     const confidence = screen.getByLabelText('Confidence target');
     await userEvent.clear(confidence);
     await userEvent.type(confidence, '90');
+    await userEvent.click(screen.getByRole('switch', { name: /one stock swing by itself/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Save assumptions' }));
     await waitFor(() => expect(server.calls('PUT /retirement/plans/:uuid')).toHaveLength(1));
-    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { simulation: { paths: 2500, target_success_percent: 90 } } , if_updated_at: STAMP });
+    expect(server.calls('PUT /retirement/plans/:uuid')[0]?.body).toEqual({ settings: { simulation: { paths: 2500, target_success_percent: 90, single_stock_swings: false } }, if_updated_at: STAMP });
   });
 
   it('shows the federal brackets with their sources, and saves a scenario’s state rate and gains share', async () => {

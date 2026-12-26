@@ -250,6 +250,22 @@ export const w2Keys = {
   detail: (uuid: string) => [...w2Keys.all, 'detail', uuid] as const,
 };
 
+/** Stock grants and their vests: the list has every vest, so any write of one invalidates them all. */
+export const stockGrantKeys = {
+  all: ['stock-grants'] as const,
+  list: () => [...stockGrantKeys.all, 'list'] as const,
+  detail: (uuid: string) => [...stockGrantKeys.all, 'detail', uuid] as const,
+  vest: (uuid: string) => [...stockGrantKeys.all, 'vest', uuid] as const,
+};
+
+/** Tax filings: the years, one year, and the transactions its payments may be. A write names the year in the third place. */
+export const taxFilingKeys = {
+  all: ['tax-filings'] as const,
+  list: () => [...taxFilingKeys.all, 'list'] as const,
+  detail: (uuid: string) => [...taxFilingKeys.all, 'detail', uuid] as const,
+  candidates: (uuid: string) => [...taxFilingKeys.all, 'candidates', uuid] as const,
+};
+
 /**
  * Pay years: each person's tax year, its comparison of the W-2s with the paystubs, and whether it
  * is closed (the paycheck and W-2 pages read that for their locks). A close or a reopen

@@ -62,7 +62,7 @@ describe('what a paycheck category counts as', () => {
   it('fits one effect each, and every value is one of the list', () => {
     expect(Object.keys(PAYCHECK_COUNTS_AS_EFFECT).sort()).toEqual([...PAYCHECK_COUNTS_AS].sort());
     expect(PAYCHECK_EFFECTS.flatMap((effect) => countsAsFor(effect)).sort()).toEqual([...PAYCHECK_COUNTS_AS].sort());
-    expect(countsAsFor('adds_to_gross')).toEqual(['regular_pay', 'irregular_pay', 'commission_pay']);
+    expect(countsAsFor('adds_to_gross')).toEqual(['regular_pay', 'irregular_pay', 'commission_pay', 'stock_vest_pay']);
     expect(countsAsFor('no_effect')).toEqual(['employer_retirement_match', 'employer_hsa_contribution']);
   });
 

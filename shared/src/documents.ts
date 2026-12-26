@@ -14,7 +14,7 @@ import { queryBoolean, queryEnum, queryPage, querySentOnce, queryUuid } from './
 // ---------------------------------------------------------------------------
 
 /** The kinds of record a document can be on. */
-export const DOCUMENT_RECORD_KINDS = ['transaction', 'account', 'paycheck', 'w2', 'budget_item', 'merchant', 'goal', 'loan', 'holding_event'] as const;
+export const DOCUMENT_RECORD_KINDS = ['transaction', 'account', 'paycheck', 'w2', 'budget_item', 'merchant', 'goal', 'loan', 'holding_event', 'stock_grant', 'stock_vest', 'tax_filing'] as const;
 export type DocumentRecordKind = (typeof DOCUMENT_RECORD_KINDS)[number];
 export const documentRecordKind = z.enum(DOCUMENT_RECORD_KINDS, {
   error: `kind must be one of: ${DOCUMENT_RECORD_KINDS.join(', ')}.`,
@@ -31,6 +31,9 @@ export const DOCUMENT_RECORD_KIND_LABELS: Readonly<Record<DocumentRecordKind, st
   goal: 'Goal',
   loan: 'Loan',
   holding_event: 'Investment event',
+  stock_grant: 'Stock grant',
+  stock_vest: 'Stock vest',
+  tax_filing: 'Tax filing',
 };
 
 // ---------------------------------------------------------------------------
@@ -65,12 +68,13 @@ export const DOCUMENT_FOLDER_DEFAULTS: readonly DocumentFolderDefault[] = [
   { key: 'bills', name: 'Bills' },
   { key: 'loans', name: 'Loans' },
   { key: 'accounts', name: 'Accounts' },
+  { key: 'rsus', name: 'RSUs' },
 ];
 
 /**
  * Where a record's documents go when an upload names no folder: its kind's default folder (by its
- * key), or the library's top (null). An account's or a budget item's go in a folder of its own there, made at its
- * first upload (the server's recordFolders.ts).
+ * key), or the library's top (null). An account's, a budget item's or a stock grant's go in a folder of its own there,
+ * made at its first upload, and a vest's in its grant's (the server's recordFolders.ts).
  */
 export const DOCUMENT_DEFAULT_FOLDER_KEYS: Readonly<Record<DocumentRecordKind, string | null>> = {
   transaction: 'receipts',
@@ -82,6 +86,9 @@ export const DOCUMENT_DEFAULT_FOLDER_KEYS: Readonly<Record<DocumentRecordKind, s
   goal: null,
   loan: 'loans',
   holding_event: null,
+  stock_grant: 'rsus',
+  stock_vest: 'rsus',
+  tax_filing: 'tax_returns',
 };
 
 // ---------------------------------------------------------------------------

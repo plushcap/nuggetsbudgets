@@ -36,6 +36,9 @@ export const RECORD_DOCUMENT_PATHS = {
   w2: '/w2s',
   loan: '/loans',
   budget_item: '/budget-items',
+  stock_grant: '/stock-grants',
+  stock_vest: '/stock-vests',
+  tax_filing: '/tax-filings',
 } as const satisfies Partial<Record<DocumentRecordKind, string>>;
 export type RecordDocumentKind = keyof typeof RECORD_DOCUMENT_PATHS;
 
@@ -105,7 +108,7 @@ export const getRecordDocuments = async (kind: RecordDocumentKind, uuid: string)
   parseAnswer(attachmentListResponseSchema, await getDocumentsOf(RECORD_DOCUMENT_PATHS[kind], encodeURIComponent(uuid)), `${kind} documents`);
 
 // The prefix is spelled out as its strings, so the API contract test reads every path.
-const getDocumentsOf = (prefix: '/transactions' | '/accounts' | '/paychecks' | '/w2s' | '/loans' | '/budget-items', uuid: string) =>
+const getDocumentsOf = (prefix: '/transactions' | '/accounts' | '/paychecks' | '/w2s' | '/loans' | '/budget-items' | '/stock-grants' | '/stock-vests' | '/tax-filings', uuid: string) =>
   apiGet<unknown>(`${prefix}/${uuid}/attachments`);
 
 /** Files uploaded to a record, in `folder` (undefined: its default folder). */
@@ -115,7 +118,7 @@ export const uploadRecordDocuments = async (kind: RecordDocumentKind, uuid: stri
   await postDocumentsTo(RECORD_DOCUMENT_PATHS[kind], encodeURIComponent(uuid), folder, formData);
 };
 
-const postDocumentsTo = (prefix: '/transactions' | '/accounts' | '/paychecks' | '/w2s' | '/loans' | '/budget-items', uuid: string, folder: UploadFolder, formData: FormData) =>
+const postDocumentsTo = (prefix: '/transactions' | '/accounts' | '/paychecks' | '/w2s' | '/loans' | '/budget-items' | '/stock-grants' | '/stock-vests' | '/tax-filings', uuid: string, folder: UploadFolder, formData: FormData) =>
   apiPostFormData<unknown>(
     folder === undefined ? `${prefix}/${uuid}/attachments` : `${prefix}/${uuid}/attachments?folder=${encodeURIComponent(folder ?? 'none')}`,
     formData

@@ -3,6 +3,8 @@ import { personWorks, projectRetirement, type ProjectionReport } from './retirem
 import type { RetirementModelWarning } from './retirementApi.js';
 import { accountContributes, type RetirementModel } from './retirementModel.js';
 import { deathMonthIndex, marriedCouple, socialSecurityPlans } from './retirementSocialSecurity.js';
+import { stockVestPlan } from './retirementStock.js';
+import { modelTiming } from './retirementTiming.js';
 import { fullRetirementAgeMonths } from './socialSecurity.js';
 import { takesSocialSecurityStatement } from './socialSecurityStatementApi.js';
 
@@ -51,8 +53,11 @@ export const inputStale = (asOf: string | null | undefined, today: string): asOf
  * - **SS_EARNINGS_TEST:** an in-plan person claims before full retirement age while their wages are
  *   over the earnings test's exempt amount, so some benefits are withheld (and paid back as a larger
  *   benefit from full retirement age): the total, the years and the rise said.
+ * - **STOCK_PRICE_MISSING:** the plan counts vests of a stock with no price, so they add nothing.
+ * - **STOCK_GRANTS_NOT_WORKING:** the plan counts vests of someone who doesn't work in it (not in the
+ *   plan, no salary or no retirement age), so they are left out.
  *
- * The last two run the projection once, to see what it does.
+ * SURPLUS_NO_ACCOUNT and CONTRIBUTION_CAPPED run the projection once, to see what it does.
  */
 export function retirementModelWarnings(model: RetirementModel): RetirementModelWarning[] {
   const warnings: RetirementModelWarning[] = [];
@@ -227,6 +232,28 @@ export function retirementModelWarnings(model: RetirementModel): RetirementModel
         message: `${nameOfPlan.get(plan.person_uuid) ?? 'Someone'} claims Social Security before full retirement age while still earning, so the earnings test withholds ${dollars(test.total_cents)}${first === undefined ? '' : first === last ? ` in ${first}` : ` from ${first} to ${last}`} (about ${test.months} ${test.months === 1 ? 'month' : 'months'} of benefits).${paidBack}${noClaimAge ? ' SSA raises the benefit at full retirement age for the months withheld; enter the age they claimed at on the Social Security tab and the plan does too.' : ''} Claiming after they stop work avoids it.`,
       });
     }
+  }
+
+  // Stock grants the plan is set to count, and can't.
+  const left = stockVestPlan(model, modelTiming(model)).filter((row) => row.counted === null);
+  const unpriced = new Set(left.filter((row) => row.left_out === 'no_price').map((row) => row.vest.security_uuid));
+  for (const security of model.stock_grants?.securities ?? []) {
+    if (!unpriced.has(security.uuid)) continue;
+    warnings.push({
+      code: 'STOCK_PRICE_MISSING',
+      account_uuid: null,
+      message: `${security.ticker} has no price, so the plan counts its unvested shares as nothing. Give it a price on its page under Investments, or your own price in the plan’s stock grant settings.`,
+    });
+  }
+  const idle = new Set(left.filter((row) => row.left_out === 'not_working').map((row) => row.vest.person_uuid));
+  for (const person of model.people) {
+    if (!idle.has(person.uuid)) continue;
+    warnings.push({
+      code: 'STOCK_GRANTS_NOT_WORKING',
+      account_uuid: null,
+      person_uuid: person.uuid,
+      message: `${person.name} has shares still to vest but isn’t working in the plan (not in it, no salary, or no retirement age), so the plan leaves them out.`,
+    });
   }
 
   const report: ProjectionReport = { unallocated_saved_cents: 0, capped: [] };

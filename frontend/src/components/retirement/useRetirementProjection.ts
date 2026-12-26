@@ -8,6 +8,7 @@ import {
   retirementConfidence,
   retirementWays,
   simulateRetirement,
+  successRate,
   type ClaimGrid,
   type ClaimingAnswer,
   type EarliestRetirement,
@@ -44,7 +45,7 @@ export function useRetirementProjection(model: RetirementModel | undefined): Ret
 /** A worker's request: which answer, for which model. */
 export interface RetirementWorkerRequest {
   id: number;
-  kind: 'solve' | 'simulate' | 'confidence' | 'claiming' | 'ways' | 'claimGrid';
+  kind: 'solve' | 'simulate' | 'confidence' | 'claiming' | 'ways' | 'success' | 'claimGrid';
   model: RetirementModel;
 }
 
@@ -207,6 +208,19 @@ export const useRetirementSimulation = workerAnswer<RetirementSimulation>(
   'simulate',
   () => new Worker(new URL('./retirementSimulation.worker.ts', import.meta.url), { type: 'module' }),
   (model) => simulateRetirement(model),
+  'The retirement simulation failed',
+  true,
+);
+
+/**
+ * How many of the model's markets it holds in, and no more, from a worker of its own
+ * (retirementSuccess.worker.ts): the simulation without the spending it could support, which takes
+ * most of a run, for an answer shown beside the plan's own.
+ */
+export const useRetirementSuccessRate = workerAnswer<number>(
+  'success',
+  () => new Worker(new URL('./retirementSuccess.worker.ts', import.meta.url), { type: 'module' }),
+  successRate,
   'The retirement simulation failed',
   true,
 );

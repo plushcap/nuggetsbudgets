@@ -278,8 +278,8 @@ describe('percentileOf', () => {
 
 describe('the simulation settings', () => {
   it('default, patch and refuse values out of range', () => {
-    expect(retirementPlanSettingsSchema.parse({}).simulation).toEqual({ paths: 1000, seed: 20_261_116, target_success_percent: 85 });
-    expect(retirementPlanSettingsSchema.parse({ simulation: { paths: 2000 } }).simulation).toEqual({ paths: 2000, seed: 20_261_116, target_success_percent: 85 });
+    expect(retirementPlanSettingsSchema.parse({}).simulation).toEqual({ paths: 1000, seed: 20_261_116, target_success_percent: 85, single_stock_swings: true });
+    expect(retirementPlanSettingsSchema.parse({ simulation: { paths: 2000 } }).simulation).toEqual({ paths: 2000, seed: 20_261_116, target_success_percent: 85, single_stock_swings: true });
     for (const bad of [{ paths: 99 }, { paths: 5001 }, { paths: 1000.5 }, { seed: 0 }, { seed: 2 ** 31 }, { target_success_percent: 49 }, { target_success_percent: 100 }, { extra: 1 }]) {
       expect(retirementPlanSettingsPatchSchema.safeParse({ simulation: bad }).success, JSON.stringify(bad)).toBe(false);
     }

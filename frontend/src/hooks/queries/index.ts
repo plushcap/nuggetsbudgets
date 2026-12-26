@@ -11,6 +11,8 @@ export * from './loans';
 export * from './retirement';
 export * from './paychecks';
 export * from './w2s';
+export * from './stockGrants';
+export * from './taxFilings';
 export * from './payYears';
 export * from './budgets';
 export * from './budgetItemDeletion';

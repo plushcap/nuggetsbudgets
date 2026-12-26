@@ -70,6 +70,8 @@ export * from './paychecks';
 
 // Re-export all W-2 operations (W-2s and their documents)
 export * from './w2s';
+export * from './stockGrants';
+export * from './taxFilings';
 
 // Re-export the documents library (folders, documents, a record's documents)
 export * from './documents';

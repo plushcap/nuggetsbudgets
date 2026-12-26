@@ -5,6 +5,8 @@ import { appToday } from '../../utils/appDate.js';
 import { createLogger } from '../../utils/logger.js';
 import { invalidReferenceNamed, invalidRow, limitReached, personInUse, personNotFound, selfExists, type PersonUse } from './RetirementError.js';
 import { personHasPaychecks } from '../paychecks/PaycheckError.js';
+import { personHasStockGrants } from '../stockGrants/StockGrantError.js';
+import { personHasTaxFilings } from '../taxFilings/TaxFilingError.js';
 import { personHasW2s } from '../w2s/W2Error.js';
 import { personHasClosedPayYears } from '../payYears/PayYearError.js';
 
@@ -300,8 +302,8 @@ async function clearUnreadReferences(personId: number): Promise<void> {
 /**
  * Delete a person: refused (409 PERSON_IN_USE, naming where) while any plan uses them, as one of
  * its people, a milestone or a cash flow's start, end or owner (personUses), and (409
- * PERSON_HAS_PAYCHECKS, PERSON_HAS_W2S, PERSON_HAS_CLOSED_PAY_YEARS) while any paycheck, W-2 or
- * closed pay year is theirs. An account they own is left without an owner. The plans are locked
+ * PERSON_HAS_PAYCHECKS, PERSON_HAS_W2S, PERSON_HAS_STOCK_GRANTS, PERSON_HAS_TAX_FILINGS, PERSON_HAS_CLOSED_PAY_YEARS) while
+ * any paycheck, W-2, stock grant, tax filing of theirs alone or closed pay year is theirs. An account they own is left without an owner. The plans are locked
  * first, then the person, so a plan row added at the same time waits for the delete and then
  * fails its reference check, or the delete waits for it and counts it.
  */
@@ -316,14 +318,20 @@ export async function deleteHouseholdPerson(uuid: string): Promise<void> {
   // Their paychecks and W-2s: records of pay, kept (the keys from paychecks and w2s are
   // RESTRICT). One written for them meanwhile holds their row FOR KEY SHARE, so the lock above
   // waits for it.
-  const records = await sql<{ paychecks: number; w2s: number }>`
+  const records = await sql<{ paychecks: number; w2s: number; grants: number; filings: number }>`
     SELECT (SELECT count(*)::int FROM paychecks WHERE person_id = ${person.id}) AS paychecks,
-           (SELECT count(*)::int FROM w2s WHERE person_id = ${person.id}) AS w2s
+           (SELECT count(*)::int FROM w2s WHERE person_id = ${person.id}) AS w2s,
+           (SELECT count(*)::int FROM stock_grants WHERE person_id = ${person.id}) AS grants,
+           (SELECT count(*)::int FROM tax_filings WHERE person_id = ${person.id}) AS filings
   `.execute(getDb());
   const paycheckCount = records.rows[0]?.paychecks ?? 0;
   if (paycheckCount > 0) throw personHasPaychecks(paycheckCount);
   const w2Count = records.rows[0]?.w2s ?? 0;
   if (w2Count > 0) throw personHasW2s(w2Count);
+  const grantCount = records.rows[0]?.grants ?? 0;
+  if (grantCount > 0) throw personHasStockGrants(grantCount);
+  const filingCount = records.rows[0]?.filings ?? 0;
+  if (filingCount > 0) throw personHasTaxFilings(filingCount);
   // A closed pay year keeps them too (one with nothing in it can be closed): a ledger admin
   // reopens it first. A close at the same time holds their row FOR KEY SHARE, as above; a
   // reopened year's row is nothing but its history, and goes with them.

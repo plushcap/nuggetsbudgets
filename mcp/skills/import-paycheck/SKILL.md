@@ -79,6 +79,8 @@ Running it again is safe, because a repeat answers `exists`.
 
 Then attach the stub with `attach_paycheck_document` (5 MB at most). If it is already in the document library, use `link_document` with `kind: "paycheck"`.
 
+For a stock-vest stub, look in `list_stock_grants` for the vest on that day. If there is one, offer to record its price and the shares withheld, and to link this paycheck, with `record_stock_vest`.
+
 ## 8. Verify and report
 
 `get_paycheck`. Check gross, net, the number of lines, the attachment, and that `deposits_total` equals net pay.
