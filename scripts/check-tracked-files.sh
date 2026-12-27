@@ -4,7 +4,7 @@
 #     backups/ directory (the Docker secrets `npm run setup` writes, the compose files' data
 #     volumes, backups), as .gitignore ignores them at any depth;
 #   - what the desktop upload script puts beside its Script folder when it is run from a checkout:
-#     someone's documents, and the log that names them;
+#     someone's documents, and the log and settings that name them;
 #   - an encrypted backup (*.tar.age, *.age and the older *.enc, as the backup service names
 #     them, and a *.partial one being written);
 #   - Windows download metadata (*:Zone.Identifier);
@@ -64,8 +64,8 @@ while IFS= read -r -d '' path; do
       report "$path" "a Docker secret (secrets/ is ignored)" ;;
     data/* | */data/* | backups/* | */backups/*)
       report "$path" "local data or a backup (data/ and backups/ are ignored)" ;;
-    "scripts/desktop-upload/Script/upload log.txt")
-      report "$path" "the log of the desktop upload script, which names someone's documents" ;;
+    "scripts/desktop-upload/Script/upload log.txt" | "scripts/desktop-upload/Script/settings.txt")
+      report "$path" "the desktop upload script's log or settings, which name someone's documents or accounts" ;;
     *.enc | *.age | *.age.partial)
       report "$path" "an encrypted backup" ;;
     *:zone.identifier)

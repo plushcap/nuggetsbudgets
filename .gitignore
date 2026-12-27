@@ -117,3 +117,4 @@ backend/uploads/
 /scripts/desktop-upload/*
 !/scripts/desktop-upload/Script/
 /scripts/desktop-upload/Script/Upload log.txt
+/scripts/desktop-upload/Script/Settings.txt
