@@ -124,4 +124,27 @@ describe('DocumentsPage', () => {
     expect(api.calls('POST /documents/move')[0]?.body).toEqual({ document_uuids: [document.uuid], folder_uuid: amazon.uuid });
     expect(api.calls('POST /documents/upload')).toHaveLength(0);
   });
+
+  it('selects only what is listed: a document that left the list is neither counted nor moved', async () => {
+    const other: DocumentResponse = { ...document, uuid: uuidFor(4, 2), name: 'other.pdf' };
+    let listed = [document, other];
+    api = mockApi({
+      'GET /documents/folders': { folders: [paychecks, empty], unfiled: 0, total: 2 },
+      'GET /documents': () => ({ documents: listed, total: listed.length, page: 1, limit: 50 }),
+      'POST /documents/upload': { status: 201, body: { documents: [{ ...document, already_in_library: false }] } },
+      'POST /documents/move': { moved: 1 },
+    });
+    show('/documents');
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Select stub.pdf' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select other.pdf' }));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+
+    // An upload lists the documents again, and one of the two is on another page now.
+    listed = [other];
+    fireEvent.drop(screen.getByText('other.pdf'), { dataTransfer: { types: ['Files'], files: [new File(['%PDF-1.4'], 'a.pdf', { type: 'application/pdf' })] } });
+    expect(await screen.findByText('1 selected')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Move to/ }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Insurance/ }));
+    await waitFor(() => expect(api.calls('POST /documents/move')[0]?.body).toEqual({ document_uuids: [other.uuid], folder_uuid: empty.uuid }));
+  });
 });

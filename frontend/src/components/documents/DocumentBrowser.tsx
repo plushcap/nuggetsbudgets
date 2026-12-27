@@ -148,7 +148,7 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
   const updateFolder = useUpdateDocumentFolderMutation();
   const deleteFolder = useDeleteDocumentFolderMutation();
   const { confirmAsync, dialogProps } = useConfirmation();
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [folderDialog, setFolderDialog] = useState<FolderDialog>(null);
   const [uploading, setUploading] = useState(false);
   /** Another folder picked for a record's uploads, until another folder is shown. */
@@ -209,7 +209,7 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
     try {
       const { moved } = await move.mutateAsync({ documentUuids, folderUuid });
       toast.success(`${documentsWords(moved)} moved to ${folderLabel(folderUuid)}`);
-      setSelected(new Set());
+      setTicked(new Set());
     } catch (error) {
       logger.error({ err: error, count: documentUuids.length }, 'Failed to move documents');
       toast.error(apiErrorMessage(error, 'Failed to move the documents'));
@@ -294,7 +294,7 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
     if (!confirmed) return;
     try {
       await deleteFolder.mutateAsync(folderUuid);
-      if (chosen === folderUuid) setParams({ folder: null, page: null });
+      if (chosen === folderUuid) show({ folder: null, page: null });
       toast.success('Folder deleted');
     } catch (error) {
       logger.error({ err: error, folderUuid }, 'Failed to delete a document folder');
@@ -307,7 +307,7 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
     try {
       if (folderDialog.mode === 'new') {
         const folder = await createFolder.mutateAsync({ name, parent_uuid: folderDialog.parentUuid });
-        setParams({ folder: folder.uuid, page: null });
+        show({ folder: folder.uuid, page: null });
         toast.success('Folder created');
       } else {
         await updateFolder.mutateAsync({ uuid: folderDialog.folderUuid, body: { name } });
@@ -320,20 +320,22 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
     }
   };
 
-  /** Shows other documents: the ones selected are those in sight, so none stay so. */
+  /** Shows other documents, with none of them selected. */
   const show = (changes: Partial<Record<BrowserParam, string | null>>) => {
-    setSelected(new Set());
+    setTicked(new Set());
     setParams(changes);
   };
   const toggle = (uuid: string, on: boolean) =>
-    setSelected((current) => {
+    setTicked((current) => {
       const next = new Set(current);
       if (on) next.add(uuid);
       else next.delete(uuid);
       return next;
     });
-  const allShownSelected = documents.length > 0 && documents.every((document) => selected.has(document.uuid));
-  const selectedDocuments = documents.filter((document) => selected.has(document.uuid));
+  // Only what is listed counts as selected: a row ticked while another list loaded may be gone from it.
+  const selected = documents.filter((document) => ticked.has(document.uuid));
+  const selectedUuids = selected.map((document) => document.uuid);
+  const allShownSelected = documents.length > 0 && selected.length === documents.length;
 
   const choose = (choice: FolderChoice) => {
     setPicked(undefined);
@@ -455,10 +457,10 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
                 )}
               </FilterBar>
 
-              {selected.size > 0 && (
+              {selected.length > 0 && (
                 <Flex align="center" gap="3" wrap="wrap" role="toolbar" aria-label="Selected documents">
                   <Text size="2" weight="medium">
-                    {selected.size} selected
+                    {selected.length} selected
                   </Text>
                   <DropdownMenu.Root>
                     <DropdownMenu.Trigger>
@@ -467,18 +469,18 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
                       </Button>
                     </DropdownMenu.Trigger>
                     <DropdownMenu.Content>
-                      <FolderMenuItems tree={tree} onPick={(folderUuid) => void fileDocuments([...selected], folderUuid)} />
+                      <FolderMenuItems tree={tree} onPick={(folderUuid) => void fileDocuments(selectedUuids, folderUuid)} />
                     </DropdownMenu.Content>
                   </DropdownMenu.Root>
                   {record && (
-                    <Button size="2" variant="soft" color="gray" onClick={() => void unlinkDocuments(selectedDocuments)}>
+                    <Button size="2" variant="soft" color="gray" onClick={() => void unlinkDocuments(selected)}>
                       Remove from this record
                     </Button>
                   )}
-                  <Button size="2" variant="soft" color="red" onClick={() => void deleteDocuments(selectedDocuments)}>
+                  <Button size="2" variant="soft" color="red" onClick={() => void deleteDocuments(selected)}>
                     Delete
                   </Button>
-                  <Button size="2" variant="ghost" color="gray" onClick={() => setSelected(new Set())}>
+                  <Button size="2" variant="ghost" color="gray" onClick={() => setTicked(new Set())}>
                     Clear selection
                   </Button>
                 </Flex>
@@ -528,7 +530,7 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
                         <Checkbox
                           checked={allShownSelected}
                           disabled={documents.length === 0}
-                          onCheckedChange={(on) => setSelected(on === true ? new Set(documents.map((document) => document.uuid)) : new Set())}
+                          onCheckedChange={(on) => setTicked(on === true ? new Set(documents.map((document) => document.uuid)) : new Set())}
                           aria-label="Select every document shown"
                         />
                       </Table.ColumnHeaderCell>
@@ -555,9 +557,9 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
                         folderPath={document.folder_uuid ? (pathOf.get(document.folder_uuid) ?? '') : '—'}
                         tree={tree}
                         recordUuid={record?.uuid}
-                        selected={selected.has(document.uuid)}
+                        selected={ticked.has(document.uuid)}
                         onSelect={(on) => toggle(document.uuid, on)}
-                        dragged={() => (selected.has(document.uuid) ? [...selected] : [document.uuid])}
+                        dragged={() => (ticked.has(document.uuid) ? selectedUuids : [document.uuid])}
                         onMove={(folderUuid) => void fileDocuments([document.uuid], folderUuid)}
                         onUnlink={record ? () => void unlinkDocuments([document]) : undefined}
                         onDelete={() => void deleteDocuments([document])}

@@ -279,7 +279,7 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   every document linked to the account, whichever folder it is in. Drop a file there and it is linked
   to the account. The long list beside the transactions is gone.
 - **Folders start closed.** On the Documents page, and on an account's Documents tab, only the top
-  folders show until you open one with its arrow. The folder you are in is always in sight, and a
+  folders show until you open one with its arrow. The tree opens to the folder you go to, and a
   closed folder opens when you hold a drag over it.
 - **Statements links on accounts.** Save the page of the bank's site where an account's statements
   are downloaded (Edit account, **Statements page**), and a **Statements** button opens it in a
