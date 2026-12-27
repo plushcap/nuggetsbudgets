@@ -13,6 +13,7 @@ First time
 3. Double-click "Upload to Nuggets". A window asks for the address you open Nuggets at and the
    token, and checks them. It then makes an Inbox folder here, with the same folders as Nuggets
    and one for each open account.
+If Windows says it protected your PC, choose More info, then Run anyway: the file isn't signed.
 
 
 Each time
@@ -34,6 +35,8 @@ the Inbox for the next run. Nothing is deleted, so empty those folders when you 
 
 "The same file" is one this script sent before, or a PDF, .docx or .xlsx of the same name and
 size in that folder. A picture, .doc or .xls you added on the website is sent once more.
+
+Files a browser is still downloading (.crdownload, .part, .tmp) wait until they are finished.
 
 Nuggets takes PDF, Word, Excel, JPG and PNG files of up to 5 MB.
 

@@ -23,8 +23,8 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Net.Http
-# Windows PowerShell on an older .NET offers TLS 1.0 only, unless told.
-[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+# Windows PowerShell on an older .NET offers TLS 1.0 only, unless told. 0 leaves it to Windows, which is better.
+if ([Net.ServicePointManager]::SecurityProtocol -ne 0) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 }
 
 $TaskName = 'Upload to Nuggets'
 # The server's own limits (uploadChecks.ts), checked here first so a file it would refuse isn't sent.
@@ -41,6 +41,7 @@ $LogFile = Join-Path $Root 'Upload log.txt'
 $AttentionFile = Join-Path $Root 'UPLOADS STOPPED - read me.txt'
 $SettingsFile = Join-Path $SettingsFolder 'settings.json'
 $SentFile = Join-Path $SettingsFolder 'sent.json'
+$PlacesFile = Join-Path $SettingsFolder 'folders.json'
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 
 # --- Problems -----------------------------------------------------------------
@@ -79,6 +80,16 @@ function Save-Json([string]$Path, $Value) {
     [IO.File]::WriteAllText($temporary, (ConvertTo-Json -InputObject $Value -Depth 5), $Utf8)
     # [NullString]: PowerShell gives $null to .NET as an empty text, which Replace refuses.
     if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) } else { [IO.File]::Move($temporary, $Path) }
+}
+
+# A saved table of texts; empty when there is none, or it can't be read.
+function Read-Map([string]$Path) {
+    $map = @{}
+    if ([IO.File]::Exists($Path)) {
+        try { (ConvertFrom-Json ([IO.File]::ReadAllText($Path))).PSObject.Properties | ForEach-Object { $map[$_.Name] = [string]$_.Value } }
+        catch { Write-Host "  $Path couldn't be read, so it starts over." -ForegroundColor Yellow }
+    }
+    $map
 }
 
 # A name in Nuggets as Windows can have it: "Home/Auto" is the folder "Home_Auto" here.
@@ -247,12 +258,15 @@ function Invoke-Api([string]$Method, [string]$Path, [string]$Json) {
         if ($status -eq 401) { Stop-As SignIn "Nuggets didn't accept the token: $reason." }
         if ($status -eq 403) {
             if ((Get-Field $body 'code') -eq 'TOKEN_LEVEL_TOO_LOW') { Stop-As SignIn "The token's access level is too low. Set it to level 2 in Nuggets (Settings > MCP Access)." }
-            Stop-As SignIn "Nuggets refused the token: $reason"
+            # Nuggets always gives a code; a firewall in front of it, which may dislike one file, doesn't.
+            if (Get-Field $body 'code') { Stop-As SignIn "Nuggets refused the token: $reason" }
+            Stop-As Refused 'something in front of Nuggets refused it (status 403)'
         }
         # Before the check for an answer that isn't Nuggets': a proxy in front of it may refuse the size itself.
         if ($status -eq 413) { Stop-As Refused 'Nuggets, or a proxy in front of it, says it is too large' }
         if ($status -eq 429 -or $status -in 502, 503, 504) { Stop-As Unreachable "Nuggets can't answer now: $reason" }
-        if ($status -ge 500) { Stop-As Later $reason }
+        if ($status -ge 500 -or $status -in 408, 425) { Stop-As Later $reason }
+        if ($null -eq $body -and $status -lt 300 -and $Method -eq 'POST') { Stop-As Later "Nuggets' answer was cut short" }
         if ($null -eq $body) { Stop-As SignIn "Something else than Nuggets answers at $($script:Api.BaseAddress) (status $status)." }
         return @{ Status = $status; Body = $body; Reason = $reason }
     }
@@ -298,32 +312,39 @@ function Get-Library {
     if ($script:Library) { return $script:Library }
     $folders = New-Object Collections.ArrayList
     foreach ($folder in (Get-Answer GET '/api/documents/folders').folders) { [void]$folders.Add($folder) }
-    $library = @{ Folders = $folders; Accounts = @((Get-Answer GET '/api/accounts?include_hidden=true&exclude_closed=false').accounts); AccountOf = @{}; Documents = @{} }
+    $library = @{ Folders = $folders; Accounts = @((Get-Answer GET '/api/accounts?include_hidden=true&exclude_closed=false').accounts); AccountOf = @{}; Ambiguous = @{}; Documents = @{} }
+    # Which folder each folder of the Inbox was made for, so one renamed in Nuggets is still found.
+    $library.Places = Read-Map $PlacesFile
     $library.AccountsFolder = Get-Field ($folders | Where-Object { $_.default_key -eq 'accounts' } | Select-Object -First 1) 'uuid'
     $script:Library = $library
     if ($library.AccountsFolder) { Find-AccountFolders $library }
     $library
 }
 
+# A folder's name has at most 100 characters in Nuggets, which cuts a longer one.
+function Limit-Name([string]$Name) { $Name.Substring(0, [Math]::Min(100, $Name.Length)) }
+
 # The name Nuggets gives an account's own folder (recordFolders.ts): a folder of that name is
 # taken as the account's by its next upload in Nuggets too.
 function Get-AccountFolderName($Account) {
     $number = ([string](Get-Field $Account 'account_number')) -replace '[\s\u200B-\u200D\u2060\uFEFF-]+', ''
-    if (-not $number) { return $Account.name }
+    if (-not $number) { return Limit-Name $Account.name }
     $tail = $number.Substring([Math]::Max(0, $number.Length - 4))
-    if ($tail.Length -eq 4 -and $Account.name.TrimEnd() -match "(^|[^\p{L}\p{N}])$([regex]::Escape($tail))\)?$") { return $Account.name }
-    '{0}{0}{1} {2}' -f [char]0x2022, $tail, $Account.name
+    if ($tail.Length -eq 4 -and $Account.name.TrimEnd() -match "(^|[^\p{L}\p{N}])$([regex]::Escape($tail))\)?$") { return Limit-Name $Account.name }
+    Limit-Name ('{0}{0}{1} {2}' -f [char]0x2022, $tail, $Account.name)
 }
 
-# Which account each folder in Accounts is: by its name, else by whose documents are in it (one
-# renamed, or made by hand).
+# Which account each folder in Accounts is: by its name; else the account whose documents are the
+# only ones in it, if one's name is part of the other's ("Fidelity - 401K", "Retirement Fidelity -
+# 401K"). Documents alone aren't enough: "Summaries" may hold one account's so far.
 function Find-AccountFolders($Library) {
     $own = @($Library.Folders | Where-Object { $_.parent_uuid -eq $Library.AccountsFolder })
     foreach ($folder in $own) {
-        $named = @($Library.Accounts | Where-Object { $folder.name -eq $_.name -or $folder.name -eq (Get-AccountFolderName $_) })
+        $named = @(Find-Account $Library (ConvertTo-WindowsName $folder.name))
         if ($named.Count -eq 1) { $Library.AccountOf[$folder.uuid] = $named[0] }
+        elseif ($named.Count) { $Library.Ambiguous[$folder.uuid] = $true }
     }
-    $unnamed = @($own | Where-Object { -not $Library.AccountOf.ContainsKey($_.uuid) })
+    $unnamed = @($own | Where-Object { -not $Library.AccountOf.ContainsKey($_.uuid) -and -not $Library.Ambiguous.ContainsKey($_.uuid) })
     if (-not $unnamed.Count) { return }
     $owners = @{}
     foreach ($document in (Get-Documents 'kind=account')) {
@@ -336,7 +357,10 @@ function Find-AccountFolders($Library) {
     foreach ($folder in $unnamed) {
         if (-not $owners.ContainsKey($folder.uuid) -or $owners[$folder.uuid].Count -ne 1) { continue }
         $account = @($Library.Accounts | Where-Object { $owners[$folder.uuid].ContainsKey($_.uuid) })
-        if ($account.Count -and $account[0].uuid -notin @($Library.AccountOf.Values | ForEach-Object { $_.uuid })) { $Library.AccountOf[$folder.uuid] = $account[0] }
+        if (-not $account.Count) { continue }
+        $names = $folder.name.ToLowerInvariant(), $account[0].name.ToLowerInvariant()
+        if (-not ($names[0].Contains($names[1]) -or $names[1].Contains($names[0]))) { continue }
+        if ($account[0].uuid -notin @($Library.AccountOf.Values | ForEach-Object { $_.uuid })) { $Library.AccountOf[$folder.uuid] = $account[0] }
     }
 }
 
@@ -364,11 +388,15 @@ function Resolve-Place([string]$Path) {
     $library = Get-Library
     $at = $null
     $account = $null
-    foreach ($name in ($Path -split '[\\/]' | Where-Object { $_ })) {
+    $walked = ''
+    foreach ($part in ($Path -split '[\\/]' | Where-Object { $_ })) {
+        $name = $part.Trim()
+        $walked = "$walked/$name"
         $parent = Get-Field $at 'uuid'
         $inAccounts = $parent -and $parent -eq $library.AccountsFolder
         $next = @($library.Folders | Where-Object { $_.parent_uuid -eq $parent -and (ConvertTo-WindowsName $_.name) -eq $name })
         if ($next.Count -gt 1) { Stop-As Refused "Nuggets has more than one folder that could be '$name'" }
+        if (-not $next.Count -and $library.Places.ContainsKey($walked)) { $next = @(Get-Folder $library $library.Places[$walked] | Where-Object { $_ }) }
         if (-not $next.Count -and $inAccounts) {
             $named = @(Find-Account $library $name)
             if (-not $named.Count) { Stop-As Refused "Nuggets has no account named '$name'" }
@@ -385,6 +413,7 @@ function Resolve-Place([string]$Path) {
             $next = @(Add-Folder $library $name $parent)
         }
         $at = $next[0]
+        if ($library.Ambiguous.ContainsKey($at.uuid)) { Stop-As Refused "Nuggets has more than one account named '$name'; use the folder with its number" }
         if ($inAccounts -and $library.AccountOf.ContainsKey($at.uuid)) { $account = $library.AccountOf[$at.uuid] }
     }
     @{ Folder = $at; Account = $account }
@@ -409,55 +438,77 @@ function Get-InboxName($Library, $Folder) {
 # Give the Inbox the library's folders, and one for each open account.
 function Sync-InboxFolders {
     $library = Get-Library
+    # One that can't be made (its path is too long, or a file has its name) doesn't stop the others.
+    function Add-Here([string]$Path) {
+        try { [void][IO.Directory]::CreateDirectory((Join-Path $Inbox $Path)); $true }
+        catch { Write-Host "  The folder $Path couldn't be made in the Inbox: $($_.Exception.GetBaseException().Message)" -ForegroundColor Yellow; $false }
+    }
     function Add-Below($ParentUuid, [string]$Path) {
         foreach ($folder in @($library.Folders | Where-Object { $_.parent_uuid -eq $ParentUuid })) {
-            $here = Join-Path $Path (Get-InboxName $library $folder)
-            [void][IO.Directory]::CreateDirectory($here)
+            $here = "$Path/$(Get-InboxName $library $folder)"
+            if (-not (Add-Here $here)) { continue }
+            $library.Places[$here] = $folder.uuid
             Add-Below $folder.uuid $here
             if ($folder.uuid -ne $library.AccountsFolder) { continue }
             $have = @($library.AccountOf.Values | ForEach-Object { $_.uuid })
             foreach ($account in $library.Accounts) {
                 if ($account.hide_account -or $account.close_account -or $account.uuid -in $have) { continue }
-                [void][IO.Directory]::CreateDirectory((Join-Path $here (Get-AccountInboxName $library $account)))
+                [void](Add-Here "$here/$(Get-AccountInboxName $library $account)")
             }
         }
     }
-    Add-Below $null $Inbox
+    Add-Below $null ''
+    Save-Json $PlacesFile $library.Places
 }
 
 # --- Files -----------------------------------------------------------------------
-
-# What was sent, by the SHA-256 of its bytes: Nuggets itself takes the same file twice.
-function Read-Sent {
-    $sent = @{}
-    if ([IO.File]::Exists($SentFile)) {
-        try { (ConvertFrom-Json ([IO.File]::ReadAllText($SentFile))).PSObject.Properties | ForEach-Object { $sent[$_.Name] = [string]$_.Value } }
-        catch { Write-Host "  The list of files sent before couldn't be read, so it starts over." -ForegroundColor Yellow }
-    }
-    $sent
-}
 
 # The whole file, or Later while another program is writing it.
 function Read-File($File) {
     try { , [IO.File]::ReadAllBytes($File.FullName) } catch { Stop-As Later "it couldn't be read: $($_.Exception.GetBaseException().Message)" }
 }
 
-# The document this file is already, or null: one sent before that Nuggets still has, else one of
-# the same name and size in the folder it goes in (added on the website). The second only for the
-# kinds whose size says something: an older Word or Excel file's is rounded up, so an edited one
-# often keeps it, and Nuggets stores a picture smaller than it was sent (its metadata goes).
-function Find-Document($File, [string]$Hash, $Sent, $Place) {
-    if ($Sent.ContainsKey($Hash)) {
-        $answer = Invoke-Api GET "/api/documents/$($Sent[$Hash])"
-        if ($answer.Status -lt 400) { return $answer.Body }
-        if ($answer.Status -ne 404) { Stop-As Later $answer.Reason }
-    }
-    if ($File.Extension -notin '.pdf', '.docx', '.xlsx') { return $null }
-    $key = Get-Field $Place.Folder 'uuid'
+# The documents of a folder; $null is the library's top.
+function Get-FolderDocuments($Folder) {
+    $key = Get-Field $Folder 'uuid'
     if (-not $key) { $key = 'none' }
     $library = Get-Library
     if (-not $library.Documents.ContainsKey($key)) { $library.Documents[$key] = @(Get-Documents "folder=$key") }
-    $library.Documents[$key] | Where-Object { $_.original_filename -eq $File.Name -and $_.file_size -eq $File.Length } | Select-Object -First 1
+    $library.Documents[$key]
+}
+
+# What was sent is kept by the SHA-256 of its bytes, since Nuggets itself takes the same file twice:
+# its document's uuid, or, from just before it is sent until the answer, "sending" and the time.
+
+# The document these bytes were sent as, or null. A send whose answer never came (the connection or
+# the computer stopped) is looked for by its name among what the folder got since; ten minutes
+# allow for two clocks.
+function Find-Sent([string]$Known, $File, $Place) {
+    if ($Known -like 'sending *') {
+        $since = [DateTimeOffset]::Parse($Known.Substring(8), [Globalization.CultureInfo]::InvariantCulture).AddMinutes(-10)
+        return Get-FolderDocuments $Place.Folder | Where-Object { $_.original_filename -eq $File.Name -and (ConvertTo-Instant $_.created_at) -ge $since } | Select-Object -First 1
+    }
+    $answer = Invoke-Api GET "/api/documents/$Known"
+    if ($answer.Status -lt 400) { return $answer.Body }
+    if ($answer.Status -ne 404) { Stop-As Later $answer.Reason }
+}
+
+# PowerShell 7 reads a time in JSON as a DateTime, 5.1 as text.
+function ConvertTo-Instant($Value) {
+    if ($Value -is [DateTime]) { [DateTimeOffset]$Value } else { [DateTimeOffset]::Parse([string]$Value, [Globalization.CultureInfo]::InvariantCulture) }
+}
+
+# One of the same name and size in the folder it goes in (added on the website), or null. Only for
+# the kinds whose size says something: an older Word or Excel file's is rounded up, so an edited
+# one often keeps it, and Nuggets stores a picture smaller than it was sent (its metadata goes).
+function Find-Alike($File, $Place) {
+    if ($File.Extension -notin '.pdf', '.docx', '.xlsx') { return $null }
+    Get-FolderDocuments $Place.Folder | Where-Object { $_.original_filename -eq $File.Name -and $_.file_size -eq $File.Length } | Select-Object -First 1
+}
+
+function Save-Sent($Sent, [string]$Hash, $Value) {
+    if ($Value) { $Sent[$Hash] = $Value } else { $Sent.Remove($Hash) }
+    Save-Json $SentFile $Sent
 }
 
 # Upload one file. Answers @{ To; What; Note; Colour }.
@@ -467,27 +518,44 @@ function Send-File($File, [string]$Subfolder, $Sent) {
     $bytes = Read-File $File
     $hash = (Get-FileHash -InputStream (New-Object IO.MemoryStream(, $bytes)) -Algorithm SHA256).Hash
     $place = Resolve-Place $Subfolder
-    $document = Find-Document $File $hash $Sent $place
+    $document = $null
+    if ($Sent.ContainsKey($hash)) { $document = Find-Sent $Sent[$hash] $File $place }
+    # One found by its name and size isn't kept as sent: its bytes may be others.
+    $record = [bool]$document
+    if (-not $document) { $document = Find-Alike $File $place }
     $new = -not $document
     if ($new) {
         # The base64 is put in by hand: base64 needs no escaping, and ConvertTo-Json is slow over megabytes.
         $head = (ConvertTo-Json -Compress -InputObject @{ file_name = [string]$File.Name; folder_uuid = (Get-Field $place.Folder 'uuid') }).TrimEnd('}')
-        $document = @((Get-Answer POST '/api/documents/base64' ($head + ',"content_base64":"' + [Convert]::ToBase64String($bytes) + '"}')).documents)[0]
+        Save-Sent $Sent $hash "sending $([DateTimeOffset]::UtcNow.ToString('o'))"
+        try { $body = Get-Answer POST '/api/documents/base64' ($head + ',"content_base64":"' + [Convert]::ToBase64String($bytes) + '"}') }
+        catch {
+            if ((Get-Kind $_) -eq 'Refused') { Save-Sent $Sent $hash $null }
+            throw
+        }
+        $document = @(Get-Field $body 'documents' | Where-Object { $_ }) | Select-Object -First 1
+        if (-not $document) { Stop-As Later "Nuggets' answer wasn't the one expected" }
+        $record = $true
     }
     # Kept before anything else can fail: the next run then finishes this file, not sends it again.
-    if (-not $Sent.ContainsKey($hash) -or $Sent[$hash] -ne $document.uuid) {
-        $Sent[$hash] = $document.uuid
-        Save-Json $SentFile $Sent
+    if ($record -and $Sent[$hash] -ne $document.uuid) { Save-Sent $Sent $hash $document.uuid }
+    $notes = @()
+    if (-not $new) {
+        if ($document.name -ne $File.Name) { $notes += "as $($document.name)" }
+        $in = Get-Field $document 'folder_uuid'
+        if ($in -ne (Get-Field $place.Folder 'uuid')) {
+            $folder = Get-Folder (Get-Library) $in
+            if ($folder) { $notes += "in the folder $($folder.name)" } else { $notes += 'in no folder' }
+        }
     }
-    $note = ''
     if ($place.Account) {
         $linked = @($document.links | Where-Object { $_.kind -eq 'account' -and $_.record_uuid -eq $place.Account.uuid })
         if (-not $linked.Count) { [void](Get-Answer POST "/api/documents/$($document.uuid)/links" (ConvertTo-Json -InputObject @{ kind = 'account'; record_uuid = $place.Account.uuid })) }
-        $note = "linked to $($place.Account.name)"
+        $notes += "linked to $($place.Account.name)"
     } elseif ($place.Folder -and $place.Folder.parent_uuid -and $place.Folder.parent_uuid -eq (Get-Library).AccountsFolder) {
-        $note = 'not linked: no account has that name'
+        $notes += 'not linked: no account has that name'
     }
-    if (-not $new -and $document.name -ne $File.Name) { $note = "as $($document.name); $note".TrimEnd(' ', ';') }
+    $note = $notes -join '; '
     if ($new) { @{ To = $Uploaded; What = 'Uploaded'; Note = $note; Colour = 'Green' } }
     else { @{ To = $Already; What = 'Already there'; Note = $note; Colour = 'Cyan' } }
 }
@@ -505,7 +573,7 @@ function Send-Inbox {
         Write-Host "  $Inbox"
         return 0
     }
-    $sent = Read-Sent
+    $sent = Read-Map $SentFile
     $count = @{ Uploaded = 0; 'Already there' = 0; Failed = 0; Left = 0 }
     foreach ($file in $files) {
         $path = $file.FullName.Substring($Inbox.Length).TrimStart('\', '/')
@@ -517,9 +585,15 @@ function Send-Inbox {
         } catch {
             $why = $_.Exception.Message
             $kind = Get-Kind $_
+            $problem = $_.Exception
+            if ($kind -eq 'Unreachable') {
+                # This file alone, such as one a proxy hangs up on? Then the others needn't wait for it.
+                try { [void](Invoke-Api GET '/api/documents/folders') } catch { throw $problem }
+                $kind = 'Later'
+            }
             if ($kind -eq 'Refused') { $result = @{ To = $Failed; What = 'Failed'; Note = $why; Colour = 'Red' } }
             elseif ($kind -eq 'Later') { $result = @{ To = $null; What = 'Left'; Note = "$why; it stays in the Inbox"; Colour = 'Yellow' } }
-            else { throw }
+            else { throw $problem }
         }
         if ($result.To -eq $Uploaded -or $result.To -eq $Already) {
             # Saved again since it was read (a run may wait minutes on the rate limit): the new version is still to send.
