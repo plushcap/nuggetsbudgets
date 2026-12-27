@@ -28,7 +28,7 @@ describeDb('the agent runs migration', () => {
     await tenant?.cleanup();
   });
 
-  it('makes a run of each summary an agent posted, closes it, and leaves every other conversation alone', async () => {
+  it('makes a run of each summary an agent posted, closes it unless it waits on a person, and leaves every other conversation alone', async () => {
     const client = await owner.connect();
     const rows = async (text: string, params: unknown[] = []) => (await client.query(text, params)).rows;
     const one = async (text: string, params: unknown[] = []) => (await rows(text, params))[0];
@@ -43,7 +43,7 @@ describeDb('the agent runs migration', () => {
         `INSERT INTO transactions (account_id, amount, transaction_date, type, description, budget_item_id) VALUES ($1, -9, '2026-12-01', 'expense', 'SHELL', $2) RETURNING id`,
         [account.id, gas.id]
       );
-      const chat = async (topic: string | null, kind: string, body: string, more: { person?: boolean; closed?: boolean } = {}) => {
+      const chat = async (topic: string | null, kind: string, body: string, more: { person?: boolean; closed?: boolean; told?: boolean } = {}) => {
         const conversation = await one(
           `INSERT INTO conversations (topic, last_seq, closed_at, closed_by_user_id) VALUES ($1, 1, $2, $3) RETURNING id, uuid`,
           [topic, more.closed ? '2026-12-20T00:00:00Z' : null, more.closed ? tenant.userId : null]
@@ -55,12 +55,13 @@ describeDb('the agent runs migration', () => {
         );
         const wait = (target: 'user_id' | 'agent_id', id: number) =>
           one(`INSERT INTO conversation_waits (conversation_id, ${target}, reason, message_id, seq) VALUES ($1, $2, 'message', $3, 1) RETURNING id`, [conversation.id, id, message.id]);
-        await wait('user_id', tenant.userId);
+        if (!more.told) await wait('user_id', tenant.userId);
         await wait('agent_id', agent.id);
         return { ...conversation, message: message.id as number };
       };
-      const daily = await chat('Daily classification', 'summary', 'Filed 2.\nOne left.');
-      const untitled = await chat(null, 'summary', '  Recorded 3 grants.\nDetails follow.', { closed: true });
+      const daily = await chat('Daily classification', 'summary', 'Filed 2.\nOne left.', { told: true });
+      const asking = await chat('Weekly check', 'summary', '@Josh was this gas?');
+      const untitled = await chat(null, 'summary', '  Recorded 3 grants.\nDetails follow.', { closed: true, told: true });
       const asked = await chat('Gas?', 'question', 'Which car?');
       const persons = await chat('Mine', 'summary', 'I tidied up.', { person: true });
       for (const [type, column, id] of [['transaction', 'transaction_id', transaction.id], ['budget_item', 'budget_item_id', gas.id], ['transaction', 'transaction_id', null]] as const) {
@@ -73,6 +74,7 @@ describeDb('the agent runs migration', () => {
 
       expect(await rows('SELECT uuid, agent_id, on_behalf_of_user_id AS by, agent_name, title, summary, created_at FROM agent_runs WHERE tenant_id = $1 ORDER BY id', [tenant.tenantId])).toEqual([
         { uuid: daily.uuid, agent_id: agent.id, by: tenant.userId, agent_name: 'Penny', title: 'Daily classification', summary: 'Filed 2.\nOne left.', created_at: new Date('2026-12-25T11:00:00Z') },
+        { uuid: asking.uuid, agent_id: agent.id, by: tenant.userId, agent_name: 'Penny', title: 'Weekly check', summary: '@Josh was this gas?', created_at: new Date('2026-12-25T11:00:00Z') },
         { uuid: untitled.uuid, agent_id: agent.id, by: tenant.userId, agent_name: 'Penny', title: 'Recorded 3 grants.', summary: '  Recorded 3 grants.\nDetails follow.', created_at: new Date('2026-12-25T11:00:00Z') },
       ]);
       expect(
@@ -91,6 +93,7 @@ describeDb('the agent runs migration', () => {
       // What an agent has yet to read stays in its inbox.
       expect(after).toEqual([
         { uuid: daily.uuid, closed: true, run: daily.uuid, waits: [agent.id] },
+        { uuid: asking.uuid, closed: false, run: asking.uuid, waits: [null, agent.id] },
         { uuid: untitled.uuid, closed: true, run: untitled.uuid, waits: [agent.id] },
         { uuid: asked.uuid, closed: false, run: null, waits: [null, agent.id] },
         { uuid: persons.uuid, closed: false, run: null, waits: [null, agent.id] },
@@ -98,6 +101,7 @@ describeDb('the agent runs migration', () => {
 
       await client.query(down);
       expect(await state()).toEqual(before);
+      expect(await rows('SELECT count(*)::int AS waits FROM conversation_waits WHERE tenant_id = $1', [tenant.tenantId])).toEqual([{ waits: 8 }]);
     } finally {
       await client.query('ROLLBACK');
       client.release();

@@ -117,7 +117,7 @@ COMMENT ON COLUMN public.conversations.agent_run_id IS 'The agent''s run it came
 -- The summaries agents posted so far -------------------------------------------------------
 
 -- Each becomes a run with the conversation's uuid, its words and its records as they are now, and
--- the conversation is closed and is about that run.
+-- the conversation is about that run, and closed unless it waits on a person.
 INSERT INTO public.agent_runs (tenant_id, uuid, agent_id, on_behalf_of_user_id, agent_name, title, summary, created_at)
 SELECT c.tenant_id, c.uuid, m.agent_id, m.on_behalf_of_user_id, m.author_name,
        COALESCE(NULLIF(btrim(c.topic), ''), left(btrim(split_part(btrim(m.body), E'\n', 1)), 200)), m.body, m.created_at
@@ -139,15 +139,14 @@ SELECT l.tenant_id, r.id, l.record_type, l.label, COALESCE(t.transaction_date, p
   LEFT JOIN public.paychecks p ON p.tenant_id = l.tenant_id AND p.id = l.paycheck_id
  ORDER BY r.id, l.id;
 
-UPDATE public.conversations c
-   SET agent_run_id = r.id, closed_at = COALESCE(c.closed_at, now())
-  FROM public.agent_runs r
- WHERE r.uuid = c.uuid;
+UPDATE public.conversations c SET agent_run_id = r.id FROM public.agent_runs r WHERE r.uuid = c.uuid;
 
--- As closing does: what waits on people ends, and what an agent has yet to read stays in its inbox.
-DELETE FROM public.conversation_waits w
- USING public.conversations c
- WHERE c.tenant_id = w.tenant_id AND c.id = w.conversation_id AND c.agent_run_id IS NOT NULL AND w.agent_id IS NULL;
+-- One that waits on a person has something to answer in it, so it stays open. An agent still
+-- finds what it has yet to read in its inbox, closed or not.
+UPDATE public.conversations c
+   SET closed_at = now()
+ WHERE c.agent_run_id IS NOT NULL AND c.closed_at IS NULL
+   AND NOT EXISTS (SELECT 1 FROM public.conversation_waits w WHERE w.tenant_id = c.tenant_id AND w.conversation_id = c.id AND w.agent_id IS NULL);
 
 -- === DOWN ===
 

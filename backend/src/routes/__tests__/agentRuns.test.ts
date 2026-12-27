@@ -10,9 +10,10 @@ import {
   type AgentRunList,
   type ConversationDetail,
 } from '@nuggets/shared';
+import { sql } from 'kysely';
 import type { ZodType } from 'zod';
 import { createAgentRunRoutes, createConversationRoutes } from '../conversations.js';
-import { withTenant } from '../../db/withTenant.js';
+import { getDb, withTenant } from '../../db/withTenant.js';
 import { moveConversationLinks } from '../../services/conversations/chatRecords.js';
 import { mintPersonalAccessToken } from '../../services/personalAccessTokens.js';
 import { answerError } from '../../utils/apiError.js';
@@ -139,6 +140,19 @@ describe('Agent runs', () => {
       ['TWICE', -42.1, 'Food', false, null, true],
       ['Gas', null, null, false, null, false],
     ]);
+  });
+
+  it('says of a transaction split since where its parts are', async () => {
+    const charge = await spend('COSTCO', gas.id);
+    const run = await log(penny, { records: [{ type: 'transaction', uuid: charge.uuid }] });
+    await withTenant(tenant.tenantId, async () => {
+      await sql`UPDATE transactions SET is_split_parent = true, budget_item_id = NULL WHERE id = ${charge.id}`.execute(getDb());
+      for (const [item, amount] of [[gas.id, '-40'], [food.id, '-2'], [food.id, '-0.10']] as const) {
+        await sql`INSERT INTO transactions (account_id, amount, transaction_date, type, description, budget_item_id, parent_transaction_id)
+                  SELECT account_id, ${amount}::numeric, transaction_date, type, description, ${item}, id FROM transactions WHERE id = ${charge.id}`.execute(getDb());
+      }
+    });
+    expect((await read(run)).items).toMatchObject([{ filed_under: 'Gas', moved: true, now_under: 'Food, Gas' }]);
   });
 
   it('follows a merge: what was filed under the merged item hasn’t moved', async () => {
