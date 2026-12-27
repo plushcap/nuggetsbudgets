@@ -93,10 +93,11 @@ export type TaxDocumentFolder = (typeof TAX_DOCUMENT_FOLDERS)[keyof typeof TAX_D
  * extension, a notice, another form) goes with the returns.
  */
 export function taxDocumentFolder(fileName: string): TaxDocumentFolder {
-  if (/return|(?<!\d)1040(?!\d)/i.test(fileName)) return TAX_DOCUMENT_FOLDERS.other;
-  if (/(?<!\d)1099(?!\d)/.test(fileName)) return TAX_DOCUMENT_FOLDERS.form1099;
-  if (/(?<!\d)5498(?!\d)/.test(fileName)) return TAX_DOCUMENT_FOLDERS.form5498;
-  if (/(?:form|(?<![a-z]))w-?2[cs]?(?![a-z0-9])/i.test(fileName)) return TAX_DOCUMENT_FOLDERS.w2;
+  if (/return|(?<!\d)(?:20\d\d)?1040(?!\d)/i.test(fileName)) return TAX_DOCUMENT_FOLDERS.other;
+  if (/(?<!\d)(?:20\d\d)?1099(?!\d)/.test(fileName)) return TAX_DOCUMENT_FOLDERS.form1099;
+  if (/(?<!\d)(?:20\d\d)?5498(?!\d)/.test(fileName)) return TAX_DOCUMENT_FOLDERS.form5498;
+  // W-2, FormW2, W_2 and the typeset hyphens; JaneW2 by its capital, so draw2 isn't one.
+  if (/(?:form|(?<![a-z]))w[-_ \u2010\u2011\u2013]?2(?!\d)/i.test(fileName) || /[a-z]W-?2(?!\d)/.test(fileName)) return TAX_DOCUMENT_FOLDERS.w2;
   return TAX_DOCUMENT_FOLDERS.other;
 }
 
@@ -283,7 +284,7 @@ export const uploadFolderChoice = (folder: string | undefined): string | null | 
 /**
  * POST /api/documents/upload and …/base64: a document for each file sent, in order. A file whose
  * bytes a document of the library has already isn't stored again: its answer is that document,
- * unchanged, in the folder it is in, with `already_in_library`.
+ * under its own name, in the folder it is in, with `already_in_library`.
  */
 export const documentUploadResponseSchema = z.object({ documents: z.array(documentResponseSchema.extend({ already_in_library: z.boolean().default(false) })) });
 export type UploadedDocument = z.infer<typeof documentUploadResponseSchema>['documents'][number];

@@ -41,10 +41,10 @@ SELECT a.id AS attachment_id, a.tenant_id, taxes.id AS taxes_id, years.year,
        CASE
          WHEN f.default_key = 'w2s' THEN 'W2s'
          WHEN f.default_key = '1099s' THEN '1099s'
-         WHEN a.original_filename ~* '(return|(^|[^0-9])1040([^0-9]|$))' THEN 'Tax Returns'
-         WHEN a.original_filename ~ '(^|[^0-9])1099([^0-9]|$)' THEN '1099s'
-         WHEN a.original_filename ~ '(^|[^0-9])5498([^0-9]|$)' THEN '5498s'
-         WHEN a.original_filename ~* '(form|^|[^a-z])w-?2[cs]?([^a-z0-9]|$)' THEN 'W2s'
+         WHEN a.original_filename ~* '(return|(^|[^0-9])(20[0-9][0-9])?1040([^0-9]|$))' THEN 'Tax Returns'
+         WHEN a.original_filename ~ '(^|[^0-9])(20[0-9][0-9])?1099([^0-9]|$)' THEN '1099s'
+         WHEN a.original_filename ~ '(^|[^0-9])(20[0-9][0-9])?5498([^0-9]|$)' THEN '5498s'
+         WHEN a.original_filename ~* '(form|^|[^a-z])w[-_ ‐‑–]?2([^0-9]|$)' OR a.original_filename ~ '[a-z]W-?2([^0-9]|$)' THEN 'W2s'
          ELSE 'Tax Returns'
        END AS kind
   FROM public.attachments a
@@ -80,10 +80,17 @@ UPDATE public.attachments a
   JOIN public.document_folders k ON k.parent_id = y.id AND k.name = m.kind
  WHERE a.id = m.attachment_id;
 
-DELETE FROM public.document_folders f
- WHERE f.default_key IN ('w2s', '1099s', 'tax_returns')
-   AND NOT EXISTS (SELECT 1 FROM public.attachments a WHERE a.folder_id = f.id)
-   AND NOT EXISTS (SELECT 1 FROM public.document_folders c WHERE c.parent_id = f.id);
+-- Again while one goes: one may be in another.
+DO $$
+BEGIN
+  LOOP
+    DELETE FROM public.document_folders f
+     WHERE f.default_key IN ('w2s', '1099s', 'tax_returns')
+       AND NOT EXISTS (SELECT 1 FROM public.attachments a WHERE a.folder_id = f.id)
+       AND NOT EXISTS (SELECT 1 FROM public.document_folders c WHERE c.parent_id = f.id);
+    EXIT WHEN NOT FOUND;
+  END LOOP;
+END $$;
 UPDATE public.document_folders SET default_key = NULL WHERE default_key IN ('w2s', '1099s', 'tax_returns');
 
 -- === DOWN ===

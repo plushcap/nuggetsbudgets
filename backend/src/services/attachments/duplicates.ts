@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import { getCurrentTenantId } from '../../context/requestContext.js';
 import { getDb } from '../../db/withTenant.js';
 import { refuseIfBusy } from '../../utils/apiError.js';
+import { errorCode, errorMessage } from '../../utils/errors.js';
 import { createLogger } from '../../utils/logger.js';
 import { DomainError } from '../domainErrors.js';
 import { readStoredFile, storedFileRef } from './fileEncryption.js';
@@ -16,6 +17,9 @@ const logger = createLogger({ service: 'DocumentDuplicates' });
  * record uploaded to (AttachmentService.create). A document from before hashes were kept gets its
  * own the first time a file of its size is uploaded.
  */
+
+/** Why a stored file couldn't be read, for a log: a file system error's text has the uploaded name. */
+const unreadable = (err: unknown): string => errorCode(err) ?? errorMessage(err);
 
 /** The SHA-256 of a file's own bytes, in hex. */
 export const contentSha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
@@ -52,7 +56,7 @@ export async function hashDocumentsOfSizes(sizes: readonly number[], pathOf: (sa
     try {
       hash = contentSha256(await readStoredFile(file));
     } catch (err) {
-      logger.warn({ err, file: storedFileRef(row.safe_filename), tenantId: getCurrentTenantId() }, 'A document’s file could not be read to compare it with an upload');
+      logger.warn({ reason: unreadable(err), file: storedFileRef(row.safe_filename), tenantId: getCurrentTenantId() }, 'A document’s file could not be read to compare it with an upload');
       continue;
     }
     await getDb().updateTable('attachments').set({ content_sha256: hash }).where('id', '=', row.id).execute();
@@ -81,7 +85,7 @@ export async function documentWithContent(
     try {
       if (contentSha256(await readStoredFile(file)) === sha256) return row.id;
     } catch (err) {
-      logger.warn({ err, file: storedFileRef(row.safe_filename), tenantId: getCurrentTenantId() }, 'A document’s file could not be read, so the same file uploaded is stored again');
+      logger.warn({ reason: unreadable(err), file: storedFileRef(row.safe_filename), tenantId: getCurrentTenantId() }, 'A document’s file could not be read, so the same file uploaded is stored again');
     }
   }
   return null;

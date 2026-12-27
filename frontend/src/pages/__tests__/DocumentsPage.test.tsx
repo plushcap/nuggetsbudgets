@@ -54,6 +54,16 @@ const show = (route: string) =>
 const row = async (name: RegExp) => (await within(await screen.findByRole('table')).findByRole('button', { name })).closest('tr')!;
 
 describe('DocumentsPage', () => {
+  it('goes back a page when the one shown has no documents left', async () => {
+    api = mockApi({
+      'GET /documents/folders': { folders: [paychecks, amazon, year, empty], unfiled: 0, total: 54 },
+      'GET /documents': ({ query }: ApiRequest) => ({ documents: query.get('page') === '2' ? [] : [document], total: 50, page: Number(query.get('page') ?? 1), limit: 50 }),
+    });
+    show(`/documents?folder=${amazon.uuid}&page=2`);
+    expect(await row(/2025/)).toHaveTextContent('4 documents');
+    expect(screen.queryByText('No documents here yet')).not.toBeInTheDocument();
+  });
+
   it('shows a folder’s folders, each with every document under it, and opens one', async () => {
     show(`/documents?folder=${paychecks.uuid}`);
     expect(await row(/Made-up Co/)).toHaveTextContent('5 documents');

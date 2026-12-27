@@ -252,7 +252,7 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   the same way.
 
   **Upgrading:** documents in the old W2s, 1099s and Tax Returns folders that are on a W-2 or a tax
-  year move to that year's folder. Each of the three is then removed if it is empty. One that still
+  year move to that year's folder (one on records of two years stays where it is). Each of the three is then removed if it is empty. One that still
   holds documents stays as an ordinary folder, which you can rename, move or delete.
 - **The same file isn't stored twice.** Upload a file that is in Documents already, under any name,
   and Nuggets keeps the one it has: the page says so, and on a record's page that document is

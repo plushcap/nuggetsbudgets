@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Badge, Box, Button, Checkbox, DropdownMenu, Flex, Grid, IconButton, Link, Select, Table, Text, VisuallyHidden } from '@radix-ui/themes';
 import { Eye, FolderPlus, GripVertical, MoreHorizontal } from 'lucide-react';
@@ -101,6 +101,13 @@ const DocumentsPage: React.FC = () => {
     search: settledSearch || undefined,
     linked,
   });
+  const pagination = listQuery.data;
+  // The last documents of the last page moved or deleted: show the page before it, not an empty one.
+  const lastPage = pagination ? Math.max(1, Math.ceil(pagination.total / pagination.limit)) : page;
+  const pastEnd = pagination?.page === page && page > lastPage;
+  useEffect(() => {
+    if (pastEnd) setParams({ page: lastPage === 1 ? null : String(lastPage) });
+  }, [pastEnd, lastPage, setParams]);
   const documents: readonly DocumentResponse[] = listQuery.data?.documents ?? EMPTY_LIST;
   const tree = useMemo(() => folderTree(foldersQuery.data?.folders ?? []), [foldersQuery.data]);
   const pathOf = useMemo(() => new Map(tree.map((node) => [node.folder.uuid, node.path])), [tree]);
@@ -274,7 +281,6 @@ const DocumentsPage: React.FC = () => {
   };
   const shownName = chosen === ALL ? 'All documents' : chosen === TOP_FOLDER ? 'Not in a folder' : (pathOf.get(chosen) ?? 'Folder');
   const filtered = settledSearch !== '' || linked !== undefined;
-  const pagination = listQuery.data;
   /** The folders in the one shown, above its first page of documents; a search or a filter is of documents alone. */
   const subfolders = filtered || page > 1 || shownFolder === null ? [] : tree.filter((node) => node.folder.parent_uuid === shownFolder);
 

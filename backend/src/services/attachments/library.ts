@@ -427,7 +427,7 @@ export async function checkUploadFolder(tenantId: number, folderUuid: string | n
 /**
  * POST /api/documents/upload: files an upload has written and checked, added to the library of
  * ledger `tenantId` in the folder named (the top for none), on no record. Answered as documents, one
- * for each file; for a file the library has already, the one it has, unchanged, `already_in_library`.
+ * for each file; for a file the library has already, the one it has, where it is, `already_in_library`.
  */
 export async function addLibraryFiles(
   tenantId: number,

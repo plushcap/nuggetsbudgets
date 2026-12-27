@@ -211,6 +211,7 @@ describe('tax filing routes', () => {
     expect(await sends(['Bank 1099-INT.pdf', 'IRA 5498.pdf', 'W-2 Made-up Co.pdf', 'FormW2.pdf', '2031W2s.pdf', '2031 Return with 1099s.pdf', 'Form 1040.pdf', 'letter 510992.pdf'])).toEqual([
       'Taxes/2031/1099s', 'Taxes/2031/5498s', 'Taxes/2031/W2s', 'Taxes/2031/W2s', 'Taxes/2031/W2s', 'Taxes/2031/Tax Returns', 'Taxes/2031/Tax Returns', 'Taxes/2031/Tax Returns',
     ]);
+    expect(await sends(['RobinW2.pdf', 'W 2 2031.pdf', '20311099.pdf', 'review 2.pdf'])).toEqual(['Taxes/2031/W2s', 'Taxes/2031/W2s', 'Taxes/2031/1099s', 'Taxes/2031/Tax Returns']);
     const yearFolder = await one(tenant, `SELECT id, uuid FROM document_folders WHERE name = '2031' AND parent_id = $1`, [taxes.id]);
     expect(await goesTo()).toEqual({ folder_uuid: yearFolder.uuid, new_folder_name: null, by_file_name: true });
     // A folder someone chose wins.
