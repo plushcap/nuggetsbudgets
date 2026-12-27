@@ -110,6 +110,14 @@ export const transferSplitRefused = () =>
       'This transaction is one side of a transfer, which moves money between two accounts and isn\'t split across budget items. Record the parts as separate transactions instead.',
   });
 
+/** A split asked of the adjustment an activity import adds beside a row (services/activity/offsets.ts): it follows that row's amount. */
+export const offsetSplitRefused = () =>
+  new TransactionRefusal(409, {
+    error: "This adjustment can't be split",
+    code: 'ACTIVITY_OFFSET_SPLIT_REFUSED',
+    message: "This adjustment keeps the balance beside a transaction an import added, and follows its amount. Split that transaction instead.",
+  });
+
 /**
  * A split asked of one split of a transaction: splits are one level deep. A
  * split's split wrote rows two levels under the transaction, which the balances, the budget

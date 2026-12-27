@@ -46,7 +46,7 @@ In the app, Investments › Activity report › Import reads a Fidelity NetBenef
 1. Read the whole file, and account for every column and every type of row before you map any. Tell the user what you will leave out.
 2. Map each row to a `kind`, `source`, `investment`, signed `shares` and signed `amount`. Keep the provider's words in `description`. Look out for conversions and splits, which files often call transfers and dividends.
 3. `import_investment_activity` with `dryRun: true`. Show the user what is matched, what would be added, and `unmatched`: contributions the bank brought in that fit no row of the file.
-4. `keepBalance` stays true for an account whose balance follows the bank: the balance already holds this money, so each day gets an opposite adjustment. Set it false only for an account whose balance comes from its own transactions.
+4. `keepBalance` stays true for an account whose balance follows the bank: the balance already holds this money, so each added row gets an opposite adjustment, which follows it. Set it false only for an account whose balance comes from its own transactions.
 5. Once the user says yes, send the same rows without `dryRun`. Sending them again adds nothing, as long as their text is the same. Do it once the bank has posted what the file had first: those rows then match the bank's, instead of counting twice.
 6. Check it: the report's `shares`, by investment and source, should equal the provider's statement for `endDate`. If they don't, a row is missing or has the wrong sign.
 

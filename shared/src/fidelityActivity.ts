@@ -14,14 +14,15 @@ export interface ActivityFile {
   plans: string[];
 }
 
-/** The cells of each line of `text` (RFC 4180: a quoted cell may have commas, line breaks and doubled quotes), with its line number. */
-function csvLines(text: string): { line: number; cells: string[] }[] {
+/** The cells of each line of `text` (RFC 4180: a quoted cell may have commas, line breaks and doubled quotes), with its line number, and the line of a quote that is never closed. */
+function csvLines(text: string): { lines: { line: number; cells: string[] }[]; unclosed: number | null } {
   const lines: { line: number; cells: string[] }[] = [];
   let cells: string[] = [];
   let cell = '';
   let quoted = false;
   let line = 1;
   let started = 1;
+  let opened = 1;
   const endCell = () => {
     cells.push(cell.trim());
     cell = '';
@@ -42,15 +43,16 @@ function csvLines(text: string): { line: number; cells: string[] }[] {
       } else quoted = false;
     } else if (char === '"' && cell.trim() === '') {
       quoted = true;
+      opened = line;
       cell = '';
     } else if (char === ',') endCell();
     else if (char === '\n') {
       endLine();
       started = line;
-    } else if (char !== '\r') cell += char;
+    } else cell += char;
   }
   endLine();
-  return lines;
+  return { lines, unclosed: quoted ? opened : null };
 }
 
 const COLUMNS = ['date', 'transaction type', 'investment', 'source', 'shares/units', 'amount'] as const;
@@ -99,7 +101,10 @@ function dayOf(text: string): string | null {
 /** '-1,234.50', '$12' or '(12.00)' as the decimal text a NUMERIC(precision, scale) column takes, or null. */
 function decimalOf(text: string, scale: number, precision: number): string | null {
   const bracketed = /^\((.*)\)$/.exec(text)?.[1];
-  const plain = (bracketed ?? text).replace(/[$,\s]/g, '');
+  const written = (bracketed ?? text).replace(/[$\s]/g, '');
+  // A comma only between thousands: '12,34' is another way to write a number.
+  if (written.includes(',') && !/^[-+]?\d{1,3}(,\d{3})+(\.\d*)?$/.test(written)) return null;
+  const plain = written.replaceAll(',', '');
   const signed = bracketed === undefined ? plain : `-${plain}`;
   if ('problem' in readDecimal(signed, scale, precision)) return null;
   // The API counts the places written, trailing zeros too.
@@ -109,10 +114,18 @@ function decimalOf(text: string, scale: number, precision: number): string | nul
 }
 
 export function parseFidelityActivity(text: string): ActivityFile {
-  const lines = csvLines(text.replace(/^\uFEFF/, ''));
+  const { lines, unclosed } = csvLines(text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'));
   const at = lines.findIndex(({ cells }) => COLUMNS.every((column) => cells.some((cell) => cell.toLowerCase() === column)));
   const header = lines[at]?.cells.map((cell) => cell.toLowerCase());
   if (!header) return { rows: [], plans: [], problems: [{ line: 1, message: `This isn’t a Fidelity transaction history: it needs the columns ${COLUMNS.join(', ')}.` }] };
+
+  const refused = (line: number, message: string): ActivityFile => ({ rows: [], plans: [], problems: [{ line, message }] });
+  if (unclosed !== null) return refused(unclosed, `Line ${unclosed} opens a quote that is never closed, so the rows after it can’t be told apart.`);
+  const dayFirst = lines.slice(at + 1).find(({ cells }) => {
+    const [, first, second] = /^(\d{1,2})\/(\d{1,2})\/\d{4}$/.exec(cells[header.indexOf('date')] ?? '') ?? [];
+    return Number(first) > 12 && Number(second) <= 12;
+  });
+  if (dayFirst) return refused(dayFirst.line, `Line ${dayFirst.line} has its day before its month. Nuggets reads the dates as month/day/year, so it would misread the others.`);
 
   const problems: ActivityFile['problems'] = [];
   const plans = new Set<string>();
@@ -124,21 +137,26 @@ export function parseFidelityActivity(text: string): ActivityFile {
     const type = cellOf('transaction type');
     const kind = KINDS[type.toUpperCase()];
     const date = dayOf(cellOf('date'));
-    // The file ends with notes, which have no date.
-    if (!date && !kind) continue;
+    const written = { amount: cellOf('amount'), shares: cellOf('shares/units') };
+    // The file ends with notes, which have no date and no figures.
+    if (!date && !kind && !/\d/.test(written.amount + written.shares)) continue;
     const sourceText = cellOf('source');
     const source = sourceText === '' ? null : SOURCES[sourceText.toUpperCase()];
-    const amount = decimalOf(cellOf('amount') || '0', 2, 12);
-    const shares = decimalOf(cellOf('shares/units') || '0', 6, 18);
+    const amount = decimalOf(written.amount, 2, 12);
+    const shares = decimalOf(written.shares || '0', 6, 18);
     const leftOut = (why: string) => problems.push({ line, message: `Line ${line} is left out: ${why}.` });
+    if (cells.slice(header.length).some((cell) => cell !== '')) { leftOut('it has more values than the file has columns, as when a number has a comma and no quotes'); continue; }
+    if (cells.some((cell) => cell.includes('\n'))) { leftOut('one of its values runs over several lines'); continue; }
     if (!date) { leftOut('its date isn’t month/day/year'); continue; }
     if (!kind) { leftOut(`Nuggets doesn’t know the type “${type}”`); continue; }
     if (source === undefined) { leftOut(`Nuggets doesn’t know the source “${sourceText}”`); continue; }
+    if (written.amount === '') { leftOut('it has no amount'); continue; }
     if (amount === null) { leftOut('its amount isn’t a number it can keep'); continue; }
     if (shares === null) { leftOut('its shares aren’t a number it can keep'); continue; }
+    const investment = cellOf('investment') || null;
+    if (investment && investment.length > 200) { leftOut('its investment’s name is longer than 200 characters'); continue; }
     if (cellOf('plan name')) plans.add(cellOf('plan name'));
     if (kind === 'transfer' && source === 'roth_in_plan_conversion') conversions.add(date);
-    const investment = cellOf('investment') || null;
     const said = cellOf('transaction description');
     rows.push({
       date,

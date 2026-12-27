@@ -262,10 +262,21 @@ describe('dividends', () => {
     await split(bonds, [1, 1]);
     expect(await lines()).toEqual({ ...before, interest: 1434, charitable_gifts: 5000, property_taxes: 8000 });
     await setType(parts[1]!, { tax_type: null });
+    // Split again or not at all, it keeps its type; a split the other way takes from the others.
+    const resplit = async (body: object[]) => { await request(app).post(`/api/transactions/${taxes.uuid}/split`).send({ splits: body }).expect(200); };
+    const [first] = await split(taxes, [-60, -20]);
+    await resplit([{ uuid: first!.uuid, amount: -60 }, { amount: -20 }]);
+    expect((await lines()).property_taxes).toBe(8000);
+    await resplit([{ amount: -100 }, { amount: 20 }]);
+    expect((await lines()).property_taxes).toBe(8000);
+    await request(app).delete(`/api/transactions/${taxes.uuid}/unsplit`).expect(200);
+    expect((await lines()).property_taxes).toBe(8000);
+    expect(await listed('tax_type=property_tax')).toEqual(uuids(taxes));
     // One linked as a transfer since is no longer paid to anyone.
     await tenant.pool.query(`WITH other AS (INSERT INTO transactions (account_id, transaction_date, amount, description, type, status, transfer_transaction_id) VALUES ($1, '2026-08-03', 80, 'moved', 'transfer', 'cleared', $2) RETURNING id)
       UPDATE transactions SET type = 'transfer', transfer_transaction_id = (SELECT id FROM other) WHERE id = $2`, [roth.id, taxes.id]);
     expect(await lines()).toEqual({ ...before, interest: 1434, charitable_gifts: 3000 });
+    expect(await listed('tax_type=property_tax')).toEqual([]);
     await tenant.pool.query('DELETE FROM transactions WHERE id = ANY ($1)', [[bankInterest, rothInterest, bonds, gift, taxes, refund].map((r) => r.id)]);
   });
 

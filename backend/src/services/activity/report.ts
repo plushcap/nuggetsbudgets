@@ -1,6 +1,7 @@
 import { sql } from 'kysely';
 import { activityGroupOf, activityKind, activitySignUnusual, activitySource, type ActivityKind, type ActivityReport, type ActivityReportRow, type ActivitySource, type ReportFeeType } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
+import { daysBetween } from '../../utils/calendarDate.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
 import { accountIdByUuid } from '../accounts/AccountQueries.js';
 import { feesIn } from './fees.js';
@@ -15,12 +16,13 @@ interface Entry {
   typeId: number | null;
   source: ActivitySource | null;
   cents: number;
-  isTransaction: boolean;
+  /** Null for a record that is no transaction. */
+  transactionId: number | null;
 }
 
 const entriesOf = (row: FoundActivity): Entry[] => {
   const base = { accountId: row.accountId, date: row.date, kind: row.stored?.kind ?? null, typeId: row.stored?.typeId ?? null };
-  return countedParts(row).map((part) => ({ ...base, ...part, isTransaction: true }));
+  return countedParts(row).map((part) => ({ ...base, ...part, transactionId: row.id }));
 };
 
 /** The kind a fee recorded by hand counts as. */
@@ -28,6 +30,40 @@ const KIND_OF_FEE: Partial<Record<ReportFeeType, ActivityKind>> = { advisory: 'a
 
 /** An imported realized gain and a recorded sale of the same gain this many days apart are one sale. */
 const SAME_SALE_DAYS = 5;
+
+interface GainRecord {
+  account_id: number;
+  date: string;
+  kind: string;
+  amount: string;
+  /** Whether it is a sale recorded by hand, and not an imported record. */
+  is_sale: boolean;
+}
+
+/** The records without the recorded sales whose gain was imported too: as one record, or as a day's by source. Each imported one stands for one sale. */
+export function withoutImportedSales<T extends GainRecord>(records: readonly T[]): T[] {
+  const gains = records.filter((record) => record.kind === 'realized_gain');
+  const imported = new Set(gains.filter((record) => !record.is_sale));
+  const stoodFor = new Set<T>();
+  const near = (sale: T) => [...imported].filter((one) => one.account_id === sale.account_id && Math.abs(daysBetween(one.date, sale.date)) <= SAME_SALE_DAYS);
+  const centsOf = (ones: readonly T[]) => ones.reduce((sum, one) => sum + numericToCents(one.amount), 0);
+  const take = (sale: T, ones: readonly T[]) => {
+    stoodFor.add(sale);
+    ones.forEach((one) => imported.delete(one));
+  };
+  const sales = gains.filter((record) => record.is_sale);
+  for (const sale of sales) {
+    const same = near(sale).find((one) => centsOf([one]) === centsOf([sale]));
+    if (same) take(sale, [same]);
+  }
+  for (const sale of sales) {
+    if (stoodFor.has(sale)) continue;
+    const around = near(sale);
+    const day = [...new Set(around.map((one) => one.date))].map((date) => around.filter((one) => one.date === date)).find((ones) => centsOf(ones) === centsOf([sale]));
+    if (day) take(sale, day);
+  }
+  return records.filter((record) => !stoodFor.has(record));
+}
 
 /**
  * GET /api/investments/reports/activity: what the investment accounts' transactions add up to by
@@ -42,35 +78,32 @@ export async function activityReport(opts: { startDate?: string; endDate?: strin
   const names = await activityNames();
   const accountOf = new Map(accounts.map((account) => [account.id, account]));
 
-  const { rows: records } = await sql<{ account_id: number; date: string; kind: string; source: string | null; amount: string }>`
-    SELECT account_id, record_date AS date, record_kind AS kind, source, amount
+  const { rows: records } = await sql<{ account_id: number; date: string; kind: string; source: string | null; amount: string; is_sale: boolean }>`
+    SELECT account_id, record_date AS date, record_kind AS kind, source, amount, false AS is_sale
       FROM investment_activity_details
      WHERE transaction_id IS NULL AND account_id = ANY (${accountIds}::int[])
     UNION ALL
-    SELECT e.account_id, e.event_date, 'realized_gain', NULL, SUM(c.realized_gain_loss)
+    SELECT e.account_id, e.event_date, 'realized_gain', NULL, SUM(c.realized_gain_loss), true
       FROM lot_consumptions c
       JOIN holding_events e ON e.id = c.sell_event_id
      WHERE e.account_id = ANY (${accountIds}::int[])
      GROUP BY e.id
-    HAVING NOT EXISTS (SELECT 1 FROM investment_activity_details d
-                        WHERE d.account_id = e.account_id AND d.record_kind = 'realized_gain' AND d.amount = SUM(c.realized_gain_loss)
-                          AND ABS(d.record_date - e.event_date) <= ${SAME_SALE_DAYS}::int)
   `.execute(getDb());
   const { recorded: fees } = await feesIn(rows, accountIds);
   const entries = [
     ...rows.flatMap(entriesOf),
-    ...records.map((record): Entry => ({ accountId: record.account_id, date: record.date, kind: activityKind.parse(record.kind), typeId: null, source: record.source === null ? null : activitySource.parse(record.source), cents: numericToCents(record.amount), isTransaction: false })),
-    ...fees.filter((fee) => !fee.hasTransaction).map((fee): Entry => ({ accountId: fee.accountId, date: fee.date, kind: KIND_OF_FEE[fee.type] ?? 'fee', typeId: null, source: null, cents: -fee.cents, isTransaction: false })),
+    ...withoutImportedSales(records).map((record): Entry => ({ accountId: record.account_id, date: record.date, kind: activityKind.parse(record.kind), typeId: null, source: record.source === null ? null : activitySource.parse(record.source), cents: numericToCents(record.amount), transactionId: null })),
+    ...fees.filter((fee) => !fee.hasTransaction).map((fee): Entry => ({ accountId: fee.accountId, date: fee.date, kind: KIND_OF_FEE[fee.type] ?? 'fee', typeId: null, source: null, cents: -fee.cents, transactionId: null })),
   ];
 
-  const totals = new Map<string, { entry: Entry; cents: number; count: number; transactions: number; unusual: number }>();
+  const totals = new Map<string, { entry: Entry; cents: number; count: number; transactions: Set<number>; unusual: number }>();
   for (const entry of entries) {
     if ((opts.startDate && entry.date < opts.startDate) || (opts.endDate && entry.date > opts.endDate)) continue;
     const key = [entry.accountId, entry.date.slice(0, 4), entry.kind, entry.typeId, entry.source].join('|');
-    const total = totals.get(key) ?? { entry, cents: 0, count: 0, transactions: 0, unusual: 0 };
+    const total = totals.get(key) ?? { entry, cents: 0, count: 0, transactions: new Set(), unusual: 0 };
     total.cents += entry.cents;
     total.count += 1;
-    if (entry.isTransaction) total.transactions += 1;
+    if (entry.transactionId !== null) total.transactions.add(entry.transactionId);
     if (activitySignUnusual(entry.kind, entry.cents)) total.unusual += 1;
     totals.set(key, total);
   }
@@ -97,7 +130,7 @@ export async function activityReport(opts: { startDate?: string; endDate?: strin
         group: entry.kind === null ? null : activityGroupOf(entry.kind),
         source: entry.source,
         count,
-        transactions,
+        transactions: transactions.size,
         amount: centsToNumber(cents),
         sign_unusual: unusual,
       })

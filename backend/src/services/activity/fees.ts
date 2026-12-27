@@ -45,8 +45,9 @@ export async function feesIn(rows: readonly FoundActivity[], accountIds: readonl
   const recorded = events.map((event) => {
     const cents = numericToCents(event.amount);
     const same = others.findIndex((fee) => fee.accountId === event.account_id && fee.cents === cents && Math.abs(daysBetween(fee.date, event.date)) <= SAME_FEE_DAYS);
-    if (same >= 0) others.splice(same, 1);
-    return { accountId: event.account_id, securityId: event.security_id, type: event.fee_type, date: event.date, cents, hasTransaction: same >= 0 };
+    const [transaction] = same >= 0 ? others.splice(same, 1) : [];
+    // The day of its transaction, so both reports count it in the same year.
+    return { accountId: event.account_id, securityId: event.security_id, type: event.fee_type, date: transaction?.date ?? event.date, cents, hasTransaction: transaction !== undefined };
   });
   return { recorded, others };
 }

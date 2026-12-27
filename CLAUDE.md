@@ -440,8 +440,10 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   household's own type counts as its built-in kind for good. An activity type changes no amount,
   balance or budget; it reaches the taxes only by saying what is a dividend. Fees are
   `services/activity/fees.ts`'s, which counts a fee event and the transaction of the same fee once.
-  An import's row of money new to the ledger gets a same-day opposite adjustment
-  (`activity-offset:` external ids) where the account's balance follows the bank's.
+  An import's row of money new to the ledger gets a same-day opposite adjustment of its own
+  (`investment_activity_details.offset_transaction_id`) where the account's balance follows the
+  bank's; code that deletes such a transaction, or changes its amount or day, calls
+  `releaseOffsets` / `followOffsets` (`services/activity/offsets.ts`).
 - **A tax estimate is worked out when read, never stored** (`services/taxFilings/`, the math in
   `shared/src/taxEstimate.ts`, whole cents), for two years: the one not filed yet and the next. A
   figure a person typed (`tax_filing_amounts`) wins over what the records show; one not typed and not

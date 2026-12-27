@@ -114,6 +114,7 @@ describe('ImportInvestmentActivityPage', () => {
         added_amount: '50.00',
         adjusted_amount: '-50.00',
         unmatched: [{ ...seen, uuid: uuidFor(151, 6), description: 'SOMETHING ELSE' }],
+        counted_twice: [{ ...seen, uuid: uuidFor(151, 7), description: 'POSTED SINCE' }],
       }),
     });
     const { container } = renderWithProviders(<Theme><ImportInvestmentActivityPage /></Theme>, { route: `/investments/activity-report/import?account=${PLAN}` });
@@ -143,7 +144,7 @@ describe('ImportInvestmentActivityPage', () => {
   it('names the lines it couldn’t read, and forgets a check when the balance choice changes', async () => {
     mockApi({
       'GET /accounts': accounts,
-      [IMPORT]: { dry_run: true, rows: [{ result: 'skipped', transaction: null }], counts: { matched: 0, added: 0, recorded: 0, skipped: 1 }, added_amount: '0', adjusted_amount: '0', unmatched: [] },
+      [IMPORT]: { dry_run: true, rows: [{ result: 'skipped', transaction: null }], counts: { matched: 0, added: 0, recorded: 0, skipped: 1 }, added_amount: '0', adjusted_amount: '0', unmatched: [], counted_twice: [] },
     });
     const { container } = renderWithProviders(<Theme><ImportInvestmentActivityPage /></Theme>, { route: `/investments/activity-report/import?account=${BROKER}` });
     await waitFor(() => expect(screen.getByRole('switch')).not.toBeChecked());

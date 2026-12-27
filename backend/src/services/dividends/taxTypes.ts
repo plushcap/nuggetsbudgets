@@ -49,12 +49,14 @@ const MOVES: ReadonlySet<string> = new Set([transactionType.enum['starting balan
 /** The tax type each transaction of `ids` has from a person, and the ones it may have. */
 async function taxChoices(ids: readonly number[], accounts: readonly DividendAccount[]): Promise<Map<number, { given: TaxType | null; options: TaxType[] }>> {
   const { rows } = await sql<{ id: number; account_id: number; amount: string; type: string; is_part: boolean; is_split: boolean; moved: boolean; given: TaxType | null; account_class: string; account_type: string | null; subtype: string | null; tax_treatment: string | null }>`
-    SELECT t.id, t.account_id, t.amount, t.type, t.parent_transaction_id IS NOT NULL AS is_part, t.is_split_parent IS TRUE AS is_split,
+    SELECT t.id, t.account_id, COALESCE(whole.amount, t.amount) AS amount, t.type, t.parent_transaction_id IS NOT NULL AS is_part, t.is_split_parent IS TRUE AS is_split,
            (pair.id IS NOT NULL AND pair.account_id <> t.account_id) AS moved, x.tax_type AS given,
            a.type AS account_class, a.account_type, a.subtype, a.tax_treatment
       FROM transactions t
       JOIN accounts a ON a.id = t.account_id
       LEFT JOIN transactions pair ON pair.id = t.transfer_transaction_id
+      -- A split goes the way of its whole: one the other way takes from the others.
+      LEFT JOIN transactions whole ON whole.id = t.parent_transaction_id
       LEFT JOIN transaction_tax_types x ON x.transaction_id = t.id
      WHERE t.id = ANY (${[...ids]}::int[])
   `.execute(getDb());
@@ -74,13 +76,16 @@ async function taxChoices(ids: readonly number[], accounts: readonly DividendAcc
   return new Map(rows.map((row) => [row.id, { given: row.given, options: optionsOf(row) }]));
 }
 
+/** Whether a mark still means something: a transaction marked as interest, a gift or a tax that is a side of a transfer since is none. */
+const stillMarked = (given: TaxType, options: readonly TaxType[]): boolean => given === dividend || given === none || options.includes(given);
+
 /** The tax type fields of the transactions `ids`, by id. */
 export async function taxTypesOf(ids: readonly number[], found: readonly AccountDividends[], securities: ReadonlyMap<number, PayingSecurity>): Promise<(id: number) => TransactionTaxTypeResponse> {
   const facts = dividendFacts(found, securities);
   const choices = await taxChoices(ids, found.map(({ account }) => account));
   return (id) => {
     const choice = choices.get(id);
-    const given = choice?.given ?? null;
+    const given = choice?.given != null && stillMarked(choice.given, choice.options) ? choice.given : null;
     const answer = facts.get(id) ?? NONE;
     return {
       ...answer,
@@ -94,7 +99,9 @@ export async function taxTypesOf(ids: readonly number[], found: readonly Account
 export async function transactionIdsOfTaxType(wanted: string): Promise<number[]> {
   if (wanted !== dividend && wanted !== 'unsure') {
     const rows = await getDb().selectFrom('transaction_tax_types').select('transaction_id').where('tax_type', '=', wanted).execute();
-    return rows.map((row) => row.transaction_id);
+    const ids = rows.map((row) => row.transaction_id);
+    const choices = await taxChoices(ids, await investmentAccounts());
+    return [...choices].flatMap(([id, { given, options }]) => (given !== null && stillMarked(given, options) ? [id] : []));
   }
   const securities = await payingSecurities();
   const facts = dividendFacts(await dividendsIn(await investmentAccounts(), securities), securities);
@@ -157,14 +164,28 @@ export async function markedTaxLines(year: number): Promise<{ interest?: number;
   return lines;
 }
 
-/** A transaction just split gives its splits its tax type: they count now, not it. An investment account's keeps its own, since its splits take none. */
-export async function giveSplitsTaxType(parentId: number, splitIds: readonly number[]): Promise<void> {
-  const splittable = await taxChoices(splitIds, await investmentAccounts());
-  const given = (await getDb().selectFrom('transaction_tax_types').select(['tax_type', 'user_id']).where('transaction_id', '=', parentId).executeTakeFirst()) ?? null;
-  const taking = given === null ? [] : splitIds.filter((id) => splittable.get(id)?.options.some((option) => option === given.tax_type));
-  if (given === null || taking.length === 0) return;
+/** After a split of `parentId` that made the splits `made`: they take its tax type, since they count now and not it. An investment account's keeps its own, since its splits take none. */
+export async function giveSplitsTaxType(parentId: number, made: readonly number[]): Promise<void> {
+  const given = await getDb().selectFrom('transaction_tax_types').select(['tax_type', 'user_id']).where('transaction_id', '=', parentId).executeTakeFirst();
+  if (!given) return;
+  const choices = await taxChoices([parentId, ...made], await investmentAccounts());
+  const takes = (id: number) => choices.get(id)?.options.some((option) => option === given.tax_type) ?? false;
+  if (takes(parentId)) return;
   await getDb().deleteFrom('transaction_tax_types').where('transaction_id', '=', parentId).execute();
-  await getDb().insertInto('transaction_tax_types').values(taking.map((id) => ({ transaction_id: id, ...given }))).execute();
+  const taking = made.filter(takes);
+  if (taking.length > 0) await getDb().insertInto('transaction_tax_types').values(taking.map((id) => ({ transaction_id: id, ...given }))).execute();
+}
+
+/** Before the splits `ids` of `parentId` are deleted: the tax type they all have is its own again, for it or the splits made next. */
+export async function takeSplitsTaxType(parentId: number, ids: readonly number[]): Promise<void> {
+  await sql`
+    INSERT INTO transaction_tax_types (transaction_id, tax_type, user_id)
+    SELECT ${parentId}, MIN(x.tax_type), MIN(x.user_id)
+      FROM transaction_tax_types x
+     WHERE x.transaction_id = ANY (${[...ids]}::int[])
+    HAVING COUNT(*) = ${ids.length} AND MIN(x.tax_type) = MAX(x.tax_type)
+    ON CONFLICT (tenant_id, transaction_id) DO NOTHING
+  `.execute(getDb());
 }
 
 /** Which security `text` is in the account from now on, or with null no longer. */

@@ -1,5 +1,5 @@
 import { sql, type Selectable, type Updateable } from 'kysely';
-import { releaseOffsets } from '../activity/offsets.js';
+import { followOffsets, releaseOffsets } from '../activity/offsets.js';
 import { websiteUrlProblem, transactionType } from '@nuggets/shared';
 import type { Transactions } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
@@ -455,6 +455,8 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
       .where('id', '=', otherSide.id)
       .execute();
   }
+
+  if ('amount' in updateData || 'transaction_date' in updateData) await followOffsets(otherSide ? [updated.id, otherSide.id] : [updated.id]);
 
   if (updated.account_id) await recordNetWorth();
 

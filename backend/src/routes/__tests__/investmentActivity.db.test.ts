@@ -21,6 +21,7 @@ import { createInvestmentsRoutes } from '../investments.js';
 import { createTransactionsRoutes } from '../transactions.js';
 import { rejectMalformedIds as ids } from '../../middleware/routeParams.js';
 import { answerError } from '../../utils/apiError.js';
+import { withoutImportedSales } from '../../services/activity/report.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
 /**
@@ -205,6 +206,14 @@ describe('investment activity', () => {
     expect((await report(`account=${funds.uuid}`)).rows.filter((r) => r.kind === 'realized_gain')).toMatchObject([{ count: 3, transactions: 0, amount: 2048 }]);
   });
 
+  it('takes each imported gain for one recorded sale, by itself or as its day by source', () => {
+    const record = (is_sale: boolean, date: string, amount: string) => ({ account_id: 1, date, kind: 'realized_gain', amount, is_sale });
+    const left = (...records: ReturnType<typeof record>[]) => withoutImportedSales(records).map((r) => [r.is_sale, r.amount]);
+    expect(left(record(true, '2026-06-12', '45.00'), record(true, '2026-06-12', '45.00'), record(false, '2026-06-12', '45.00'))).toEqual([[true, '45.00'], [false, '45.00']]);
+    expect(left(record(true, '2026-06-12', '100.00'), record(false, '2026-06-11', '40.00'), record(false, '2026-06-11', '60.00'))).toEqual([[false, '40.00'], [false, '60.00']]);
+    expect(left(record(true, '2026-06-20', '45.00'), record(false, '2026-06-12', '45.00'))).toHaveLength(2);
+  });
+
   it('calls a dividend one whatever its tax type, as the dividends found do', async () => {
     const funds = await account('Funds', 'investment');
     const [paid, bought, back] = [await row(funds, '2026-07-01', 12, 'DIVIDEND RECEIVED'), await row(funds, '2026-07-01', -12, 'DIVIDEND RECEIVED'), await row(funds, '2026-07-20', 9, 'DIVIDEND RECEIVED CORRECTED')];
@@ -278,7 +287,8 @@ describe('investment activity', () => {
       expect(added).toEqual([
         { type: 'transfer', amount: '20.00', review_status: 'reviewed', budget_period_id: null },
         { type: 'transfer', amount: '20.00', review_status: 'reviewed', budget_period_id: null },
-        { type: 'balance adjustment', amount: '-40.00', review_status: 'reviewed', budget_period_id: null },
+        { type: 'balance adjustment', amount: '-20.00', review_status: 'reviewed', budget_period_id: null },
+        { type: 'balance adjustment', amount: '-20.00', review_status: 'reviewed', budget_period_id: null },
         { type: 'expense', amount: '-2.50', review_status: 'reviewed', budget_period_id: null },
         { type: 'balance adjustment', amount: '2.50', review_status: 'reviewed', budget_period_id: null },
       ]);
@@ -315,6 +325,62 @@ describe('investment activity', () => {
       expect(money.reduce((sum, r) => sum + r.amount, 0)).toBe(150);
       expect(await balance(early)).toBe(150);
       expect((await load(payday)).counts).toEqual({ matched: 0, added: 0, recorded: 0, skipped: 3 });
+    });
+
+    describe('changed after it', () => {
+      const newest = (on: Ref, amount: number, type = 'transfer') => one(`SELECT id, uuid FROM transactions WHERE account_id = $1 AND amount = $2 AND type = $3 ORDER BY id DESC LIMIT 1`, [on.id, amount, type]);
+      const balanceOn = async (of: Ref, date: string) => Number((await tenant.pool.query('SELECT calculate_account_balance_as_of($1, $2) AS balance', [of.id, date])).rows[0].balance);
+      const exchange = (date: string) => [base(date, 100, { kind: 'exchange' }), base(date, -100, { kind: 'exchange' })];
+
+      it('keeps the balance on every day when a row is edited or deleted, one whose day adds up to 0 too', async () => {
+        const edited = await account('Edited', 'investment', 'traditional');
+        await load({ account_uuid: edited.uuid, rows: [...exchange('2026-03-02'), base('2026-03-02', 25)] });
+        const [inward, contribution] = [await newest(edited, 100), await newest(edited, 25)];
+        await request(app).delete(`/api/transactions/${inward.uuid}`).expect(200);
+        expect(await balance(edited)).toBe(0);
+        await request(app).put(`/api/transactions/${contribution.uuid}`).send({ transaction_date: '2026-03-20' }).expect(200);
+        expect(await balanceOn(edited, '2026-03-10')).toBe(0);
+        await request(app).put(`/api/transactions/${contribution.uuid}`).send({ amount: 40 }).expect(200);
+        expect([await balanceOn(edited, '2026-03-19'), await balanceOn(edited, '2026-03-20'), await balance(edited)]).toEqual([0, 0, 0]);
+        const beside = await newest(edited, -40, 'balance adjustment');
+        expect(refusal(await request(app).post(`/api/transactions/${beside.uuid}/split`).send({ splits: [{ amount: -30 }, { amount: -10 }] }))).toEqual([409, 'ACTIVITY_OFFSET_SPLIT_REFUSED']);
+        await request(app).post(`/api/transactions/${contribution.uuid}/split`).send({ splits: [{ amount: 30 }, { amount: 10 }] }).expect(200);
+        await request(app).delete(`/api/transactions/${contribution.uuid}`).expect(200);
+        expect(await balance(edited)).toBe(0);
+      });
+
+      it('leaves both rows, and says so, when a person has used the one it added', async () => {
+        const used = await account('Used', 'investment', 'traditional');
+        const body = { account_uuid: used.uuid, rows: [base('2026-03-02', 25), base('2026-03-03', 35), base('2026-03-04', 45)] };
+        await load(body);
+        await request(app).put(`/api/transactions/${(await newest(used, 25)).uuid}`).send({ notes: 'mine' }).expect(200);
+        await said(await newest(used, 35), { kind: 'rollover' });
+        const posted = [await row(used, '2026-03-03', 25, 'contribution'), await row(used, '2026-03-04', 35, 'contribution'), await row(used, '2026-03-05', 45, 'contribution')];
+        const answer = await load(body);
+        expect(answer.counts).toEqual({ matched: 1, added: 0, recorded: 0, skipped: 2 });
+        expect(answer.counted_twice.map((t) => t.uuid)).toEqual([posted[0]!.uuid, posted[1]!.uuid]);
+        expect(answer.unmatched).toEqual([]);
+        expect(await balance(used)).toBe(105);
+      });
+
+      it('matches a day of many rows by source, not by chance', async () => {
+        const many = await account('Many funds', 'investment', 'traditional');
+        const sources = ['pre_tax', 'roth', 'employer_match'] as const;
+        const rows = sources.flatMap((source, s) => [1, 2, 3, 4, 5].map((n) => base('2026-03-02', 37 * s + n, { source, investment: `MADE-UP FUND ${n}` })));
+        for (const amount of [15, 200, 385]) await row(many, '2026-03-03', amount, 'contribution');
+        expect((await load({ account_uuid: many.uuid, rows })).counts).toEqual({ matched: 15, added: 0, recorded: 0, skipped: 0 });
+        const [line] = (await report(`account=${many.uuid}`)).rows.filter((r) => r.source === 'roth');
+        expect(line).toMatchObject({ count: 5, transactions: 1, amount: 200 });
+      });
+
+      it('takes the largest amounts, and refuses text that can’t be saved', async () => {
+        const large = await account('Large', 'investment', 'traditional');
+        const rows = [base('2026-03-02', 9999999999.99, { shares: null }), base('2026-03-02', 9999999999.98, { shares: null })];
+        expect((await load({ account_uuid: large.uuid, rows })).counts.added).toBe(2);
+        expect(await balance(large)).toBe(0);
+        const res = await request(app).post('/api/investments/activity/import').send({ account_uuid: large.uuid, dry_run: true, rows: [base('2026-03-02', 1, { description: 'a\0b' })] });
+        expect(refusal(res)).toEqual([400, 'VALIDATION_ERROR']);
+      });
     });
 
     it('reports it by type, source and year, with the shares it adds up to', async () => {

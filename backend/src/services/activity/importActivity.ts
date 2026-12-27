@@ -15,7 +15,7 @@ import { getDb } from '../../db/withTenant.js';
 import { addDays, daysBetween } from '../../utils/calendarDate.js';
 import { SHARES, requestCents, requestUnits, shareText } from '../../utils/decimal.js';
 import { createLogger } from '../../utils/logger.js';
-import { centsToAmount, centsToNumber } from '../../utils/money.js';
+import { centsToAmount, centsToNumber, numericToCents } from '../../utils/money.js';
 import { present } from '../../utils/present.js';
 import { balanceAdjustmentMerchantId } from '../balanceAdjustmentMerchant.js';
 import { lockTransactions, lockTransactionsForReference } from '../transactions/locks.js';
@@ -32,7 +32,7 @@ const ADDED_PREFIX = 'activity:';
 /** How far from the file's day the bank may date a row: it posts after the provider, rarely before. */
 const DAYS_BEFORE = 2;
 const DAYS_AFTER = 5;
-/** A bank row is looked for as the sum of a day's rows of a kind up to this many of them. */
+/** A bank row is looked for as the sum of any of a day's rows of a kind up to this many of them; of more, some would add up to it by chance. */
 const MAX_SUMMED = 12;
 
 /** The kinds that move no money of the account's cash, so are never a transaction. */
@@ -60,21 +60,32 @@ function fileRows(accountUuid: string, rows: readonly ActivityImportRow[]): File
   });
 }
 
-/** The fewest of `rows` whose amounts add up to `cents` either way, or null. */
-function summing(rows: readonly FileRow[], cents: number): FileRow[] | null {
-  const wanted = Math.abs(cents);
-  if (rows.length > MAX_SUMMED) return Math.abs(rows.reduce((sum, row) => sum + row.cents, 0)) === wanted ? [...rows] : null;
+/** The amounts some of `rows` add up to, either way, each with the rows that do: one, a source's, an investment's, all, or else the fewest. */
+function summing(rows: readonly FileRow[]): Map<number, FileRow[]> {
+  const found = new Map<number, FileRow[]>();
+  const add = (some: FileRow[]) => {
+    const cents = Math.abs(some.reduce((sum, row) => sum + row.cents, 0));
+    if (!found.has(cents)) found.set(cents, some);
+  };
+  for (const row of rows) add([row]);
+  for (const part of [(row: FileRow) => row.source, (row: FileRow) => row.investment, () => null]) {
+    for (const value of new Set(rows.map(part))) add(rows.filter((row) => part(row) === value));
+  }
+  if (rows.length > MAX_SUMMED) return found;
   // Each set of rows is a mask: its sum is that of the set without its first row, plus that row.
   const sums = new Float64Array(1 << rows.length);
   const sizes = new Uint8Array(sums.length);
-  let best = 0;
+  const best = new Map<number, number>();
   for (let mask = 1; mask < sums.length; mask += 1) {
     const others = mask & (mask - 1);
     sums[mask] = (sums[others] ?? 0) + (rows[31 - Math.clz32(mask ^ others)]?.cents ?? 0);
     sizes[mask] = (sizes[others] ?? 0) + 1;
-    if (Math.abs(sums[mask] ?? 0) === wanted && (best === 0 || (sizes[mask] ?? 0) < (sizes[best] ?? 0))) best = mask;
+    const cents = Math.abs(sums[mask] ?? 0);
+    const before = best.get(cents);
+    if (before === undefined || (sizes[mask] ?? 0) < (sizes[before] ?? 0)) best.set(cents, mask);
   }
-  return best === 0 ? null : rows.filter((_, at) => best & (1 << at));
+  for (const [cents, mask] of best) if (!found.has(cents)) found.set(cents, rows.filter((_, at) => mask & (1 << at)));
+  return found;
 }
 
 /** Whether the bank's row may be of the file's kind: nothing says what it is, or the same, or another move of the same group. */
@@ -105,13 +116,22 @@ function matchRows(bank: readonly FoundActivity[], rows: readonly FileRow[]): Ma
   pairs.sort((a, b) => a.unsure - b.unsure || a.days - b.days || a.opposite - b.opposite || a.own.id - b.own.id);
   const matched = new Map<number, FileRow[]>();
   const taken = new Set<FileRow>();
+  // What each group's rows left add up to, by the direction asked for, until one of them is taken.
+  const sums = new Map<FileRow[], Map<number, Map<number, FileRow[]>>>();
+  const summed = (group: FileRow[], sign: number) => {
+    const known = sums.get(group) ?? new Map<number, Map<number, FileRow[]>>();
+    sums.set(group, known);
+    const found = known.get(sign) ?? summing(group.filter((row) => !taken.has(row) && (sign === 0 || Math.sign(row.cents) === sign)));
+    known.set(sign, found);
+    return found;
+  };
   // The same direction first, so the two halves of an exchange each find their own.
   for (const sameWay of [true, false]) {
     for (const { own, group } of pairs) {
       if (matched.has(own.id)) continue;
-      const left = group.filter((row) => !taken.has(row) && (!sameWay || Math.sign(row.cents) === Math.sign(own.cents)));
-      const found = summing(left, own.cents);
+      const found = summed(group, sameWay ? Math.sign(own.cents) : 0).get(Math.abs(own.cents));
       if (!found) continue;
+      sums.delete(group);
       matched.set(own.id, found);
       found.forEach((row) => taken.add(row));
     }
@@ -126,6 +146,42 @@ function typeOf(kind: ActivityKind, cents: number): TransactionType {
   return cents > 0 ? transactionType.enum.income : transactionType.enum.expense;
 }
 
+interface ImportedBefore {
+  /** The transaction the import added, unless the bank has taken it over; null for a row that was matched or only recorded. */
+  added: { id: number; amount: string; date: string; kind: string | null; typeId: number | null; source: string | null; detailAmount: string | null; linked: boolean } | null;
+}
+
+/** The rows imported into the account before, by their external id. */
+async function importedBefore(accountId: number): Promise<Map<string, ImportedBefore>> {
+  const { rows } = await sql<{ external_id: string; id: number | null; amount: string; date: string; kind: string | null; type_id: number | null; source: string | null; detail_amount: string | null; linked: boolean }>`
+    SELECT d.external_id, t.id, t.amount, t.transaction_date AS date, a.kind, a.activity_type_id AS type_id, d.source, d.amount AS detail_amount,
+           (t.is_split_parent IS TRUE OR t.transfer_transaction_id IS NOT NULL OR t.budget_item_id IS NOT NULL OR t.budget_period_id IS NOT NULL
+            OR t.notes IS NOT NULL OR t.assigned_to IS NOT NULL OR t.external_link IS NOT NULL
+            OR EXISTS (SELECT 1 FROM taggings g WHERE g.taggable_type = 'transaction' AND g.taggable_id = t.id AND g.type IS DISTINCT FROM 'auto')
+            OR EXISTS (SELECT 1 FROM annotations n WHERE n.subject_type = 'transaction' AND n.subject_id = t.id)
+            OR EXISTS (SELECT 1 FROM transaction_categories c WHERE c.transaction_id = t.id AND c.type = 'manual')
+            OR EXISTS (SELECT 1 FROM transaction_tax_types x WHERE x.transaction_id = t.id)
+            OR EXISTS (SELECT 1 FROM attachment_links l WHERE l.transaction_id = t.id)
+            OR EXISTS (SELECT 1 FROM conversation_message_links l WHERE l.transaction_id = t.id)
+            OR EXISTS (SELECT 1 FROM paycheck_deposits p WHERE p.transaction_id = t.id)
+            OR EXISTS (SELECT 1 FROM tax_payments p WHERE p.transaction_id = t.id)
+            OR EXISTS (SELECT 1 FROM bill_occurrence_transactions b WHERE b.transaction_id = t.id)) AS linked
+      FROM investment_activity_details d
+      LEFT JOIN transactions t ON t.id = d.transaction_id AND t.external_transaction_id = ${ADDED_PREFIX} || d.external_id
+           AND t.import_transaction_id IS NULL AND t.is_import IS NOT TRUE
+      LEFT JOIN transaction_activities a ON a.transaction_id = t.id
+     WHERE d.account_id = ${accountId} AND d.external_id IS NOT NULL
+  `.execute(getDb());
+  return new Map(rows.map(({ external_id, id, type_id, detail_amount, ...row }) => [external_id, { added: id === null ? null : { ...row, id, typeId: type_id, detailAmount: detail_amount } }]));
+}
+
+/** Whether a person has changed or used the transaction an import added for `row`. */
+const isTouched = (before: ImportedBefore | undefined, row: FileRow): boolean => {
+  const added = before?.added;
+  if (!added) return false;
+  return added.linked || numericToCents(added.amount) !== row.cents || added.date !== row.date || added.kind !== row.kind || added.typeId !== null || added.source !== row.source || added.detailAmount !== null;
+};
+
 /** POST /api/investments/activity/import. Everything is decided before the first write, so a dry run answers what the import would. */
 export async function importActivity(body: ActivityImportBody, userId: number): Promise<ActivityImportResult> {
   const known = await getDb().selectFrom('accounts').select('id').where('uuid', '=', body.account_uuid).$if(!body.dry_run, (query) => query.forNoKeyUpdate()).executeTakeFirst();
@@ -134,16 +190,7 @@ export async function importActivity(body: ActivityImportBody, userId: number): 
   if (!account) throw activityAccountMissing();
 
   const rows = fileRows(account.uuid, body.rows);
-  const { rows: before } = await sql<{ external_id: string; added_id: number | null }>`
-    SELECT d.external_id, t.id AS added_id
-      FROM investment_activity_details d
-      -- One an import added that nobody has filed or changed since, nor the bank taken over.
-      LEFT JOIN transactions t ON t.id = d.transaction_id AND t.external_transaction_id = ${ADDED_PREFIX} || d.external_id
-           AND t.import_transaction_id IS NULL AND t.is_import IS NOT TRUE AND t.is_split_parent IS NOT TRUE AND t.transfer_transaction_id IS NULL
-           AND t.budget_item_id IS NULL AND t.budget_period_id IS NULL AND t.notes IS NULL
-     WHERE d.account_id = ${account.id} AND d.external_id IS NOT NULL
-  `.execute(getDb());
-  const imported = new Map(before.map((row) => [row.external_id, row.added_id]));
+  const imported = await importedBefore(account.id);
   const fresh = rows.filter((row) => !imported.has(row.externalId));
   const movesNothing = (row: FileRow) => RECORDED.has(row.kind) || row.cents === 0;
   const recorded = fresh.filter(movesNothing);
@@ -155,11 +202,14 @@ export async function importActivity(body: ActivityImportBody, userId: number): 
     (row) => row.date >= first && row.date <= last && row.cents !== 0 && !row.details.some((detail) => detail.imported) && row.type !== transactionType.enum['starting balance'] && row.type !== transactionType.enum['balance adjustment']
   );
   // The bank may post what an earlier import added: its row then stands for that one.
-  const addedBefore = rows.filter((row) => (imported.get(row.externalId) ?? null) !== null);
-  const matched = matchRows(bank, [...money, ...addedBefore]);
+  const addedBefore = (touched: boolean) => rows.filter((row) => imported.get(row.externalId)?.added && isTouched(imported.get(row.externalId), row) === touched);
+  const replaceable = addedBefore(false);
+  const matched = matchRows(bank, [...money, ...replaceable]);
+  // Not one a person has worked on since: both stay, and the answer says so.
+  const twice = matchRows(bank.filter((row) => !matched.has(row.id)), addedBefore(true));
   const matchOf = new Map(bank.flatMap((row) => (matched.get(row.id) ?? []).map((one) => [one, row] as const)));
   const added = money.filter((row) => !matchOf.has(row));
-  const replaced = addedBefore.filter((row) => matchOf.has(row)).flatMap((row) => imported.get(row.externalId) ?? []);
+  const replaced = replaceable.filter((row) => matchOf.has(row)).flatMap((row) => imported.get(row.externalId)?.added?.id ?? []);
 
   if (!body.dry_run) {
     await write(account.id, { recorded, matched, added, replaced, keepBalance: body.keep_balance }, userId);
@@ -185,7 +235,8 @@ export async function importActivity(body: ActivityImportBody, userId: number): 
     },
     added_amount: centsToNumber(addedCents),
     adjusted_amount: centsToNumber(body.keep_balance ? 0 - addedCents : 0),
-    unmatched: bank.filter((row) => row.stored?.kind === 'contribution' && !matched.has(row.id)).map(shown),
+    unmatched: bank.filter((row) => row.stored?.kind === 'contribution' && !matched.has(row.id) && !twice.has(row.id)).map(shown),
+    counted_twice: bank.filter((row) => twice.has(row.id)).map(shown),
   };
 }
 
@@ -205,11 +256,12 @@ async function write(accountId: number, { recorded, matched, added, replaced, ke
     await releaseOffsets(replaced);
     await db.deleteFrom('transactions').where('id', 'in', [...replaced]).execute();
   }
-  const offsetOf = new Map<string, number>();
-  const detail = (row: FileRow, transactionId: number | null, cents: number | null) => ({
+  /** The adjustment beside each added row, by the row's place in `added`. */
+  let offsets: { id: number }[] = [];
+  const detail = (row: FileRow, transactionId: number | null, cents: number | null, offsetId: number | null = null) => ({
     account_id: accountId,
     transaction_id: transactionId,
-    offset_transaction_id: transactionId !== null && cents === null ? (offsetOf.get(row.date) ?? null) : null,
+    offset_transaction_id: offsetId,
     source: row.source,
     investment: row.investment || null,
     shares: row.shareText,
@@ -242,22 +294,16 @@ async function write(accountId: number, { recorded, matched, added, replaced, ke
       .returning(['id'])
       .execute();
     if (keepBalance) {
-      const byDay = new Map<string, number>();
-      for (const row of added) byDay.set(row.date, (byDay.get(row.date) ?? 0) + row.cents);
-      const days = [...byDay].filter(([, cents]) => cents !== 0);
-      if (days.length > 0) {
-        const merchantId = await balanceAdjustmentMerchantId();
-        const offsets = await db
-          .insertInto('transactions')
-          .values(days.map(([date, cents]) => ({ ...base, merchant_id: merchantId, amount: centsToAmount(-cents), type: transactionType.enum['balance adjustment'], transaction_date: date, description: 'Keeps the balance: imported activity already in it' })))
-          .returning(['id', 'transaction_date'])
-          .execute();
-        for (const offset of offsets) offsetOf.set(offset.transaction_date, offset.id);
-      }
+      const merchantId = await balanceAdjustmentMerchantId();
+      offsets = await db
+        .insertInto('transactions')
+        .values(added.map((row) => ({ ...base, merchant_id: merchantId, amount: centsToAmount(-row.cents), type: transactionType.enum['balance adjustment'], transaction_date: row.date, description: 'Keeps the balance: imported activity already in it' })))
+        .returning('id')
+        .execute();
     }
     for (const [at, row] of added.entries()) {
       const { id } = present(inserted[at], 'a row for each insert');
-      details.push(detail(row, id, null));
+      details.push(detail(row, id, null, offsets[at]?.id ?? null));
       kinds.push({ transaction_id: id, kind: row.kind, user_id: userId });
     }
   }

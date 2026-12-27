@@ -120,11 +120,32 @@ describe('parseFidelityActivity', () => {
   });
 
   it('names the line it can’t read, and passes over the notes at the end', () => {
-    const { rows, problems } = parse('7/1/2026,P,Loan,Loan,FUND,PRE-TAX,1,10', '13/1/2026,P,Fees,Fees,FUND,PRE-TAX,1,10', '7/1/2026,P,Fees,Fees,FUND,PETTY CASH,1,10', '7/1/2026,P,Fees,Fees,FUND,PRE-TAX,1,ten', '', '"Data as of 7/1/2026, for reference"');
+    const { rows, problems } = parse('7/1/2026,P,Loan,Loan,FUND,PRE-TAX,1,10', '13/13/2026,P,Fees,Fees,FUND,PRE-TAX,1,10', '7/1/2026,P,Fees,Fees,FUND,PETTY CASH,1,10', '7/1/2026,P,Fees,Fees,FUND,PRE-TAX,1,ten', '', '"Data as of 7/1/2026, for reference"');
     expect(rows).toEqual([]);
     expect(problems.map((problem) => problem.line)).toEqual([2, 3, 4, 5]);
     expect(problems[0]!.message).toBe('Line 2 is left out: Nuggets doesn’t know the type “Loan”.');
     expect(parseFidelityActivity('a,b\n1,2').problems).toEqual([{ line: 1, message: expect.stringContaining('isn’t a Fidelity transaction history') }]);
     expect(parseFidelityActivity('').rows).toEqual([]);
+  });
+
+  const good = '6/5/2026,MADE-UP PLAN,Contribution,Contribution,MADE-UP TARGET,ROTH,1,10';
+  it.each([
+    ['a type and a date it doesn’t know', '2026-06-05,MADE-UP PLAN,LOAN REPAYMENT,x,MADE-UP TARGET,ROTH,1,250', 'date isn’t'],
+    ['no amount', '6/5/2026,MADE-UP PLAN,Contribution,x,MADE-UP TARGET,ROTH,1,', 'no amount'],
+    ['a comma for the decimals', '6/5/2026,MADE-UP PLAN,Contribution,x,MADE-UP TARGET,ROTH,1,"12,34"', 'amount isn’t'],
+    ['shares with one', '6/5/2026,MADE-UP PLAN,Contribution,x,MADE-UP TARGET,ROTH,"1,5",12', 'shares aren’t'],
+    ['a thousands comma without quotes', '6/5/2026,MADE-UP PLAN,Contribution,x,MADE-UP TARGET,ROTH,1,1,234.50', 'more values'],
+    ['a value over two lines', '6/5/2026,MADE-UP PLAN,Contribution,"x\ny",MADE-UP TARGET,ROTH,1,12', 'several lines'],
+    ['a name too long to keep', `6/5/2026,MADE-UP PLAN,Contribution,x,${'A'.repeat(201)},ROTH,1,12`, 'longer than 200'],
+  ])('leaves out a line with %s, and says so', (_, line, why) => {
+    const { rows, problems } = parse(good, line);
+    expect(rows).toHaveLength(1);
+    expect(problems).toEqual([{ line: 3, message: expect.stringContaining(why) }]);
+  });
+
+  it('refuses a file it would misread', () => {
+    expect(parse(good, '6/5/2026,"MADE-UP PLAN,Contribution,x,MADE-UP TARGET,ROTH,1,12', good)).toMatchObject({ rows: [], problems: [{ line: 3, message: expect.stringContaining('never closed') }] });
+    expect(parse(good, good.replace('6/5', '13/6'))).toMatchObject({ rows: [], problems: [{ line: 3, message: expect.stringContaining('day before its month') }] });
+    expect(parseFidelityActivity(`${header},More\r${good},x\r${good},x`).rows).toHaveLength(2);
   });
 });

@@ -14,6 +14,9 @@ export const activityGroup = z.enum(ACTIVITY_GROUPS);
 /** A kind a person can give a transaction, or put a type of their own under. */
 export const choosableKind = activityKind.refine((kind) => CHOOSABLE_ACTIVITY_KINDS.includes(kind), { message: `${ACTIVITY_KIND_INFO.realized_gain.label} is worked out from the shares sold, so it can’t be chosen.` });
 
+/** Text without the NUL character, which Postgres doesn't keep. */
+const storable = <T extends z.ZodType<string | null>>(text: T) => text.refine((value) => !value?.includes('\0'), { message: 'The text has a character that can’t be saved.' });
+
 /** Who says so: a person of this row, a person of every row with its wording, or Nuggets. */
 export const ACTIVITY_SET_BY = ['person', 'wording', 'found'] as const;
 
@@ -72,7 +75,7 @@ export type TransactionActivitySetBody = z.output<typeof transactionActivitySetS
 // The household's types
 // ---------------------------------------------------------------------------
 
-const typeName = z.string().trim().min(1, 'The name is required.').max(60, 'The name must be 60 characters or fewer.');
+const typeName = storable(z.string().trim().min(1, 'The name is required.').max(60, 'The name must be 60 characters or fewer.'));
 
 /** GET /api/activity-types, and what its writes answer: every built-in kind, with the types under it. */
 export const activityTypesSchema = z.object({
@@ -140,11 +143,11 @@ export const activityImportRowSchema = z.object({
   date: calendarDay,
   kind: activityKind,
   source: activitySource.nullable().default(null),
-  investment: optionalText(200, 'investment must be 200 characters or fewer.').nullable().default(null),
-  shares: decimalInput(6, 'shares must be a number with at most 6 decimals').nullable().default(null),
+  investment: storable(optionalText(200, 'investment must be 200 characters or fewer.').nullable()).default(null),
+  shares: decimalInput(6, 'shares must be a number').nullable().default(null),
   /** Signed: money into the account above 0. */
   amount: centsInput('amount must be a number with at most 2 decimals.'),
-  description: optionalText(200, 'description must be 200 characters or fewer.').nullable().default(null),
+  description: storable(optionalText(200, 'description must be 200 characters or fewer.').nullable()).default(null),
 });
 export type ActivityImportRow = z.output<typeof activityImportRowSchema>;
 
@@ -152,7 +155,8 @@ export type ActivityImportRow = z.output<typeof activityImportRowSchema>;
  * POST /api/investments/activity/import: an account's history from its provider's file. A row the
  * bank already brought in gives that transaction its details; another is added; one that moves no
  * money is only recorded. Sending the same rows again adds nothing, but for a row
- * added before that the bank has posted since: its transaction takes the added one's place. Rows
+ * added before that the bank has posted since: its transaction takes the added one's place, unless a
+ * person has changed or used that one (`counted_twice`). Rows
  * alike are told apart by their number in one request, so a day's rows go in one.
  */
 export const activityImportSchema = z.object({
@@ -184,5 +188,7 @@ export const activityImportResultSchema = z.object({
   adjusted_amount: responseAmount,
   /** The account's transactions of the file's days that look like contributions but fit no row: a person looks at them. */
   unmatched: z.array(importTransaction),
+  /** The bank's transactions of rows an earlier import added that a person has changed or used since: both are there, so a person deletes one. */
+  counted_twice: z.array(importTransaction),
 });
 export type ActivityImportResult = z.infer<typeof activityImportResultSchema>;

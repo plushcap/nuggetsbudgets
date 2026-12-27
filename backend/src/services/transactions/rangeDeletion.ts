@@ -43,7 +43,8 @@ export class RangeDeletionError extends DomainError {
  * stays, splits and all. A transfer goes only whole: a side whose other side isn't picked
  * too (that side's date was moved out of the range, or only one side is in a budget
  * period) stays, and so does its other side, rather than leave one side moving money on
- * its own. The preview and the deletion read the same set (deletionNow), so
+ * its own. The adjustment beside an imported row (services/activity/offsets.ts) stays with it.
+ * The preview and the deletion read the same set (deletionNow), so
  * the preview counts what is deleted; the deletion checks it still is (selectionKeyOf).
  */
 function deletableTransactionIds({ dateFrom, dateTo, excludeBudgetPeriod }: DeletionRange) {
@@ -60,10 +61,14 @@ function deletableTransactionIds({ dateFrom, dateTo, excludeBudgetPeriod }: Dele
                AND NOT EXISTS (
                  SELECT 1 FROM transactions s
                   WHERE s.parent_transaction_id = t.id AND s.budget_period_id IS NOT NULL)))
+    ), going AS (
+      SELECT id FROM picked
+       WHERE transfer_transaction_id IS NULL
+          OR transfer_transaction_id IN (SELECT id FROM picked)
     )
-    SELECT id FROM picked
-     WHERE transfer_transaction_id IS NULL
-        OR transfer_transaction_id IN (SELECT id FROM picked)
+    SELECT id FROM going
+     WHERE id NOT IN (SELECT d.offset_transaction_id FROM investment_activity_details d
+                       WHERE d.offset_transaction_id IS NOT NULL AND d.transaction_id NOT IN (SELECT id FROM going))
   `;
 }
 

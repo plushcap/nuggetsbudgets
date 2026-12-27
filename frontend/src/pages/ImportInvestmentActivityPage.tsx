@@ -49,6 +49,33 @@ interface Tried {
   keepBalance: boolean;
 }
 
+/** Transactions of the bank's a person looks at; nothing when there are none. */
+const BankRows: React.FC<{ title: string; note: string; rows: ActivityImportResult['unmatched'] }> = ({ title, note, rows }) =>
+  rows.length === 0 ? null : (
+    <TableCard title={title} note={note} minWidth="0">
+      <Table.Header>
+        <Table.Row>
+          <Table.ColumnHeaderCell>Transaction</Table.ColumnHeaderCell>
+          <Table.ColumnHeaderCell>Date</Table.ColumnHeaderCell>
+          <MoneyHeaderCell>Amount</MoneyHeaderCell>
+        </Table.Row>
+      </Table.Header>
+      <Table.Body>
+        {rows.map((row) => (
+          <TableRow key={row.uuid} align="center">
+            <Table.RowHeaderCell>
+              <RowLink to={`/transactions/${row.uuid}`}>{row.description}</RowLink>
+            </Table.RowHeaderCell>
+            <Table.Cell>{localMediumDate(row.date)}</Table.Cell>
+            <MoneyCell>
+              <Money amount={row.amount} tone="negative" />
+            </MoneyCell>
+          </TableRow>
+        ))}
+      </Table.Body>
+    </TableCard>
+  );
+
 /**
  * Bring a retirement plan's history in from the file its provider exports. The file is read here,
  * and tried against the account first: every row says whether the bank brought it in already, or it
@@ -221,30 +248,8 @@ const ImportInvestmentActivityPage: React.FC = () => {
               <Stat label="Record only" value={current.counts.recorded} note="No money moved" />
               <Stat label="Imported before" value={current.counts.skipped} note="Left as they are" />
             </StatBand>
-            {current.unmatched.length > 0 && (
-              <TableCard title="Not in the file" note="Transactions of these days that look like contributions but fit no row. They are left as they are." minWidth="0">
-                <Table.Header>
-                  <Table.Row>
-                    <Table.ColumnHeaderCell>Transaction</Table.ColumnHeaderCell>
-                    <Table.ColumnHeaderCell>Date</Table.ColumnHeaderCell>
-                    <MoneyHeaderCell>Amount</MoneyHeaderCell>
-                  </Table.Row>
-                </Table.Header>
-                <Table.Body>
-                  {current.unmatched.map((row) => (
-                    <TableRow key={row.uuid} align="center">
-                      <Table.RowHeaderCell>
-                        <RowLink to={`/transactions/${row.uuid}`}>{row.description}</RowLink>
-                      </Table.RowHeaderCell>
-                      <Table.Cell>{localMediumDate(row.date)}</Table.Cell>
-                      <MoneyCell>
-                        <Money amount={row.amount} tone="negative" />
-                      </MoneyCell>
-                    </TableRow>
-                  ))}
-                </Table.Body>
-              </TableCard>
-            )}
+            <BankRows title="Counted twice" note="The bank has these now, and so does an earlier import whose rows someone has changed or used since. Delete one of the two." rows={current.counted_twice} />
+            <BankRows title="Not in the file" note="Transactions of these days that look like contributions but fit no row. They are left as they are." rows={current.unmatched} />
             <TableCard title="Rows of the file" note={counted(rows.length, 'row', 'rows')} minWidth="760px">
               <Table.Header>
                 <Table.Row>
