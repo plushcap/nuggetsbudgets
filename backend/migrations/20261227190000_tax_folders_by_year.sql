@@ -44,7 +44,7 @@ SELECT a.id AS attachment_id, a.tenant_id, taxes.id AS taxes_id, years.year,
          WHEN a.original_filename ~* '(return|(^|[^0-9])1040([^0-9]|$))' THEN 'Tax Returns'
          WHEN a.original_filename ~ '(^|[^0-9])1099([^0-9]|$)' THEN '1099s'
          WHEN a.original_filename ~ '(^|[^0-9])5498([^0-9]|$)' THEN '5498s'
-         WHEN a.original_filename ~* '(^|[^a-z0-9])w-?2c?([^a-z0-9]|$)' THEN 'W2s'
+         WHEN a.original_filename ~* '(form|^|[^a-z])w-?2[cs]?([^a-z0-9]|$)' THEN 'W2s'
          ELSE 'Tax Returns'
        END AS kind
   FROM public.attachments a

@@ -96,7 +96,7 @@ export function taxDocumentFolder(fileName: string): TaxDocumentFolder {
   if (/return|(?<!\d)1040(?!\d)/i.test(fileName)) return TAX_DOCUMENT_FOLDERS.other;
   if (/(?<!\d)1099(?!\d)/.test(fileName)) return TAX_DOCUMENT_FOLDERS.form1099;
   if (/(?<!\d)5498(?!\d)/.test(fileName)) return TAX_DOCUMENT_FOLDERS.form5498;
-  if (/(?<![a-z0-9])w-?2c?(?![a-z0-9])/i.test(fileName)) return TAX_DOCUMENT_FOLDERS.w2;
+  if (/(?:form|(?<![a-z]))w-?2[cs]?(?![a-z0-9])/i.test(fileName)) return TAX_DOCUMENT_FOLDERS.w2;
   return TAX_DOCUMENT_FOLDERS.other;
 }
 

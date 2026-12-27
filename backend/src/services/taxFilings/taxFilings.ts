@@ -128,7 +128,8 @@ export async function listTaxFilings(): Promise<TaxFilingList> {
 
 /**
  * The documents of the year in Taxes, and its W-2s', that aren't on the filing. One in a year's folder
- * (Taxes › 2026, or a folder in it) is that year's; elsewhere in Taxes, its name or its folder's says.
+ * (Taxes › 2026, or a folder in it) is that year's, and so is one in Taxes whose name or folder's has
+ * the year (a 2025 form filed under 2026, when it came).
  */
 async function suggestedDocuments(filing: FilingRow): Promise<TaxFilingDetail['suggested_documents']> {
   const year = containsPattern(String(filing.tax_year));
@@ -144,7 +145,7 @@ async function suggestedDocuments(filing: FilingRow): Promise<TaxFilingDetail['s
       LEFT JOIN document_folders f ON f.id = a.folder_id
       LEFT JOIN taxes ON taxes.id = a.folder_id
      WHERE (taxes.year = ${String(filing.tax_year)}
-         OR (taxes.id IS NOT NULL AND taxes.year IS NULL AND (a.name LIKE ${year} OR a.original_filename LIKE ${year} OR f.name LIKE ${year}))
+         OR (taxes.id IS NOT NULL AND (a.name LIKE ${year} OR a.original_filename LIKE ${year} OR f.name LIKE ${year}))
          OR EXISTS (SELECT 1 FROM attachment_links l JOIN w2s w ON w.id = l.w2_id WHERE l.attachment_id = a.id AND w.tax_year = ${filing.tax_year}))
        AND NOT EXISTS (SELECT 1 FROM attachment_links l WHERE l.attachment_id = a.id AND l.tax_filing_id = ${filing.id})
      ORDER BY a.name, a.id

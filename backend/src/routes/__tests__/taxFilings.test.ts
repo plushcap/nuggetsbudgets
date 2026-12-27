@@ -178,14 +178,15 @@ describe('tax filing routes', () => {
     const make = async (name: string, parent: number) => (await one(tenant, 'INSERT INTO document_folders (name, parent_id) VALUES ($1, $2) RETURNING id', [name, parent])).id;
     const form = await add('Bank 1099 2018', taxes);
     await add('Bank 1099 2017', taxes);
-    // In a year's folder, that year says, not the name's.
     const filed = await add('W-2 Made-up Co', await make('W2s', await make('2018', taxes)));
-    await add('Statement of 2018', await make('2017', taxes));
+    // One filed by the year it came, too.
+    const late = await add('Statement of 2018', await make('2019', taxes));
+    await add('Statement', await make('2017', taxes));
     await add('Vet bill 2018', (await one(tenant, `SELECT id FROM document_folders WHERE default_key = 'receipts'`)).id);
     const suggested = async () => (await request(app).get(`/api/tax-filings/${filing.uuid}`)).body.suggested_documents.map((d: { uuid: string }) => d.uuid);
-    expect(await suggested()).toEqual([form.uuid, filed.uuid]);
+    expect(await suggested()).toEqual([form.uuid, late.uuid, filed.uuid]);
     await tenant.pool.query('INSERT INTO attachment_links (attachment_id, tax_filing_id) VALUES ($1, $2)', [form.id, (await one(tenant, 'SELECT id FROM tax_filings WHERE uuid = $1', [filing.uuid])).id]);
-    expect(await suggested()).toEqual([filed.uuid]);
+    expect(await suggested()).toEqual([late.uuid, filed.uuid]);
   });
 
   it('files its documents in Taxes by its year, and by the form in the file’s name', async () => {
@@ -207,8 +208,8 @@ describe('tax filing routes', () => {
       return files.map((file) => rows.find((row) => row.uuid === file.uuid)!.path);
     };
     // One upload, each file in its form's folder.
-    expect(await sends(['Bank 1099-INT.pdf', 'IRA 5498.pdf', 'W-2 Made-up Co.pdf', '2031 Return with 1099s.pdf', 'Form 1040.pdf', 'letter 510992.pdf'])).toEqual([
-      'Taxes/2031/1099s', 'Taxes/2031/5498s', 'Taxes/2031/W2s', 'Taxes/2031/Tax Returns', 'Taxes/2031/Tax Returns', 'Taxes/2031/Tax Returns',
+    expect(await sends(['Bank 1099-INT.pdf', 'IRA 5498.pdf', 'W-2 Made-up Co.pdf', 'FormW2.pdf', '2031W2s.pdf', '2031 Return with 1099s.pdf', 'Form 1040.pdf', 'letter 510992.pdf'])).toEqual([
+      'Taxes/2031/1099s', 'Taxes/2031/5498s', 'Taxes/2031/W2s', 'Taxes/2031/W2s', 'Taxes/2031/W2s', 'Taxes/2031/Tax Returns', 'Taxes/2031/Tax Returns', 'Taxes/2031/Tax Returns',
     ]);
     const yearFolder = await one(tenant, `SELECT id, uuid FROM document_folders WHERE name = '2031' AND parent_id = $1`, [taxes.id]);
     expect(await goesTo()).toEqual({ folder_uuid: yearFolder.uuid, new_folder_name: null, by_file_name: true });

@@ -194,6 +194,15 @@ describe('the documents library', () => {
       await request(app).delete(`/api/documents/${first.uuid}`).expect(200);
     });
 
+    it('gives the document the notes sent with it only while it has none', async () => {
+      const file = pdfSaying('noted');
+      const first = await sent(file, 'noted.pdf');
+      const notes = async (text: string) => (await request(app).post(`/api/paychecks/${paycheck.uuid}/attachments/base64`).send({ file_name: 'noted.pdf', content_base64: file.toString('base64'), notes: text }).expect(200)).body.attachments[0];
+      expect(await notes('Replaces the March stub')).toMatchObject({ uuid: first.uuid, name: 'noted.pdf', notes: 'Replaces the March stub' });
+      expect(await notes('Another')).toMatchObject({ uuid: first.uuid, notes: 'Replaces the March stub' });
+      await request(app).delete(`/api/documents/${first.uuid}`).expect(200);
+    });
+
     it('is found among documents from before hashes were kept, and one at once with it', async () => {
       const file = pdfSaying('old');
       const first = await sent(file, 'old.pdf');
@@ -206,14 +215,16 @@ describe('the documents library', () => {
       expect(both[0]!.body.documents[0].uuid).toBe(both[1]!.body.documents[0].uuid);
     });
 
-    it('is stored again once its document is deleted or its file is gone, and for another ledger', async () => {
+    it('is stored again once its document is deleted or its file is gone or damaged, and for another ledger', async () => {
       const file = pdfSaying('back');
       const first = await sent(file, 'back.pdf');
       await request(app).delete(`/api/documents/${first.uuid}`).expect(200);
       const second = await sent(file, 'back.pdf');
       await fsp.unlink(path.join(UPLOAD_DIR, added.at(-1)!));
       const third = await sent(file, 'back.pdf');
-      expect(new Set([first.uuid, second.uuid, third.uuid]).size).toBe(3);
+      await fsp.writeFile(path.join(UPLOAD_DIR, added.at(-1)!), 'damaged');
+      const fourth = await sent(file, 'back.pdf');
+      expect(new Set([first.uuid, second.uuid, third.uuid, fourth.uuid]).size).toBe(4);
 
       const theirs = express();
       theirs.use(other.context());

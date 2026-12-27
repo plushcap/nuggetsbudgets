@@ -1,5 +1,4 @@
 import { createHash } from 'crypto';
-import { promises as fsp } from 'fs';
 import { sql } from 'kysely';
 import { getCurrentTenantId } from '../../context/requestContext.js';
 import { getDb } from '../../db/withTenant.js';
@@ -63,7 +62,7 @@ export async function hashDocumentsOfSizes(sizes: readonly number[], pathOf: (sa
 /**
  * The document of the ledger whose bytes are these, or null: one already on the record `on` names
  * first, else the oldest. Held (FOR KEY SHARE) so it isn't deleted before it is linked. One whose
- * file is gone from the disk doesn't count: the upload brings it back. Call hashDocumentsOfSizes first.
+ * file is gone from the disk, or damaged, doesn't count: the upload brings it back. Call hashDocumentsOfSizes first.
  */
 export async function documentWithContent(
   sha256: string,
@@ -78,7 +77,12 @@ export async function documentWithContent(
        FOR KEY SHARE OF a`.execute(getDb());
   for (const row of rows) {
     const file = pathOf(row.safe_filename);
-    if (file !== null && (await fsp.access(file).then(() => true, () => false))) return row.id;
+    if (file === null) continue;
+    try {
+      if (contentSha256(await readStoredFile(file)) === sha256) return row.id;
+    } catch (err) {
+      logger.warn({ err, file: storedFileRef(row.safe_filename), tenantId: getCurrentTenantId() }, 'A document’s file could not be read, so the same file uploaded is stored again');
+    }
   }
   return null;
 }

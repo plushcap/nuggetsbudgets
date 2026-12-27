@@ -239,7 +239,8 @@ export class AttachmentService {
    * temporary path to the name its row was given; if the transaction then rolls back (a later
    * file's insert failed, or the commit), the files moved go too, so no file is left that no
    * row names. A file whose bytes the ledger has already isn't stored: the document it has goes on
-   * the records, unchanged and where it is filed (duplicates.ts). Answers a row for each file, in
+   * the records, where it is filed and under its own name, with the upload's notes and bill date
+   * where it has none (duplicates.ts). Answers a row for each file, in
    * order, file_size a number, `already_in_library` saying which.
    */
   async create(
@@ -261,6 +262,14 @@ export class AttachmentService {
         for (const { file, sha256 } of hashed) {
           const existing = await documentWithContent(sha256, firstRecord(entityIds), storedFilePath);
           if (existing !== null) {
+            // What the upload says of it fills in what the document doesn't say; it replaces nothing.
+            if (fields.notes !== null || fields.billDate !== null) {
+              await getDb()
+                .updateTable('attachments')
+                .set({ notes: sql`COALESCE(notes, ${fields.notes}::text)`, bill_date: sql`COALESCE(bill_date, ${fields.billDate}::date)` })
+                .where('id', '=', existing)
+                .execute();
+            }
             await this.putOn(existing, entityIds);
             created.push({ ...(await this.row(existing)), already_in_library: true });
             continue;

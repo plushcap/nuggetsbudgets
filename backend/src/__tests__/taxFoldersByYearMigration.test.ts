@@ -66,7 +66,7 @@ describeDb('the tax folders by year migration', () => {
     }
   };
 
-  const NAMES = ['W-2 2024.pdf', '2024 1099-INT.pdf', 'IRA 5498.pdf', 'W2.pdf', '2024 return with 1099s.pdf', 'Form 1040.pdf', 'notice.pdf', 'account 110991.pdf'];
+  const NAMES = ['W-2 2024.pdf', '2024 1099-INT.pdf', 'IRA 5498.pdf', 'W2.pdf', 'FormW2.pdf', '2024W2.pdf', 'W2s 2024.pdf', 'draw2.pdf', '2024 return with 1099s.pdf', 'Form 1040.pdf', 'notice.pdf', 'account 110991.pdf'];
 
   it('moves what a W-2 or a tax year dates, removes the emptied defaults, and leaves the rest', async () => {
     await before(async ({ rows, paths, up: migrate, down: undo }) => {

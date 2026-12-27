@@ -305,7 +305,7 @@ export function defineTools(
 
 /** What the tools that attach a file to a record say of one the library has. */
 export const ALREADY_IN_LIBRARY =
-  "A file the library has already isn't stored again: the document it has is put on the record, where it is filed, and answered with already_in_library true.";
+  "A file the library has already isn't stored again: the document it has is put on the record, where it is filed, and answered with already_in_library true. It keeps its name, and your notes are kept only if it has none.";
 
 /** The sentence that ends a tool's description: the model reads its level there, so it can ask for it before trying. */
 export const levelSentence = (level: McpToolLevel): string => ` Needs access level ${level}.`;
