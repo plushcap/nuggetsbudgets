@@ -161,7 +161,7 @@ export const DOCUMENT_TOOLS = defineTools({ untrustedFields: DOCUMENT_UNTRUSTED_
     name: 'add_document',
     title: 'Add a document to the library',
     description:
-      'Add a document to the library, on no record: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), the file’s bytes as content_base64 (at most 5 MB once decoded), and folder_uuid (from list_document_folders; left out or null, the top). Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). A file whose bytes the library has already isn’t stored again: the answer is the document it has, unchanged and in the folder it is in, with already_in_library true. Link it with link_document. Answers { documents: [the document] }.',
+      'Add a document to the library, on no record: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), the file’s bytes as content_base64 (at most 5 MB once decoded), and folder_uuid (from list_document_folders; left out or null, the top). Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). A file whose bytes the library has already isn’t stored again: the answer is the document it has, in the folder it is in and under its own name, with already_in_library true; your notes are kept only if it has none. Link it with link_document. Answers { documents: [the document] }.',
     inputSchema: {
       file_name: z.string().min(1).max(255),
       content_base64: z.string().min(1).max(7_000_000),
