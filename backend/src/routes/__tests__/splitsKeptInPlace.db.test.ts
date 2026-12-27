@@ -33,7 +33,9 @@ const HANGS_OFF_A_SPLIT: Record<string, string> = {
   tag_exclusions: 'goes',
   tag_rule_queue: "goes: the rules' work list, emptied before COMMIT",
   transaction_categories: 'goes',
-  transaction_tax_types: 'goes: a split takes none, and only a row that became one could have it',
+  transaction_tax_types: 'goes: it says what that split was for taxes',
+  transaction_activities: 'goes: a split takes none, and only a row that became one could have it',
+  investment_activity_details: 'goes, as its activity type does',
   transactions: "a split's parent, or a transfer's other side: a split has neither splits nor one",
 };
 

@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import { setTransactionActivity } from '../services/activity/setActivity.js';
 import { setTransactionTaxType } from '../services/dividends/taxTypes.js';
 import { tenantHandler, AuthenticatedRequest } from '../utils/routeHandler.js';
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
@@ -39,7 +40,7 @@ import {
   updateTransaction,
   type SplitInput,
 } from '../services/transactions/index.js';
-import { transactionCategorySetSchema, transactionTaxTypeSetSchema, type TransactionCategorySetInput, type TransactionTaxTypeSetInput } from '@nuggets/shared';
+import { transactionCategorySetSchema, transactionActivitySetSchema, transactionTaxTypeSetSchema, type TransactionCategorySetInput, type TransactionActivitySetBody, type TransactionTaxTypeSetInput } from '@nuggets/shared';
 import { setTransactionCategory } from '../services/transactions/categories.js';
 
 /**
@@ -100,6 +101,11 @@ export function createTransactionsRoutes(): Router {
   // What a person says the transaction is for taxes, or (null) back to what is found.
   router.put('/:uuid/tax-type', validateBody(transactionTaxTypeSetSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json(await setTransactionTaxType(String(req.params.uuid), req.body as TransactionTaxTypeSetInput, req.user.userId));
+  }));
+
+  // What a person says the transaction is in its investment account, or (null) back to what is found.
+  router.put('/:uuid/activity', validateBody(transactionActivitySetSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await setTransactionActivity(String(req.params.uuid), req.body as TransactionActivitySetBody, req.user.userId));
   }));
 
   // A person's category for the transaction, or (null) back to the rules and its budget item's.

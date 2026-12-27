@@ -1,4 +1,6 @@
 import { TAX_TYPES } from './dividendApi.js';
+import { ACTIVITY_KINDS, ACTIVITY_SOURCES } from './investmentActivity.js';
+import { REPORT_FEE_TYPES } from './investmentResponses.js';
 import { TAX_FILING_STATUSES, TAX_FORMS, TAX_FORM_STATUSES, TAX_JURISDICTIONS, TAX_LINES, TAX_PAYMENT_KINDS, TAX_RETURN_STATUSES } from './taxFilings.js';
 import { TAG_RULE_APPLIES_TO, TAG_RULE_MODES, TAG_RULE_PROBLEMS } from './tagRules.js';
 import { CATEGORY_DESIGNATIONS } from './categories.js';
@@ -283,6 +285,19 @@ export const W2_VOCABULARIES = {
 } as const satisfies Record<string, readonly string[]>;
 
 /**
+ * The investment activity lists (investmentActivity.ts holds them), compared with the database by
+ * vocabulary.db.test.ts like the ones above. Kept out of TENANT_VOCABULARIES: 'fee', 'interest' and
+ * 'transfer' are everyday words, and 'balance_adjustment' is nearly transactions.type's.
+ */
+export const ACTIVITY_VOCABULARIES = {
+  'transaction_activities.kind': ACTIVITY_KINDS,
+  'activity_wordings.kind': ACTIVITY_KINDS,
+  'investment_activity_types.kind': ACTIVITY_KINDS,
+  'investment_activity_details.record_kind': ACTIVITY_KINDS,
+  'investment_activity_details.source': ACTIVITY_SOURCES,
+} as const satisfies Record<string, readonly string[]>;
+
+/**
  * The tax filings' lists (taxFilings.ts holds them), compared with the database by
  * vocabulary.db.test.ts like the ones above. Kept out of TENANT_VOCABULARIES: 'other', 'interest',
  * 'expected' and the like are everyday words.
@@ -495,6 +510,8 @@ export const FEE_TYPE_LABELS: VocabularyLabels<typeof FEE_TYPES> = {
   expense_ratio_drag: 'Expense ratio drag',
   other: 'Other',
 };
+/** The labels of the fee report's types ({@link REPORT_FEE_TYPES}). */
+export const REPORT_FEE_TYPE_LABELS: VocabularyLabels<typeof REPORT_FEE_TYPES> = { ...FEE_TYPE_LABELS, regulatory: 'Regulatory', unspecified: 'Not specified by the bank' };
 
 export const CORPORATE_ACTION_TYPE_LABELS: VocabularyLabels<typeof CORPORATE_ACTION_TYPES> = {
   split: 'Stock split',

@@ -86,6 +86,11 @@ export function isTaxAdvantaged(account: StoredTaxTreatmentAccount): boolean {
   return TAX_ADVANTAGED.has(account.tax_treatment ?? suggestedTaxTreatment(account));
 }
 
+const WITH_SOURCES: ReadonlySet<string> = new Set(['traditional', 'roth', 'mixed', 'pension'] satisfies TaxTreatment[]);
+
+/** Whether the account's money has a source (pre-tax, Roth, employer match: ACTIVITY_SOURCES), as a retirement account's does. */
+export const hasActivitySources = (account: StoredTaxTreatmentAccount): boolean => WITH_SOURCES.has(account.tax_treatment ?? suggestedTaxTreatment(account));
+
 export interface InclusionAccount extends TaxTreatmentAccount {
   tax_treatment?: TaxTreatment | null | undefined;
   close_account?: boolean | null | undefined;

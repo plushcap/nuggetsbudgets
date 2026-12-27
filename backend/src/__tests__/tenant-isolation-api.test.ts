@@ -166,7 +166,8 @@ describeDb('Tenant isolation through the API', () => {
     | 'taxFiling'
     | 'taxPayment'
     | 'taxForm'
-    | 'tagRule',
+    | 'tagRule'
+    | 'activityType',
     Ref
   >;
   // A's identities outside its ledger's own tables.
@@ -481,6 +482,11 @@ describeDb('Tenant isolation through the API', () => {
 
     await one(`INSERT INTO dividend_statements (account_id, tax_year, ordinary_dividends, qualified_dividends) VALUES ($1, 2024, $2, 0)`, [seed.brokerage.id, AMOUNTS.dividendStatement]);
 
+    // An activity type of A's, an answer for a wording, and a brokerage row with a source.
+    seed.activityType = await one(`INSERT INTO investment_activity_types (kind, name) VALUES ('fee', left($1, 60))`, [m('activity-type')]);
+    await one(`INSERT INTO activity_wordings (account_id, wording_key, money_in, kind, activity_type_id) VALUES ($1, 'ODD', true, 'fee', $2)`, [seed.brokerage.id, seed.activityType.id]);
+    await one(`INSERT INTO investment_activity_details (account_id, record_date, record_kind, source, investment, shares, amount) VALUES ($1, '2024-02-29', 'opening_balance', 'roth', $2, 5, 10)`, [seed.brokerage.id, m('activity-detail')]);
+
     // A tax filing of A's, with a payment and a marked form.
     seed.taxFiling = await one(`INSERT INTO tax_filings (tax_year, filing_status, notes) VALUES (2024, 'single', $1)`, [m('tax-filing')]);
     seed.taxPayment = await one(`INSERT INTO tax_payments (tax_filing_id, jurisdiction, kind, paid_on, amount) VALUES ($1, 'federal', 'estimated', '2024-06-15', 10)`, [seed.taxFiling.id]);
@@ -593,6 +599,7 @@ describeDb('Tenant isolation through the API', () => {
       'paycheck-categories': seed.paycheckCategory.uuid,
       'paycheck-category-rules': seed.paycheckRule.uuid,
       'tag-rules': seed.tagRule.uuid,
+      'activity-types': seed.activityType.uuid,
       paychecks: seed.paycheck.uuid,
       w2s: seed.w2.uuid,
       'stock-grants': seed.stockGrant.uuid,
@@ -744,6 +751,8 @@ describeDb('Tenant isolation through the API', () => {
       ['/api/stock-grants', marker],
       [`/api/stock-grants/${seed.stockGrant.uuid}`, marker],
       [`/api/stock-vests/${seed.stockVest.uuid}`, marker],
+      ['/api/activity-types', seed.activityType.uuid],
+      ['/api/investments/reports/activity', marker],
       ['/api/dividends/2024', AMOUNTS.dividendStatement],
       ['/api/tax-filings', seed.taxFiling.uuid],
       [`/api/tax-filings/${seed.taxFiling.uuid}`, marker],

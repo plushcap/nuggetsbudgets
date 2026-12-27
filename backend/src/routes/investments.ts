@@ -44,7 +44,11 @@ import {
   securitiesNeedingDataQuery,
   priceGapsQuery,
   type InvestmentRangeQuery,
+  activityImportSchema,
+  type ActivityImportBody,
 } from '@nuggets/shared';
+import { importActivity } from '../services/activity/importActivity.js';
+import { activityReport } from '../services/activity/report.js';
 import { dividendHistory } from '../services/dividends/dividendYear.js';
 import { HoldingsService } from '../services/investments/HoldingsService.js';
 import { LotService } from '../services/investments/LotService.js';
@@ -296,6 +300,16 @@ export function createInvestmentsRoutes(): Router {
 
   router.get('/reports/fees', validateQuery(investmentRangeQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
     res.json(await fees.getFeesSummary(rangeOf(parsedQuery(req, investmentRangeQuery))));
+  }));
+
+  // -------------------------------------------------------- activity types
+  router.get('/reports/activity', validateQuery(investmentRangeQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await activityReport(rangeOf(parsedQuery(req, investmentRangeQuery))));
+  }));
+
+  // An account's history from its provider's file; dry_run answers what it would do.
+  router.post('/activity/import', validateBody(activityImportSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await importActivity(req.body as ActivityImportBody, req.user.userId));
   }));
 
   router.get('/reports/cost-of-ownership', validateQuery(holdingsQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {

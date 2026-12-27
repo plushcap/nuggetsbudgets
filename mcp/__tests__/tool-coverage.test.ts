@@ -73,6 +73,7 @@ const W2 = U(36);
 const GRANT = U(37);
 const VEST = U(38);
 const FILING = U(901);
+const ACTIVITY_TYPE = U(902);
 const TAX_PAYMENT = U(902);
 const TAX_FORM = U(903);
 const DOCUMENT = U(40);
@@ -211,7 +212,12 @@ const CASES: Record<string, ToolCase[]> = {
       label: 'what may be dividends',
       args: { taxType: 'unsure' },
       calls: [get('/api/transactions/paginated', { tax_type: 'unsure', page: '1', limit: '25' })],
-      rejects: [{ taxType: 'interest' }],
+      rejects: [{ taxType: 'wages' }],
+    },
+    {
+      label: 'an activity type',
+      args: { activity: 'fee' },
+      calls: [get('/api/transactions/paginated', { activity: 'fee', page: '1', limit: '25' })],
     },
     {
       label: 'the savings moves',
@@ -2082,13 +2088,46 @@ const CASES: Record<string, ToolCase[]> = {
     { label: 'not filed after all', args: { uuid: FILING, jurisdiction: 'federal', status: null }, calls: [send('DELETE', `/api/tax-filings/${FILING}/returns/federal`)] },
     { label: 'the state’s either', args: { uuid: FILING, jurisdiction: 'state', status: null }, calls: [send('DELETE', `/api/tax-filings/${FILING}/returns/state`)] },
   ],
+  list_activity_types: [{ args: {}, calls: [get('/api/activity-types')] }],
+  rename_activity_kind: [
+    { args: { kind: 'fee', name: 'Bank charge' }, calls: [send('PUT', '/api/activity-types/kinds', { kind: 'fee', name: 'Bank charge' })], rejects: [{ kind: '../tags', name: 'x' }] },
+    { label: 'its own name again', args: { kind: 'fee', name: null }, calls: [send('PUT', '/api/activity-types/kinds', { kind: 'fee', name: null })] },
+  ],
+  create_activity_type: [{ args: { kind: 'plan_fee', name: 'Loan setup fee' }, calls: [send('POST', '/api/activity-types', { kind: 'plan_fee', name: 'Loan setup fee' })], rejects: [{ kind: 'realized_gain', name: 'x' }] }],
+  rename_activity_type: [{ args: { uuid: ACTIVITY_TYPE, name: 'Loan fee' }, calls: [send('PUT', `/api/activity-types/${ACTIVITY_TYPE}`, { name: 'Loan fee' })] }],
+  delete_activity_type: [{ args: { uuid: ACTIVITY_TYPE }, calls: [send('DELETE', `/api/activity-types/${ACTIVITY_TYPE}`)] }],
+  set_transaction_activity: [
+    {
+      args: { uuid: TXN, kind: 'contribution', typeUuid: ACTIVITY_TYPE, source: 'employer_match', amount: '125.50', sameWording: true },
+      calls: [send('PUT', `/api/transactions/${TXN}/activity`, { kind: 'contribution', type_uuid: ACTIVITY_TYPE, source: 'employer_match', amount: '125.50', same_wording: true })],
+      rejects: [{ uuid: TXN, kind: 'realized_gain' }],
+    },
+    { label: 'the answer taken back', args: { uuid: TXN, kind: null }, calls: [send('PUT', `/api/transactions/${TXN}/activity`, { kind: null })] },
+  ],
+  get_investment_activity_report: [
+    { args: { startDate: '2026-01-01', endDate: '2026-12-31', accountUuid: ACCOUNT }, calls: [get('/api/investments/reports/activity', { start_date: '2026-01-01', end_date: '2026-12-31', account: ACCOUNT })] },
+  ],
+  import_investment_activity: [
+    {
+      args: { accountUuid: ACCOUNT, rows: [{ date: DATE, kind: 'contribution', source: 'pre_tax', investment: 'Made-up Target 2050', shares: '1.25', amount: '100.00', description: 'Contribution' }], keepBalance: false, dryRun: true },
+      calls: [
+        send('POST', '/api/investments/activity/import', {
+          account_uuid: ACCOUNT,
+          rows: [{ date: DATE, kind: 'contribution', source: 'pre_tax', investment: 'Made-up Target 2050', shares: '1.25', amount: '100.00', description: 'Contribution' }],
+          keep_balance: false,
+          dry_run: true,
+        }),
+      ],
+      rejects: [{ accountUuid: ACCOUNT, rows: [] }],
+    },
+  ],
   get_dividend_year: [{ args: { year: 2026 }, calls: [get('/api/dividends/2026')], rejects: [{ year: 1969 }, { year: 2101 }] }],
   set_transaction_tax_type: [
     {
       args: { uuid: TXN, taxType: 'dividend', securityUuid: SECURITY },
       calls: [send('PUT', `/api/transactions/${TXN}/tax-type`, { tax_type: 'dividend', security_uuid: SECURITY })],
       // null takes the answer back: it is never left out.
-      rejects: [{ taxType: undefined }, { taxType: 'interest' }],
+      rejects: [{ taxType: undefined }, { taxType: 'wages' }],
     },
     { label: 'not for taxes', args: { uuid: TXN, taxType: 'none' }, calls: [send('PUT', `/api/transactions/${TXN}/tax-type`, { tax_type: 'none' })] },
     { label: 'the answer taken back', args: { uuid: TXN, taxType: null }, calls: [send('PUT', `/api/transactions/${TXN}/tax-type`, { tax_type: null })] },

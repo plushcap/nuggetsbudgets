@@ -13,10 +13,24 @@ import { TAX_FILING_YEARS } from './taxFilings.js';
  * category can be renamed. `none` leaves one out. A new type is one more value here and in the
  * transaction_tax_types CHECK.
  */
-export const TAX_TYPES = ['dividend', 'none'] as const;
+export const TAX_TYPES = ['dividend', 'interest', 'charitable_gift', 'property_tax', 'none'] as const;
 export const taxType = z.enum(TAX_TYPES);
 export type TaxType = z.infer<typeof taxType>;
-export const TAX_TYPE_LABELS: Readonly<Record<TaxType, string>> = { dividend: 'Dividend', none: 'Not for taxes' };
+export const TAX_TYPE_LABELS: Readonly<Record<TaxType, string>> = {
+  dividend: 'Dividend',
+  interest: 'Interest',
+  charitable_gift: 'Charitable gift',
+  property_tax: 'Property or vehicle tax',
+  none: 'Not for taxes',
+};
+/** What each does, for the Help page and the info buttons. */
+export const TAX_TYPE_HELP: Readonly<Record<TaxType, string>> = {
+  dividend: 'Money a stock or fund paid you. Nuggets finds most of them; the tax estimate counts the ones in taxable accounts, by the account’s 1099-DIV once you enter it.',
+  interest: 'Taxable interest you were paid. The tax estimate’s Interest line adds up the ones you mark. Interest in a retirement account isn’t taxed, so it takes none.',
+  charitable_gift: 'Money given to a charity. The tax estimate’s Gifts to charity line adds them up.',
+  property_tax: 'Property tax you paid yourself, or a vehicle’s yearly tax. The tax estimate’s Property and vehicle taxes line adds them up. Leave out what your mortgage’s escrow pays: that isn’t a transaction here.',
+  none: 'Keeps money into an investment account out of your taxes, though it looks like a dividend.',
+};
 
 /** Who says so: a person, or Nuggets, which found it. */
 export const TAX_TYPE_SOURCES = ['manual', 'found'] as const;
@@ -33,8 +47,8 @@ export const transactionTaxTypeFields = {
   /** The security that paid a dividend, when it is known. */
   dividend_ticker: z.string().nullable(),
   dividend_security_uuid: z.uuid().nullable(),
-  /** Whether it may be given a tax type: money into an investment account, and no split. */
-  takes_tax_type: z.boolean(),
+  /** The types a person may give it, by its account and which way the money went; none for a transfer. */
+  tax_type_options: z.array(taxType),
 };
 export const transactionTaxTypeResponseSchema = z.object(transactionTaxTypeFields);
 export type TransactionTaxTypeResponse = z.infer<typeof transactionTaxTypeResponseSchema>;

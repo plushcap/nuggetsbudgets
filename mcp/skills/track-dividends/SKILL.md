@@ -25,7 +25,7 @@ What isn't a dividend, though it may look like one:
 | The same amount out of another account that day | A transfer or a contribution |
 | A fund's name with a large amount in and the same out that day, far above its other payments | A purchase the bank took back |
 | Money out called a dividend | With a word such as "reversal", a dividend the bank took back: neither counts. Without one, perhaps the shares it bought, so the payment is asked about |
-| Interest on cash, or a bank sweep's interest | Interest, which the estimate counts on its own line |
+| Interest on cash, or a bank sweep's interest | Interest: `taxType` `interest` puts it on the estimate's own line for it |
 | "Return of capital" | Mostly not taxed now: it lowers the cost basis |
 | "Long-term capital gain" from a fund | A capital gain distribution, box 2a of the 1099-DIV: asked about, and `none` is the answer, since a yes counts it as an ordinary dividend. The purchase it was reinvested in stays out of the money reports either way |
 
@@ -41,6 +41,8 @@ What isn't a dividend, though it may look like one:
 `list_transactions` with `taxType: "unsure"` lists every row that still needs an answer.
 
 **Leave a `manual` answer alone.** `tax_type_source` says whose it is. If it looks wrong, say why and let the user decide. `taxType: null` takes one back, and Nuggets decides again.
+
+`none` only keeps a payment out of the taxes. A dividend that isn't to be taxed is still one in the account's activity (see `track-investment-activity`).
 
 Don't make a budget item, a category or a tag to mark dividends, and don't record imported ones again with `record_dividend_event`.
 

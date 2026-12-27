@@ -128,9 +128,9 @@ describe('dividends', () => {
 
   it('shows them on the transactions, and filters by them', async () => {
     const detail = async (what: Ref) => (await request(app).get(`/api/transactions/${what.uuid}`).expect(200)).body;
-    expect(await detail(paid)).toMatchObject({ tax_type: 'dividend', tax_type_source: 'found', dividend_pair_uuid: bought.uuid, dividend_ticker: 'MADF', dividend_security_uuid: fund.uuid, takes_tax_type: true });
-    expect(await detail(bought)).toMatchObject({ tax_type: null, dividend_pair_uuid: paid.uuid, dividend_ticker: 'MADF', takes_tax_type: false });
-    expect(await detail(cash[0]!)).toMatchObject({ tax_type: null, tax_type_unsure: true, takes_tax_type: true });
+    expect(await detail(paid)).toMatchObject({ tax_type: 'dividend', tax_type_source: 'found', dividend_pair_uuid: bought.uuid, dividend_ticker: 'MADF', dividend_security_uuid: fund.uuid, tax_type_options: ['dividend', 'interest', 'none'] });
+    expect(await detail(bought)).toMatchObject({ tax_type: null, dividend_pair_uuid: paid.uuid, dividend_ticker: 'MADF', tax_type_options: [] });
+    expect(await detail(cash[0]!)).toMatchObject({ tax_type: null, tax_type_unsure: true, tax_type_options: ['dividend', 'interest', 'none'] });
     expect(await listed('tax_type=unsure')).toEqual(uuids(...cash));
     expect((await listed('tax_type=dividend&limit=50')).length).toBe(5);
     expect(await listed('tax_type=dividend&startDate=2026-03-01&endDate=2026-04-30')).toContain(paid.uuid);
@@ -230,6 +230,29 @@ describe('dividends', () => {
     expect((await year(2024)).counted.ordinary_dividends).toBe(20);
     await tenant.pool.query(`DELETE FROM holding_events WHERE event_type = 'dividend'`);
     await tenant.pool.query(`DELETE FROM transactions WHERE description = 'CASH DIVIDEND MADF'`);
+  });
+
+  it('adds up the interest, gifts and property taxes a person marks', async () => {
+    const [bankInterest, rothInterest, bonds, gift, taxes, refund] = [
+      await row(checking, '2026-08-01', 12.34, 'INTEREST PAID'),
+      await row(roth, '2026-08-01', 5, 'INTEREST'),
+      await row(brokerage, '2026-08-01', 2, 'BOND INTEREST'),
+      await row(checking, '2026-08-02', -50, 'MADE-UP CHARITY'),
+      await row(checking, '2026-08-03', -80, 'MADE-UP COUNTY'),
+      await row(checking, '2025-08-03', -9, 'MADE-UP CHARITY'),
+    ] as const;
+    const before = await lines();
+    expect(before).not.toHaveProperty('interest');
+    for (const [what, tax_type] of [[bankInterest, 'interest'], [bonds, 'interest'], [gift, 'charitable_gift'], [taxes, 'property_tax'], [refund, 'charitable_gift']] as const) {
+      expect(await setType(what, { tax_type })).toMatchObject({ tax_type, tax_type_source: 'manual' });
+    }
+    expect(await lines()).toEqual({ ...before, interest: 1434, charitable_gifts: 5000, property_taxes: 8000 });
+    expect(await listed('tax_type=charitable_gift')).toEqual(uuids(gift, refund));
+    // Interest in a retirement account isn't taxed, and money out earned none.
+    for (const [what, tax_type] of [[rothInterest, 'interest'], [gift, 'interest'], [bankInterest, 'property_tax']] as const) {
+      expect(refusal(await request(app).put(`/api/transactions/${what.uuid}/tax-type`).send({ tax_type }))).toEqual([409, 'TAX_TYPE_NOT_TAKEN']);
+    }
+    await tenant.pool.query('DELETE FROM transactions WHERE id = ANY ($1)', [[bankInterest, rothInterest, bonds, gift, taxes, refund].map((r) => r.id)]);
   });
 
   it('refuses a tax type where one means nothing', async () => {

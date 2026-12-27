@@ -409,9 +409,17 @@ export type CostOfOwnershipResult = z.infer<typeof costOfOwnershipResponseSchema
 /** The answer as the API sends it (a figure may be exact text), for the backend. */
 export type CostOfOwnershipAnswer = z.input<typeof costOfOwnershipResponseSchema>;
 
-/** GET /reports/fees: the standalone fees by type, largest first, and their total. */
+/** What the fee report sorts fees by: a recorded fee's type, and two only a transaction's activity type has. */
+export const REPORT_FEE_TYPES = [...feeType.options, 'regulatory', 'unspecified'] as const;
+export type ReportFeeType = (typeof REPORT_FEE_TYPES)[number];
+
+/**
+ * GET /reports/fees: the standalone fees (the accounts' fee transactions, and the ones recorded by
+ * hand that aren't one of those) by type and by account, largest first, and their total.
+ */
 export const feesSummaryResponseSchema = z.object({
-  by_type: z.array(z.object({ fee_type: storedValue(feeType.options), total: responseAmount, count: z.number().int().positive() })),
+  by_type: z.array(z.object({ fee_type: storedValue(REPORT_FEE_TYPES), total: responseAmount, count: z.number().int().positive() })),
+  by_account: z.array(z.object({ account_uuid: z.uuid(), account_name: z.string(), total: responseAmount, count: z.number().int().positive() })),
   total: responseAmount,
 });
 export type FeesSummary = z.infer<typeof feesSummaryResponseSchema>;

@@ -122,11 +122,11 @@ describe('Tag routes: reports, hierarchy rules and taggings', () => {
       const bulbs = res.body.transactions[3];
       // A row of the shared transaction list: with its merchant id, period item and instants.
       expect(Object.keys(bulbs).sort()).toEqual([
-        'account_name', 'account_uuid', 'amount', 'assigned_to', 'assigned_user', 'budget_item_id', 'budget_item_name',
+        'account_name', 'account_uuid', 'activity', 'amount', 'assigned_to', 'assigned_user', 'budget_item_id', 'budget_item_name',
         'budget_item_uuid', 'budget_period_id', 'budget_period_item_id', 'budget_period_name', 'category_name', 'category_rule_name',
         'category_source', 'category_uuid', 'closed_period_name', 'created_at', 'description', 'dividend_pair_uuid', 'dividend_security_uuid',
         'dividend_ticker', 'id', 'is_split_parent', 'merchant_id', 'merchant_name', 'merchant_uuid', 'notes', 'parent_transaction_id', 'review_status',
-        'status', 'tags', 'takes_tax_type', 'tax_type', 'tax_type_source', 'tax_type_unsure', 'transaction_date', 'type', 'updated_at', 'uuid',
+        'status', 'tags', 'tax_type', 'tax_type_options', 'tax_type_source', 'tax_type_unsure', 'transaction_date', 'type', 'updated_at', 'uuid',
       ]);
       expect(bulbs).toMatchObject({ account_name: 'Checking', transaction_date: '2026-01-12', assigned_user: null });
       expect(bulbs.tags.map((t: { name: string }) => t.name).sort()).toEqual(['Home', 'Seeds']);

@@ -1,8 +1,10 @@
 import { sql } from 'kysely';
 import type { CostOfOwnershipAnswer, FeesSummaryAnswer } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
+import { centsToNumber } from '../../utils/money.js';
 import { createLogger } from '../../utils/logger.js';
 import { costOfOwnership, holdingValueDollars } from './fees.js';
+import { countedFees, type CountedFee } from '../activity/fees.js';
 import { notFoundError } from '../controlPlaneErrors.js';
 import { assertReferenceFree, insertHoldingEvent } from './HoldingsService.js';
 import { CENTS, centsNumber, numericUnits, requestCents, unitsToText, type DecimalValue } from '../../utils/decimal.js';
@@ -14,8 +16,9 @@ const FEE_REFERENCE_LOCK_CLASS = 0x46454552;
 const logger = createLogger({ service: 'FeeService' });
 
 /**
- * Fee tracking + cost of ownership. Standalone fee events are
- * holding_events rows with event_type='fee' (account-level or security-level).
+ * Fee tracking + cost of ownership. Standalone fees are
+ * holding_events rows with event_type='fee' (account-level or security-level) and the
+ * accounts' fee transactions (services/activity/fees.ts).
  * Commissions on buys/sells are absorbed into basis/proceeds elsewhere and are
  * not duplicated here. Cost of ownership combines explicit fees with imputed
  * expense-ratio drag (clearly labeled estimated).
@@ -88,22 +91,28 @@ export class FeeService {
     return { event_uuid: event.uuid, status: 'created' as const };
   }
 
-  /** Total Fees Report: explicit fee events grouped by fee_type. */
+  /** Total Fees Report: the fees recorded by hand and the accounts' fee transactions, by type and by account. */
   async getFeesSummary(opts: { startDate?: string; endDate?: string; accountUuid?: string } = {}): Promise<FeesSummaryAnswer> {
-    const accountId = opts.accountUuid ? await this.accountIdByUuid(opts.accountUuid) : null;
-    const rows = await sql<{ fee_type: string; total: string; count: string }>`
-      SELECT he.fee_type, SUM(he.total_amount) AS total, COUNT(*) AS count
-      FROM holding_events he
-      WHERE he.event_type = 'fee'
-        ${accountId != null ? sql`AND he.account_id = ${accountId}` : sql``}
-        ${opts.startDate ? sql`AND he.event_date >= ${opts.startDate}` : sql``}
-        ${opts.endDate ? sql`AND he.event_date <= ${opts.endDate}` : sql``}
-      GROUP BY he.fee_type
-      ORDER BY total DESC
-    `.execute(getDb());
-    const byType = rows.rows.map((r) => ({ fee_type: r.fee_type, total: centsNumber(numericUnits(r.total, CENTS.scale)), count: Number(r.count) }));
-    // Summed in cents.
-    return { by_type: byType, total: centsNumber(rows.rows.reduce((s, r) => s + numericUnits(r.total, CENTS.scale), 0n)) };
+    const { accountUuid, ...range } = opts;
+    const fees = await countedFees({ ...range, accountId: accountUuid ? await this.accountIdByUuid(accountUuid) : null });
+    const totalsBy = <K>(keyOf: (fee: CountedFee) => K): [K, { cents: number; count: number }][] => {
+      const totals = new Map<K, { cents: number; count: number }>();
+      for (const fee of fees) {
+        const total = totals.get(keyOf(fee)) ?? { cents: 0, count: 0 };
+        totals.set(keyOf(fee), { cents: total.cents + fee.cents, count: total.count + 1 });
+      }
+      return [...totals].sort(([, a], [, b]) => b.cents - a.cents);
+    };
+    const byAccount = totalsBy((fee) => fee.accountId);
+    const accounts = byAccount.length === 0 ? [] : await getDb().selectFrom('accounts').select(['id', 'uuid', 'name']).where('id', 'in', byAccount.map(([id]) => id)).execute();
+    return {
+      by_type: totalsBy((fee) => fee.type).map(([fee_type, { cents, count }]) => ({ fee_type, total: centsToNumber(cents), count })),
+      by_account: byAccount.flatMap(([id, { cents, count }]) => {
+        const account = accounts.find((one) => one.id === id);
+        return account ? [{ account_uuid: account.uuid, account_name: account.name, total: centsToNumber(cents), count }] : [];
+      }),
+      total: centsToNumber(fees.reduce((sum, fee) => sum + fee.cents, 0)),
+    };
   }
 
   /**
@@ -126,15 +135,14 @@ export class FeeService {
       GROUP BY tl.security_id, s.ticker, s.expense_ratio_percentage, lp.close
     `.execute(getDb());
 
-    // Security-attributed explicit fees.
-    const secFees = await sql<{ security_id: number; total: string }>`
-      SELECT he.security_id, SUM(he.total_amount) AS total
-      FROM holding_events he
-      WHERE he.event_type = 'fee' AND he.security_id IS NOT NULL
-        ${accountId != null ? sql`AND he.account_id = ${accountId}` : sql``}
-      GROUP BY he.security_id
-    `.execute(getDb());
-    const feeBySecurity = new Map(secFees.rows.map((r) => [r.security_id, r.total]));
+    const fees = await countedFees({ accountId });
+    const feeBySecurity = new Map<number, number>();
+    // Account-level fees have no security, e.g. advisory.
+    let accountLevelCents = 0;
+    for (const { securityId, cents } of fees) {
+      if (securityId === null) accountLevelCents += cents;
+      else feeBySecurity.set(securityId, (feeBySecurity.get(securityId) ?? 0) + cents);
+    }
 
     // Exact: the market value as SQL gives it, the drag and the fees in cents.
     const perHolding = holdings.rows
@@ -143,19 +151,12 @@ export class FeeService {
         const coo = costOfOwnership({
           averageHoldingValue: h.market_value!,
           expenseRatioPct: h.expense_ratio_percentage,
-          explicitFees: feeBySecurity.get(h.security_id) ?? 0,
+          explicitFees: centsToNumber(feeBySecurity.get(h.security_id) ?? 0),
         });
         return { security_id: h.security_id, ticker: h.ticker, average_holding_value: holdingValueDollars(h.market_value!), ...coo, imputed_drag_is_estimated: true };
       });
 
-    // Account-level explicit fees (no security attribution, e.g. advisory).
-    const acctFeesRow = await sql<{ total: string }>`
-      SELECT COALESCE(SUM(he.total_amount), 0) AS total
-      FROM holding_events he
-      WHERE he.event_type = 'fee' AND he.security_id IS NULL
-        ${accountId != null ? sql`AND he.account_id = ${accountId}` : sql``}
-    `.execute(getDb());
-    const accountLevelFees = numericUnits(acctFeesRow.rows[0]?.total ?? '0', CENTS.scale);
+    const accountLevelFees = BigInt(accountLevelCents);
 
     // Each holding's figures are whole cents: their sums are exact.
     const cents = (dollars: DecimalValue) => numericUnits(dollars, CENTS.scale);

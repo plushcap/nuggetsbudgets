@@ -10,6 +10,7 @@ import {
   transactionPageQuerySchema,
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
+import { ACTIVITY_FIELDS } from './investmentActivity.js';
 import { TAX_TYPE_FIELDS } from './dividends.js';
 import { defineTools, definedFields, type ToolArgs } from './helpers.js';
 
@@ -38,6 +39,7 @@ const transactionFilters = {
   reviewStatus: z.enum(REVIEW_STATUSES).optional(),
   type: z.enum(TRANSACTION_TYPES).optional(),
   taxType: z.enum([...TAX_TYPES, 'unsure']).optional().describe('Only those with this tax type; unsure: those a person has to say are dividends or not.'),
+  activity: z.string().optional().describe('Only those in an investment account of this activity type: a kind (contribution, fee, …), one of the household’s own types by uuid (list_activity_types), none (nothing says what it is), or sign (its amount goes the other way than its type does).'),
   assignedTo: positiveId.optional(),
   page: z.coerce.number().int().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
@@ -58,6 +60,7 @@ function buildTxQuery(args: Partial<ToolArgs<typeof transactionFilters>>): strin
     review_status: args.reviewStatus,
     type: args.type,
     tax_type: args.taxType,
+    activity: args.activity,
     assigned_to: args.assignedTo,
     page: args.page ?? 1,
     limit: args.limit ?? 25,
@@ -73,6 +76,8 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
       CATEGORY_FIELDS +
       '; and, for one in an investment account, its tax type: ' +
       TAX_TYPE_FIELDS +
+      ', and activity: ' +
+      ACTIVITY_FIELDS +
       '.',
     inputSchema: transactionFilters,
     readOnly: true,
@@ -90,6 +95,8 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
       CATEGORY_FIELDS +
       '. Its tax type: ' +
       TAX_TYPE_FIELDS +
+      ', and activity: ' +
+      ACTIVITY_FIELDS +
       '.',
     inputSchema: { uuid: z.string().uuid() },
     readOnly: true,
