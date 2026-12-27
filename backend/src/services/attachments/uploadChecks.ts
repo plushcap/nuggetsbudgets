@@ -104,3 +104,6 @@ export function isAttachmentFileName(name: string): boolean {
   const rest = name.startsWith(TEMPORARY_PREFIX) ? name.slice(TEMPORARY_PREFIX.length) : name;
   return rest[36] === '_' && isUuid(rest.slice(0, 36));
 }
+
+/** An upload's status: 201 when it added a document, 200 when the library had every file already. */
+export const uploadStatus = (documents: readonly { already_in_library: boolean }[]): 200 | 201 => (documents.every((document) => document.already_in_library) ? 200 : 201);

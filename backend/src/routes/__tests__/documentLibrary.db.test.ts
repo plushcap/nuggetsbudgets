@@ -15,9 +15,11 @@ import { withTenant } from '../../db/withTenant.js';
 import { answerError } from '../../utils/apiError.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
-/** A one-page PDF whose page says `text` (made up), with a correct cross-reference table. */
+let made = 0;
+/** A one-page PDF whose page says `text` (made up), with a correct cross-reference table; no two have the same bytes. */
 function pdfSaying(text: string): Buffer {
-  const stream = `BT /F1 12 Tf 72 712 Td (${text}) Tj ET`;
+  made += 1;
+  const stream = `BT /F1 12 Tf 72 712 Td (${text}) Tj 0 -20 Td (No. ${made}) Tj ET`;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
@@ -98,13 +100,11 @@ describe('the documents library', () => {
     await other?.cleanup();
   });
 
-  it('starts a ledger with the default folders, the tax ones under Taxes', async () => {
+  it('starts a ledger with the default folders, none of them under Taxes', async () => {
     const list = await folders();
     const byKey = new Map(list.folders.map((f) => [f.default_key, f]));
-    expect([...byKey.keys()].sort()).toEqual(['1099s', 'accounts', 'bank_statements', 'bills', 'insurance', 'loans', 'paychecks', 'receipts', 'rsus', 'tax_returns', 'taxes', 'w2s'].sort());
-    const taxes = byKey.get('taxes')!;
-    for (const key of ['w2s', '1099s', 'tax_returns']) expect(byKey.get(key)!.parent_uuid, key).toBe(taxes.uuid);
-    expect(byKey.get('receipts')!.parent_uuid).toBeNull();
+    expect([...byKey.keys()].sort()).toEqual(['accounts', 'bank_statements', 'bills', 'insurance', 'loans', 'paychecks', 'receipts', 'rsus', 'taxes'].sort());
+    expect(list.folders.every((f) => f.parent_uuid === null)).toBe(true);
   });
 
   it('makes, renames, moves and deletes folders, never into themselves or deeper than five', async () => {
@@ -126,6 +126,100 @@ describe('the documents library', () => {
     const deleted = await request(app).delete(`/api/documents/folders/${inner.body.uuid}`).expect(200);
     expect(deleted.body).toMatchObject({ moved_documents: 1, moved_folders: 1 });
     expect((await request(app).get(`/api/documents/${document!.uuid}`).expect(200)).body.folder_uuid).toBe(made.body.uuid);
+  });
+
+  it('deletes only an empty folder of a person’s when asked to (an agent’s tool)', async () => {
+    const make = async (name: string, parent_uuid?: string) => (await request(app).post('/api/documents/folders').send({ name, parent_uuid }).expect(201)).body as DocumentFolder;
+    const remove = async (uuid: string) => {
+      const res = await request(app).delete(`/api/documents/folders/${uuid}`).query({ only_empty: 'true' });
+      return [res.status, res.body.code];
+    };
+    const outer = await make('Made-up outer');
+    const inner = await make('Made-up inner', outer.uuid);
+    const [document] = await upload(['kept.pdf'], `?folder=${inner.uuid}`);
+    expect(await remove(outer.uuid)).toEqual([409, 'FOLDER_NOT_EMPTY']);
+    expect(await remove(inner.uuid)).toEqual([409, 'FOLDER_NOT_EMPTY']);
+    expect((await request(app).get(`/api/documents/${document!.uuid}`).expect(200)).body.folder_uuid).toBe(inner.uuid);
+    await request(app).post('/api/documents/move').send({ document_uuids: [document!.uuid], folder_uuid: null }).expect(200);
+    expect([await remove(inner.uuid), await remove(outer.uuid)]).toEqual([[200, undefined], [200, undefined]]);
+    expect(await remove((await folderKeyed('insurance')).uuid)).toEqual([409, 'FOLDER_IS_DEFAULT']);
+  });
+
+  describe('a file the library has already', () => {
+    const send = (file: Buffer, name: string, at = '/api/documents/upload') => request(app).post(at).attach('attachments', file, name);
+    const total = async () => (await folders()).total;
+    const sent = async (file: Buffer, name: string) => {
+      const [document] = (await send(file, name).expect(201)).body.documents as DocumentResponse[];
+      added.push((await tenant.pool.query('SELECT safe_filename FROM attachments WHERE uuid = $1', [document!.uuid])).rows[0].safe_filename);
+      return document!;
+    };
+
+    it('isn’t stored again: the answer is the document it has, where it is filed', async () => {
+      const file = pdfSaying('once');
+      const first = await sent(file, 'once.pdf');
+      expect(first).toMatchObject({ already_in_library: false });
+      const insurance = await folderKeyed('insurance');
+      await request(app).post('/api/documents/move').send({ document_uuids: [first.uuid], folder_uuid: insurance.uuid }).expect(200);
+      const before = await total();
+
+      const again = await send(file, 'another name.pdf').expect(200);
+      expect(again.body.documents).toMatchObject([{ uuid: first.uuid, name: 'once.pdf', folder_uuid: insurance.uuid, already_in_library: true }]);
+      const base64 = await request(app).post('/api/documents/base64').send({ file_name: 'agent.pdf', content_base64: file.toString('base64') }).expect(200);
+      expect(base64.body.documents).toMatchObject([{ uuid: first.uuid, already_in_library: true }]);
+      expect(await total()).toBe(before);
+
+      // Among new ones, and twice in one upload: an answer for each file, in order.
+      const twice = pdfSaying('twice');
+      const mixed = await request(app).post('/api/documents/upload').attach('attachments', twice, 'a.pdf').attach('attachments', file, 'b.pdf').attach('attachments', twice, 'c.pdf').expect(201);
+      const [a, b, c] = mixed.body.documents;
+      expect([a.already_in_library, b.already_in_library, c.already_in_library]).toEqual([false, true, true]);
+      expect([b.uuid, c.uuid]).toEqual([first.uuid, a.uuid]);
+      expect(await total()).toBe(before + 1);
+    });
+
+    it('goes on the record it is uploaded to, and stays on its others', async () => {
+      const file = pdfSaying('shared');
+      const first = await sent(file, 'shared.pdf');
+      const account = (await tenant.pool.query(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Made-up Shared', 'checking', 'cash', 'Asset') RETURNING uuid`)).rows[0];
+      for (const at of [`/api/paychecks/${paycheck.uuid}/attachments`, `/api/accounts/${account.uuid}/attachments`, `/api/accounts/${account.uuid}/attachments`]) {
+        const res = await send(file, 'shared.pdf', at).expect(200);
+        expect(res.body.attachments).toMatchObject([{ uuid: first.uuid, folder_uuid: null, already_in_library: true }]);
+      }
+      const { body } = await request(app).get(`/api/documents/${first.uuid}`).expect(200);
+      expect(body.links.map((link: { kind: string }) => link.kind)).toEqual(['paycheck', 'account']);
+      // No folder is made for an account whose file wasn't stored.
+      expect((await folders()).folders.some((f) => f.name === 'Made-up Shared')).toBe(false);
+      await request(app).delete(`/api/documents/${first.uuid}`).expect(200);
+    });
+
+    it('is found among documents from before hashes were kept, and one at once with it', async () => {
+      const file = pdfSaying('old');
+      const first = await sent(file, 'old.pdf');
+      await tenant.pool.query('UPDATE attachments SET content_sha256 = NULL');
+      expect((await send(file, 'old.pdf').expect(200)).body.documents[0].uuid).toBe(first.uuid);
+
+      const racy = pdfSaying('racy');
+      const both = await Promise.all([send(racy, 'racy.pdf'), send(racy, 'racy.pdf')]);
+      expect(both.map((res) => res.status).sort()).toEqual([200, 201]);
+      expect(both[0]!.body.documents[0].uuid).toBe(both[1]!.body.documents[0].uuid);
+    });
+
+    it('is stored again once its document is deleted or its file is gone, and for another ledger', async () => {
+      const file = pdfSaying('back');
+      const first = await sent(file, 'back.pdf');
+      await request(app).delete(`/api/documents/${first.uuid}`).expect(200);
+      const second = await sent(file, 'back.pdf');
+      await fsp.unlink(path.join(UPLOAD_DIR, added.at(-1)!));
+      const third = await sent(file, 'back.pdf');
+      expect(new Set([first.uuid, second.uuid, third.uuid]).size).toBe(3);
+
+      const theirs = express();
+      theirs.use(other.context());
+      theirs.use('/api/documents', createDocumentLibraryRoutes());
+      const res = await request(theirs).post('/api/documents/upload').attach('attachments', file, 'back.pdf').expect(201);
+      expect(res.body.documents[0]).toMatchObject({ already_in_library: false });
+      added.push((await other.pool.query('SELECT safe_filename FROM attachments WHERE uuid = $1', [res.body.documents[0].uuid])).rows[0].safe_filename);
+    });
   });
 
   it('keeps folders in the order people put them: dragged to a place, into another, or out of a deleted one', async () => {

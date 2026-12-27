@@ -30,9 +30,14 @@ export type AttachmentResponse = z.infer<typeof attachmentResponseSchema>;
 /**
  * Where a record's upload goes when it names no folder: `folder_uuid` (null: the library's top), or,
  * for a record that gets a folder of its own and has none yet, the one the upload makes there,
- * `new_folder_name`.
+ * `new_folder_name` (a path, "2026 › W2s", when it makes two). `by_file_name`: in there, each file
+ * goes in the folder of its kind, which its name says (a tax year's: taxDocumentFolder).
  */
-export const uploadFolderResponseSchema = z.object({ folder_uuid: z.uuid().nullable(), new_folder_name: z.string().nullable() });
+export const uploadFolderResponseSchema = z.object({
+  folder_uuid: z.uuid().nullable(),
+  new_folder_name: z.string().nullable(),
+  by_file_name: z.boolean().optional(),
+});
 export type UploadFolderResponse = z.infer<typeof uploadFolderResponseSchema>;
 
 /** A transaction a budget item's document is on: its day, and what the pages call it (its merchant, else its description; none for neither). */
@@ -66,13 +71,17 @@ export const attachmentListResponseSchema = z.object({ attachments: z.array(reco
 export type AttachmentListAnswer = z.input<typeof attachmentListResponseSchema>;
 export type AttachmentListResponse = z.infer<typeof attachmentListResponseSchema>;
 
-/** POST /api/attachments/upload: the attachments written, each the whole row. */
+/**
+ * POST /api/attachments/upload and a record's …/attachments: an attachment for each file sent, in
+ * order, each the whole row. A file whose bytes a document of the library has already isn't stored
+ * again: that document, in the folder it is in, is put on the record, with `already_in_library`.
+ */
 export const attachmentUploadResponseSchema = z.object({
   attachments: z.array(
     attachmentResponseSchema.required({
       id: true,
       file_name: true,
-    })
+    }).extend({ already_in_library: z.boolean().default(false) })
   ),
 });
 export type AttachmentUploadResponse = z.infer<typeof attachmentUploadResponseSchema>;

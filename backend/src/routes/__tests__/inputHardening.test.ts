@@ -230,7 +230,7 @@ describe('Input and upload hardening', () => {
     });
 
     it("downloads an attachment whose name isn't Latin-1", async () => {
-      const res = await upload().attach('attachments', latin1('%PDF-1.4 receipt'), 'receipt.pdf').expect(201);
+      const res = await upload().attach('attachments', latin1('%PDF-1.4 another receipt'), 'receipt.pdf').expect(201);
       const att = res.body.attachments[0];
       writtenFiles.push(att.safe_filename);
       // A client that sends filename*=UTF-8''… (or a name stored another way) gets this.

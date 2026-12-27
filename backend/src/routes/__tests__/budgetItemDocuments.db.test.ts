@@ -13,7 +13,9 @@ import { withTenant } from '../../db/withTenant.js';
 import { answerError } from '../../utils/apiError.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 
-const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n', 'latin1');
+let made = 0;
+/** A PDF of its own bytes each time (one the library has already isn't stored again). */
+const pdf = () => Buffer.from(`%PDF-1.4\n%${(made += 1)}\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n`, 'latin1');
 
 /**
  * A budget item's documents (/api/budget-items/:uuid/attachments): an upload goes on the item, and
@@ -38,7 +40,7 @@ describe('a budget item’s documents', () => {
     );
   /** A document of the library, on no record. */
   const makeDocument = async (name: string) =>
-    ((await request(app).post('/api/documents/upload').attach('attachments', PDF, name).expect(201)).body.documents[0] as { uuid: string }).uuid;
+    ((await request(app).post('/api/documents/upload').attach('attachments', pdf(), name).expect(201)).body.documents[0] as { uuid: string }).uuid;
   const link = (document: string, kind: string, record_uuid: string) => request(app).post(`/api/documents/${document}/links`).send({ kind, record_uuid }).expect((res) => expect(res.status).toBeLessThan(300));
   const list = async (uuid: string) => {
     const { body } = await request(app).get(`/api/budget-items/${uuid}/attachments`).expect(200);
@@ -75,7 +77,7 @@ describe('a budget item’s documents', () => {
   it('takes an upload onto the item, in its own folder in Bills, listed by the day it was uploaded', async () => {
     const mine = await makeItem(tenant, 'Made-up gym');
     expect(await list(mine.uuid)).toEqual([]);
-    const sent = await request(app).post(`/api/budget-items/${mine.uuid}/attachments`).attach('attachments', PDF, 'receipt.pdf').expect(201);
+    const sent = await request(app).post(`/api/budget-items/${mine.uuid}/attachments`).attach('attachments', pdf(), 'receipt.pdf').expect(201);
     const [document, ...rest] = await list(mine.uuid);
     expect(rest).toEqual([]);
     const today = (await row<{ day: string }>(tenant, 'SELECT app_today()::text AS day')).day;
@@ -164,6 +166,6 @@ describe('a budget item’s documents', () => {
     const theirs = await makeItem(other, 'Made-up theirs');
     const missing = await request(app).get(`/api/budget-items/${theirs.uuid}/attachments`);
     expect([missing.status, missing.body.error]).toEqual([404, 'Budget item not found']);
-    expect((await request(app).post(`/api/budget-items/${theirs.uuid}/attachments`).attach('attachments', PDF, 'x.pdf')).status).toBe(404);
+    expect((await request(app).post(`/api/budget-items/${theirs.uuid}/attachments`).attach('attachments', pdf(), 'x.pdf')).status).toBe(404);
   });
 });

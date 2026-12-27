@@ -43,7 +43,6 @@ export const DOCUMENT_RECORD_KIND_LABELS: Readonly<Record<DocumentRecordKind, st
 export interface DocumentFolderDefault {
   readonly key: string;
   readonly name: string;
-  readonly children?: readonly DocumentFolderDefault[];
 }
 
 /**
@@ -54,15 +53,7 @@ export interface DocumentFolderDefault {
 export const DOCUMENT_FOLDER_DEFAULTS: readonly DocumentFolderDefault[] = [
   { key: 'receipts', name: 'Receipts' },
   { key: 'paychecks', name: 'Paychecks' },
-  {
-    key: 'taxes',
-    name: 'Taxes',
-    children: [
-      { key: 'w2s', name: 'W2s' },
-      { key: '1099s', name: '1099s' },
-      { key: 'tax_returns', name: 'Tax Returns' },
-    ],
-  },
+  { key: 'taxes', name: 'Taxes' },
   { key: 'bank_statements', name: 'Bank Statements' },
   { key: 'insurance', name: 'Insurance' },
   { key: 'bills', name: 'Bills' },
@@ -74,22 +65,40 @@ export const DOCUMENT_FOLDER_DEFAULTS: readonly DocumentFolderDefault[] = [
 /**
  * Where a record's documents go when an upload names no folder: its kind's default folder (by its
  * key), or the library's top (null). An account's, a budget item's or a stock grant's go in a folder of its own there,
- * made at its first upload, and a vest's in its grant's (the server's recordFolders.ts).
+ * made at its first upload, and a vest's in its grant's; a W-2's and a tax year's go in Taxes by year
+ * and kind, Taxes › 2026 › W2s (the server's recordFolders.ts).
  */
 export const DOCUMENT_DEFAULT_FOLDER_KEYS: Readonly<Record<DocumentRecordKind, string | null>> = {
   transaction: 'receipts',
   merchant: 'receipts',
   account: 'accounts',
   paycheck: 'paychecks',
-  w2: 'w2s',
+  w2: 'taxes',
   budget_item: 'bills',
   goal: null,
   loan: 'loans',
   holding_event: null,
   stock_grant: 'rsus',
   stock_vest: 'rsus',
-  tax_filing: 'tax_returns',
+  tax_filing: 'taxes',
 };
+
+/** The folders of a tax year, in Taxes › its year, each made at its first document. */
+export const TAX_DOCUMENT_FOLDERS = { w2: 'W2s', form1099: '1099s', form5498: '5498s', other: 'Tax Returns' } as const;
+export type TaxDocumentFolder = (typeof TAX_DOCUMENT_FOLDERS)[keyof typeof TAX_DOCUMENT_FOLDERS];
+
+/**
+ * The folder of its tax year a tax document goes in, by its file's name: a return first, since one
+ * may name the forms with it, then the forms with a folder of their own; anything else (an
+ * extension, a notice, another form) goes with the returns.
+ */
+export function taxDocumentFolder(fileName: string): TaxDocumentFolder {
+  if (/return|(?<!\d)1040(?!\d)/i.test(fileName)) return TAX_DOCUMENT_FOLDERS.other;
+  if (/(?<!\d)1099(?!\d)/.test(fileName)) return TAX_DOCUMENT_FOLDERS.form1099;
+  if (/(?<!\d)5498(?!\d)/.test(fileName)) return TAX_DOCUMENT_FOLDERS.form5498;
+  if (/(?<![a-z0-9])w-?2c?(?![a-z0-9])/i.test(fileName)) return TAX_DOCUMENT_FOLDERS.w2;
+  return TAX_DOCUMENT_FOLDERS.other;
+}
 
 // ---------------------------------------------------------------------------
 // Folders
@@ -146,6 +155,12 @@ export const documentFolderListResponseSchema = z.object({
   total: z.number().int(),
 });
 export type DocumentFolderListResponse = z.infer<typeof documentFolderListResponseSchema>;
+
+/**
+ * DELETE /api/documents/folders/:uuid?only_empty=true: only a folder with nothing in it, and never a
+ * default one (an agent's tool); left out, what is in it moves up to its parent.
+ */
+export const documentFolderDeleteQuery = z.object({ only_empty: queryBoolean() });
 
 /** DELETE /api/documents/folders/:uuid: what moved up to its parent. */
 export const documentFolderDeletedResponseSchema = z.object({
@@ -271,8 +286,13 @@ export type DocumentUploadQuery = z.infer<typeof documentUploadQuery>;
 /** An upload query's folder as the services take it: a uuid, null for the top, undefined for the default. */
 export const uploadFolderChoice = (folder: string | undefined): string | null | undefined => (folder === 'none' ? null : folder);
 
-/** POST /api/documents/upload and …/base64: the documents added. */
-export const documentUploadResponseSchema = z.object({ documents: z.array(documentResponseSchema) });
+/**
+ * POST /api/documents/upload and …/base64: a document for each file sent, in order. A file whose
+ * bytes a document of the library has already isn't stored again: its answer is that document,
+ * unchanged, in the folder it is in, with `already_in_library`.
+ */
+export const documentUploadResponseSchema = z.object({ documents: z.array(documentResponseSchema.extend({ already_in_library: z.boolean().default(false) })) });
+export type UploadedDocument = z.infer<typeof documentUploadResponseSchema>['documents'][number];
 
 /**
  * GET /api/documents/:uuid/content: what an agent reads of a document. A PDF's text (`text`, page

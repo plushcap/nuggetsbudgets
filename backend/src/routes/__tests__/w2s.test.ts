@@ -243,7 +243,7 @@ describe('W-2 routes', () => {
 
     it('is deleted with its lines, leaving its documents in the library, linked to nothing', async () => {
       const w2 = await create(form(2020));
-      const pdf = Buffer.from('%PDF-1.4 a W-2');
+      const pdf = Buffer.from('%PDF-1.4 a W-2 of 2020');
       const attached = parsed(
         attachmentUploadResponseSchema,
         await request(app).post(`/api/w2s/${w2.uuid}/attachments/base64`).send({ file_name: 'w2-2020.pdf', content_base64: pdf.toString('base64') }).expect(201),
@@ -412,7 +412,7 @@ describe('W-2 routes', () => {
       written.push(...attached.map((a) => a.safe_filename));
       expect(attached[0]).toMatchObject({ name: named('w2-2017.pdf'), original_filename: named('w2-2017.pdf'), notes: 'From the agent', file_size: pdf.length, mime_type: 'application/pdf' });
       expect(await fsp.readFile(path.join(UPLOAD_DIR, attached[0]?.safe_filename ?? ''))).toEqual(pdf);
-      const upload = await request(app).post(`/api/w2s/${w2.uuid}/attachments`).field('name', 'W-2c').attach('attachments', pdf, named('w2c-2017.pdf'));
+      const upload = await request(app).post(`/api/w2s/${w2.uuid}/attachments`).field('name', 'W-2c').attach('attachments', Buffer.from('%PDF-1.4 a W-2c'), named('w2c-2017.pdf'));
       expect(upload.status, JSON.stringify(upload.body)).toBe(201);
       const uploaded = parsed(attachmentUploadResponseSchema, upload).attachments;
       written.push(...uploaded.map((a) => a.safe_filename));
@@ -432,6 +432,43 @@ describe('W-2 routes', () => {
         })
         .expect(200);
       expect((download.body as Buffer).equals(pdf)).toBe(true);
+    });
+
+    /** Where a document is filed, from the top: `Taxes/2015/W2s`. */
+    const filedIn = async (uuid: string) =>
+      (
+        await tenant.pool.query<{ path: string | null }>(
+          `WITH RECURSIVE up(id, parent_id, path) AS (
+               SELECT f.id, f.parent_id, f.name::text FROM attachments a JOIN document_folders f ON f.id = a.folder_id WHERE a.uuid = $1
+             UNION ALL SELECT f.id, f.parent_id, f.name || '/' || up.path FROM document_folders f JOIN up ON up.parent_id = f.id)
+           SELECT (SELECT path FROM up WHERE parent_id IS NULL) AS path`,
+          [uuid]
+        )
+      ).rows[0]!.path;
+
+    it('files the form in Taxes, by its year', async () => {
+      const w2 = await create(form(2012));
+      const send = async (name: string) => {
+        const { attachments } = parsed(attachmentUploadResponseSchema, await request(app).post(`/api/w2s/${w2.uuid}/attachments`).attach('attachments', Buffer.from(`%PDF-1.4 ${name}`), named(name)).expect(201));
+        written.push(...attachments.map((a) => a.safe_filename));
+        return filedIn(attachments[0]!.uuid);
+      };
+      const goesTo = async () => parsed(attachmentListResponseSchema, await request(app).get(`/api/w2s/${w2.uuid}/attachments`).expect(200)).upload_folder;
+      const taxes = (await tenant.pool.query<{ id: number; uuid: string }>(`SELECT id, uuid FROM document_folders WHERE default_key = 'taxes'`)).rows[0]!;
+      expect(await goesTo()).toEqual({ folder_uuid: taxes.uuid, new_folder_name: '2012 › W2s' });
+      expect(await send('first.pdf')).toBe('Taxes/2012/W2s');
+      const made = (await tenant.pool.query<{ uuid: string }>(`SELECT f.uuid FROM document_folders f JOIN document_folders y ON y.id = f.parent_id WHERE y.name = '2012' AND f.name = 'W2s'`)).rows;
+      expect(made).toHaveLength(1);
+      expect(await goesTo()).toEqual({ folder_uuid: made[0]!.uuid, new_folder_name: null });
+      expect(await send('second.pdf')).toBe('Taxes/2012/W2s');
+
+      // With Taxes no longer the default folder, the library's top.
+      await tenant.pool.query('UPDATE document_folders SET default_key = NULL WHERE id = $1', [taxes.id]);
+      try {
+        expect(await send('third.pdf')).toBeNull();
+      } finally {
+        await tenant.pool.query(`UPDATE document_folders SET default_key = 'taxes' WHERE id = $1`, [taxes.id]);
+      }
     });
 
     it('refuses bytes that aren’t what the name says, a kind uploads don’t take, text that isn’t base64, and a W-2 that isn’t there', async () => {

@@ -83,21 +83,22 @@ describe('attachment files stored encrypted', () => {
   });
 
   it('serves a file stored before files were encrypted as it is', async () => {
+    const OLDER = Buffer.from('%PDF-1.4 an older paystub of a made-up person');
     const res = await request(app)
       .post('/api/attachments/upload')
       .field('transaction_id', String(transactionId))
-      .attach('attachments', PDF, 'older.pdf')
+      .attach('attachments', OLDER, 'older.pdf')
       .expect(201);
     const attachment = res.body.attachments[0] as { uuid: string; safe_filename: string };
     stored.push(attachment.safe_filename);
     // As a file from before was stored: its bytes as uploaded.
-    await fsp.writeFile(path.join(UPLOAD_DIR, attachment.safe_filename), PDF);
+    await fsp.writeFile(path.join(UPLOAD_DIR, attachment.safe_filename), OLDER);
 
     const download = await request(app).get(`/api/attachments/file/${attachment.uuid}`).buffer(true).parse((r, cb) => {
       const parts: Buffer[] = [];
       r.on('data', (c: Buffer) => parts.push(c));
       r.on('end', () => cb(null, Buffer.concat(parts)));
     }).expect(200);
-    expect(download.body).toEqual(PDF);
+    expect(download.body).toEqual(OLDER);
   });
 });

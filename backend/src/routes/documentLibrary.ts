@@ -6,6 +6,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { promises as fsp } from 'fs';
 import {
   documentFolderCreateSchema,
+  documentFolderDeleteQuery,
   documentFolderUpdateSchema,
   documentLinkSchema,
   documentListQuery,
@@ -22,7 +23,7 @@ import { getCurrentTenantId } from '../context/requestContext.js';
 import { tenantHandler, tenantNetworkHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
 import { createLogger } from '../utils/logger.js';
 import { DomainError } from '../services/domainErrors.js';
-import { NO_VALID_FILES, checkUploadedFiles, formText } from '../services/attachments/uploadChecks.js';
+import { NO_VALID_FILES, checkUploadedFiles, formText, uploadStatus } from '../services/attachments/uploadChecks.js';
 import { documentUpload } from '../services/attachments/documents.js';
 import {
   addLibraryBase64,
@@ -88,8 +89,8 @@ export function createDocumentLibraryRoutes(): Router {
     res.json(await updateFolder(uuidParam(req), req.body));
   }));
 
-  router.delete('/folders/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    res.json(await deleteFolder(uuidParam(req)));
+  router.delete('/folders/:uuid', validateQuery(documentFolderDeleteQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await deleteFolder(uuidParam(req), { onlyEmpty: parsedQuery(req, documentFolderDeleteQuery).only_empty ?? false }));
   }));
 
   // --- Documents -----------------------------------------------------------
@@ -120,7 +121,7 @@ export function createDocumentLibraryRoutes(): Router {
           folderUuid: upload.folderFor(req),
         });
         logger.info({ userId: req.user.userId, count: documents.length }, 'Documents uploaded');
-        res.status(201).json({ documents });
+        res.status(uploadStatus(documents)).json({ documents });
       } finally {
         await Promise.all(files.map((f) => fsp.unlink(f.path).catch(() => undefined)));
       }
@@ -131,7 +132,7 @@ export function createDocumentLibraryRoutes(): Router {
   router.post('/base64', ...largeJsonBody, validateBody(libraryDocumentBase64Schema), tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
     const documents = await addLibraryBase64(tenantId, req.body);
     logger.info({ userId: req.user.userId, count: documents.length }, 'Document added');
-    res.status(201).json({ documents });
+    res.status(uploadStatus(documents)).json({ documents });
   }));
 
   router.post('/move', validateBody(documentMoveSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {

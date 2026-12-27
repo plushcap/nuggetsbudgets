@@ -147,7 +147,7 @@ export const STOCK_GRANT_TOOLS = defineTools({ untrustedFields: STOCK_GRANT_UNTR
     name: 'attach_stock_grant_document',
     title: 'Attach a stock grant document',
     description:
-      'Attach a document to a stock grant (kind grant: its agreement or statement) or to one of its vests (kind vest: its confirmation), by its uuid: file_name with its kind’s extension (.pdf, .png, .jpg, .doc, .docx, .xls, .xlsx), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). Both go in the grant’s own folder, RSUs › its year.month, made at its first document. Answers the attachment. One already in the library (list_documents) is linked with link_document instead.',
+      'Attach a document to a stock grant (kind grant: its agreement or statement) or to one of its vests (kind vest: its confirmation), by its uuid: file_name with its kind’s extension (.pdf, .png, .jpg, .doc, .docx, .xls, .xlsx), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). Both go in the grant’s own folder, RSUs › its year.month, made at its first document. A file the library has already isn’t stored again: the document it has is put on the record, where it is filed, and answered with already_in_library true. Answers the attachment. One already in the library (list_documents) is linked with link_document instead.',
     inputSchema: {
       kind: z.enum(['grant', 'vest']),
       uuid,

@@ -10,7 +10,7 @@ import { tenantHandler, tenantNetworkHandler, type AuthenticatedRequest } from '
 import { uploadFolderCheck } from './documentLibrary.js';
 import type { createLogger } from '../utils/logger.js';
 import { DomainError } from '../services/domainErrors.js';
-import { NO_VALID_FILES, checkUploadedFiles, formText } from '../services/attachments/uploadChecks.js';
+import { NO_VALID_FILES, checkUploadedFiles, formText, uploadStatus } from '../services/attachments/uploadChecks.js';
 import {
   attachBase64Document,
   attachDocumentFiles,
@@ -83,7 +83,7 @@ export function addDocumentRoutes(router: Router, record: DocumentRecord, logger
           folderUuid: folder.folderFor(req),
         });
         logger.info({ userId: req.user.userId, [record.logKey]: id, count: created.length }, `${record.noun} documents uploaded`);
-        res.status(201).json({ attachments: created });
+        res.status(uploadStatus(created)).json({ attachments: created });
       } finally {
         await Promise.all(files.map((f) => fsp.unlink(f.path).catch(() => undefined)));
       }
@@ -94,6 +94,6 @@ export function addDocumentRoutes(router: Router, record: DocumentRecord, logger
   router.post('/:uuid/attachments/base64', ...largeJsonBody, validateBody(documentBase64Schema), tenantNetworkHandler(async (req: AuthenticatedRequest, res: Response, tenantId) => {
     const created = await attachBase64Document(tenantId, record, uuidParam(req), req.body);
     logger.info({ userId: req.user.userId, count: created.length }, `${record.noun} document attached`);
-    res.status(201).json({ attachments: created });
+    res.status(uploadStatus(created)).json({ attachments: created });
   }));
 }

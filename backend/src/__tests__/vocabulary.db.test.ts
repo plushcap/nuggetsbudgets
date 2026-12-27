@@ -53,6 +53,7 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'dividend_fund_names.dividend_fund_names_name_check': 'a name that says something, and not too long',
   'tax_filing_amounts.tax_filing_amounts_amount_check': 'the lines that may be below zero, a few of the list',
   'tax_returns.tax_returns_filed_check': 'a filed return has its day',
+  'attachments.attachments_content_sha256_check': 'a hex digest (regex)',
   'login_throttles.login_throttles_throttle_key_check': 'a hex digest (regex)',
   'retirement_plans.retirement_plans_settings_check': 'the settings are a JSON object',
   'social_security_statements.social_security_statements_estimates_check': 'the estimates are a JSON object',

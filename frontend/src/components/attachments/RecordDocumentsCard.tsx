@@ -11,7 +11,7 @@ import {
 } from '../../hooks/queries';
 import type { UseConfirmationReturn } from '../../hooks/useConfirmation';
 import type { Attachment, RecordDocumentKind } from '../../services/api';
-import { folderTree, TOP_FOLDER } from '../../utils/documentFolders';
+import { folderTree, TOP_FOLDER, uploadedMessage } from '../../utils/documentFolders';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
@@ -23,8 +23,8 @@ const PDF_OR_PICTURE = ['.pdf', '.jpg', '.jpeg', '.png'];
 /** Receipts and statements are often spreadsheets or Word files too. */
 const ANY_DOCUMENT = [...PDF_OR_PICTURE, '.xls', '.xlsx', '.doc', '.docx'];
 
-/** The picker's value for the folder the upload makes. */
-const NEW_FOLDER = 'new';
+/** The picker's value for a default that is no one folder there: one the upload makes, or one each file's name chooses. */
+const SERVER_CHOICE = 'default';
 
 /** Each kind's card: its title, what to drop on it, and the extensions it takes (with their dot). */
 const CARDS: Record<RecordDocumentKind, { title: string; description: string; extensions: readonly string[] }> = {
@@ -75,12 +75,14 @@ const RecordCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, conf
   // Undefined until someone picks one: the server's default until then, which may be a folder the upload makes.
   const [picked, setPicked] = useState<string | undefined>(undefined);
   const [libraryOpen, setLibraryOpen] = useState(false);
-  const shown = picked ?? (newFolder === null ? (byDefault?.folder_uuid ?? TOP_FOLDER) : NEW_FOLDER);
+  const serverChooses = newFolder !== null || byDefault?.by_file_name === true;
+  const shown = picked ?? (serverChooses ? SERVER_CHOICE : (byDefault?.folder_uuid ?? TOP_FOLDER));
 
   const send = async (files: File[]) => {
     try {
-      await upload.mutateAsync({ kind, uuid: recordUuid, files, folder: picked === undefined || picked === NEW_FOLDER ? undefined : picked === TOP_FOLDER ? null : picked });
-      toast.success(files.length === 1 ? '1 file uploaded' : `${files.length} files uploaded`);
+      const uploaded = await upload.mutateAsync({ kind, uuid: recordUuid, files, folder: picked === undefined || picked === SERVER_CHOICE ? undefined : picked === TOP_FOLDER ? null : picked });
+      const already = uploaded.filter((attachment) => attachment.already_in_library).length;
+      toast.success(uploadedMessage(uploaded.length - already, already, { kept: 'linked here' }));
     } catch (error) {
       logger.error({ err: error, kind, recordUuid }, 'Failed to upload documents');
       toast.error(apiErrorMessage(error, 'Failed to upload the documents'));
@@ -149,15 +151,16 @@ const RecordCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, conf
               <Text as="label" htmlFor={folderId} size="1" color="gray" className="whitespace-nowrap">
                 Uploads go to
               </Text>
-              <Select.Root size="1" value={shown} onValueChange={(value) => setPicked(value === NEW_FOLDER ? undefined : value)}>
+              <Select.Root size="1" value={shown} onValueChange={(value) => setPicked(value === SERVER_CHOICE ? undefined : value)}>
                 {/* A long folder path is cut to the card's width. */}
                 <Flex minWidth="0">
                   <Select.Trigger id={folderId} variant="ghost" className="box-border! max-w-full" />
                 </Flex>
                 <Select.Content>
-                  {newFolder !== null && (
-                    <Select.Item value={NEW_FOLDER}>
-                      {[tree.find((node) => node.folder.uuid === byDefault.folder_uuid)?.path, newFolder].filter(Boolean).join(' › ')} (new folder)
+                  {serverChooses && (
+                    <Select.Item value={SERVER_CHOICE}>
+                      {[tree.find((node) => node.folder.uuid === byDefault.folder_uuid)?.path, newFolder].filter(Boolean).join(' › ')}
+                      {byDefault.by_file_name ? ', by the form in the file’s name' : ' (new folder)'}
                     </Select.Item>
                   )}
                   <Select.Item value={TOP_FOLDER}>Documents (no folder)</Select.Item>

@@ -863,6 +863,8 @@ describe('paycheck routes', () => {
 
   describe('documents', () => {
     const pdf = Buffer.from('%PDF-1.4 a paystub');
+    // Other bytes: a file the library has already isn't stored again.
+    const copy = Buffer.from('%PDF-1.4 a paystub, scanned');
     // Every file this sends is named with this run's mark: other files' tests upload at the same time.
     const MARK = `pc${process.pid}${Date.now().toString(36)}`;
     const named = (name: string) => `${MARK}-${name}`;
@@ -886,18 +888,18 @@ describe('paycheck routes', () => {
       written.push(...uploaded.map((a) => a.safe_filename));
       const base64 = await request(app)
         .post(`/api/paychecks/${paycheck.uuid}/attachments/base64`)
-        .send({ file_name: named('stub-copy.pdf'), content_base64: pdf.toString('base64'), notes: 'From the agent' });
+        .send({ file_name: named('stub-copy.pdf'), content_base64: copy.toString('base64'), notes: 'From the agent' });
       expect(base64.status, JSON.stringify(base64.body)).toBe(201);
       const attached = parsed(attachmentUploadResponseSchema, base64).attachments;
       written.push(...attached.map((a) => a.safe_filename));
-      expect(attached[0]).toMatchObject({ name: named('stub-copy.pdf'), original_filename: named('stub-copy.pdf'), notes: 'From the agent', file_size: pdf.length });
-      expect(await fsp.readFile(path.join(UPLOAD_DIR, attached[0]?.safe_filename ?? ''))).toEqual(pdf);
+      expect(attached[0]).toMatchObject({ name: named('stub-copy.pdf'), original_filename: named('stub-copy.pdf'), notes: 'From the agent', file_size: copy.length });
+      expect(await fsp.readFile(path.join(UPLOAD_DIR, attached[0]?.safe_filename ?? ''))).toEqual(copy);
 
       const listed = parsed(attachmentListResponseSchema, await request(app).get(`/api/paychecks/${paycheck.uuid}/attachments`).expect(200)).attachments;
       expect(listed.map((a) => a.uuid)).toEqual([attached[0]?.uuid, uploaded[0]?.uuid]);
       expect(parsed(paycheckResponseSchema, await request(app).get(`/api/paychecks/${paycheck.uuid}`).expect(200)).attachment_count).toBe(2);
       const download = await binary(request(app).get(`/api/attachments/file/${attached[0]?.uuid}`)).expect(200);
-      expect((download.body as Buffer).equals(pdf)).toBe(true);
+      expect((download.body as Buffer).equals(copy)).toBe(true);
 
       // Bytes that aren't what the name says, a kind uploads don't take, text that isn't base64, too large.
       const lying = await request(app).post(`/api/paychecks/${paycheck.uuid}/attachments/base64`).send({ file_name: named('stub.pdf'), content_base64: Buffer.from('<html>').toString('base64') });
@@ -949,7 +951,7 @@ describe('paycheck routes', () => {
       const paycheck = await create(stub('2026-10-02'));
       const res = await request(app)
         .post(`/api/paychecks/${paycheck.uuid}/attachments/base64`)
-        .send({ file_name: named('blank-notes.pdf'), content_base64: pdf.toString('base64'), notes: '   ' });
+        .send({ file_name: named('blank-notes.pdf'), content_base64: Buffer.from('%PDF-1.4 a stub without notes').toString('base64'), notes: '   ' });
       expect(res.status, JSON.stringify(res.body)).toBe(201);
       const attached = parsed(attachmentUploadResponseSchema, res).attachments;
       written.push(...attached.map((a) => a.safe_filename));

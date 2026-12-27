@@ -296,6 +296,10 @@ export interface AttachmentLinks {
 export interface Attachments {
   attachment_type: Generated<string | null>;
   bill_date: string | null;
+  /**
+   * The SHA-256 of the file's own bytes, in hex: the same file uploaded again is found by it. Null until worked out, for a document from before it was kept.
+   */
+  content_sha256: string | null;
   created_at: Generated<Timestamp>;
   date_uploaded: Generated<Timestamp | null>;
   file_extension: string;

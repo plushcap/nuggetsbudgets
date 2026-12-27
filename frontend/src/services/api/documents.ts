@@ -5,6 +5,7 @@
 import {
   attachmentDeletedResponseSchema,
   attachmentListResponseSchema,
+  attachmentUploadResponseSchema,
   documentFolderDeletedResponseSchema,
   documentFolderListResponseSchema,
   documentFolderResponseSchema,
@@ -13,6 +14,7 @@ import {
   documentResponseSchema,
   documentUploadResponseSchema,
   type AttachmentListResponse,
+  type AttachmentUploadResponse,
   type DocumentFolder,
   type DocumentFolderCreateInput,
   type DocumentFolderListResponse,
@@ -21,6 +23,7 @@ import {
   type DocumentRecordKind,
   type DocumentResponse,
   type DocumentUpdateInput,
+  type UploadedDocument,
 } from '@nuggets/shared';
 import { apiDelete, apiGet, apiPatch, apiPost, apiPostFormData } from './base';
 import { parseAnswer } from './parseAnswer';
@@ -76,8 +79,8 @@ export const getDocuments = async (params: DocumentListParams): Promise<Document
   return parseAnswer(documentListResponseSchema, await apiGet<unknown>(`/documents${text ? `?${text}` : ''}`), 'documents');
 };
 
-/** Files added to the library, on no record, in `folder` (the top for none). */
-export const uploadDocuments = async (files: readonly File[], folder: UploadFolder): Promise<DocumentResponse[]> => {
+/** Files added to the library, on no record, in `folder` (the top for none): a document for each, one the library had already marked so. */
+export const uploadDocuments = async (files: readonly File[], folder: UploadFolder): Promise<UploadedDocument[]> => {
   const formData = new FormData();
   files.forEach((file) => formData.append('attachments', file));
   const answer = await apiPostFormData<unknown>(`/documents/upload?folder=${encodeURIComponent(folder ?? 'none')}`, formData);
@@ -111,11 +114,11 @@ export const getRecordDocuments = async (kind: RecordDocumentKind, uuid: string)
 const getDocumentsOf = (prefix: '/transactions' | '/accounts' | '/paychecks' | '/w2s' | '/loans' | '/budget-items' | '/stock-grants' | '/stock-vests' | '/tax-filings', uuid: string) =>
   apiGet<unknown>(`${prefix}/${uuid}/attachments`);
 
-/** Files uploaded to a record, in `folder` (undefined: its default folder). */
-export const uploadRecordDocuments = async (kind: RecordDocumentKind, uuid: string, files: readonly File[], folder: UploadFolder): Promise<void> => {
+/** Files uploaded to a record, in `folder` (undefined: its default folder): an attachment for each, one the library had already marked so. */
+export const uploadRecordDocuments = async (kind: RecordDocumentKind, uuid: string, files: readonly File[], folder: UploadFolder): Promise<AttachmentUploadResponse['attachments']> => {
   const formData = new FormData();
   files.forEach((file) => formData.append('attachments', file));
-  await postDocumentsTo(RECORD_DOCUMENT_PATHS[kind], encodeURIComponent(uuid), folder, formData);
+  return parseAnswer(attachmentUploadResponseSchema, await postDocumentsTo(RECORD_DOCUMENT_PATHS[kind], encodeURIComponent(uuid), folder, formData), 'uploaded documents').attachments;
 };
 
 const postDocumentsTo = (prefix: '/transactions' | '/accounts' | '/paychecks' | '/w2s' | '/loans' | '/budget-items' | '/stock-grants' | '/stock-vests' | '/tax-filings', uuid: string, folder: UploadFolder, formData: FormData) =>

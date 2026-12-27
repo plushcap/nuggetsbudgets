@@ -11,7 +11,7 @@ import fs from 'fs';
 import { promises as fsp } from 'fs';
 import { createLogger } from '../utils/logger.js';
 import { contentDisposition } from '../utils/uploadSafety.js';
-import { ALLOWED_EXTENSIONS, ATTACHMENT_UPLOAD_LIMITS, NO_VALID_FILES, checkUploadedFiles, formText, temporaryUploadName } from '../services/attachments/uploadChecks.js';
+import { ALLOWED_EXTENSIONS, ATTACHMENT_UPLOAD_LIMITS, NO_VALID_FILES, checkUploadedFiles, formText, temporaryUploadName, uploadStatus } from '../services/attachments/uploadChecks.js';
 import { calendarDay } from '@nuggets/shared';
 import {
   AttachmentError,
@@ -224,7 +224,7 @@ export function createAttachmentRoutes(): Router {
         billDate,
       });
       logger.info({ userId: req.user.userId, count: created.length, entity: providedFields }, 'Attachments uploaded');
-      res.status(201).json({ attachments: created });
+      res.status(uploadStatus(created)).json({ attachments: created });
     } finally {
       // A file moved to its final name is gone from its temporary path (and the service
       // removed it again if its transaction rolled back); any still there (a refused or

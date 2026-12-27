@@ -21,7 +21,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const show = (folders: DocumentFolder[], upload: () => { folder_uuid: string | null; new_folder_name: string | null }) => {
+const show = (folders: DocumentFolder[], upload: () => { folder_uuid: string | null; new_folder_name: string | null; by_file_name?: boolean }) => {
   api = mockApi({
     'GET /documents/folders': () => ({ folders, unfiled: 0, total: 0 }),
     'GET /accounts/:uuid/attachments': () => ({ attachments: [], upload_folder: upload() }),
@@ -48,6 +48,11 @@ describe('RecordDocumentsCard', () => {
     // Named by no folder: the server's default.
     expect(api.calls('POST /accounts/:uuid/attachments')[0]?.query.get('folder')).toBeNull();
     await waitFor(async () => expect((await picker()).textContent).toBe('Accounts › ••1009 Everyday'));
+  });
+
+  it('says a tax year’s files go by the form in their names', async () => {
+    show([accounts], () => ({ folder_uuid: accounts.uuid, new_folder_name: '2025', by_file_name: true }));
+    expect(await picker()).toHaveTextContent('Accounts › 2025, by the form in the file’s name');
   });
 
   it('names the library’s top when there is no default folder', async () => {

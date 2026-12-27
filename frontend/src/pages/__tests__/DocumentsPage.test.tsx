@@ -1,0 +1,99 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Theme } from '@radix-ui/themes';
+import toast from 'react-hot-toast';
+import type { DocumentFolder, DocumentResponse } from '@nuggets/shared';
+import { mockApi, type ApiRequest } from '../../test/apiServer';
+import { uuidFor } from '../../test/fixtures';
+import { renderWithProviders } from '../../test/renderWithProviders';
+import DocumentsPage from '../DocumentsPage';
+
+/** The Documents page: a folder shows the folders in it above its documents, and says what an upload found. */
+
+vi.mock('react-hot-toast', () => {
+  const toast = { success: vi.fn(), error: vi.fn(), loading: vi.fn(() => 'progress') };
+  return { default: toast, toast };
+});
+
+const folder = (n: number, name: string, parent_uuid: string | null, document_count = 0): DocumentFolder => ({ uuid: uuidFor(3, n), name, parent_uuid, default_key: null, document_count });
+const paychecks = folder(1, 'Paychecks', null);
+const amazon = folder(2, 'Made-up Co', paychecks.uuid, 1);
+const year = folder(3, '2025', amazon.uuid, 4);
+const empty = folder(4, 'Insurance', null);
+const document: DocumentResponse = {
+  uuid: uuidFor(4, 1), name: 'stub.pdf', original_filename: 'stub.pdf', file_extension: 'pdf', file_size: 2048, mime_type: 'application/pdf',
+  date_uploaded: '2026-12-01T12:00:00.000Z', notes: null, created_at: '2026-12-01T12:00:00.000Z', folder_uuid: amazon.uuid, links: [],
+};
+
+let api: ReturnType<typeof mockApi>;
+beforeEach(() => {
+  vi.clearAllMocks();
+  api = mockApi({
+    'GET /documents/folders': { folders: [paychecks, amazon, year, empty], unfiled: 0, total: 5 },
+    'GET /documents': ({ query }: ApiRequest) => {
+      const documents = query.get('folder') === amazon.uuid ? [document] : [];
+      return { documents, total: documents.length, page: 1, limit: 50 };
+    },
+    'POST /documents/upload': { status: 201, body: { documents: [{ ...document, already_in_library: false }, { ...document, already_in_library: true }] } },
+    'POST /documents/move': { moved: 1 },
+  });
+});
+afterEach(() => {
+  expect(api.unhandled).toEqual([]);
+  vi.unstubAllGlobals();
+});
+
+const show = (route: string) =>
+  renderWithProviders(
+    <Theme>
+      <DocumentsPage />
+    </Theme>,
+    { route }
+  );
+const row = async (name: RegExp) => (await within(await screen.findByRole('table')).findByRole('button', { name })).closest('tr')!;
+
+describe('DocumentsPage', () => {
+  it('shows a folder’s folders, each with every document under it, and opens one', async () => {
+    show(`/documents?folder=${paychecks.uuid}`);
+    expect(await row(/Made-up Co/)).toHaveTextContent('5 documents');
+    expect(screen.queryByText('No documents here yet')).not.toBeInTheDocument();
+    // Only the folders right in it.
+    expect(within(screen.getByRole('table')).queryByRole('button', { name: '2025' })).not.toBeInTheDocument();
+
+    await userEvent.click(within(screen.getByRole('table')).getByRole('button', { name: /Made-up Co/ }));
+    expect(await row(/^2025/)).toHaveTextContent('4 documents');
+    const rows = within(screen.getByRole('table')).getAllByRole('row').map((each) => each.textContent);
+    await screen.findByText('stub.pdf');
+    expect(rows[1]).toContain('2025');
+  });
+
+  it('says a folder with neither documents nor folders is empty', async () => {
+    show(`/documents?folder=${empty.uuid}`);
+    expect(await screen.findByText('No documents here yet')).toBeInTheDocument();
+  });
+
+  it('searches documents alone', async () => {
+    show(`/documents?folder=${paychecks.uuid}&search=nothing`);
+    expect(await screen.findByText('No documents match')).toBeInTheDocument();
+  });
+
+  it('uploads files dropped on a folder’s row once, to that folder, and says which it had already', async () => {
+    show(`/documents?folder=${paychecks.uuid}`);
+    const files = ['a.pdf', 'b.pdf'].map((name) => new File(['%PDF-1.4'], name, { type: 'application/pdf' }));
+    fireEvent.drop(await row(/Made-up Co/), { dataTransfer: { types: ['Files'], files } });
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('1 file uploaded to Paychecks › Made-up Co; 1 file already in Documents, not added again', { id: 'progress' })
+    );
+    expect(api.calls('POST /documents/upload').map((call) => call.query.get('folder'))).toEqual([amazon.uuid]);
+  });
+
+  it('files documents dropped on a folder’s row in it', async () => {
+    show(`/documents?folder=${paychecks.uuid}`);
+    const getData = () => JSON.stringify([document.uuid]);
+    fireEvent.drop(await row(/Made-up Co/), { dataTransfer: { types: ['application/x-nuggets-documents'], files: [], getData } });
+    await waitFor(() => expect(api.calls('POST /documents/move')).toHaveLength(1));
+    expect(api.calls('POST /documents/move')[0]?.body).toEqual({ document_uuids: [document.uuid], folder_uuid: amazon.uuid });
+    expect(api.calls('POST /documents/upload')).toHaveLength(0);
+  });
+});

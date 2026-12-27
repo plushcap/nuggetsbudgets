@@ -12,6 +12,10 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 // Attachment upload/delete integration test (requires Postgres test DB).
 // Exercises the finished upload/delete pipeline and the holding_event arm of a document's links
 // (attachment_links.holding_event_id).
+let made = 0;
+/** A file of its own bytes each time: one the library has already isn't stored again. */
+const fakePdf = () => Buffer.from(`%PDF-1.4 fake ${(made += 1)}`);
+
 describe('Attachments upload API', () => {
   let app: Express;
   let pool: Pool;
@@ -55,7 +59,7 @@ describe('Attachments upload API', () => {
       .post('/api/attachments/upload')
       .field('holding_event_id', String(holdingEventId))
       .field('name', 'Trade confirmation')
-      .attach('attachments', Buffer.from('%PDF-1.4 fake'), 'confirmation.pdf')
+      .attach('attachments', fakePdf(), 'confirmation.pdf')
       .expect(201);
 
     expect(res.body.attachments).toHaveLength(1);
@@ -81,7 +85,7 @@ describe('Attachments upload API', () => {
     const upload = (name: string | null, fileName: string) => {
       const req = request(app).post('/api/attachments/upload').field('holding_event_id', String(holdingEventId));
       if (name !== null) req.field('name', name);
-      return req.attach('attachments', Buffer.from('%PDF-1.4 fake'), fileName);
+      return req.attach('attachments', fakePdf(), fileName);
     };
     const refused = (res: request.Response) => expect({ status: res.status, code: res.body.code }).toEqual({ status: 400, code: 'BAD_REQUEST' });
     const mark = `${MARK}-`;
@@ -108,7 +112,7 @@ describe('Attachments upload API', () => {
         .post('/api/attachments/upload')
         .field('holding_event_id', String(holdingEventId))
         .field('bill_date', billDate)
-        .attach('attachments', Buffer.from('%PDF-1.4 fake'), marked('bill.pdf'));
+        .attach('attachments', fakePdf(), marked('bill.pdf'));
       expect(res.status, billDate).toBe(400);
       expect(res.body.error).toMatch(/bill_date/);
     }
@@ -118,7 +122,7 @@ describe('Attachments upload API', () => {
       .post('/api/attachments/upload')
       .field('holding_event_id', String(holdingEventId))
       .field('bill_date', '2026-03-01')
-      .attach('attachments', Buffer.from('%PDF-1.4 fake'), marked('bill.pdf'))
+      .attach('attachments', fakePdf(), marked('bill.pdf'))
       .expect(201);
     writtenFiles.push(ok.body.attachments[0].safe_filename);
     expect(ok.body.attachments[0].bill_date).toBe('2026-03-01');
@@ -126,7 +130,7 @@ describe('Attachments upload API', () => {
       .post('/api/attachments/upload')
       .field('holding_event_id', String(holdingEventId))
       .field('bill_date', '')
-      .attach('attachments', Buffer.from('%PDF-1.4 fake'), 'nobill.pdf')
+      .attach('attachments', fakePdf(), 'nobill.pdf')
       .expect(201);
     writtenFiles.push(empty.body.attachments[0].safe_filename);
     expect(empty.body.attachments[0].bill_date).toBeNull();
@@ -135,7 +139,7 @@ describe('Attachments upload API', () => {
   it('rejects an upload that references no entity', async () => {
     await request(app)
       .post('/api/attachments/upload')
-      .attach('attachments', Buffer.from('%PDF-1.4 fake'), 'orphan.pdf')
+      .attach('attachments', fakePdf(), 'orphan.pdf')
       .expect(400);
   });
 
@@ -143,7 +147,7 @@ describe('Attachments upload API', () => {
     await request(app)
       .post('/api/attachments/upload')
       .field('holding_event_id', '999999999')
-      .attach('attachments', Buffer.from('%PDF-1.4 fake'), 'ghost.pdf')
+      .attach('attachments', fakePdf(), 'ghost.pdf')
       .expect(404);
   });
 
@@ -159,7 +163,7 @@ describe('Attachments upload API', () => {
     const up = await request(app)
       .post('/api/attachments/upload')
       .field('holding_event_id', String(holdingEventId))
-      .attach('attachments', Buffer.from('%PDF-1.4 fake'), 'todelete.pdf')
+      .attach('attachments', fakePdf(), 'todelete.pdf')
       .expect(201);
     const att = up.body.attachments[0];
 
@@ -183,7 +187,7 @@ describe('Attachments upload API', () => {
     const up = await request(app)
       .post('/api/attachments/upload')
       .field('holding_event_id', String(feeEventId))
-      .attach('attachments', Buffer.from('%PDF-1.4 fake'), 'cascade.pdf')
+      .attach('attachments', fakePdf(), 'cascade.pdf')
       .expect(201);
     const att = up.body.attachments[0];
     writtenFiles.push(att.safe_filename);

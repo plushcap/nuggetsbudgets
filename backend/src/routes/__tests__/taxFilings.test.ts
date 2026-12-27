@@ -3,6 +3,9 @@ import request from 'supertest';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { answerProblem, taxFilingDeletedSchema, taxFilingDetailSchema, taxFilingListSchema, taxPaymentCandidatesSchema, type TaxFilingDetail, type TaxLine } from '@nuggets/shared';
 import type { z } from 'zod';
+import { promises as fsp } from 'fs';
+import path from 'path';
+import { UPLOAD_DIR } from '../../utils/uploadDir.js';
 import { createTaxFilingRoutes } from '../taxFilings.js';
 import { createHouseholdPeopleRoutes } from '../retirement.js';
 import { rejectMalformedIds as ids } from '../../middleware/routeParams.js';
@@ -55,6 +58,8 @@ describe('tax filing routes', () => {
   let theirs: Ref;
   let theirAccount: Ref;
   let year = 2000;
+  /** The files the uploads wrote. */
+  const written: string[] = [];
 
   const create = async (overrides: Record<string, unknown> = {}): Promise<TaxFilingDetail> => {
     const res = await request(app).post('/api/tax-filings').send({ tax_year: ++year, filing_status: 'married', ...overrides });
@@ -79,6 +84,7 @@ describe('tax filing routes', () => {
     theirAccount = await one(other, `INSERT INTO accounts (name, type, account_type, account_group) VALUES ('Theirs', 'Asset', 'savings', 'other') RETURNING id, uuid`);
   });
   afterAll(async () => {
+    await Promise.all(written.map((file) => fsp.unlink(path.join(UPLOAD_DIR, file)).catch(() => undefined)));
     await tenant?.cleanup();
     await other?.cleanup();
   });
@@ -166,15 +172,58 @@ describe('tax filing routes', () => {
 
   it('suggests the year’s documents in Taxes that aren’t on it', async () => {
     const { filing } = await create({ tax_year: 2018 });
-    const add = (name: string, folder: string) =>
-      one(tenant, `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, folder_id) VALUES ($1::varchar, $1::varchar, $1::varchar, 'pdf', $1::varchar, (SELECT id FROM document_folders WHERE default_key = $2)) RETURNING id, uuid`, [name, folder]);
-    const form = await add('Bank 1099 2018', '1099s');
-    await add('Bank 1099 2017', '1099s');
-    await add('Vet bill 2018', 'receipts');
+    const add = (name: string, folder: number) =>
+      one(tenant, `INSERT INTO attachments (name, original_filename, safe_filename, file_extension, file_name, folder_id) VALUES ($1::varchar, $1::varchar, $1::varchar, 'pdf', $1::varchar, $2) RETURNING id, uuid`, [name, folder]);
+    const taxes = (await one(tenant, `SELECT id FROM document_folders WHERE default_key = 'taxes'`)).id;
+    const make = async (name: string, parent: number) => (await one(tenant, 'INSERT INTO document_folders (name, parent_id) VALUES ($1, $2) RETURNING id', [name, parent])).id;
+    const form = await add('Bank 1099 2018', taxes);
+    await add('Bank 1099 2017', taxes);
+    // In a year's folder, that year says, not the name's.
+    const filed = await add('W-2 Made-up Co', await make('W2s', await make('2018', taxes)));
+    await add('Statement of 2018', await make('2017', taxes));
+    await add('Vet bill 2018', (await one(tenant, `SELECT id FROM document_folders WHERE default_key = 'receipts'`)).id);
     const suggested = async () => (await request(app).get(`/api/tax-filings/${filing.uuid}`)).body.suggested_documents.map((d: { uuid: string }) => d.uuid);
-    expect(await suggested()).toEqual([form.uuid]);
+    expect(await suggested()).toEqual([form.uuid, filed.uuid]);
     await tenant.pool.query('INSERT INTO attachment_links (attachment_id, tax_filing_id) VALUES ($1, $2)', [form.id, (await one(tenant, 'SELECT id FROM tax_filings WHERE uuid = $1', [filing.uuid])).id]);
-    expect(await suggested()).toEqual([]);
+    expect(await suggested()).toEqual([filed.uuid]);
+  });
+
+  it('files its documents in Taxes by its year, and by the form in the file’s name', async () => {
+    const { filing } = await create({ tax_year: 2031 });
+    const at = `/api/tax-filings/${filing.uuid}/attachments`;
+    const goesTo = async () => (await request(app).get(at).expect(200)).body.upload_folder;
+    const taxes = await one(tenant, `SELECT id, uuid FROM document_folders WHERE default_key = 'taxes'`);
+    expect(await goesTo()).toEqual({ folder_uuid: taxes.uuid, new_folder_name: '2031', by_file_name: true });
+    const sends = async (names: string[], query = '') => {
+      let req = request(app).post(`${at}${query}`);
+      for (const name of names) req = req.attach('attachments', Buffer.from(`%PDF-1.4 ${name} ${query}`), name);
+      const files = (await req.expect(201)).body.attachments as { uuid: string; safe_filename: string }[];
+      written.push(...files.map((file) => file.safe_filename));
+      const { rows } = await tenant.pool.query<{ uuid: string; path: string | null }>(
+        `SELECT a.uuid, concat_ws('/', g.name, p.name, f.name) AS path FROM attachments a LEFT JOIN document_folders f ON f.id = a.folder_id
+           LEFT JOIN document_folders p ON p.id = f.parent_id LEFT JOIN document_folders g ON g.id = p.parent_id WHERE a.uuid = ANY($1::uuid[])`,
+        [files.map((file) => file.uuid)]
+      );
+      return files.map((file) => rows.find((row) => row.uuid === file.uuid)!.path);
+    };
+    // One upload, each file in its form's folder.
+    expect(await sends(['Bank 1099-INT.pdf', 'IRA 5498.pdf', 'W-2 Made-up Co.pdf', '2031 Return with 1099s.pdf', 'Form 1040.pdf', 'letter 510992.pdf'])).toEqual([
+      'Taxes/2031/1099s', 'Taxes/2031/5498s', 'Taxes/2031/W2s', 'Taxes/2031/Tax Returns', 'Taxes/2031/Tax Returns', 'Taxes/2031/Tax Returns',
+    ]);
+    const yearFolder = await one(tenant, `SELECT id, uuid FROM document_folders WHERE name = '2031' AND parent_id = $1`, [taxes.id]);
+    expect(await goesTo()).toEqual({ folder_uuid: yearFolder.uuid, new_folder_name: null, by_file_name: true });
+    // A folder someone chose wins.
+    expect(await sends(['1099-B.pdf'], `?folder=${yearFolder.uuid}`)).toEqual(['Taxes/2031']);
+
+    // Taxes moved too deep to hold a year's folders takes them itself.
+    const [a, b] = [await one(tenant, `INSERT INTO document_folders (name) VALUES ('Deep') RETURNING id`), await one(tenant, `INSERT INTO document_folders (name, parent_id) SELECT 'Deeper', id FROM document_folders WHERE name = 'Deep' RETURNING id`)];
+    const c = await one(tenant, `INSERT INTO document_folders (name, parent_id) VALUES ('Deepest', $1) RETURNING id`, [b.id]);
+    await tenant.pool.query('DELETE FROM document_folders WHERE parent_id IN (SELECT id FROM document_folders WHERE parent_id = $1)', [taxes.id]);
+    await tenant.pool.query('DELETE FROM document_folders WHERE parent_id = $1', [taxes.id]);
+    await tenant.pool.query('UPDATE document_folders SET parent_id = $1 WHERE id = $2', [c.id, taxes.id]);
+    expect(await sends(['Another 1099.pdf'])).toEqual(['Deeper/Deepest/Taxes']);
+    await tenant.pool.query('UPDATE document_folders SET parent_id = NULL WHERE id = $1', [taxes.id]);
+    await tenant.pool.query('DELETE FROM document_folders WHERE id = $1', [a.id]).catch(() => undefined);
   });
 
   it('refuses another ledger’s rows and figures that can’t be', async () => {
