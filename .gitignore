@@ -113,10 +113,7 @@ frontend/.ds-styles.bundled.css
 # User uploads (images are stored in the database; files here are legacy copies)
 backend/uploads/
 
-# What the desktop upload script makes beside itself, run from a checkout: someone's documents
-/scripts/desktop-upload/Inbox/
-/scripts/desktop-upload/Uploaded/
-/scripts/desktop-upload/Already in Nuggets/
-/scripts/desktop-upload/Failed/
-/scripts/desktop-upload/Upload log.txt
-/scripts/desktop-upload/UPLOADS STOPPED - read me.txt
+# What the desktop upload script puts beside its Script folder, run from a checkout: someone's documents
+/scripts/desktop-upload/*
+!/scripts/desktop-upload/Script/
+/scripts/desktop-upload/Script/Upload log.txt

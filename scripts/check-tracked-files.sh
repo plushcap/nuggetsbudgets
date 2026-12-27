@@ -3,8 +3,8 @@
 #   - anything under backend/uploads/ (members' uploads), and under a secrets/, data/ or
 #     backups/ directory (the Docker secrets `npm run setup` writes, the compose files' data
 #     volumes, backups), as .gitignore ignores them at any depth;
-#   - what the desktop upload script makes beside itself when it is run from a checkout: the
-#     folders of someone's documents, and the log that names them;
+#   - what the desktop upload script puts beside its Script folder when it is run from a checkout:
+#     someone's documents, and the log that names them;
 #   - an encrypted backup (*.tar.age, *.age and the older *.enc, as the backup service names
 #     them, and a *.partial one being written);
 #   - Windows download metadata (*:Zone.Identifier);
@@ -52,6 +52,11 @@ while IFS= read -r -d '' path; do
   dir=${path%"$name"}
   # tr, not ${name,,}: macOS's /bin/bash is 3.2.
   lowered="$dir$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"
+  case "$path" in
+    scripts/desktop-upload/Script/*) ;;
+    scripts/desktop-upload/*)
+      report "$path" "a document of the desktop upload script, run from this checkout" ;;
+  esac
   case "$lowered" in
     backend/uploads/*)
       report "$path" "a member's upload (backend/uploads/ is ignored)" ;;
@@ -59,8 +64,8 @@ while IFS= read -r -d '' path; do
       report "$path" "a Docker secret (secrets/ is ignored)" ;;
     data/* | */data/* | backups/* | */backups/*)
       report "$path" "local data or a backup (data/ and backups/ are ignored)" ;;
-    scripts/desktop-upload/Inbox/* | scripts/desktop-upload/Uploaded/* | scripts/desktop-upload/Failed/* | "scripts/desktop-upload/Already in Nuggets/"* | "scripts/desktop-upload/upload log.txt" | "scripts/desktop-upload/uploads stopped - read me.txt")
-      report "$path" "a document or the log of the desktop upload script, run from this checkout" ;;
+    "scripts/desktop-upload/Script/upload log.txt")
+      report "$path" "the log of the desktop upload script, which names someone's documents" ;;
     *.enc | *.age | *.age.partial)
       report "$path" "an encrypted backup" ;;
     *:zone.identifier)
