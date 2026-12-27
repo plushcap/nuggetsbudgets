@@ -165,6 +165,9 @@ describe('Agent runs', () => {
     // Split already when it was logged.
     const after = await log(penny, records(charge, same));
     expect(after.items).toMatchObject([{ filed_under: 'Food, Gas', moved: false }, { filed_under: 'Gas', moved: false }]);
+    await tenant.pool.query(`UPDATE budget_items SET name = 'Fuel' WHERE id = $1`, [gas.id]);
+    expect((await read(after)).items).toMatchObject([{ moved: false, now_under: null }, { moved: false }]);
+    await tenant.pool.query(`UPDATE budget_items SET name = 'Gas' WHERE id = $1`, [gas.id]);
     await tenant.pool.query('UPDATE transactions SET budget_item_id = $1 WHERE parent_transaction_id = ANY ($2)', [food.id, [charge.id, same.id]]);
     expect((await read(after)).items).toMatchObject([{ moved: true, now_under: 'Food' }, { moved: true, now_under: 'Food' }]);
   });

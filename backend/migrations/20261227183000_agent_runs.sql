@@ -120,7 +120,7 @@ COMMENT ON COLUMN public.conversations.agent_run_id IS 'The agent''s run it came
 -- the conversation is about that run, and closed unless it waits on a person.
 INSERT INTO public.agent_runs (tenant_id, uuid, agent_id, on_behalf_of_user_id, agent_name, title, summary, created_at)
 SELECT c.tenant_id, c.uuid, m.agent_id, m.on_behalf_of_user_id, m.author_name,
-       COALESCE(NULLIF(btrim(c.topic), ''), NULLIF(left(btrim(split_part(btrim(replace(m.body, '**', '')), E'\n', 1)), 200), ''), m.author_name), m.body, m.created_at
+       COALESCE(NULLIF(btrim(c.topic), ''), NULLIF(left(btrim(split_part(btrim(replace(m.body, '**', ''), E' \t\r\n'), E'\n', 1)), 200), ''), m.author_name), m.body, m.created_at
   FROM public.conversations c
   JOIN public.conversation_messages m ON m.tenant_id = c.tenant_id AND m.conversation_id = c.id AND m.seq = 1
  WHERE m.author_kind = 'agent' AND m.kind = 'summary'

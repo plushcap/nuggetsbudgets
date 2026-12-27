@@ -159,13 +159,15 @@ export async function listRuns(query: AgentRunListQuery): Promise<AgentRunList> 
 /**
  * What a run lists, in the order logged. A transaction has moved when it is in another budget item
  * than then, or in none any more; a merge takes both ids with it, and a rename changes neither. A
- * split one is where its parts are, compared by name where they were in several.
+ * split one is where its parts are; parts in several items then and now haven't moved, since only
+ * their names were kept, and a rename or a merge changes those.
  */
 async function itemsOf(runId: number): Promise<AgentRunItem[]> {
   const { rows } = await sql<Omit<AgentRunItem, 'amount'> & { amount: string | null }>`
     SELECT i.uuid, i.record_type AS type, i.record_uuid, i.label, i.date, i.amount, i.filed_under, i.moved, CASE WHEN i.moved THEN i.now_under END AS now_under, i.note
       FROM (SELECT l.id, l.uuid, l.record_type, ${linkedUuid} AS record_uuid, l.label, l.record_date AS date, l.amount, l.filed_under, l.note, filed.names AS now_under,
                    t.id IS NOT NULL AND CASE WHEN l.filed_budget_item_id IS NOT NULL THEN filed.id IS DISTINCT FROM l.filed_budget_item_id
+                                             WHEN l.filed_under IS NOT NULL AND filed.names IS NOT NULL AND filed.id IS NULL THEN false
                                              ELSE filed.names IS DISTINCT FROM l.filed_under END AS moved
               FROM agent_run_items l
               LEFT JOIN transactions t ON t.id = l.transaction_id

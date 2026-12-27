@@ -62,7 +62,7 @@ describeDb('the agent runs migration', () => {
       const daily = await chat('Daily classification', 'summary', 'Filed 2.\nOne left.', { told: true });
       const asking = await chat('Weekly check', 'summary', '@Josh was this gas?');
       const paused = await chat('Two agents', 'summary', 'Over to you.', { told: true, turns: 6 });
-      const untitled = await chat(null, 'summary', '  **Recorded 3** grants.\nDetails follow.', { closed: true, told: true });
+      const untitled = await chat(null, 'summary', '**\n  **Recorded 3** grants.\nDetails follow.', { closed: true, told: true });
       const asked = await chat('Gas?', 'question', 'Which car?');
       const persons = await chat('Mine', 'summary', 'I tidied up.', { person: true });
       for (const [type, column, id] of [['transaction', 'transaction_id', transaction.id], ['budget_item', 'budget_item_id', gas.id], ['transaction', 'transaction_id', null]] as const) {
@@ -77,7 +77,7 @@ describeDb('the agent runs migration', () => {
         { uuid: daily.uuid, agent_id: agent.id, by: tenant.userId, agent_name: 'Penny', title: 'Daily classification', summary: 'Filed 2.\nOne left.', created_at: new Date('2026-12-25T11:00:00Z') },
         { uuid: asking.uuid, agent_id: agent.id, by: tenant.userId, agent_name: 'Penny', title: 'Weekly check', summary: '@Josh was this gas?', created_at: new Date('2026-12-25T11:00:00Z') },
         { uuid: paused.uuid, agent_id: agent.id, by: tenant.userId, agent_name: 'Penny', title: 'Two agents', summary: 'Over to you.', created_at: new Date('2026-12-25T11:00:00Z') },
-        { uuid: untitled.uuid, agent_id: agent.id, by: tenant.userId, agent_name: 'Penny', title: 'Recorded 3 grants.', summary: '  **Recorded 3** grants.\nDetails follow.', created_at: new Date('2026-12-25T11:00:00Z') },
+        { uuid: untitled.uuid, agent_id: agent.id, by: tenant.userId, agent_name: 'Penny', title: 'Recorded 3 grants.', summary: '**\n  **Recorded 3** grants.\nDetails follow.', created_at: new Date('2026-12-25T11:00:00Z') },
       ]);
       expect(
         await rows(`SELECT i.record_type, i.label, i.record_date::text, i.amount, i.filed_under, i.filed_budget_item_id, i.transaction_id, i.budget_item_id
