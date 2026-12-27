@@ -252,6 +252,20 @@ describe('dividends', () => {
     for (const [what, tax_type] of [[rothInterest, 'interest'], [gift, 'interest'], [bankInterest, 'property_tax']] as const) {
       expect(refusal(await request(app).put(`/api/transactions/${what.uuid}/tax-type`).send({ tax_type }))).toEqual([409, 'TAX_TYPE_NOT_TAKEN']);
     }
+    // Split, a gift is its splits'; an investment account's splits take no type, so there the whole keeps it.
+    const split = async (what: Ref, amounts: number[]) => {
+      const res = await request(app).post(`/api/transactions/${what.uuid}/split`).send({ splits: amounts.map((amount) => ({ amount })) });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      return (await tenant.pool.query('SELECT id, uuid FROM transactions WHERE parent_transaction_id = $1 ORDER BY id', [what.id])).rows as Ref[];
+    };
+    const parts = await split(gift, [-30, -20]);
+    await split(bonds, [1, 1]);
+    expect(await lines()).toEqual({ ...before, interest: 1434, charitable_gifts: 5000, property_taxes: 8000 });
+    await setType(parts[1]!, { tax_type: null });
+    // One linked as a transfer since is no longer paid to anyone.
+    await tenant.pool.query(`WITH other AS (INSERT INTO transactions (account_id, transaction_date, amount, description, type, status, transfer_transaction_id) VALUES ($1, '2026-08-03', 80, 'moved', 'transfer', 'cleared', $2) RETURNING id)
+      UPDATE transactions SET type = 'transfer', transfer_transaction_id = (SELECT id FROM other) WHERE id = $2`, [roth.id, taxes.id]);
+    expect(await lines()).toEqual({ ...before, interest: 1434, charitable_gifts: 3000 });
     await tenant.pool.query('DELETE FROM transactions WHERE id = ANY ($1)', [[bankInterest, rothInterest, bonds, gift, taxes, refund].map((r) => r.id)]);
   });
 

@@ -187,6 +187,24 @@ describe('investment activity', () => {
     expect(costs.reduce((sum, r) => sum + r.amount, 0)).toBe(-11);
   });
 
+  it('counts a reinvested gain, and a recorded sale beside an imported one, once', async () => {
+    const funds = await account('Gains', 'investment');
+    const [gain, bought] = [await row(funds, '2026-07-01', 300, 'MADE-UP FUND LONG TERM CAP GAIN REINVEST'), await row(funds, '2026-07-01', -300, 'MADE-UP FUND LONG TERM CAP GAIN REINVEST')];
+    expect(await activity(gain)).toMatchObject({ kind: 'capital_gain_distribution' });
+    expect(await activity(bought)).toMatchObject({ kind: 'dividend_reinvestment', sign_unusual: false });
+    const security = await one(`INSERT INTO securities (ticker, name, security_type) VALUES ('MDUP', 'Made-up fund', 'mutual_fund') RETURNING id, uuid`);
+    for (const [date, made] of [['2026-06-12', 2000], ['2026-06-20', 45]] as const) {
+      const buy = await one(`INSERT INTO holding_events (account_id, security_id, event_type, event_date, shares, total_amount) VALUES ($1, $2, 'buy', '2026-01-02', 1, 10) RETURNING id, uuid`, [funds.id, security.id]);
+      const sell = await one(`INSERT INTO holding_events (account_id, security_id, event_type, event_date, shares, total_amount) VALUES ($1, $2, 'sell', $3, 1, 10) RETURNING id, uuid`, [funds.id, security.id, date]);
+      const lot = await one(`INSERT INTO tax_lots (account_id, security_id, created_by_event_id, acquisition_date, holding_period_start, shares_original, shares_remaining, cost_basis_per_share, total_cost_basis) VALUES ($1, $2, $3, '2026-01-02', '2026-01-02', 1, 0, 10, 10) RETURNING id, uuid`, [funds.id, security.id, buy.id]);
+      await tenant.pool.query(`INSERT INTO lot_consumptions (tax_lot_id, sell_event_id, shares_consumed, basis_consumed, proceeds, realized_gain_loss, holding_period_days, is_long_term) VALUES ($1, $2, 1, 10, 10, $3, 100, false)`, [lot.id, sell.id, made]);
+    }
+    const imported = (date: string, amount: number) => tenant.pool.query(`INSERT INTO investment_activity_details (account_id, record_date, record_kind, amount) VALUES ($1, $2, 'realized_gain', $3)`, [funds.id, date, amount]);
+    await imported('2026-06-10', 3); // another sale, two days before
+    await imported('2026-06-19', 45); // the recorded one
+    expect((await report(`account=${funds.uuid}`)).rows.filter((r) => r.kind === 'realized_gain')).toMatchObject([{ count: 3, transactions: 0, amount: 2048 }]);
+  });
+
   it('calls a dividend one whatever its tax type, as the dividends found do', async () => {
     const funds = await account('Funds', 'investment');
     const [paid, bought, back] = [await row(funds, '2026-07-01', 12, 'DIVIDEND RECEIVED'), await row(funds, '2026-07-01', -12, 'DIVIDEND RECEIVED'), await row(funds, '2026-07-20', 9, 'DIVIDEND RECEIVED CORRECTED')];
@@ -256,7 +274,7 @@ describe('investment activity', () => {
       });
       // The bank's own amount stays; the reports count the file's.
       expect(await activity(bank[1]!)).toMatchObject({ amount: 70, sign_unusual: false });
-      const { rows: added } = await tenant.pool.query(`SELECT type, amount, review_status, budget_period_id FROM transactions WHERE account_id = $1 AND external_transaction_id LIKE 'activity%' ORDER BY transaction_date, id`, [target.id]);
+      const { rows: added } = await tenant.pool.query(`SELECT type, amount, review_status, budget_period_id FROM transactions WHERE account_id = $1 AND id > $2 ORDER BY transaction_date, type DESC, id`, [target.id, bank[3]!.id]);
       expect(added).toEqual([
         { type: 'transfer', amount: '20.00', review_status: 'reviewed', budget_period_id: null },
         { type: 'transfer', amount: '20.00', review_status: 'reviewed', budget_period_id: null },
@@ -276,6 +294,29 @@ describe('investment activity', () => {
       expect(await count()).toBe(before);
     });
 
+    it('leaves the balance as it is when an added row is deleted, and adds it again beside a new adjustment', async () => {
+      const before = await balance(target);
+      const contribution = await one(`SELECT id, uuid FROM transactions WHERE account_id = $1 AND amount = 20 ORDER BY id LIMIT 1`, [target.id]);
+      await request(app).delete(`/api/transactions/${contribution.uuid}`).expect(200);
+      expect(await balance(target)).toBe(before);
+      expect(await load(file)).toMatchObject({ counts: { matched: 0, added: 1, recorded: 0, skipped: 7 }, adjusted_amount: -20 });
+      expect(await balance(target)).toBe(before);
+    });
+
+    it('gives a row it added to the bank’s once the bank posts it, on the next import', async () => {
+      const early = await account('Imported early', 'investment', 'traditional');
+      const payday = { account_uuid: early.uuid, rows: [base('2026-08-03', 100), base('2026-08-03', 50, { source: 'employer_match' }), base('2026-08-03', -1, { kind: 'plan_fee', source: null })] };
+      expect((await load(payday)).counts).toMatchObject({ added: 3 });
+      const posted = await row(early, '2026-08-05', 150, 'contribution');
+      expect((await load({ ...payday, dry_run: true })).counts).toEqual({ matched: 2, added: 0, recorded: 0, skipped: 1 });
+      expect((await load(payday)).counts).toEqual({ matched: 2, added: 0, recorded: 0, skipped: 1 });
+      expect(await activity(posted)).toMatchObject({ amount: 150, details: [{ source: 'pre_tax' }, { source: 'employer_match' }] });
+      const money = (await report(`account=${early.uuid}`)).rows.filter((r) => r.group === 'money_in');
+      expect(money.reduce((sum, r) => sum + r.amount, 0)).toBe(150);
+      expect(await balance(early)).toBe(150);
+      expect((await load(payday)).counts).toEqual({ matched: 0, added: 0, recorded: 0, skipped: 3 });
+    });
+
     it('reports it by type, source and year, with the shares it adds up to', async () => {
       const { rows, shares } = await report(`account=${target.uuid}`);
       const of = (kind: string | null, source: string | null = null) => rows.find((r) => r.kind === kind && r.source === source);
@@ -284,7 +325,7 @@ describe('investment activity', () => {
       expect(of('contribution')).toMatchObject({ count: 1, amount: 33 });
       expect(of('plan_fee')).toMatchObject({ group: 'costs', amount: -2.5 });
       expect(of('opening_balance', 'pre_tax')).toMatchObject({ transactions: 0, amount: 1000 });
-      expect(of('balance_adjustment')).toMatchObject({ count: 3, transactions: 3, amount: -32.5 });
+      expect(of('balance_adjustment')).toMatchObject({ count: 4, transactions: 4, amount: -32.5 });
       expect(shares.map((s) => [s.source, s.shares])).toEqual([['employer_match', 5], ['pre_tax', 140]]);
       expect((await report(`account=${target.uuid}&start_date=2026-06-01&end_date=2026-06-30`)).rows.some((r) => r.kind === 'plan_fee')).toBe(false);
     });

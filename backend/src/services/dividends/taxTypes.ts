@@ -133,29 +133,38 @@ export async function setTransactionTaxType(uuid: string, input: TransactionTaxT
   return taxTypeOf(transactionId, transaction.account_id);
 }
 
-/** What the transactions a person marked add up to in the year, in cents, for the tax estimate's lines; one with none is left out. */
+/** What the transactions a person marked add up to in the year, in cents, for the tax estimate's lines; one with none is left out. One that may no longer have its type, as a side of a transfer, isn't counted. */
 export async function markedTaxLines(year: number): Promise<{ interest?: number; charitable_gifts?: number; property_taxes?: number }> {
-  const { rows } = await sql<{ tax_type: string; amount: string; type: string; account_type: string | null; subtype: string | null; tax_treatment: string | null }>`
-    SELECT x.tax_type, t.amount, a.type, a.account_type, a.subtype, a.tax_treatment
+  const { rows } = await sql<{ id: number; tax_type: TaxType; amount: string }>`
+    SELECT t.id, x.tax_type, t.amount
       FROM transaction_tax_types x
       JOIN transactions t ON t.id = x.transaction_id
-      JOIN accounts a ON a.id = t.account_id
      WHERE x.tax_type = ANY (${[interest, charitable_gift, property_tax]}::text[])
        AND t.transaction_date BETWEEN ${`${year}-01-01`}::date AND ${`${year}-12-31`}::date
-       -- A split counts, never its parent.
-       AND t.is_split_parent IS NOT TRUE
   `.execute(getDb());
+  if (rows.length === 0) return {};
+  const choices = await taxChoices(rows.map((row) => row.id), await investmentAccounts());
   const lines: { interest?: number; charitable_gifts?: number; property_taxes?: number } = {};
   for (const row of rows) {
+    if (!choices.get(row.id)?.options.includes(row.tax_type)) continue;
     const cents = numericToCents(row.amount);
-    if (row.tax_type === interest) {
-      if (!isTaxAdvantaged(row)) lines.interest = (lines.interest ?? 0) + cents;
-    } else {
+    if (row.tax_type === interest) lines.interest = (lines.interest ?? 0) + cents;
+    else {
       const line = row.tax_type === charitable_gift ? 'charitable_gifts' : 'property_taxes';
       lines[line] = (lines[line] ?? 0) - cents;
     }
   }
   return lines;
+}
+
+/** A transaction just split gives its splits its tax type: they count now, not it. An investment account's keeps its own, since its splits take none. */
+export async function giveSplitsTaxType(parentId: number, splitIds: readonly number[]): Promise<void> {
+  const splittable = await taxChoices(splitIds, await investmentAccounts());
+  const given = (await getDb().selectFrom('transaction_tax_types').select(['tax_type', 'user_id']).where('transaction_id', '=', parentId).executeTakeFirst()) ?? null;
+  const taking = given === null ? [] : splitIds.filter((id) => splittable.get(id)?.options.some((option) => option === given.tax_type));
+  if (given === null || taking.length === 0) return;
+  await getDb().deleteFrom('transaction_tax_types').where('transaction_id', '=', parentId).execute();
+  await getDb().insertInto('transaction_tax_types').values(taking.map((id) => ({ transaction_id: id, ...given }))).execute();
 }
 
 /** Which security `text` is in the account from now on, or with null no longer. */

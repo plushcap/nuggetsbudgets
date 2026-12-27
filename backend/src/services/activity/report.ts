@@ -26,7 +26,7 @@ const entriesOf = (row: FoundActivity): Entry[] => {
 /** The kind a fee recorded by hand counts as. */
 const KIND_OF_FEE: Partial<Record<ReportFeeType, ActivityKind>> = { advisory: 'advisory_fee', commission: 'trading_fee', account_maintenance: 'plan_fee' };
 
-/** An imported realized gain and a recorded sale this many days apart are the same sale. */
+/** An imported realized gain and a recorded sale of the same gain this many days apart are one sale. */
 const SAME_SALE_DAYS = 5;
 
 /**
@@ -47,12 +47,14 @@ export async function activityReport(opts: { startDate?: string; endDate?: strin
       FROM investment_activity_details
      WHERE transaction_id IS NULL AND account_id = ANY (${accountIds}::int[])
     UNION ALL
-    SELECT e.account_id, e.event_date, 'realized_gain', NULL, c.realized_gain_loss
+    SELECT e.account_id, e.event_date, 'realized_gain', NULL, SUM(c.realized_gain_loss)
       FROM lot_consumptions c
       JOIN holding_events e ON e.id = c.sell_event_id
      WHERE e.account_id = ANY (${accountIds}::int[])
-       AND NOT EXISTS (SELECT 1 FROM investment_activity_details d
-                        WHERE d.account_id = e.account_id AND d.record_kind = 'realized_gain' AND ABS(d.record_date - e.event_date) <= ${SAME_SALE_DAYS}::int)
+     GROUP BY e.id
+    HAVING NOT EXISTS (SELECT 1 FROM investment_activity_details d
+                        WHERE d.account_id = e.account_id AND d.record_kind = 'realized_gain' AND d.amount = SUM(c.realized_gain_loss)
+                          AND ABS(d.record_date - e.event_date) <= ${SAME_SALE_DAYS}::int)
   `.execute(getDb());
   const { recorded: fees } = await feesIn(rows, accountIds);
   const entries = [

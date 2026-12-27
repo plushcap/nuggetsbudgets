@@ -1,4 +1,5 @@
 import { sql, type Selectable, type Updateable } from 'kysely';
+import { releaseOffsets } from '../activity/offsets.js';
 import { websiteUrlProblem, transactionType } from '@nuggets/shared';
 import type { Transactions } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
@@ -517,6 +518,7 @@ export async function deleteTransaction(uuid: string): Promise<void> {
   await lockTransactions((eb) => eb.or([eb('id', 'in', ids), eb('parent_transaction_id', 'in', ids)]), { forDelete: true });
   // Not out of a closed period (409 BUDGET_PERIOD_CLOSED): either side's, or a split's.
   await assertTransactionsOpen(ids);
+  await releaseOffsets(ids);
   const result = await getDb().deleteFrom('transactions').where('id', 'in', ids).executeTakeFirst();
   if (Number(result.numDeletedRows) === 0) throw notFound('Transaction not found');
 

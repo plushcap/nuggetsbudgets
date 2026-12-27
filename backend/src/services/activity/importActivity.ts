@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { sql } from 'kysely';
 import {
   activityGroupOf,
   transactionReviewStatus,
@@ -17,15 +18,16 @@ import { createLogger } from '../../utils/logger.js';
 import { centsToAmount, centsToNumber } from '../../utils/money.js';
 import { present } from '../../utils/present.js';
 import { balanceAdjustmentMerchantId } from '../balanceAdjustmentMerchant.js';
-import { lockTransactionsForReference } from '../transactions/locks.js';
+import { lockTransactions, lockTransactionsForReference } from '../transactions/locks.js';
 import { recordNetWorth } from '../transactions/lookup.js';
 import { activityAccountMissing } from './activityErrors.js';
 import { readActivity, type FoundActivity } from './found.js';
+import { releaseOffsets } from './offsets.js';
 
 const logger = createLogger({ service: 'ActivityImport' });
 
-/** What marks the adjustments that keep the balance: they are no bank row's (import/manualMatch.ts). */
-export const ACTIVITY_OFFSET_PREFIX = 'activity-offset:';
+/** The external id of a transaction an import added, before the row's own. */
+const ADDED_PREFIX = 'activity:';
 
 /** How far from the file's day the bank may date a row: it posts after the provider, rarely before. */
 const DAYS_BEFORE = 2;
@@ -132,8 +134,16 @@ export async function importActivity(body: ActivityImportBody, userId: number): 
   if (!account) throw activityAccountMissing();
 
   const rows = fileRows(account.uuid, body.rows);
-  const before = await getDb().selectFrom('investment_activity_details').select('external_id').where('account_id', '=', account.id).where('external_id', 'is not', null).execute();
-  const imported = new Set(before.map((row) => row.external_id));
+  const { rows: before } = await sql<{ external_id: string; added_id: number | null }>`
+    SELECT d.external_id, t.id AS added_id
+      FROM investment_activity_details d
+      -- One an import added that nobody has filed or changed since, nor the bank taken over.
+      LEFT JOIN transactions t ON t.id = d.transaction_id AND t.external_transaction_id = ${ADDED_PREFIX} || d.external_id
+           AND t.import_transaction_id IS NULL AND t.is_import IS NOT TRUE AND t.is_split_parent IS NOT TRUE AND t.transfer_transaction_id IS NULL
+           AND t.budget_item_id IS NULL AND t.budget_period_id IS NULL AND t.notes IS NULL
+     WHERE d.account_id = ${account.id} AND d.external_id IS NOT NULL
+  `.execute(getDb());
+  const imported = new Map(before.map((row) => [row.external_id, row.added_id]));
   const fresh = rows.filter((row) => !imported.has(row.externalId));
   const movesNothing = (row: FileRow) => RECORDED.has(row.kind) || row.cents === 0;
   const recorded = fresh.filter(movesNothing);
@@ -144,13 +154,16 @@ export async function importActivity(body: ActivityImportBody, userId: number): 
   const bank = own.filter(
     (row) => row.date >= first && row.date <= last && row.cents !== 0 && !row.details.some((detail) => detail.imported) && row.type !== transactionType.enum['starting balance'] && row.type !== transactionType.enum['balance adjustment']
   );
-  const matched = matchRows(bank, money);
+  // The bank may post what an earlier import added: its row then stands for that one.
+  const addedBefore = rows.filter((row) => (imported.get(row.externalId) ?? null) !== null);
+  const matched = matchRows(bank, [...money, ...addedBefore]);
   const matchOf = new Map(bank.flatMap((row) => (matched.get(row.id) ?? []).map((one) => [one, row] as const)));
   const added = money.filter((row) => !matchOf.has(row));
+  const replaced = addedBefore.filter((row) => matchOf.has(row)).flatMap((row) => imported.get(row.externalId) ?? []);
 
   if (!body.dry_run) {
-    await write(account.id, { recorded, matched, added, keepBalance: body.keep_balance }, userId);
-    if (added.length > 0) await recordNetWorth();
+    await write(account.id, { recorded, matched, added, replaced, keepBalance: body.keep_balance }, userId);
+    if (added.length > 0 || replaced.length > 0) await recordNetWorth();
     logger.info({ accountId: account.id, rows: rows.length, matched: matchOf.size, added: added.length, recorded: recorded.length }, 'Investment activity imported');
   }
 
@@ -168,7 +181,7 @@ export async function importActivity(body: ActivityImportBody, userId: number): 
       matched: matchOf.size,
       added: added.length,
       recorded: recorded.length,
-      skipped: rows.length - fresh.length,
+      skipped: rows.length - fresh.length - replaced.length,
     },
     added_amount: centsToNumber(addedCents),
     adjusted_amount: centsToNumber(body.keep_balance ? 0 - addedCents : 0),
@@ -180,14 +193,23 @@ interface Writes {
   recorded: readonly FileRow[];
   matched: ReadonlyMap<number, readonly FileRow[]>;
   added: readonly FileRow[];
+  /** The transactions an earlier import added that the bank has posted since. */
+  replaced: readonly number[];
   keepBalance: boolean;
 }
 
-async function write(accountId: number, { recorded, matched, added, keepBalance }: Writes, userId: number): Promise<void> {
+async function write(accountId: number, { recorded, matched, added, replaced, keepBalance }: Writes, userId: number): Promise<void> {
   const db = getDb();
+  if (replaced.length > 0) {
+    await lockTransactions((eb) => eb('id', 'in', [...replaced]), { forDelete: true });
+    await releaseOffsets(replaced);
+    await db.deleteFrom('transactions').where('id', 'in', [...replaced]).execute();
+  }
+  const offsetOf = new Map<string, number>();
   const detail = (row: FileRow, transactionId: number | null, cents: number | null) => ({
     account_id: accountId,
     transaction_id: transactionId,
+    offset_transaction_id: transactionId !== null && cents === null ? (offsetOf.get(row.date) ?? null) : null,
     source: row.source,
     investment: row.investment || null,
     shares: row.shareText,
@@ -216,25 +238,27 @@ async function write(accountId: number, { recorded, matched, added, keepBalance 
     const base = { account_id: accountId, status: transactionStatus.enum.cleared, review_status: transactionReviewStatus.enum.reviewed };
     const inserted = await db
       .insertInto('transactions')
-      .values(added.map((row) => ({ ...base, amount: centsToAmount(row.cents), type: typeOf(row.kind, row.cents), transaction_date: row.date, description: row.description || row.investment || row.kind, external_transaction_id: `activity:${row.externalId}` })))
+      .values(added.map((row) => ({ ...base, amount: centsToAmount(row.cents), type: typeOf(row.kind, row.cents), transaction_date: row.date, description: row.description || row.investment || row.kind, external_transaction_id: `${ADDED_PREFIX}${row.externalId}` })))
       .returning(['id'])
       .execute();
+    if (keepBalance) {
+      const byDay = new Map<string, number>();
+      for (const row of added) byDay.set(row.date, (byDay.get(row.date) ?? 0) + row.cents);
+      const days = [...byDay].filter(([, cents]) => cents !== 0);
+      if (days.length > 0) {
+        const merchantId = await balanceAdjustmentMerchantId();
+        const offsets = await db
+          .insertInto('transactions')
+          .values(days.map(([date, cents]) => ({ ...base, merchant_id: merchantId, amount: centsToAmount(-cents), type: transactionType.enum['balance adjustment'], transaction_date: date, description: 'Keeps the balance: imported activity already in it' })))
+          .returning(['id', 'transaction_date'])
+          .execute();
+        for (const offset of offsets) offsetOf.set(offset.transaction_date, offset.id);
+      }
+    }
     for (const [at, row] of added.entries()) {
       const { id } = present(inserted[at], 'a row for each insert');
       details.push(detail(row, id, null));
       kinds.push({ transaction_id: id, kind: row.kind, user_id: userId });
-    }
-    if (keepBalance) {
-      const byDay = new Map<string, FileRow[]>();
-      for (const row of added) byDay.set(row.date, [...(byDay.get(row.date) ?? []), row]);
-      const offsets = [...byDay].map(([date, rows]) => ({ date, cents: 0 - rows.reduce((sum, row) => sum + row.cents, 0), id: hash(rows.map((row) => row.externalId)) })).filter((offset) => offset.cents !== 0);
-      if (offsets.length > 0) {
-        const merchantId = await balanceAdjustmentMerchantId();
-        await db
-          .insertInto('transactions')
-          .values(offsets.map(({ date, cents, id }) => ({ ...base, merchant_id: merchantId, amount: centsToAmount(cents), type: transactionType.enum['balance adjustment'], transaction_date: date, description: 'Keeps the balance: imported activity already in it', external_transaction_id: `${ACTIVITY_OFFSET_PREFIX}${id}` })))
-          .execute();
-      }
     }
   }
   if (details.length > 0) await db.insertInto('investment_activity_details').values(details).execute();

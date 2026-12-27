@@ -30,6 +30,7 @@ import { getTransactionDetail, type TransactionDetail } from './list.js';
 import { writeCategoriesByHand } from './categories.js';
 import { annotationSubjectType, taggableType, transactionType } from '@nuggets/shared';
 import { setTagsByHand, tagManyByHand } from '../tags/TaggingService.js';
+import { giveSplitsTaxType } from '../dividends/taxTypes.js';
 import { billsPaidBy } from '../bills/BillService.js';
 import { runTagRuleQueue } from '../tagRules/queue.js';
 
@@ -350,9 +351,11 @@ export async function splitTransaction(
     .execute();
 
   const categories = new Map<number, number | null>();
+  const made: number[] = [];
   for (const [index, split] of splits.entries()) {
     const keptId = keptIds[index];
     const id = await writeSplit(parent, split, present(splitCents[index], "each split's cents"), keptId);
+    if (keptId === undefined) made.push(id);
     // Its tags, by hand, as listed: two of one report on a split are refused.
     if (split.tag_ids) {
       const tagIds = split.tag_ids as number[];
@@ -363,6 +366,7 @@ export async function splitTransaction(
     if (split.category_id !== undefined) categories.set(id, split.category_id);
   }
   await writeCategoriesByHand(categories, userId);
+  if (made.length > 0) await giveSplitsTaxType(parent.id, made);
 
   // The rules give the splits their tags and categories now (the triggers queued them), so
   // the answer says what they have; settling again before COMMIT finds nothing.

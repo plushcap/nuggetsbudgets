@@ -1085,6 +1085,7 @@ export interface InvestmentActivityDetails {
   external_id: string | null;
   id: Generated<number>;
   investment: string | null;
+  offset_transaction_id: number | null;
   record_date: string | null;
   record_kind: string | null;
   shares: Numeric | null;

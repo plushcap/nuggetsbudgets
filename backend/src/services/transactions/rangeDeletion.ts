@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import type { TransactionRangePreviewInput } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
+import { releaseOffsets } from '../activity/offsets.js';
 import { assertTransactionsOpen } from '../budgetPeriods/closedPeriods.js';
 import { errorCode } from '../../utils/errors.js';
 import { appToday } from '../../utils/appDate.js';
@@ -301,6 +302,7 @@ export async function deleteRange(
       }
 
       // Step 5: delete exactly that set, by its ids (a split's splits go with it).
+      await releaseOffsets(locked.ids);
       const deleteResult = await getDb()
         .deleteFrom('transactions')
         .where(sql<boolean>`id = ANY(${locked.ids}::int[])`)

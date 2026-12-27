@@ -14,7 +14,7 @@ Nuggets works out most types from the bank's wording each time it is asked, and 
 - **Activity type** (`kind`): what the row is. Each kind belongs to one group: money in, money out, earnings, costs or internal moves. The group follows from the kind, so you never choose it.
 - **Source**: which part of a retirement account the money is in, such as pre-tax, Roth, after-tax or employer match. Other accounts have none. A contribution whose source is an employer match is shown as Employer match.
 
-Neither changes an amount, the balance, the budget or the taxes. For taxes there is a separate tax type: see the `track-dividends` skill.
+Neither changes an amount, the balance or the budget. One thing reaches the taxes: calling a payment in a taxable account a dividend, or not one, changes the dividends the tax estimate counts. The rest of the taxes go by a separate tax type: see the `track-dividends` skill.
 
 ## Easily confused
 
@@ -47,7 +47,7 @@ In the app, Investments › Activity report › Import reads a Fidelity NetBenef
 2. Map each row to a `kind`, `source`, `investment`, signed `shares` and signed `amount`. Keep the provider's words in `description`. Look out for conversions and splits, which files often call transfers and dividends.
 3. `import_investment_activity` with `dryRun: true`. Show the user what is matched, what would be added, and `unmatched`: contributions the bank brought in that fit no row of the file.
 4. `keepBalance` stays true for an account whose balance follows the bank: the balance already holds this money, so each day gets an opposite adjustment. Set it false only for an account whose balance comes from its own transactions.
-5. Once the user says yes, send the same rows without `dryRun`. Sending them again adds nothing, as long as their text is the same.
+5. Once the user says yes, send the same rows without `dryRun`. Sending them again adds nothing, as long as their text is the same. Do it once the bank has posted what the file had first: those rows then match the bank's, instead of counting twice.
 6. Check it: the report's `shares`, by investment and source, should equal the provider's statement for `endDate`. If they don't, a row is missing or has the wrong sign.
 
 An import never moves a closed month's budget, because its rows are under no budget period.

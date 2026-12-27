@@ -134,7 +134,7 @@ export type ActivityReportRow = ActivityReport['rows'][number];
 // The import
 // ---------------------------------------------------------------------------
 
-export const ACTIVITY_IMPORT_MAX_ROWS = 1000;
+export const ACTIVITY_IMPORT_MAX_ROWS = 3000;
 
 export const activityImportRowSchema = z.object({
   date: calendarDay,
@@ -151,7 +151,9 @@ export type ActivityImportRow = z.output<typeof activityImportRowSchema>;
 /**
  * POST /api/investments/activity/import: an account's history from its provider's file. A row the
  * bank already brought in gives that transaction its details; another is added; one that moves no
- * money is only recorded. Sending the same rows again adds nothing.
+ * money is only recorded. Sending the same rows again adds nothing, but for a row
+ * added before that the bank has posted since: its transaction takes the added one's place. Rows
+ * alike are told apart by their number in one request, so a day's rows go in one.
  */
 export const activityImportSchema = z.object({
   account_uuid: z.uuid(),

@@ -45,7 +45,7 @@ const HelpPage: React.FC = () => (
       <SettingsSection
         id="activity-types"
         title="Activity type"
-        description="What a transaction in an investment account is. The activity report and the fees on the Costs page add them up. It changes no amount, balance, budget or tax."
+        description="What a transaction in an investment account is. The activity report and the fees on the Costs page add them up. It changes no amount, balance or budget. For taxes only one thing matters: calling a payment a dividend, or not one, changes the dividends the tax estimate counts."
       >
         <Text as="p" size="2">
           Nuggets works it out from the bank’s wording each time you look. When it is wrong or missing, edit the transaction and choose one; you can use your answer for every row of the account that says the same. A type’s group comes with it, so there is nothing else to choose. You can rename the types and add your own in{' '}

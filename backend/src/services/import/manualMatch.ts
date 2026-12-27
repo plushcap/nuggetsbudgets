@@ -3,8 +3,6 @@ import { sql, type RawBuilder, type SqlBool } from 'kysely';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { rowErrorFields } from '../../utils/logSafeErrors.js';
-import { prefixPattern } from '../../utils/likePattern.js';
-import { ACTIVITY_OFFSET_PREFIX } from '../activity/importActivity.js';
 import type { Savepoint } from './BudgetPeriodResolver.js';
 import { transactionStatus, transactionType } from '@nuggets/shared';
 
@@ -43,11 +41,11 @@ function isManualEntry(table: string): RawBuilder<SqlBool> {
     AND ${column('import_transaction_id')} IS NULL
     AND ${column('type')} IS DISTINCT FROM ${sql.lit(transactionType.enum['starting balance'])}
     AND ${column('parent_transaction_id')} IS NULL
-    AND ${column('external_transaction_id')} NOT LIKE ${prefixPattern(ACTIVITY_OFFSET_PREFIX)} IS NOT FALSE
-    -- A scalar subquery, not NOT EXISTS: as an anti-join, the planner put the feed inside a
+    -- Scalar subqueries, not NOT EXISTS: as an anti-join, the planner put the feed inside a
     -- nested loop when the table's statistics lagged a bulk load (29 s on 100,000 rows).
     AND (SELECT pair.account_id FROM transactions pair WHERE pair.id = ${column('transfer_transaction_id')})
-        IS DISTINCT FROM ${column('account_id')}`;
+        IS DISTINCT FROM ${column('account_id')}
+    AND (SELECT MIN(beside.id) FROM investment_activity_details beside WHERE beside.offset_transaction_id = ${column('id')}) IS NULL`;
 }
 
 /**

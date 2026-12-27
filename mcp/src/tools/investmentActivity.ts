@@ -10,7 +10,7 @@ const uuid = z.string().uuid();
 const typeName = activityTypeCreateSchema.shape.name;
 
 /** A provider's file names the investments, and a bank may have named the account. */
-const ACTIVITY_UNTRUSTED_FIELDS = ['description', 'investment', 'account_name'] as const;
+const ACTIVITY_UNTRUSTED_FIELDS = ['account_name'] as const;
 
 /** What a transaction's answer says of its activity (shared's transactionActivitySchema). */
 export const ACTIVITY_FIELDS =
@@ -114,7 +114,7 @@ export const INVESTMENT_ACTIVITY_TOOLS = defineTools({ untrustedFields: ACTIVITY
     title: 'Import an account’s activity',
     description:
       `Add an investment account’s history from its provider’s file, at most ${ACTIVITY_IMPORT_MAX_ROWS} rows a call. A row the bank already brought in is matched (same day or up to 5 days later, the same amount either way, or the sum of several rows of one day and kind) and gives that transaction its type, source, investment, shares and amount; another is added as a transaction under no budget period; an opening balance, a stock split, a realized gain or a 0 amount is only recorded. ` +
-      'Unless keepBalance is false, each day’s added rows get one opposite balance adjustment, so the balance stays the bank’s: right for an account whose balance follows the bank. Sending the same rows again skips them, so keep each row’s text the same between calls. ' +
+      'Unless keepBalance is false, each day’s added rows get one opposite balance adjustment, so the balance stays the bank’s: right for an account whose balance follows the bank. Sending the same rows again skips them, so keep each row’s text the same between calls; a row added before that the bank has posted since is matched to it, in the added one’s place. Send a longer file in calls that each have whole days: rows alike are told apart only within one. ' +
       'Call it with dryRun true first, show the user what it would match and add, and import only when they say so. Answers rows (result for each sent, in order: matched, with the bank’s transaction, added, recorded or skipped), counts, added_amount, adjusted_amount, and unmatched: the account’s contributions in the file’s days that fit no row.',
     inputSchema: {
       accountUuid: uuid,

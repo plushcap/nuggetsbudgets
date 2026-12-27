@@ -88,9 +88,13 @@ async function activityIn(dividends: readonly AccountDividends[], ids?: readonly
   }
 
   const paid = new Map<number, ActivityCandidate['dividend']>();
-  for (const { transactionId, purchaseId } of dividends.flatMap((found) => found.whateverTaxed().dividends)) {
-    paid.set(transactionId, 'dividend');
-    if (purchaseId !== null) paid.set(purchaseId, 'reinvestment');
+  for (const found of dividends.map((account) => account.whateverTaxed())) {
+    for (const { transactionId, purchaseId } of found.dividends) {
+      paid.set(transactionId, 'dividend');
+      if (purchaseId !== null) paid.set(purchaseId, 'reinvestment');
+    }
+    // What a gain or returned capital was reinvested in.
+    for (const purchaseId of found.otherPurchases) paid.set(purchaseId, 'reinvestment');
   }
   const wordings = await activityWordings(accountIds);
   return rows.map((row) => {

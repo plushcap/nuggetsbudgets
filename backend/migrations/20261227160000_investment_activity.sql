@@ -94,6 +94,7 @@ CREATE TABLE public.investment_activity_details (
     tenant_id integer DEFAULT public.current_tenant_id() NOT NULL,
     account_id integer NOT NULL,
     transaction_id integer,
+    offset_transaction_id integer,
     record_date date,
     record_kind text,
     source text,
@@ -114,10 +115,13 @@ CREATE TABLE public.investment_activity_details (
         REFERENCES public.accounts(tenant_id, id) ON DELETE CASCADE,
     CONSTRAINT investment_activity_details_transaction_id_fkey FOREIGN KEY (tenant_id, transaction_id)
         REFERENCES public.transactions(tenant_id, id) ON DELETE CASCADE,
+    CONSTRAINT investment_activity_details_offset_fkey FOREIGN KEY (tenant_id, offset_transaction_id)
+        REFERENCES public.transactions(tenant_id, id) ON DELETE SET NULL (offset_transaction_id),
     CONSTRAINT investment_activity_details_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT investment_activity_details_tenant_fk FOREIGN KEY (tenant_id) REFERENCES public.tenants(id)
 );
 CREATE INDEX idx_investment_activity_details_transaction ON public.investment_activity_details USING btree (tenant_id, transaction_id) WHERE (transaction_id IS NOT NULL);
+CREATE INDEX idx_investment_activity_details_offset ON public.investment_activity_details USING btree (tenant_id, offset_transaction_id) WHERE (offset_transaction_id IS NOT NULL);
 CREATE INDEX idx_investment_activity_details_user_id ON public.investment_activity_details USING btree (user_id);
 COMMENT ON TABLE public.investment_activity_details IS 'The source, investment, shares and counted amount of an investment row; one with no transaction moved no money.';
 
