@@ -48,11 +48,14 @@ The window and "Upload log.txt" say what came of each new or changed file:
                    contents aren't what its name says (a web page saved as .xls), or it is larger
                    than 5 MB. It is tried again only once the file changes.
    Left            it couldn't be sent now: Nuggets was down, the file was open, no account has
-                   that folder's name, or the folder is more than 5 deep.
+                   that folder's name, the folder is more than 5 deep, or Settings.txt ignores
+                   the folder it goes to in Nuggets.
                    Every run tries it again; the schedule does once an hour.
 A file that hasn't changed since the last run is skipped without asking Nuggets about it.
 Nuggets stores a picture smaller than it was, so for a picture that the script didn't send, "Already
-there" goes by the name alone, and says so.
+there" goes by the name alone, and says so. If yours is another picture, give it another name.
+Another kind of file of the same name and size is taken for the same file. In the rare case that it
+isn't, upload it on Nuggets' Documents page.
 
 Left alone:
    - a folder beside Script whose name isn't one of Nuggets' folders, and all that is in it
@@ -72,7 +75,8 @@ Settings
    - Approved account folders: folders in Accounts that match no account in Nuggets. Files in one
      you name there are uploaded to a folder of that name, linked to no account.
    - Ignored folders: not made here, and nothing in them is uploaded. It starts with Taxes\1099s,
-     Taxes\W2s and Taxes\Tax Returns. Write them that way, from the top.
+     Taxes\W2s and Taxes\Tax Returns. Write them that way, from the top, with the name a folder
+     has here or in Nuggets. One renamed in Nuggets later is still ignored; one moved there isn't.
    - Make account folders: yes also makes a folder here for each open account that has none in
      Nuggets yet.
 If a line can't be followed, or an ignored folder is neither here nor in Nuggets, nothing is
