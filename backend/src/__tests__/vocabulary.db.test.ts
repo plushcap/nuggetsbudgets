@@ -91,6 +91,7 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'w2_lines.w2_lines_state_local_fields_check': 'the columns a line of boxes 15-20 has, and no others',
   'conversation_messages.conversation_messages_author_check': 'the columns each kind of author has, and no others',
   'conversation_message_links.conversation_message_links_record_check': 'the column each kind of record is in, and no others',
+  'agent_run_items.agent_run_items_record_check': 'the column each kind of record is in, and no others',
 };
 
 /** Add a list to a column's lists: a column can be checked twice, and every check must match. */

@@ -5,7 +5,7 @@ import { Theme } from '@radix-ui/themes';
 import { useLocation } from 'react-router-dom';
 import { renderWithProviders } from '../../../test/renderWithProviders';
 import { mockApi } from '../../../test/apiServer';
-import { chatMessage, conversation, conversationList, emptyChat } from '../../../test/fixtures';
+import { agentRun, agentRunList, chatMessage, conversation, conversationList, emptyChat } from '../../../test/fixtures';
 import RecordChats, { RecordChatBanner } from '../RecordChats';
 
 vi.mock('../../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { uuid: 'josh' }, activeTenant: { uuid: 'home' } }) }));
@@ -42,6 +42,14 @@ describe('a record’s conversations', () => {
     // The banner and the card share one request.
     expect(api.calls('GET /conversations')).toHaveLength(1);
     expect(Object.fromEntries(api.calls('GET /conversations')[0]?.query ?? [])).toMatchObject({ view: 'all', record_type: 'transaction', record_uuid: TX });
+  });
+
+  it('names the runs that worked on the record, and links to each', async () => {
+    const run = agentRun({ uuid: '0190a000-0106-7000-8000-000000000001', title: 'Daily run', created_at: '2020-03-04T12:00:00.000Z' });
+    const api = show({ 'GET /agent-runs': agentRunList([run]) });
+    expect(await screen.findByRole('link', { name: 'Daily run, Mar 4, 2020' })).toHaveAttribute('href', `/agent-chat?tab=activity&run=${run.uuid}`);
+    expect(screen.getByRole('list', { name: 'Agent runs' })).toHaveTextContent('Receipts, Sam Doe’s agent');
+    expect(Object.fromEntries(api.calls('GET /agent-runs')[0]?.query ?? [])).toMatchObject({ record_type: 'transaction', record_uuid: TX });
   });
 
   it('starts one about the record, and opens it', async () => {

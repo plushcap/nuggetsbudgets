@@ -21,6 +21,8 @@ import {
   answerProblem,
   attachmentResponseSchema,
   authMeResponseSchema,
+  agentRunDetailSchema,
+  agentRunListResponseSchema,
   chatMessageSchema,
   conversationDetailSchema,
   conversationListResponseSchema,
@@ -927,6 +929,7 @@ export const chatMessage = (overrides: Partial<ChatMessageWire> & { seq: number;
 export const conversation = (overrides: Partial<ConversationWire> & { uuid: string; messages: ChatMessageWire[] }): ConversationWire =>
   checked(conversationDetailSchema, `conversation ${overrides.uuid}`, {
     topic: null,
+    run: null,
     last_seq: overrides.messages.length,
     last_activity_at: STAMP,
     created_at: STAMP,
@@ -944,6 +947,51 @@ export const conversationList = (conversations: ConversationWire[], total = conv
       ...rest,
       first_message: messages[0] as ChatMessageWire,
       reply_count: messages.length - 1,
+    })),
+    total,
+  });
+
+export type AgentRunWire = z.input<typeof agentRunDetailSchema>;
+export type AgentRunItemWire = AgentRunWire['items'][number];
+
+/** A record a run worked on: a transaction filed under a budget item, still there, unless overridden. */
+export const agentRunItem = (overrides: Partial<AgentRunItemWire> & { uuid: string; label: string }): AgentRunItemWire => ({
+  type: 'transaction',
+  record_uuid: overrides.uuid,
+  date: '2026-11-13',
+  amount: '-26.10',
+  filed_under: 'Groceries',
+  moved: false,
+  now_under: null,
+  note: null,
+  ...overrides,
+});
+
+/** One run of an agent, with nothing listed or asked unless overridden. */
+export const agentRun = (overrides: Partial<AgentRunWire> & { uuid: string; title: string }): AgentRunWire =>
+  checked(agentRunDetailSchema, `agent run ${overrides.title}`, {
+    created_at: STAMP,
+    agent: chatAgent(),
+    summary: 'Filed 3 transactions.',
+    left_alone: null,
+    worth_knowing: null,
+    items: [],
+    questions: [],
+    discussions: [],
+    ...overrides,
+  });
+
+/** GET /agent-runs: those runs as the list has them. */
+export const agentRunList = (runs: AgentRunWire[], total = runs.length) =>
+  checked(agentRunListResponseSchema, 'agent run list', {
+    runs: runs.map(({ uuid, title, created_at, agent: ranBy, summary, items, questions }) => ({
+      uuid,
+      title,
+      created_at,
+      agent: ranBy,
+      summary,
+      record_count: items.length,
+      open_questions: questions.filter((question) => question.closed_at === null).length,
     })),
     total,
   });
@@ -968,6 +1016,7 @@ export const UPLOADS_TO_TOP = { folder_uuid: null, new_folder_name: null };
 export const emptyChat = {
   'GET /conversations': conversationList([]),
   'GET /conversations/people': { people: [], agents: [] },
+  'GET /agent-runs': agentRunList([]),
 };
 
 // --- the household reports (GET /api/reports/…) -------------------------------

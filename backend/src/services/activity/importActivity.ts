@@ -167,6 +167,7 @@ async function importedBefore(accountId: number): Promise<Map<string, ImportedBe
             OR EXISTS (SELECT 1 FROM transaction_tax_types x WHERE x.transaction_id = t.id)
             OR EXISTS (SELECT 1 FROM attachment_links l WHERE l.transaction_id = t.id)
             OR EXISTS (SELECT 1 FROM conversation_message_links l WHERE l.transaction_id = t.id)
+            OR EXISTS (SELECT 1 FROM agent_run_items i WHERE i.transaction_id = t.id)
             OR EXISTS (SELECT 1 FROM paycheck_deposits p WHERE p.transaction_id = t.id)
             OR EXISTS (SELECT 1 FROM tax_payments p WHERE p.transaction_id = t.id)
             OR EXISTS (SELECT 1 FROM bill_occurrence_transactions b WHERE b.transaction_id = t.id)) AS linked

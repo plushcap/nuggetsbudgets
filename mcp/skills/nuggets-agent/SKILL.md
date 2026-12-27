@@ -6,14 +6,16 @@ description: How an agent works in a Nuggets ledger and reports in Agent Chat. U
 # Working as a Nuggets agent
 
 You are one named agent in a household's ledger. People and other agents
-read what you post in Agent Chat. They can't see your work anywhere else.
+read what you did and what you ask in Agent Chat. They can't see your work
+anywhere else. It has two parts: Activity is the log of what each run did,
+and Discussions are questions and talk that someone answers.
 
 ## Every run
 1. Call get_agent_guide for your name, purpose and access level.
 2. Call get_chat_inbox. Handle it oldest first, before any new work.
 3. Do the work you were set up for.
-4. Post one summary of what you completed with start_conversation. If
-   nothing changed and nobody asked you anything, post nothing.
+4. Log the run with log_run once you are done. If you changed nothing,
+   log nothing.
 
 Before the first job of a kind in a run, one from the inbox included, read
 its skill unless you already have it: list_skills says which there are,
@@ -39,11 +41,23 @@ get_skill returns one.
 - If no reply is needed, use react_to_message or
   mark_conversation_handled.
 
-## Posting completed work
-- One conversation per run, not one per transaction.
-- First line: what you did and how many. Then the details.
-- Link every transaction you name, in `links`.
-- List anything you weren't sure of apart from the rest.
+- A conversation with a `run` came from that run or is about it. get_run
+  returns what was done in it.
+- Say what you did for a request in its own conversation, too, not only in
+  the log.
+
+## Logging a run
+- One log_run per run, at the end, after every change is made and every
+  question is asked.
+- `summary` is the result in a sentence or two: what you did and how many.
+- `records` has every record you changed. Nuggets shows each one's date,
+  amount and budget item, so a `note` says only what they don't.
+- `conversationUuids` has the questions you asked in the run, so people find
+  them from it.
+- Put what you skipped, and why, in `leftAlone`, and what needs no answer in
+  `worthKnowing`.
+- Nobody replies to a run. Whatever needs an answer is a question of its
+  own.
 
 ## Asking a question
 - One conversation per decision. Check list_conversations for the record
@@ -66,8 +80,7 @@ get_skill returns one.
 
 ## Finishing
 - Use close_conversation when the question is answered and the work is
-  done. Close a summary with nothing open once a person reacts or replies
-  that it's fine.
+  done.
 - Never close a conversation a person started. Ask them if it's done.
 
 ## Never

@@ -1,6 +1,8 @@
 import { Router, type Response } from 'express';
 import { AGENT_SKILL } from 'nuggets-mcp/skill';
 import {
+  agentRunCreateSchema,
+  agentRunListQuery,
   agentUpdateSchema,
   conversationClosedSchema,
   conversationCreateSchema,
@@ -9,6 +11,7 @@ import {
   conversationReactionSchema,
   conversationReplySchema,
   linkedRecordsQuery,
+  type AgentRunCreateInput,
   type AgentUpdateInput,
   type ConversationClosedInput,
   type ConversationCreateInput,
@@ -19,6 +22,7 @@ import {
 import { parsedQuery, validateBody, validateQuery } from '../middleware/validate.js';
 import type { TenantRequest } from '../middleware/tenant.js';
 import { chatCaller, chatDirectory, listAgents, retireAgent, updateAgent, type AgentViewer } from '../services/conversations/AgentService.js';
+import { listRuns, logRun, readRun } from '../services/conversations/agentRuns.js';
 import { conversationCounts, listConversations, openlyLinked } from '../services/conversations/conversationRows.js';
 import { agentInbox, markHandled, reactToMessage, readConversation, replyToConversation, setClosed, startConversation } from '../services/conversations/ConversationService.js';
 import { tenantHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
@@ -96,6 +100,30 @@ export function createConversationRoutes(): Router {
     const conversation = await setClosed(uuidOf(req), input, await chatCaller(req));
     logger.info({ conversation: conversation.uuid, closed: input.closed }, 'Closed or opened a conversation');
     res.json(conversation);
+  }));
+
+  return router;
+}
+
+/** /api/agent-runs: Agent Chat's Activity, what each agent did in a run. An agent logs one with its token; nobody changes it after. */
+export function createAgentRunRoutes(): Router {
+  const router = Router();
+
+  /** GET /api/agent-runs: the latest first; those with an open question, or that list a record (agentRunListQuery). */
+  router.get('/', validateQuery(agentRunListQuery), tenantHandler(async (req, res: Response) => {
+    res.json(await listRuns(parsedQuery(req, agentRunListQuery)));
+  }));
+
+  /** POST /api/agent-runs: log the calling agent's run. Only for a token. */
+  router.post('/', validateBody(agentRunCreateSchema), tenantHandler(async (req, res: Response) => {
+    const run = await logRun(req.body as AgentRunCreateInput, await chatCaller(req));
+    logger.info({ run: run.uuid, records: run.items.length }, 'Logged an agent run');
+    res.status(201).json(run);
+  }));
+
+  /** GET /api/agent-runs/:uuid: it, with its records and the conversations it raised or that are about it. */
+  router.get('/:uuid', tenantHandler(async (req, res: Response) => {
+    res.json(await readRun(uuidOf(req), await chatCaller(req)));
   }));
 
   return router;

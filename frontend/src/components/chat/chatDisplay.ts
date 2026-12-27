@@ -4,17 +4,29 @@ import {
   mentionSpans,
   recordOfUrl,
   urlSpans,
+  type AgentRunItem,
   type ChatLink,
   type ChatMessage,
   type ChatParty,
+  type ChatRun,
   type ConversationSummary,
 } from '@nuggets/shared';
-import { shortInstant } from '../../utils/dateUtils';
+import { relativeDay, shortDay, shortInstant, shortTime } from '../../utils/dateUtils';
 
 /** How Agent Chat words and addresses things. */
 
 /** The page's address with a conversation open. */
 export const conversationPath = (uuid: string): string => `/agent-chat?chat=${uuid}`;
+
+/** The page's tabs; the first is its plain address. */
+export const CHAT_TABS = [
+  { value: 'discussions', label: 'Discussions' },
+  { value: 'activity', label: 'Activity' },
+] as const;
+export type ChatTab = (typeof CHAT_TABS)[number]['value'];
+
+/** The Activity tab's address with an agent's run open. */
+export const runPath = (uuid: string): string => `/agent-chat?tab=activity&run=${uuid}`;
 
 /** Whose an agent is: "on behalf of Josh Kay"; null for anyone else. */
 export const onBehalfOf = (party: ChatParty): string | null => (party.type === 'agent' && party.on_behalf_of ? `on behalf of ${party.on_behalf_of}` : null);
@@ -26,7 +38,22 @@ export const ownersAgent = (owner: string | null): string => (owner ? `${owner}â
 export const KIND_LABELS: Record<string, string | undefined> = { question: 'Question', summary: 'Summary', heads_up: 'Heads up' };
 
 /** When a message was sent: "9:41 AM" today, then with the day ("Yesterday 9:41 AM", "Dec 3, 9:41 AM"). */
-export const messageTime = (instant: string): string => shortInstant(instant).replace(/^Today /, '');
+export const messageTime = (instant: string): string => (relativeDay(instant) === 'Today' ? shortTime(instant) : shortInstant(instant));
+
+/** A day, as a heading over it says it: "Today", "Yesterday", "Friday, Dec 25", with the year only when it isn't this one. */
+export const dayHeading = (instant: string): string => relativeDay(instant) ?? shortDay(instant, { weekday: 'long' });
+
+/** An agent's run in one line: "Daily classification, Dec 25". */
+export const runName = ({ title, created_at: at }: ChatRun): string => `${title}, ${shortDay(at)}`;
+
+/** Who ran it: "Penny, Sam Doeâ€™s agent". */
+export const runBy = ({ name, on_behalf_of: owner }: ChatParty): string => (owner ? `${name}, ${ownersAgent(owner)}` : name);
+
+/** Where a transaction a run filed is now, when that is elsewhere. */
+export const movedWords = ({ moved, now_under: now }: AgentRunItem): string | null => (!moved ? null : now === null ? 'In no budget item now' : `Now in ${now}`);
+
+/** A record a run lists, as a message's link: where it opens, and what an address of it in the run's text reads as. */
+export const itemLink = (item: AgentRunItem): ChatLink => ({ type: item.type, uuid: item.record_uuid, label: item.label });
 
 /** The whole day and time, for a tooltip. */
 export const messageMoment = (instant: string): string => new Date(instant).toLocaleString();
@@ -88,7 +115,7 @@ export function textParts(body: string, mentions: ChatMessage['mentions'], links
 export const linkHref = (link: ChatLink): string | null => (link.uuid === null ? null : chatRecordPath(link.type, link.uuid));
 
 /** A message in one run of plain words, as a row or a banner shows it: a linked record by its name. */
-export const plainText = (message: ChatMessage): string =>
+export const plainText = (message: Pick<ChatMessage, 'body' | 'mentions' | 'links'>): string =>
   textParts(message.body, message.mentions, message.links)
     .map((part) => part.text)
     .join('');

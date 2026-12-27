@@ -26,7 +26,7 @@ import { linkColumn, linkTable, linkedUuid, recordOf } from './chatRecords.js';
 /** Reading conversations: the list, one with its messages, and the counts. Writing them is ConversationService. */
 
 /** The columns that name an author, a reactor or someone named: a person (`u`) or an agent (`a`, of `o`). */
-interface PartyRow {
+export interface PartyRow {
   user_uuid: string | null;
   user_name: string | null;
   agent_uuid: string | null;
@@ -34,20 +34,27 @@ interface PartyRow {
   agent_icon: string | null;
   agent_owner: string | null;
 }
-const PARTY = sql`
+export const PARTY = sql`
   u.uuid AS user_uuid, CASE WHEN u.id IS NOT NULL THEN ${personName('u')} END AS user_name,
   a.uuid AS agent_uuid, a.name AS agent_name, a.icon AS agent_icon,
   CASE WHEN o.id IS NOT NULL THEN ${personName('o')} END AS agent_owner`;
 
-/** The joins PARTY reads, for a row whose person and agent are these columns. */
-const partyJoins = (userId: string, agentId: string) => sql`
-  LEFT JOIN users u ON u.id = ${sql.ref(userId)} LEFT JOIN agents a ON a.id = ${sql.ref(agentId)} LEFT JOIN users o ON o.id = a.user_id`;
+/** The joins PARTY reads, for a row whose person and agent are these columns; `userId` null where it is always an agent. */
+export const partyJoins = (userId: string | null, agentId: string) => sql`
+  LEFT JOIN users u ON u.id = ${userId === null ? sql`NULL::int` : sql.ref(userId)} LEFT JOIN agents a ON a.id = ${sql.ref(agentId)} LEFT JOIN users o ON o.id = a.user_id`;
 
 const personParty = (uuid: string | null, name: string): ChatParty => ({ type: 'person', uuid, name, icon: null, on_behalf_of: null });
 
 function partyOf(row: PartyRow): ChatParty | null {
   if (row.agent_uuid !== null) return { type: 'agent', uuid: row.agent_uuid, name: row.agent_name ?? 'Agent', icon: row.agent_icon, on_behalf_of: row.agent_owner };
   return row.user_uuid === null ? null : personParty(row.user_uuid, row.user_name ?? 'Member');
+}
+
+/** Who wrote something: the name they had then stays when they are gone, and an agent acted for who it did then (`behalf`). */
+export function writtenBy(row: PartyRow, type: ChatParty['type'], nameThen: string, behalf: string | null): ChatParty {
+  const party = partyOf(row);
+  if (party === null) return { type, uuid: null, name: nameThen, icon: null, on_behalf_of: behalf };
+  return { ...party, on_behalf_of: party.type === 'agent' ? behalf : null };
 }
 
 /** Whether a row's person or agent is the caller. */
@@ -93,17 +100,11 @@ export async function messagesById(ids: readonly number[], caller: ChatCaller): 
 
   const byId = new Map<number, ChatMessage>();
   for (const row of messages) {
-    const party = partyOf(row);
-    // The name someone wrote under stays when they are gone, and an agent acted for who it did then.
-    const author: ChatParty =
-      party === null
-        ? { type: row.author_kind, uuid: null, name: row.author_name, icon: null, on_behalf_of: row.behalf }
-        : { ...party, on_behalf_of: party.type === 'agent' ? row.behalf : null };
     byId.set(row.id, {
       uuid: row.uuid,
       seq: row.seq,
       kind: row.kind,
-      author,
+      author: writtenBy(row, row.author_kind, row.author_name, row.behalf),
       typed_by_member: row.typed_by_member,
       mine: isCaller(caller, row),
       body: row.body,
@@ -147,6 +148,10 @@ export const waitsOn = (caller: ChatCaller) => {
   return caller.kind === 'agent' ? sql<SqlBool>`(${waits} AND NOT ${paused})` : sql<SqlBool>`(${waits} OR (${paused} AND c.closed_at IS NULL))`;
 };
 
+/** That agent run `r` raised conversation `c`: its own agent started it. Any other conversation of a run is about it. */
+export const raised = sql<SqlBool>`EXISTS (
+  SELECT 1 FROM conversation_messages m WHERE m.conversation_id = c.id AND m.seq = 1 AND m.agent_id = r.agent_id AND m.kind <> 'summary')`;
+
 type ConversationFields = Omit<ConversationDetail, 'messages'>;
 
 /** What the answers say of the conversations `ids` besides their messages, keyed by id. */
@@ -154,10 +159,13 @@ export async function conversationFields(ids: readonly number[], caller: ChatCal
   if (ids.length === 0) return new Map();
   const wanted = [...ids];
   const { rows } = await sql<
-    PartyRow & { id: number; uuid: string; topic: string | null; last_seq: number; last_activity_at: Date; created_at: Date; closed_at: Date | null; waiting_on_me: boolean; paused: boolean }
+    PartyRow & { id: number; uuid: string; topic: string | null; last_seq: number; last_activity_at: Date; created_at: Date; closed_at: Date | null; waiting_on_me: boolean; paused: boolean;
+      run_uuid: string | null; run_title: string | null; run_created_at: Date | null; run_raised: boolean;
+    }
   >`
-    SELECT c.id, c.uuid, c.topic, c.last_seq, c.last_activity_at, c.created_at, c.closed_at, ${waitsOn(caller)} AS waiting_on_me, ${paused} AS paused, ${PARTY}
-      FROM conversations c ${partyJoins('c.closed_by_user_id', 'c.closed_by_agent_id')}
+    SELECT c.id, c.uuid, c.topic, c.last_seq, c.last_activity_at, c.created_at, c.closed_at, ${waitsOn(caller)} AS waiting_on_me, ${paused} AS paused,
+           r.uuid AS run_uuid, r.title AS run_title, r.created_at AS run_created_at, ${raised} AS run_raised, ${PARTY}
+      FROM conversations c LEFT JOIN agent_runs r ON r.id = c.agent_run_id ${partyJoins('c.closed_by_user_id', 'c.closed_by_agent_id')}
      WHERE c.id = ANY (${wanted}::int[])`.execute(getDb());
   const { rows: waits } = await sql<PartyRow & { conversation_id: number; reason: string; created_at: Date; here: boolean }>`
     SELECT w.conversation_id, w.reason, w.created_at, w.agent_id IS NOT NULL OR ${onSomeoneHere} AS here, ${PARTY}
@@ -182,6 +190,10 @@ export async function conversationFields(ids: readonly number[], caller: ChatCal
     byId.set(row.id, {
       uuid: row.uuid,
       topic: row.topic,
+      run:
+        row.run_uuid !== null && row.run_title !== null && row.run_created_at !== null
+          ? { uuid: row.run_uuid, title: row.run_title, created_at: row.run_created_at.toISOString(), raised: row.run_raised }
+          : null,
       last_seq: row.last_seq,
       last_activity_at: row.last_activity_at.toISOString(),
       created_at: row.created_at.toISOString(),
@@ -203,6 +215,25 @@ export async function conversationCounts(caller: ChatCaller): Promise<Conversati
     .select([sql<number>`(count(*) FILTER (WHERE c.closed_at IS NULL))::int`.as('open'), sql<number>`(count(*) FILTER (WHERE ${waitsOn(caller)}))::int`.as('waiting')])
     .executeTakeFirstOrThrow();
   return row;
+}
+
+/** The conversations `ids`, in that order, each with its first message. */
+export async function conversationSummaries(ids: readonly number[], caller: ChatCaller): Promise<ConversationSummary[]> {
+  if (ids.length === 0) return [];
+  const fields = await conversationFields(ids, caller);
+  const { rows: starts } = await sql<{ conversation_id: number; first_id: number; count: number }>`
+    SELECT conversation_id, (array_agg(id ORDER BY seq))[1] AS first_id, count(*)::int AS count
+      FROM conversation_messages WHERE conversation_id = ANY (${[...ids]}::int[]) GROUP BY 1`.execute(getDb());
+  const firsts = await messagesById(starts.map((row) => row.first_id), caller);
+  const startOf = new Map(starts.map((row) => [row.conversation_id, row]));
+  return ids.map((id) => {
+    const start = present(startOf.get(id), 'a conversation’s first message');
+    return {
+      ...present(fields.get(id), 'a conversation'),
+      first_message: present(firsts.get(start.first_id), 'a conversation’s first message'),
+      reply_count: start.count - 1,
+    };
+  });
 }
 
 /** The conversations of a view, latest first, a page of them, and how many there are. */
@@ -246,26 +277,7 @@ export async function listConversations(query: ConversationListQuery, caller: Ch
     .limit(query.limit)
     .offset((query.page - 1) * query.limit)
     .execute();
-  const ids = page.map((row) => row.id);
-  if (ids.length === 0) return { conversations: [], total };
-
-  const fields = await conversationFields(ids, caller);
-  const { rows: starts } = await sql<{ conversation_id: number; first_id: number; count: number }>`
-    SELECT conversation_id, (array_agg(id ORDER BY seq))[1] AS first_id, count(*)::int AS count
-      FROM conversation_messages WHERE conversation_id = ANY (${ids}::int[]) GROUP BY 1`.execute(db);
-  const firsts = await messagesById(starts.map((row) => row.first_id), caller);
-  const startOf = new Map(starts.map((row) => [row.conversation_id, row]));
-  return {
-    total,
-    conversations: ids.map((id): ConversationSummary => {
-      const start = present(startOf.get(id), 'a conversation’s first message');
-      return {
-        ...present(fields.get(id), 'a conversation'),
-        first_message: present(firsts.get(start.first_id), 'a conversation’s first message'),
-        reply_count: start.count - 1,
-      };
-    }),
-  };
+  return { total, conversations: await conversationSummaries(page.map((row) => row.id), caller) };
 }
 
 /** The most records one answer marks: those of the latest conversations. */

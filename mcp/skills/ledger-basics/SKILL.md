@@ -92,4 +92,4 @@ If the ledger has a tag for agent changes (look in `list_tags` for a name such a
 
 ## Finish
 
-Read back what you changed. Report what you did, what you left alone and why, and anything that needs a person. With nobody present, post that as one summary in Agent Chat (`start_conversation` with `kind: "summary"`), and only if something changed.
+Read back what you changed. Report what you did, what you left alone and why, and anything that needs a person. With nobody present, log it once with `log_run`, and only if something changed; ask what needs a person with `start_conversation` first.

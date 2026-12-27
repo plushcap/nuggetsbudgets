@@ -89,4 +89,4 @@ An answer about one transaction settles that one. Don't apply it to others unles
 
 ## 8. Report
 
-Give the counts, then list what you filed by budget item, what you split, what you flagged with the question for each, and what you left alone and why.
+Give the counts, then list what you filed by budget item, what you split, what you flagged with the question for each, and what you left alone and why. With nobody present, that is the run you log with `log_run`: the counts in `summary`, every transaction you filed or split in `records`, and the questions in `conversationUuids`.

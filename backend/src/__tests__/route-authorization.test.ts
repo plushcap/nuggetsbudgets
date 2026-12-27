@@ -202,6 +202,7 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['GET /api/tenants/current/users', 'member'], // the people who can open the active ledger (was GET /api/users)
   ['* /api/transactions/*', 'member'],
   ['* /api/conversations/*', 'member'], // Agent Chat: every member sees every conversation
+  ['* /api/agent-runs/*', 'member'], // Agent Chat's Activity: an agent logs a run, checked in the service
   ['* /api/agents/*', 'member'], // whose an agent is, or a ledger admin, checked in the service
   ['* /api/transfer/*', 'member'],
   ['* /api/budgets/*', 'member'],
