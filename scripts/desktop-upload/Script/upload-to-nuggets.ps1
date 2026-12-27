@@ -62,7 +62,7 @@ $Utf8 = New-Object System.Text.UTF8Encoding($false)
 
 # Stop what is being done, as one of: SignIn (the address or the token), Unreachable, Refused
 # (this file or folder won't be taken), Later (this file waits for the next run), Settings
-# (Settings.txt can't be read).
+# (Settings.txt can't be followed, or this folder needs a person's yes).
 function Stop-As([string]$Kind, [string]$Message) {
     $problem = New-Object System.Exception($Message)
     $problem.Data['Kind'] = $Kind
@@ -83,16 +83,18 @@ function Write-Log([string]$Text) {
 function Write-Result([string]$What, [string]$Path, [string]$Note, [ConsoleColor]$Colour) {
     Write-Host ('  {0,-14}' -f $What) -ForegroundColor $Colour -NoNewline
     Write-Host $Path -NoNewline
-    if ($Note) { Write-Host "  ($Note)" -ForegroundColor DarkGray } else { Write-Host '' }
-    $line = '{0,-14} {1}' -f $What, $Path
-    if ($Note) { $line += "  ($Note)" }
-    Write-Log $line
+    $suffix = ''
+    if ($Note) { $suffix = "  ($Note)" }
+    Write-Host $suffix -ForegroundColor DarkGray
+    Write-Log ('{0,-14} {1}{2}' -f $What, $Path, $suffix)
 }
 
 function Save-Json([string]$Path, $Value) { Save-Text $Path (ConvertTo-Json -InputObject $Value -Depth 5) }
 
-# Written whole or not at all: beside the file first, then over it.
+# Written whole or not at all: beside the file first, then over it. A preview saves nothing but the
+# address and the token it asked for.
 function Save-Text([string]$Path, [string]$Text) {
+    if ($Preview -and $Path -ne $SettingsFile) { return }
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $Path))
     $temporary = "$Path.new"
     [IO.File]::WriteAllText($temporary, $Text, $Utf8)
@@ -152,7 +154,7 @@ Make account folders = no
 
 # "Taxes/W2s/" and "taxes\W2s" are one folder: /Taxes/W2s, compared without regard to case.
 function ConvertTo-FolderPath([string]$Path) {
-    (@($Path -split '[\\/]' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) | ForEach-Object { "/$_" }) -join ''
+    @($Path -split '[\\/]' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | ForEach-Object { "/$_" }) -join ''
 }
 
 # What Settings.txt says. A line it can't follow stops the run: a folder meant to be ignored
@@ -161,7 +163,7 @@ function Read-Choices {
     $choices = @{ Approved = @(); Ignored = @(); AccountFolders = $false }
     $text = $DefaultChoices
     if ([IO.File]::Exists($ChoicesFile)) { $text = Read-Saved $ChoicesFile }
-    elseif (-not $Preview) { try { Save-Text $ChoicesFile ($DefaultChoices -replace '\r?\n', "`r`n") } catch { Write-Verbose $_.Exception.Message } }
+    else { try { Save-Text $ChoicesFile ($DefaultChoices -replace '\r?\n', "`r`n") } catch { Write-Verbose $_.Exception.Message } }
     $section = ''
     foreach ($line in ($text -split '\r?\n')) {
         $line = $line.Trim()
@@ -285,9 +287,7 @@ function Read-SignIn($Saved, [string]$Why) {
 # --- The API --------------------------------------------------------------------
 
 $script:Api = $null
-$script:LeftAlone = @()
 $script:IgnoredCount = 0
-$script:Choices = $null
 
 function Connect-Nuggets($Settings) {
     if ($script:Api) { $script:Api.Dispose() }
@@ -296,6 +296,10 @@ function Connect-Nuggets($Settings) {
     $script:Api = New-Object Net.Http.HttpClient($handler) -Property @{ BaseAddress = [Uri]$Settings.Address; Timeout = [TimeSpan]::FromMinutes(5) }
     $script:Api.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', (Get-PlainText $Settings.Token))
     # Read again from the Nuggets this is now.
+    Clear-Library
+}
+
+function Clear-Library {
     $script:Library = $null
     $script:Documents = $null
 }
@@ -364,7 +368,7 @@ function Get-Field($Object, [string]$Name) {
 function Get-Answer([string]$Method, [string]$Path, [string]$Json) {
     if ($Preview -and $Method -ne 'GET') { throw 'A preview tried to change something in Nuggets.' }
     $answer = Invoke-Api $Method $Path $Json
-    if ($answer.Status -in 404, 409) { $script:Library = $null; $script:Documents = $null; Stop-As Later $answer.Reason }
+    if ($answer.Status -in 404, 409) { Clear-Library; Stop-As Later $answer.Reason }
     if ($answer.Status -ge 400) { Stop-As Refused $answer.Reason }
     $answer.Body
 }
@@ -410,7 +414,7 @@ function Get-Library {
     if ($script:Library) { return $script:Library }
     $folders = New-Object Collections.ArrayList
     foreach ($folder in (Get-Answer GET '/api/documents/folders').folders) { [void]$folders.Add($folder) }
-    $library = @{ Folders = $folders; Accounts = @((Get-Answer GET '/api/accounts?include_hidden=true&exclude_closed=false').accounts); AccountOf = @{}; Ambiguous = @{} }
+    $library = @{ Folders = $folders; Accounts = @((Get-Answer GET '/api/accounts?include_hidden=true&exclude_closed=false').accounts); AccountOf = @{}; Ambiguous = @{}; Resolved = @{} }
     # Kept from run to run, so a folder or an account renamed in Nuggets is still found: which folder
     # each folder of $Root was made for ("/Receipts"), and whose account a folder is (its uuid).
     $library.Places = Read-Map $PlacesFile
@@ -447,16 +451,16 @@ function Find-AccountFolders($Library) {
     foreach ($folder in $own) {
         $named = @(Find-Account $Library (ConvertTo-WindowsName $folder.name))
         $was = $Library.AccountOf[$folder.uuid]
-        # Another account has the name now: whose folder it is, is for a person to say.
-        if ($was -and $named.Count -eq 1 -and $named[0].uuid -ne $was.uuid) { $Library.Ambiguous[$folder.uuid] = $true }
-        if ($was -and $named.Count -le 1) { continue }
-        if ($named.Count -eq 1) { $Library.AccountOf[$folder.uuid] = $named[0] }
-        elseif ($named.Count) { $Library.Ambiguous[$folder.uuid] = $true }
+        # Named for more than one, or it was one account's and another has the name now: whose folder it
+        # is, is for a person to say.
+        if ($named.Count -gt 1 -or ($named.Count -and $was -and $named[0].uuid -ne $was.uuid)) { $Library.Ambiguous[$folder.uuid] = $true }
+        elseif ($named.Count) { $Library.AccountOf[$folder.uuid] = $named[0] }
     }
     $unnamed = @($own | Where-Object { -not $Library.AccountOf.ContainsKey($_.uuid) -and -not $Library.Ambiguous.ContainsKey($_.uuid) })
     if (-not $unnamed.Count) { return }
     $owners = @{}
     foreach ($document in (Get-Documents).ByUuid.Values) {
+        if (-not @($document.links | Where-Object { $_.kind -eq 'account' }).Count) { continue }
         $at = Get-Folder $Library $document.folder_uuid
         while ($at -and $at.parent_uuid -ne $Library.AccountsFolder) { $at = Get-Folder $Library $at.parent_uuid }
         if (-not $at) { continue }
@@ -474,7 +478,17 @@ function Find-AccountFolders($Library) {
 }
 
 function Get-Folder($Library, $Uuid) {
-    if ($Uuid) { $Library.Folders | Where-Object { $_.uuid -eq $Uuid } | Select-Object -First 1 }
+    if ($Uuid) { foreach ($folder in $Library.Folders) { if ($folder.uuid -eq $Uuid) { return $folder } } }
+}
+
+# The folders in $ParentUuid (null: at the top) that are called $Name on this computer.
+function Find-Folder($Library, $ParentUuid, [string]$Name) {
+    $Library.Folders | Where-Object { $_.parent_uuid -eq $ParentUuid -and (ConvertTo-WindowsName $_.name) -eq $Name }
+}
+
+# The folder that $Path of $Root was made for, renamed in Nuggets since but still in $ParentUuid.
+function Find-Renamed($Library, $ParentUuid, [string]$Path) {
+    Get-Folder $Library $Library.Places[$Path] | Where-Object { $_ -and $_.parent_uuid -eq $ParentUuid }
 }
 
 function Add-Folder($Library, [string]$Name, $ParentUuid) {
@@ -497,6 +511,7 @@ function Find-Account($Library, [string]$Name) {
 # a file there waits (Later) until the folder's name is put right, or approved in Settings.txt.
 function Resolve-Place([string]$Path) {
     $library = Get-Library
+    if ($library.Resolved.ContainsKey($Path)) { return $library.Resolved[$Path] }
     $at = $null
     $account = $null
     $walked = ''
@@ -505,7 +520,7 @@ function Resolve-Place([string]$Path) {
         $walked = "$walked/$name"
         $parent = Get-Field $at 'uuid'
         $inAccounts = $parent -and $parent -eq $library.AccountsFolder
-        $next = @($library.Folders | Where-Object { $_.parent_uuid -eq $parent -and (ConvertTo-WindowsName $_.name) -eq $name })
+        $next = @(Find-Folder $library $parent $name)
         if ($next.Count -gt 1) { Stop-As Later "Nuggets has more than one folder that could be '$name'" }
         $named = @(if (-not $next.Count -and $inAccounts) { Find-Account $library $name })
         if ($named.Count -gt 1) { Stop-As Later "Nuggets has more than one account named '$name'" }
@@ -517,8 +532,7 @@ function Resolve-Place([string]$Path) {
                 $library.AccountOf[$next[0].uuid] = $named[0]
             }
         }
-        # One renamed in Nuggets, still in the same folder there.
-        if (-not $next.Count) { $next = @(Get-Folder $library $library.Places[$walked] | Where-Object { $_ -and $_.parent_uuid -eq $parent }) }
+        if (-not $next.Count) { $next = @(Find-Renamed $library $parent $walked) }
         if (-not $next.Count -and $inAccounts -and $name -notin $script:Choices.Approved) { Stop-As Later "Nuggets has no account named '$name', and Settings.txt doesn't approve it" }
         if (-not $next.Count) {
             if (-not $at) { Stop-As Later "Nuggets has no folder '$name'" }
@@ -529,7 +543,8 @@ function Resolve-Place([string]$Path) {
         if ($library.Ambiguous.ContainsKey($at.uuid)) { Stop-As Later "the folder '$name' could be for more than one account; rename it in Nuggets, or use another account folder" }
         if ($library.AccountOf.ContainsKey($at.uuid)) { $account = $library.AccountOf[$at.uuid] }
     }
-    @{ Folder = $at; Account = $account }
+    $library.Resolved[$Path] = @{ Folder = $at; Account = $account }
+    $library.Resolved[$Path]
 }
 
 # What the computer calls an account: its name, with its number only where another has the same one.
@@ -592,12 +607,14 @@ function Read-File($File) {
 #   sent.json: each content ever sent, by the SHA-256 of its bytes: its document's uuid, or, from
 #     just before it is sent until the answer, "sending" and the time.
 #   files.csv: each file here, by its path in $Root: its size, time and SHA-256 when it was last
-#     looked at, the document it is, and what came of it. A file that hasn't changed since is
+#     looked at, the document it is or was, and what came of it. A file that hasn't changed since is
 #     neither read nor asked about again.
 $RecordFields = 'path', 'size', 'modified', 'sha256', 'document', 'result', 'note', 'at'
 # The results that stand until the file changes. The other two are looked at in every run:
 # Different (the document in its way may be gone), which costs no call, and Left (it waits).
 $Settled = 'Uploaded', 'Already there', 'Deleted', 'Refused'
+# Saved with the file, and compared in the next run to tell what is new.
+$DeletedNote = 'deleted in Nuggets, so not uploaded again'
 
 function Read-Records {
     $records = @{}
@@ -605,16 +622,13 @@ function Read-Records {
     $text = Read-Saved $RecordsFile
     if (-not $text.Trim()) { return $records }
     $rows = @(ConvertFrom-Csv $text)
-    foreach ($row in $rows) {
-        # Spoiled, or saved by another program in its own way: every file is only looked at again.
-        if (@($RecordFields | Where-Object { -not $row.PSObject.Properties[$_] }).Count) { return @{} }
-        $records[$row.path] = $row
-    }
+    # Spoiled, or saved by another program in its own way: every file is only looked at again.
+    if ($rows.Count -and @($RecordFields | Where-Object { -not $rows[0].PSObject.Properties[$_] }).Count) { return $records }
+    foreach ($row in $rows) { $records[$row.path] = $row }
     $records
 }
 
 function Save-Records($Records) {
-    if ($Preview) { return }
     $rows = @($Records.Values | Sort-Object { $_.path } | Select-Object $RecordFields | ConvertTo-Csv -NoTypeInformation)
     # It can be open in Excel. What was sent is in sent.json all the same.
     try { Save-Text $RecordsFile ($rows -join "`r`n") } catch { Write-Host "  $RecordsFile couldn't be saved: $($_.Exception.GetBaseException().Message)" -ForegroundColor Yellow }
@@ -631,9 +645,12 @@ function Set-Record($Records, [string]$Path, $File, [string]$Hash, [string]$Docu
 
 function Test-Unchanged($Record, $File) { $Record -and $Record.size -eq [string]$File.Length -and $Record.modified -eq (Get-Stamp $File) }
 
+# Was the document this file is, or was before it was edited, deleted in Nuggets?
+function Test-Gone($Record) { $Record -and $Record.document -and -not (Get-Documents).ByUuid.ContainsKey($Record.document) }
+
 function Save-Sent($Sent, [string]$Hash, $Value) {
     if ($Value) { $Sent[$Hash] = $Value } else { $Sent.Remove($Hash) }
-    if (-not $Preview) { Save-Json $SentFile $Sent }
+    Save-Json $SentFile $Sent
 }
 
 # PowerShell 7 reads a time in JSON as a DateTime, 5.1 as text.
@@ -641,7 +658,7 @@ function ConvertTo-Instant($Value) {
     if ($Value -is [DateTime]) { [DateTimeOffset]$Value } else { [DateTimeOffset]::Parse([string]$Value, [Globalization.CultureInfo]::InvariantCulture) }
 }
 
-# The kinds Nuggets keeps as they are sent. It stores a picture without its metadata, so smaller.
+# Nuggets stores a picture without its metadata, so smaller: its size can't tell whether it is the same.
 $Pictures = '.jpg', '.jpeg', '.png'
 
 # Is this document this file? Same, Different, or Unsure. Nuggets tells a document's size but not its
@@ -649,8 +666,8 @@ $Pictures = '.jpg', '.jpeg', '.png'
 function Compare-Document($File, [string]$Hash, $Document, $Sent, $Records) {
     if ($Sent[$Hash] -eq $Document.uuid) { return 'Same' }
     if ($Document.uuid -in $Sent.Values) { return 'Different' }
-    # Found to be this document before, by its size, and edited since to the same size?
     if ($Document.file_size -eq $File.Length) {
+        # Unless a file was found to be it before, by its size, and was edited since to the same size.
         $is = 'Same'
         foreach ($one in $Records.Values) {
             if ($one.document -ne $Document.uuid -or $one.size -ne [string]$File.Length -or $one.result -notin 'Already there', 'Different') { continue }
@@ -673,7 +690,7 @@ function Find-Earlier($File, [string]$Hash, $Place, $Sent, $Records, $Record) {
     if ($known -like 'sending *') {
         # The answer never came (the connection or the computer stopped): it is the one of its name
         # that the folder got since; ten minutes allow for two clocks.
-        $since = [DateTimeOffset]::Parse($known.Substring(8), [Globalization.CultureInfo]::InvariantCulture).AddMinutes(-10)
+        $since = (ConvertTo-Instant $known.Substring(8)).AddMinutes(-10)
         $its = @($named | Where-Object { (ConvertTo-Instant $_.created_at) -ge $since -and $_.uuid -notin $Sent.Values -and ($File.Extension -in $Pictures -or $_.file_size -eq $File.Length) })
         $known = ''
         if ($its.Count) { $known = $its[0].uuid }
@@ -683,11 +700,8 @@ function Find-Earlier($File, [string]$Hash, $Place, $Sent, $Records, $Record) {
         if ($documents.ByUuid.ContainsKey($known)) { return @{ Is = 'Same'; Document = $documents.ByUuid[$known] } }
         return @{ Is = 'Deleted'; Document = $null }
     }
-    # Edited since, or never sent because it was there: once deleted, it isn't brought back either. But
-    # one that another document was in the way of may go once that one is gone.
-    if ($Record -and $Record.document -and -not $documents.ByUuid.ContainsKey($Record.document) -and ($Record.result -ne 'Different' -or $Record.document -in $Sent.Values)) {
-        return @{ Is = 'Deleted'; Document = $null }
-    }
+    # Edited since, or never sent because it was there already: once deleted, it isn't brought back either.
+    if (Test-Gone $Record) { return @{ Is = 'Deleted'; Document = $null } }
     $first = $null
     foreach ($document in $named) {
         $is = Compare-Document $File $Hash $document $Sent $Records
@@ -708,20 +722,17 @@ function Send-File($File, [string]$Subfolder, $Sent, $Records, $Record) {
     $place = Resolve-Place $Subfolder
     $earlier = Find-Earlier $File $hash $place $Sent $Records $Record
     $document = $earlier.Document
-    $answer = @{ What = 'Uploaded'; Note = ''; Hash = $hash; Document = (Get-Field $document 'uuid') }
+    $was = ''
+    if ($Record) { $was = $Record.document }
     if ($earlier.Is -eq 'Deleted') {
-        $answer.What = 'Deleted'
-        $answer.Note = 'deleted in Nuggets, so not uploaded again'
         # Which one it was, so that it is known again once the file is edited.
-        $answer.Document = $Sent[$hash]
-        if (-not $answer.Document) { $answer.Document = $Record.document }
-        return $answer
+        if ($Sent[$hash]) { $was = $Sent[$hash] }
+        return @{ What = 'Deleted'; Note = $DeletedNote; Hash = $hash; Document = $was }
     }
     if ($earlier.Is -eq 'Different') {
-        $answer.What = 'Different'
-        $answer.Note = 'different version, not uploaded: the folder in Nuggets has a file of this name'
-        return $answer
+        return @{ What = 'Different'; Note = 'different version, not uploaded: the folder in Nuggets has a file of this name'; Hash = $hash; Document = $was }
     }
+    $answer = @{ What = 'Uploaded'; Note = ''; Hash = $hash; Document = (Get-Field $document 'uuid') }
     $notes = @()
     if ($document) {
         $answer.What = 'Already there'
@@ -783,18 +794,22 @@ function Get-FolderFiles($Folder) {
 }
 
 # Is there anything new, by the records alone? Asked before Nuggets is, so the schedule makes no
-# call while nothing here has changed. A folder that wasn't one of Nuggets' is asked about once a day.
+# call while nothing here has changed. What waits for something else is asked about again: a file left
+# before, once an hour or when Settings.txt changed; a folder that wasn't one of Nuggets', once a day.
 function Test-Something {
     $records = Read-Records
     foreach ($item in (Get-RootItems)) {
         if ($item.PSIsContainer) {
             $record = $records["$($item.Name)\"]
-            if ($record -and [DateTimeOffset]::Parse($record.at, [Globalization.CultureInfo]::InvariantCulture).AddDays(1) -gt [DateTimeOffset]::UtcNow) { continue }
+            if ($record -and (ConvertTo-Instant $record.at).AddDays(1) -gt [DateTimeOffset]::UtcNow) { continue }
             $files = @(Get-FolderFiles $item)
         } else { $files = @($item | Where-Object { $_.Extension -in $Extensions }) }
         foreach ($file in $files) {
             $record = $records[(Get-RelativePath $file.FullName)]
-            if (-not (Test-Unchanged $record $file) -or $record.result -eq 'Left') { return $true }
+            if (-not (Test-Unchanged $record $file)) { return $true }
+            if ($record.result -ne 'Left') { continue }
+            $last = ConvertTo-Instant $record.at
+            if ($last.AddMinutes(50) -lt [DateTimeOffset]::UtcNow -or $last.UtcDateTime -lt [IO.File]::GetLastWriteTimeUtc($ChoicesFile)) { return $true }
         }
     }
     $false
@@ -812,8 +827,8 @@ function Get-Files($Library) {
             continue
         }
         $name = $item.Name.Trim()
-        $its = @($Library.Folders | Where-Object { -not $_.parent_uuid -and (ConvertTo-WindowsName $_.name) -eq $name })
-        if (-not $its.Count) { $its = @(Get-Folder $Library $Library.Places["/$name"] | Where-Object { $_ -and -not $_.parent_uuid }) }
+        $its = @(Find-Folder $Library $null $name)
+        if (-not $its.Count) { $its = @(Find-Renamed $Library $null "/$name") }
         if ($its.Count) { $files += @(Get-FolderFiles $item) }
         elseif (-not (Test-Ignored $item.Name)) { $script:LeftAlone += "$($item.Name)\" }
     }
@@ -832,7 +847,7 @@ function Confirm-Root {
     $roots = Read-Map $RootsFile
     if ($roots.ContainsKey($Root)) { return $true }
     if (@(Get-RootItems).Count) {
-        if ($Unattended) { Stop-As SignIn "It hasn't uploaded from $Root before, and there are other things in it." }
+        if ($Unattended) { Stop-As Settings "It hasn't uploaded from $Root before, and there are other things in it." }
         $files = @(Get-Files (Get-Library))
         Write-Host "  It hasn't uploaded from this folder before, and there are other things in it:" -ForegroundColor Yellow
         Write-Host "    $Root"
@@ -855,10 +870,8 @@ function Confirm-Root {
 
 # -Resend: forget, of the files deleted in Nuggets, those a person picks, so that they are sent as new ones.
 function Reset-Deleted($Files, $Sent, $Records) {
-    $documents = Get-Documents
     $deleted = @($Files | ForEach-Object { Get-RelativePath $_.FullName } | Where-Object {
-        $record = $Records[$_]
-        $record -and $record.document -and $record.result -ne 'Different' -and -not $documents.ByUuid.ContainsKey($record.document)
+        Test-Gone $Records[$_]
     })
     if (-not $deleted.Count) { Write-Host '  No file here was deleted in Nuggets.'; return }
     Write-Host "  $($deleted.Count) file(s) here were deleted in Nuggets:"
@@ -906,14 +919,12 @@ function Send-Files {
             if (-not $file.Exists) { continue }
             $record = $records[$path]
             $same = Test-Unchanged $record $file
-            if ($same -and $record.result -in $Settled) {
+            # One deleted there that is back (a restored backup) is looked at anew.
+            $known = $same -and $record.result -in $Settled -and ($record.result -ne 'Deleted' -or (Test-Gone $record))
+            if ($known) {
                 $result = @{ What = $record.result; Note = $record.note; Hash = $record.sha256; Document = $record.document }
-                if ($record.document) {
-                    $there = (Get-Documents).ByUuid.ContainsKey($record.document)
-                    if ($there -and $record.result -eq 'Deleted') { $result.What = 'Already there'; $result.Note = '' }
-                    elseif ($Preview -and $there) { $result.What = 'Already there' }
-                    elseif (-not $there -and $record.result -ne 'Deleted') { $result.What = 'Deleted'; $result.Note = 'deleted in Nuggets, so not uploaded again' }
-                }
+                if (Test-Gone $record) { $result.What = 'Deleted'; $result.Note = $DeletedNote }
+                elseif ($Preview -and $record.result -eq 'Uploaded') { $result.What = 'Already there' }
             } else { $result = Invoke-File $file $path $sent $records $record }
             Set-Record $records $path $file $result.Hash $result.Document $result.What $result.Note
             $old = $same -and $record.result -eq $result.What -and $record.note -eq $result.Note
@@ -929,7 +940,7 @@ function Send-Files {
                 $count[$result.What]++
             }
             # Not after each: with thousands of files the whole table would be written thousands of times.
-            if (++$done % 50 -eq 0) { Save-Records $records }
+            if (-not $known -and ++$done % 50 -eq 0) { Save-Records $records }
         }
     } finally { Save-Records $records }
     Write-Host ''
@@ -965,9 +976,9 @@ function Invoke-File($File, [string]$Path, $Sent, $Records, $Record) {
         }
         # The document it was is kept, so one deleted meanwhile is still known.
         $document = ''
-        if ($Record -and $Record.result -ne 'Different') { $document = $Record.document }
+        if ($Record) { $document = $Record.document }
         if ($kind -eq 'Refused') { return @{ What = 'Refused'; Note = $problem.Message; Hash = ''; Document = $document } }
-        if ($kind -eq 'Later') { return @{ What = 'Left'; Note = "$($problem.Message); it is tried again in the next run"; Hash = ''; Document = $document } }
+        if ($kind -eq 'Later') { return @{ What = 'Left'; Note = "$($problem.Message); it will be tried again"; Hash = ''; Document = $document } }
         throw $problem
     }
 }
@@ -999,23 +1010,14 @@ function Save-Attention([string]$Text) {
 
 function Invoke-Run {
     if ($Schedule -eq 'Off') { Set-Schedule Off; return 0 }
-    try {
-        $script:Choices = Read-Choices
-        # The schedule asks nothing of Nuggets until there is something to send.
-        if ($Unattended -and -not (Test-Something)) { return 0 }
-    } catch {
-        if (-not (Get-Kind $_)) { throw }
-        Write-Host "  $($_.Exception.Message)" -ForegroundColor Red
-        Write-Log "Stopped: $($_.Exception.Message)"
-        if ($Unattended -and (Get-Kind $_) -eq 'Settings') { Save-Attention $_.Exception.Message }
-        return 3
-    }
-
     $settings = Read-Settings
     $why = ''
     $ask = $NewToken -or -not $settings
     while ($true) {
         try {
+            $script:Choices = Read-Choices
+            # The schedule asks nothing of Nuggets until there is something to send.
+            if ($Unattended -and -not (Test-Something)) { return 0 }
             if ($ask) {
                 if ($Unattended) { Stop-As SignIn 'It has no address and token yet.' }
                 $given = Read-SignIn $settings $why
@@ -1049,8 +1051,10 @@ function Invoke-Run {
             Write-Host "  $problem" -ForegroundColor Red
             Write-Host '  Nothing on this computer was changed. The next run goes on from here.'
             Write-Log "Stopped: $problem"
+            # Only a person can put these right.
+            if ($kind -eq 'SignIn') { $problem += "`r`n`r`nA new token is made in Nuggets: Settings > MCP Access." }
+            if ($Unattended -and $kind -in 'SignIn', 'Settings') { Save-Attention $problem }
             if ($kind -ne 'SignIn') { return 3 }
-            Save-Attention "$problem`r`n`r`nA new token is made in Nuggets: Settings > MCP Access."
             return 2
         }
     }

@@ -47,7 +47,7 @@ The window and "Upload log.txt" say what came of each new or changed file:
    Refused         Nuggets won't take it: it isn't a PDF, Word, Excel, JPG or PNG file, or is
                    larger than 5 MB. It is tried again only once the file changes.
    Left            it couldn't be sent now (Nuggets was down, the file was open, or no account has
-                   that folder's name). Every run tries it again.
+                   that folder's name). Every run tries it again; the schedule does once an hour.
 A file that hasn't changed since the last run is skipped without asking Nuggets about it.
 Nuggets stores a picture smaller than it was, so for a picture that the script didn't send, "Already
 there" goes by the name alone, and says so.
@@ -87,5 +87,6 @@ file deleted in Nuggets would be sent again.
 On a schedule (off unless you turn it on)
 -----------------------------------------
 "Schedule (optional)\Turn on" uploads every 15 minutes while you are signed in to Windows, with
-no window. If it needs a new token it leaves "UPLOADS STOPPED - read me.txt" in Nuggets Uploads.
+no window. While nothing here has changed, it doesn't contact Nuggets. If it needs a new token, or
+can't follow Settings.txt, it leaves "UPLOADS STOPPED - read me.txt" in Nuggets Uploads.
 Turn it off before you move or delete the folder, and on again after a move.
