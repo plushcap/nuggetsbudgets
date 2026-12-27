@@ -75,8 +75,8 @@ function Save-Json([string]$Path, $Value) {
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $Path))
     $temporary = "$Path.new"
     [IO.File]::WriteAllText($temporary, (ConvertTo-Json -InputObject $Value -Depth 5), $Utf8)
-    if ([IO.File]::Exists($Path)) { [IO.File]::Delete($Path) }
-    [IO.File]::Move($temporary, $Path)
+    # [NullString]: PowerShell gives $null to .NET as an empty text, which Replace refuses.
+    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) } else { [IO.File]::Move($temporary, $Path) }
 }
 
 # A name in Nuggets as Windows can have it: "Home/Auto" is the folder "Home_Auto" here.
@@ -209,7 +209,7 @@ function Connect-Nuggets($Settings) {
     $script:Library = $null
 }
 
-# One call. Answers @{ Status; Body }, for a status of 2xx or 4xx; what no file can be blamed for
+# One call. Answers @{ Status; Body; Reason }, for a status of 2xx or 4xx; what no file can be blamed for
 # stops the run (SignIn, Unreachable), and a server error leaves the file for later.
 function Invoke-Api([string]$Method, [string]$Path, [string]$Json) {
     for ($try = 1; ; $try++) {
@@ -219,9 +219,7 @@ function Invoke-Api([string]$Method, [string]$Path, [string]$Json) {
             $response = $script:Api.SendAsync($request).GetAwaiter().GetResult()
             $text = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
         } catch {
-            $cause = $_.Exception
-            while ($cause.InnerException) { $cause = $cause.InnerException }
-            Stop-As Unreachable "Nuggets didn't answer at $($script:Api.BaseAddress): $($cause.Message)"
+            Stop-As Unreachable "Nuggets didn't answer at $($script:Api.BaseAddress): $($_.Exception.GetBaseException().Message)"
         } finally {
             $request.Dispose()
         }
@@ -241,19 +239,18 @@ function Invoke-Api([string]$Method, [string]$Path, [string]$Json) {
         }
         $body = $null
         try { $body = ConvertFrom-Json $text } catch { $body = $null }
-        $code = Get-Field $body 'code'
         $reason = Get-Field $body 'message'
         if (-not $reason) { $reason = Get-Field $body 'error' }
         if (-not $reason) { $reason = "Nuggets answered $status." }
         if ($status -eq 401) { Stop-As SignIn "Nuggets didn't accept the token: $reason." }
         if ($status -eq 403) {
-            if ($code -eq 'TOKEN_LEVEL_TOO_LOW') { Stop-As SignIn "The token's access level is too low. Set it to level 2 in Nuggets (Settings > MCP Access)." }
+            if ((Get-Field $body 'code') -eq 'TOKEN_LEVEL_TOO_LOW') { Stop-As SignIn "The token's access level is too low. Set it to level 2 in Nuggets (Settings > MCP Access)." }
             Stop-As SignIn "Nuggets refused the token: $reason"
         }
         if ($status -eq 429 -or $status -in 502, 503, 504) { Stop-As Unreachable "Nuggets can't answer now: $reason" }
         if ($status -ge 500) { Stop-As Later $reason }
         if ($null -eq $body) { Stop-As SignIn "Something else than Nuggets answers at $($script:Api.BaseAddress) (status $status)." }
-        return @{ Status = $status; Body = $body; Code = $code; Reason = $reason }
+        return @{ Status = $status; Body = $body; Reason = $reason }
     }
 }
 
@@ -271,12 +268,12 @@ function Get-Answer([string]$Method, [string]$Path, [string]$Json) {
     $answer.Body
 }
 
-# The token reads the library and may add to it. The second call names no document, so it changes
+# The token reads the library and may add to it. The second call has no file in it, so it adds
 # nothing: a token of level 2 is told so (400), one of level 1 is refused (SignIn).
 function Test-Access {
     $answer = Invoke-Api GET '/api/documents/folders'
     if ($null -eq (Get-Field $answer.Body 'folders')) { Stop-As SignIn "That address didn't answer as Nuggets does (status $($answer.Status))." }
-    [void](Invoke-Api POST '/api/documents/move' '{"document_uuids":[],"folder_uuid":null}')
+    [void](Invoke-Api POST '/api/documents/base64' '{}')
 }
 
 # Every document a query finds, page by page.
@@ -296,9 +293,7 @@ function Get-Library {
     $folders = New-Object Collections.ArrayList
     foreach ($folder in (Get-Answer GET '/api/documents/folders').folders) { [void]$folders.Add($folder) }
     $library = @{ Folders = $folders; Accounts = @((Get-Answer GET '/api/accounts?include_hidden=true&exclude_balance=true').accounts); AccountOf = @{}; Documents = @{} }
-    $home_ = @($folders | Where-Object { $_.default_key -eq 'accounts' })
-    $library.AccountsFolder = $null
-    if ($home_.Count) { $library.AccountsFolder = $home_[0].uuid }
+    $library.AccountsFolder = Get-Field ($folders | Where-Object { $_.default_key -eq 'accounts' } | Select-Object -First 1) 'uuid'
     $script:Library = $library
     if ($library.AccountsFolder) { Find-AccountFolders $library }
     $library
@@ -318,27 +313,24 @@ function Get-AccountFolderName($Account) {
 # renamed, or made by hand).
 function Find-AccountFolders($Library) {
     $own = @($Library.Folders | Where-Object { $_.parent_uuid -eq $Library.AccountsFolder })
-    $found = @{}
     foreach ($folder in $own) {
         $named = @($Library.Accounts | Where-Object { $folder.name -eq $_.name -or $folder.name -eq (Get-AccountFolderName $_) })
-        if ($named.Count -eq 1) { $Library.AccountOf[$folder.uuid] = $named[0]; $found[$named[0].uuid] = $true }
+        if ($named.Count -eq 1) { $Library.AccountOf[$folder.uuid] = $named[0] }
     }
     $unnamed = @($own | Where-Object { -not $Library.AccountOf.ContainsKey($_.uuid) })
     if (-not $unnamed.Count) { return }
     $owners = @{}
-    foreach ($account in $Library.Accounts) {
-        if ($found.ContainsKey($account.uuid)) { continue }
-        foreach ($document in (Get-Documents "kind=account&record=$($account.uuid)")) {
-            $at = Get-Folder $Library $document.folder_uuid
-            while ($at -and $at.parent_uuid -ne $Library.AccountsFolder) { $at = Get-Folder $Library $at.parent_uuid }
-            if ($at) {
-                if (-not $owners.ContainsKey($at.uuid)) { $owners[$at.uuid] = @{} }
-                $owners[$at.uuid][$account.uuid] = $account
-            }
-        }
+    foreach ($document in (Get-Documents 'kind=account')) {
+        $at = Get-Folder $Library $document.folder_uuid
+        while ($at -and $at.parent_uuid -ne $Library.AccountsFolder) { $at = Get-Folder $Library $at.parent_uuid }
+        if (-not $at) { continue }
+        if (-not $owners.ContainsKey($at.uuid)) { $owners[$at.uuid] = @{} }
+        foreach ($link in $document.links) { if ($link.kind -eq 'account') { $owners[$at.uuid][$link.record_uuid] = $true } }
     }
     foreach ($folder in $unnamed) {
-        if ($owners.ContainsKey($folder.uuid) -and $owners[$folder.uuid].Count -eq 1) { $Library.AccountOf[$folder.uuid] = @($owners[$folder.uuid].Values)[0] }
+        if (-not $owners.ContainsKey($folder.uuid) -or $owners[$folder.uuid].Count -ne 1) { continue }
+        $account = @($Library.Accounts | Where-Object { $owners[$folder.uuid].ContainsKey($_.uuid) })
+        if ($account.Count -and $account[0].uuid -notin @($Library.AccountOf.Values | ForEach-Object { $_.uuid })) { $Library.AccountOf[$folder.uuid] = $account[0] }
     }
 }
 
@@ -367,9 +359,8 @@ function Resolve-Place([string]$Path) {
     $at = $null
     $account = $null
     foreach ($name in ($Path -split '[\\/]' | Where-Object { $_ })) {
-        $parent = $null
-        if ($at) { $parent = $at.uuid }
-        $inAccounts = $at -and $at.uuid -eq $library.AccountsFolder
+        $parent = Get-Field $at 'uuid'
+        $inAccounts = $parent -and $parent -eq $library.AccountsFolder
         $next = @($library.Folders | Where-Object { $_.parent_uuid -eq $parent -and (ConvertTo-WindowsName $_.name) -eq $name })
         if ($next.Count -gt 1) { Stop-As Refused "Nuggets has more than one folder that could be '$name'" }
         if (-not $next.Count -and $inAccounts) {
@@ -442,21 +433,7 @@ function Read-Sent {
 
 # The whole file, or Later while another program is writing it.
 function Read-File($File) {
-    try {
-        $stream = [IO.File]::Open($File.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-    } catch {
-        Stop-As Later 'another program has it open'
-    }
-    try {
-        $bytes = New-Object byte[] $stream.Length
-        for ($read = 0; $read -lt $bytes.Length; $read += $got) {
-            $got = $stream.Read($bytes, $read, $bytes.Length - $read)
-            if ($got -eq 0) { Stop-As Later 'it changed while it was read' }
-        }
-    } finally {
-        $stream.Dispose()
-    }
-    , $bytes
+    try { , [IO.File]::ReadAllBytes($File.FullName) } catch { Stop-As Later "it couldn't be read: $($_.Exception.GetBaseException().Message)" }
 }
 
 # The document this file is already, or null: one sent before that Nuggets still has, else one of
@@ -467,8 +444,8 @@ function Find-Document($File, [string]$Hash, $Sent, $Place) {
         if ($answer.Status -lt 400) { return $answer.Body }
         if ($answer.Status -ne 404) { Stop-As Later $answer.Reason }
     }
-    $key = 'none'
-    if ($Place.Folder) { $key = $Place.Folder.uuid }
+    $key = Get-Field $Place.Folder 'uuid'
+    if (-not $key) { $key = 'none' }
     $library = Get-Library
     if (-not $library.Documents.ContainsKey($key)) { $library.Documents[$key] = @(Get-Documents "folder=$key") }
     $library.Documents[$key] | Where-Object { $_.original_filename -eq $File.Name -and $_.file_size -eq $File.Length } | Select-Object -First 1
@@ -479,16 +456,13 @@ function Send-File($File, [string]$Subfolder, $Sent) {
     if ($File.Length -gt $MaxBytes) { Stop-As Refused 'larger than 5 MB' }
     if ($File.Extension -notin $Extensions) { Stop-As Refused 'not a PDF, Word, Excel, JPG or PNG file' }
     $bytes = Read-File $File
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { $hash = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
+    $hash = (Get-FileHash -InputStream (New-Object IO.MemoryStream(, $bytes)) -Algorithm SHA256).Hash
     $place = Resolve-Place $Subfolder
     $document = Find-Document $File $hash $Sent $place
     $new = -not $document
     if ($new) {
-        $folderUuid = $null
-        if ($place.Folder) { $folderUuid = $place.Folder.uuid }
         # The base64 is put in by hand: base64 needs no escaping, and ConvertTo-Json is slow over megabytes.
-        $head = (ConvertTo-Json -Compress -InputObject @{ file_name = [string]$File.Name; folder_uuid = $folderUuid }).TrimEnd('}')
+        $head = (ConvertTo-Json -Compress -InputObject @{ file_name = [string]$File.Name; folder_uuid = (Get-Field $place.Folder 'uuid') }).TrimEnd('}')
         $document = @((Get-Answer POST '/api/documents/base64' ($head + ',"content_base64":"' + [Convert]::ToBase64String($bytes) + '"}')).documents)[0]
     }
     # Kept before anything else can fail: the next run then finishes this file, not sends it again.
@@ -498,8 +472,8 @@ function Send-File($File, [string]$Subfolder, $Sent) {
     }
     $note = ''
     if ($place.Account) {
-        # Linking again changes nothing.
-        [void](Get-Answer POST "/api/documents/$($document.uuid)/links" (ConvertTo-Json -InputObject @{ kind = 'account'; record_uuid = $place.Account.uuid }))
+        $linked = @($document.links | Where-Object { $_.kind -eq 'account' -and $_.record_uuid -eq $place.Account.uuid })
+        if (-not $linked.Count) { [void](Get-Answer POST "/api/documents/$($document.uuid)/links" (ConvertTo-Json -InputObject @{ kind = 'account'; record_uuid = $place.Account.uuid })) }
         $note = "linked to $($place.Account.name)"
     } elseif ($place.Folder -and $place.Folder.parent_uuid -and $place.Folder.parent_uuid -eq (Get-Library).AccountsFolder) {
         $note = 'not linked: no account has that name'
@@ -561,7 +535,7 @@ function Set-Schedule([string]$OnOff) {
         return
     }
     # conhost --headless: no window, not even for a moment.
-    $arguments = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -Unattended' -f (Join-Path $Root 'upload-to-nuggets.ps1')
+    $arguments = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -Unattended' -f $PSCommandPath
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument $arguments
     $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 15)
     $rules = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
@@ -609,7 +583,7 @@ function Invoke-Run {
                 $ask = $true
                 continue
             }
-            if ($kind -notin 'SignIn', 'Unreachable', 'Refused', 'Later') { throw }
+            if (-not $kind) { throw }
             Write-Host "  $problem" -ForegroundColor Red
             Write-Host '  Files not uploaded yet are still in the Inbox.'
             Write-Log "Stopped: $problem"
