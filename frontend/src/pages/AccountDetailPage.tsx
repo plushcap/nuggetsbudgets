@@ -324,10 +324,15 @@ const RegisterFilters: React.FC<RegisterFiltersProps> = ({ filters, onChange, bu
   );
 };
 
+/** One account's page: keyed by it, so an account opened from another's starts with its own filters, page and selection. */
 const AccountDetailPage: React.FC = () => {
+  const { uuid } = useParams<{ uuid: string }>();
+  return <AccountDetail key={uuid} uuid={uuid} />;
+};
+
+const AccountDetail: React.FC<{ uuid: string | undefined }> = ({ uuid }) => {
   // The register has its own search box.
   useHideGlobalSearch();
-  const { uuid } = useParams<{ uuid: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const chart = useChartTheme();

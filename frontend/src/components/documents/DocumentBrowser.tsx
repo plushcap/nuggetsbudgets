@@ -21,7 +21,7 @@ import { pageParam, useUrlParams } from '../../hooks/useUrlParams';
 import type { RecordDocumentKind, UploadFolder } from '../../services/api';
 import { TOP_FOLDER, documentsWords, folderTree, foldersInUse, uploadFolderPath, uploadedMessage, type FolderPlace } from '../../utils/documentFolders';
 import { EMPTY_LIST } from '../../utils/emptyList';
-import { apiErrorMessage } from '../../utils/errors';
+import { apiErrorMessage, errorRequestId, errorStatus } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { PageStack } from '../PageContainer';
 import PageLoader from '../PageLoader';
@@ -34,6 +34,7 @@ import EmptyState from '../EmptyState';
 import ConfirmationDialog from '../ConfirmationDialog';
 import FilePickerButton from '../forms/FilePickerButton';
 import AddFromLibraryDialog from '../attachments/AddFromLibraryDialog';
+import UploadFolderPicker from '../attachments/UploadFolderPicker';
 import DocumentRow from './DocumentRow';
 import FolderMenuItems from './FolderMenuItems';
 import FolderTree, { type FolderChoice } from './FolderTree';
@@ -53,7 +54,7 @@ const RECORD_PARAM_PREFIX = 'doc-';
 type FolderDialog = { mode: 'new'; parentUuid: string | null } | { mode: 'rename'; folderUuid: string; name: string } | null;
 
 /** Said in place of what didn't load; the page's heading stays, whichever page this is on. */
-const NotLoaded: React.FC<{ query: { refetch: () => unknown; isFetching: boolean } }> = ({ query }) => (
+const NotLoaded: React.FC<{ query: { refetch: () => unknown; isFetching: boolean; error: unknown } }> = ({ query }) => (
   <Notice
     tone="danger"
     title="The documents didn’t load"
@@ -63,7 +64,10 @@ const NotLoaded: React.FC<{ query: { refetch: () => unknown; isFetching: boolean
       </Button>
     }
   >
-    The server didn’t answer, or failed to. Nothing has changed.
+    {/* A refusal (a folder that isn't one in the address) in its own words; else the outage, with what a report quotes. */}
+    {(errorStatus(query.error) ?? 500) < 500
+      ? apiErrorMessage(query.error, 'The server refused it.')
+      : `The server didn’t answer, or failed to. Nothing has changed.${errorRequestId(query.error) ? ` Reference ${errorRequestId(query.error)}` : ''}`}
   </Notice>
 );
 
@@ -147,13 +151,15 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [folderDialog, setFolderDialog] = useState<FolderDialog>(null);
   const [uploading, setUploading] = useState(false);
+  /** Another folder picked for a record's uploads, until another folder is shown. */
+  const [picked, setPicked] = useState<{ folder: UploadFolder } | undefined>(undefined);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [dropping, setDropping] = useState(false);
 
   const shownFolder: string | null = chosen === ALL || chosen === TOP_FOLDER ? null : chosen;
   /** Where an upload that names no folder goes: a record's default one (undefined), or the top. */
   const defaultFolder: UploadFolder = record ? undefined : null;
-  const uploadFolder = chosen === ALL ? defaultFolder : shownFolder;
+  const uploadFolder = picked ? picked.folder : chosen === ALL ? defaultFolder : shownFolder;
   const recordFolder = foldersQuery.data?.upload_folder;
   const folderLabel = (uuid: UploadFolder) => {
     if (uuid === undefined) return recordFolder ? uploadFolderPath(recordFolder, tree) : 'the record’s folder';
@@ -221,13 +227,17 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
       cancelText: 'Cancel',
     });
     if (!confirmed) return;
+    let removed = 0;
     try {
-      for (const document of targets) await unlink.mutateAsync({ uuid: document.uuid, recordUuid: record.uuid });
-      toast.success(one ? 'Removed from this record' : `${targets.length} documents removed from this record`);
-      setSelected(new Set());
+      for (const document of targets) {
+        await unlink.mutateAsync({ uuid: document.uuid, recordUuid: record.uuid });
+        removed += 1;
+        toggle(document.uuid, false);
+      }
+      toast.success(one ? 'Removed from this record' : `${removed} documents removed from this record`);
     } catch (error) {
-      logger.error({ err: error, count: targets.length }, 'Failed to remove documents from a record');
-      toast.error(apiErrorMessage(error, 'Failed to remove the documents'));
+      logger.error({ err: error, removed, of: targets.length }, 'Failed to remove documents from a record');
+      toast.error(`${apiErrorMessage(error, 'Failed to remove the documents')}${removed > 0 ? ` (${removed} of ${targets.length} were removed)` : ''}`);
     }
   };
 
@@ -249,12 +259,12 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
       for (const document of targets) {
         await remove.mutateAsync(document.uuid);
         deleted += 1;
+        toggle(document.uuid, false);
       }
       toast.success(deleted === 1 ? 'Document deleted' : `${deleted} documents deleted`);
-      setSelected(new Set());
     } catch (error) {
       logger.error({ err: error, deleted }, 'Failed to delete documents');
-      toast.error(apiErrorMessage(error, 'Failed to delete the documents'));
+      toast.error(`${apiErrorMessage(error, 'Failed to delete the documents')}${deleted > 0 ? ` (${deleted} of ${targets.length} were deleted)` : ''}`);
     }
   };
 
@@ -310,6 +320,11 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
     }
   };
 
+  /** Shows other documents: the ones selected are those in sight, so none stay so. */
+  const show = (changes: Partial<Record<BrowserParam, string | null>>) => {
+    setSelected(new Set());
+    setParams(changes);
+  };
   const toggle = (uuid: string, on: boolean) =>
     setSelected((current) => {
       const next = new Set(current);
@@ -321,8 +336,8 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
   const selectedDocuments = documents.filter((document) => selected.has(document.uuid));
 
   const choose = (choice: FolderChoice) => {
-    setSelected(new Set());
-    setParams({ folder: choice === ALL ? null : choice, page: null });
+    setPicked(undefined);
+    show({ folder: choice === ALL ? null : choice, page: null });
   };
   const shownName = chosen === ALL ? 'All documents' : chosen === TOP_FOLDER ? 'Not in a folder' : (pathOf.get(chosen) ?? 'Folder');
   const filtered = settledSearch !== '' || linked !== undefined;
@@ -354,9 +369,12 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
         header({ actions, shownName })
       ) : (
         <Flex align="center" justify="between" gap="3" wrap="wrap" mb="4">
-          <Text as="p" color="gray" className={SMALL_TEXT}>
-            {recordFolder && `Uploads go to ${folderLabel(uploadFolder)}.`} Drop files here, or on a folder; drag documents onto a folder to file them.
-          </Text>
+          <Flex direction="column" gap="1" minWidth="0">
+            <Text as="p" color="gray" className={SMALL_TEXT}>
+              Every document on this record, in the folder it is filed in. Drop files here, or on a folder; drag documents onto a folder to file them.
+            </Text>
+            {recordFolder && <UploadFolderPicker value={uploadFolder} onChange={(folder) => setPicked({ folder })} byDefault={recordFolder} tree={tree} />}
+          </Flex>
           {actions}
         </Flex>
       )}
@@ -416,7 +434,7 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
                   value={search}
                   onChange={(value) => {
                     setSearch(value);
-                    setParams({ search: value.trim() || null, page: null });
+                    show({ search: value.trim() || null, page: null });
                   }}
                 />
                 {!record && (
@@ -424,7 +442,7 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
                     <Select.Root
                       size="2"
                       value={linked === undefined ? ALL : String(linked)}
-                      onValueChange={(value) => setParams({ linked: value === ALL ? null : value, page: null })}
+                      onValueChange={(value) => show({ linked: value === ALL ? null : value, page: null })}
                     >
                       <Select.Trigger id="documents-linked-filter" />
                       <Select.Content>
@@ -498,7 +516,7 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
                         totalPages={Math.max(1, Math.ceil(pagination.total / pagination.limit))}
                         totalItems={pagination.total}
                         itemsPerPage={pagination.limit}
-                        onPageChange={(next) => setParams({ page: next === 1 ? null : String(next) })}
+                        onPageChange={(next) => show({ page: next === 1 ? null : String(next) })}
                         itemLabel="documents"
                       />
                     ) : undefined

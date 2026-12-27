@@ -65,9 +65,10 @@ describe('DocumentsPage', () => {
   });
 
   it('keeps its heading when the documents don’t load, and offers another try', async () => {
-    api = mockApi({ 'GET /documents/folders': { status: 500, body: { error: 'Internal server error' } }, 'GET /documents': { documents: [], total: 0, page: 1, limit: 50 } });
+    api = mockApi({ 'GET /documents/folders': { status: 500, body: { error: 'Internal server error', code: 'INTERNAL_ERROR', requestId: 'req-500' } }, 'GET /documents': { documents: [], total: 0, page: 1, limit: 50 } });
     show('/documents');
     expect(await screen.findByRole('button', { name: 'Try again' }, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Reference req-500');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Documents');
   });
 

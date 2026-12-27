@@ -37,9 +37,11 @@ const letter = made(2, 'letter.pdf', { links: [{ kind: 'account', record_uuid: a
 /** What the record's upload route answers: the attachment's row, with no links. */
 const stored = { ...form, links: undefined };
 
+let refuses: string | null;
 let api: ReturnType<typeof mockApi>;
 beforeEach(() => {
   vi.clearAllMocks();
+  refuses = null;
   api = mockApi({
     'GET /documents/folders': { folders: [accounts, taxes, year, forms, insurance], unfiled: 1, total: 2, upload_folder: { folder_uuid: accounts.uuid, new_folder_name: '••1009 Everyday' } },
     'GET /documents': ({ query }: ApiRequest) => {
@@ -48,7 +50,7 @@ beforeEach(() => {
       return { documents, total: documents.length, page: 1, limit: 50 };
     },
     'POST /accounts/:uuid/attachments': { status: 201, body: { attachments: [{ ...stored, safe_filename: 'made-up.sealed', bill_date: null, attachment_type: null, id: 1, file_name: 'made-up.sealed', already_in_library: false }] } },
-    'DELETE /documents/:uuid/links/:record': { ...letter, links: [] },
+    'DELETE /documents/:uuid/links/:record': ({ params }: ApiRequest) => (params.uuid === refuses ? { status: 500, body: { error: 'Internal server error' } } : { ...letter, links: [] }),
     'POST /documents/move': { moved: 1 },
   });
 });
@@ -103,13 +105,44 @@ describe('DocumentBrowser on a record', () => {
   it('uploads to the record: in its own folder, or in the one shown or dropped on', async () => {
     show();
     await rowOf('letter.pdf');
-    expect(screen.getByText(/Uploads go to Accounts › ••1009 Everyday\./)).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Uploads go to' })).toHaveTextContent('Accounts › ••1009 Everyday (new folder)');
     drop(document.querySelector('[data-drop-target]')!);
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('1 file uploaded to Accounts › ••1009 Everyday', { id: 'progress' }));
     drop(within(await folders()).getByText('All documents').closest('li')!);
     drop(within(await folders()).getByText('Taxes').closest('li')!);
     await waitFor(() => expect(api.calls('POST /accounts/:uuid/attachments')).toHaveLength(3));
     expect(api.calls('POST /accounts/:uuid/attachments').map((call) => call.query.get('folder'))).toEqual([null, null, taxes.uuid]);
+  });
+
+  it('uploads to a folder picked for it, one with none of the record’s documents too, until another is shown', async () => {
+    show();
+    await rowOf('letter.pdf');
+    await userEvent.click(screen.getByRole('combobox', { name: 'Uploads go to' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Insurance' }));
+    drop(document.querySelector('[data-drop-target]')!);
+    await waitFor(() => expect(api.calls('POST /accounts/:uuid/attachments').map((call) => call.query.get('folder'))).toEqual([insurance.uuid]));
+    await userEvent.click(within(await folders()).getByRole('button', { name: /^Taxes/ }));
+    expect(screen.getByRole('combobox', { name: 'Uploads go to' })).toHaveTextContent('Taxes');
+  });
+
+  it('keeps no selection for documents out of sight', async () => {
+    show();
+    await rowOf('letter.pdf');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select letter.pdf' }));
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search by name' }), 'x');
+    expect(screen.queryByText('1 selected')).not.toBeInTheDocument();
+  });
+
+  it('says how many came off when one of several fails, and keeps only the rest selected', async () => {
+    refuses = letter.uuid;
+    show();
+    await rowOf('letter.pdf');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select every document shown' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Remove from this record' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('(1 of 2 were removed)')));
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
   });
 
   it('takes a document off the record once that is confirmed, and deletes nothing', async () => {

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Button, Flex, Select, Text } from '@radix-ui/themes';
+import { Box, Button } from '@radix-ui/themes';
 import { Library } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
@@ -10,21 +10,19 @@ import {
   useUploadRecordDocumentsMutation,
 } from '../../hooks/queries';
 import type { UseConfirmationReturn } from '../../hooks/useConfirmation';
-import type { Attachment, RecordDocumentKind } from '../../services/api';
-import { folderTree, TOP_FOLDER, uploadFolderPath, uploadedMessage } from '../../utils/documentFolders';
+import type { Attachment, RecordDocumentKind, UploadFolder } from '../../services/api';
+import { folderTree, uploadedMessage } from '../../utils/documentFolders';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import DocumentsCard from './DocumentsCard';
 import AddFromLibraryDialog from './AddFromLibraryDialog';
+import UploadFolderPicker from './UploadFolderPicker';
 
 /** A document as a PDF, or a photo or scan of it. */
 const PDF_OR_PICTURE = ['.pdf', '.jpg', '.jpeg', '.png'];
 /** Receipts and statements are often spreadsheets or Word files too. */
 const ANY_DOCUMENT = [...PDF_OR_PICTURE, '.xls', '.xlsx', '.doc', '.docx'];
-
-/** The picker's value for a default that is no one folder there: one the upload makes, or one each file's name chooses. */
-const SERVER_CHOICE = 'default';
 
 /** The kinds whose page has the card; an account's has a Documents tab instead (DocumentBrowser). */
 type CardKind = Exclude<RecordDocumentKind, 'account'>;
@@ -72,16 +70,13 @@ const RecordCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, conf
   const foldersQuery = useDocumentFoldersQuery({ meta: { suppressErrorToast: true } });
   const tree = useMemo(() => folderTree(foldersQuery.data?.folders ?? []), [foldersQuery.data]);
   const byDefault = documents.data?.upload_folder;
-  const newFolder = byDefault?.new_folder_name ?? null;
   // Undefined until someone picks one: the server's default until then, which may be a folder the upload makes.
-  const [picked, setPicked] = useState<string | undefined>(undefined);
+  const [picked, setPicked] = useState<UploadFolder>(undefined);
   const [libraryOpen, setLibraryOpen] = useState(false);
-  const serverChooses = newFolder !== null || byDefault?.by_file_name === true;
-  const shown = picked ?? (serverChooses ? SERVER_CHOICE : (byDefault?.folder_uuid ?? TOP_FOLDER));
 
   const send = async (files: File[]) => {
     try {
-      const uploaded = await upload.mutateAsync({ kind, uuid: recordUuid, files, folder: picked === TOP_FOLDER ? null : picked });
+      const uploaded = await upload.mutateAsync({ kind, uuid: recordUuid, files, folder: picked });
       const already = uploaded.filter((attachment) => attachment.already_in_library).length;
       toast.success(uploadedMessage(uploaded.length, already, { kept: 'linked here' }));
     } catch (error) {
@@ -127,7 +122,6 @@ const RecordCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, conf
     }
   };
 
-  const folderId = `documents-folder-${kind}-${recordUuid}`;
   return (
     <>
       <DocumentsCard
@@ -148,31 +142,9 @@ const RecordCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, conf
         }
         toolbar={
           foldersQuery.data && byDefault ? (
-            <Flex align="center" gap="2" pb="2">
-              <Text as="label" htmlFor={folderId} size="1" color="gray" className="whitespace-nowrap">
-                Uploads go to
-              </Text>
-              <Select.Root size="1" value={shown} onValueChange={(value) => setPicked(value === SERVER_CHOICE ? undefined : value)}>
-                {/* A long folder path is cut to the card's width. */}
-                <Flex minWidth="0">
-                  <Select.Trigger id={folderId} variant="ghost" className="box-border! max-w-full" />
-                </Flex>
-                <Select.Content>
-                  {serverChooses && (
-                    <Select.Item value={SERVER_CHOICE}>
-                      {uploadFolderPath(byDefault, tree)}
-                      {byDefault.by_file_name ? ', by the form in the file’s name' : ' (new folder)'}
-                    </Select.Item>
-                  )}
-                  <Select.Item value={TOP_FOLDER}>Documents (no folder)</Select.Item>
-                  {tree.map((node) => (
-                    <Select.Item key={node.folder.uuid} value={node.folder.uuid}>
-                      {node.path}
-                    </Select.Item>
-                  ))}
-                </Select.Content>
-              </Select.Root>
-            </Flex>
+            <Box pb="2">
+              <UploadFolderPicker value={picked} onChange={setPicked} byDefault={byDefault} tree={tree} />
+            </Box>
           ) : undefined
         }
       />
