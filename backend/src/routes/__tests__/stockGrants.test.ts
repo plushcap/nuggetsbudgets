@@ -57,7 +57,9 @@ describe('stock grant routes', () => {
   let theirs: Ref;
   const written: string[] = [];
   const missing = '01a00000-0000-7000-8000-000000000000';
-  const pdf = Buffer.from('%PDF-1.4 made-up grant statement');
+  let made = 0;
+  /** A made-up statement of its own bytes each time (one the library has already isn't stored again). */
+  const pdf = () => Buffer.from(`%PDF-1.4 made-up grant statement ${(made += 1)}`);
   const one = async (on: TestTenant, text: string, params: unknown[] = []) => (await on.pool.query(text, params)).rows[0] as Ref;
   const day = (offset: number) => addDays(today, offset);
   let ticker = 0;
@@ -171,7 +173,7 @@ describe('stock grant routes', () => {
         expect((await request(app).get(`/api/stock-grants/${uuid}`)).status).toBe(404);
         expect((await request(app).put(`/api/stock-grants/${uuid}`).send(form())).status).toBe(404);
         expect((await request(app).delete(`/api/stock-grants/${uuid}`)).status).toBe(404);
-        expect((await request(app).post(`/api/stock-grants/${uuid}/attachments`).attach('attachments', pdf, 'grant.pdf')).status).toBe(404);
+        expect((await request(app).post(`/api/stock-grants/${uuid}/attachments`).attach('attachments', pdf(), 'grant.pdf')).status).toBe(404);
       }
       expect((await list()).grants.map((g) => g.uuid)).not.toContain(theirs.uuid);
     });
@@ -187,7 +189,7 @@ describe('stock grant routes', () => {
 
     it('is deleted with its vests; its documents stay in the library', async () => {
       const { grant } = await create();
-      const upload = parsed(attachmentUploadResponseSchema, await request(app).post(`/api/stock-vests/${grant.vests[0]!.uuid}/attachments`).attach('attachments', pdf, 'vest.pdf').expect(201));
+      const upload = parsed(attachmentUploadResponseSchema, await request(app).post(`/api/stock-vests/${grant.vests[0]!.uuid}/attachments`).attach('attachments', pdf(), 'vest.pdf').expect(201));
       written.push(...upload.attachments.map((a) => a.safe_filename));
       expect((await request(app).delete(`/api/stock-grants/${grant.uuid}`).expect(200)).body).toEqual({ deleted: true, uuid: grant.uuid });
       expect((await tenant.pool.query('SELECT count(*)::int AS n FROM stock_vests WHERE uuid = ANY($1::uuid[])', [grant.vests.map((v) => v.uuid)])).rows[0].n).toBe(0);
@@ -344,7 +346,7 @@ describe('stock grant routes', () => {
 
   describe('documents', () => {
     const upload = async (at: string, name = 'statement.pdf') => {
-      const { attachments } = parsed(attachmentUploadResponseSchema, await request(app).post(`${at}`).attach('attachments', pdf, name).expect(201));
+      const { attachments } = parsed(attachmentUploadResponseSchema, await request(app).post(`${at}`).attach('attachments', pdf(), name).expect(201));
       written.push(...attachments.map((a) => a.safe_filename));
       return (await tenant.pool.query<{ folder: string | null; parent: string | null }>(
         `SELECT f.name AS folder, p.default_key AS parent FROM attachments a LEFT JOIN document_folders f ON f.id = a.folder_id LEFT JOIN document_folders p ON p.id = f.parent_id WHERE a.uuid = $1`, [attachments[0]!.uuid])).rows[0]!;
@@ -354,7 +356,7 @@ describe('stock grant routes', () => {
       const { grant } = await create({ grant_date: '2021-05-15' });
       expect(await upload(`/api/stock-vests/${grant.vests[0]!.uuid}/attachments`)).toEqual({ folder: '2021.05', parent: 'rsus' });
       expect(await upload(`/api/stock-grants/${grant.uuid}/attachments`)).toEqual({ folder: '2021.05', parent: 'rsus' });
-      const base64 = await request(app).post(`/api/stock-grants/${grant.uuid}/attachments/base64`).send({ file_name: 'agent.pdf', content_base64: pdf.toString('base64') }).expect(201);
+      const base64 = await request(app).post(`/api/stock-grants/${grant.uuid}/attachments/base64`).send({ file_name: 'agent.pdf', content_base64: pdf().toString('base64') }).expect(201);
       written.push(...parsed(attachmentUploadResponseSchema, base64).attachments.map((a) => a.safe_filename));
       const after = await read(grant.uuid);
       expect([after.grant.attachments.length, after.grant.attachment_count, after.grant.vests[0]!.attachment_count]).toEqual([2, 2, 1]);

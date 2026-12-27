@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { W2_BOX12_CODES, W2_BOX12_CODE_MEANINGS, W2_LINES_MAX, w2ListQuery, queryString } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput, decimalArg } from '../schemas.js';
-import { defineTools } from './helpers.js';
+import { ALREADY_IN_LIBRARY, defineTools } from './helpers.js';
 
 /**
  * W-2s: each employer's statement of a household person's pay and withholding for a tax year,
@@ -210,7 +210,7 @@ export const W2_TOOLS = defineTools({ untrustedFields: W2_UNTRUSTED_FIELDS }, (t
     name: 'attach_w2_document',
     title: 'Attach a W-2 document',
     description:
-      'Attach a document (the W-2, or the W-2c that corrected it) to a W-2: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). It goes in the Taxes › W2s folder of the documents library. Works in a closed pay year too. Answers the attachment. A form already in the library (list_documents) is linked with link_document instead.',
+      `Attach a document (the W-2, or the W-2c that corrected it) to a W-2: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). It goes in the documents library in Taxes › its tax year › W2s. ${ALREADY_IN_LIBRARY} Works in a closed pay year too. Answers the attachment. A form already in the library (list_documents) is linked with link_document instead.`,
     inputSchema: {
       uuid,
       file_name: z.string().min(1).max(255),

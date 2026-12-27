@@ -56,6 +56,8 @@
 2    POST   /api/documents/base64
 1    GET    /api/documents/folders
 2    POST   /api/documents/folders
+4    DELETE /api/documents/folders/:uuid
+2    PATCH  /api/documents/folders/:uuid
 2    POST   /api/documents/move
 1    GET    /api/employers
 2    POST   /api/employers

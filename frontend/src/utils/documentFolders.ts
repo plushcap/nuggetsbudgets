@@ -1,3 +1,4 @@
+import type React from 'react';
 import type { DocumentFolder } from '@nuggets/shared';
 
 /** A folder in the tree's order (each folder followed by those in it, in their order), with its depth and path. */
@@ -7,6 +8,8 @@ export interface FolderNode {
   depth: number;
   /** Its name with its parents' ("Taxes › W2s"). */
   path: string;
+  /** Its documents and those in every folder under it. */
+  total: number;
 }
 
 /** The folders as a tree, flattened in the order the pages list them. */
@@ -19,15 +22,20 @@ export function folderTree(folders: readonly DocumentFolder[]): FolderNode[] {
   }
   const nodes: FolderNode[] = [];
   const seen = new Set<string>();
-  const visit = (parent: string | null, depth: number, path: string) => {
+  /** Lists the folders in `parent`, and answers how many documents they hold. */
+  const visit = (parent: string | null, depth: number, path: string): number => {
+    let held = 0;
     // The server lists them in their order.
     for (const folder of children.get(parent) ?? []) {
       if (seen.has(folder.uuid)) continue;
       seen.add(folder.uuid);
       const own = path ? `${path} › ${folder.name}` : folder.name;
-      nodes.push({ folder, depth, path: own });
-      visit(folder.uuid, depth + 1, own);
+      const node: FolderNode = { folder, depth, path: own, total: folder.document_count };
+      nodes.push(node);
+      node.total += visit(folder.uuid, depth + 1, own);
+      held += node.total;
     }
+    return held;
   };
   visit(null, 0, '');
   return nodes;
@@ -40,8 +48,32 @@ export const TOP_FOLDER = 'none';
 export const fileSize = (bytes: number): string =>
   bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
 
+/** "1 document", "3 documents". */
+export const documentsWords = (count: number): string => (count === 1 ? '1 document' : `${count} documents`);
+
+/** What the toast says of an upload of `sent` files, `already` of them in the library before. */
+export function uploadedMessage(sent: number, already: number, { where = '', kept = 'not added again' } = {}): string {
+  const files = (count: number) => (count === 1 ? '1 file' : `${count} files`);
+  const added = sent - already;
+  const uploaded = `${files(added)} uploaded${where}`;
+  if (already === 0) return uploaded;
+  const found = `${files(already)} already in Documents, ${kept}`;
+  return added === 0 ? found : `${uploaded}; ${found}`;
+}
+
 /** The drag type the Documents page gives a document dragged onto a folder: its uuids, as JSON. */
 export const DOCUMENT_DRAG_TYPE = 'application/x-nuggets-documents';
+
+/** The documents a drag from the list carries, dropped; none for another drag. */
+export function droppedDocuments(event: React.DragEvent): string[] {
+  try {
+    const uuids = JSON.parse(event.dataTransfer.getData(DOCUMENT_DRAG_TYPE)) as unknown;
+    return Array.isArray(uuids) && uuids.every((uuid) => typeof uuid === 'string') ? uuids : [];
+  } catch {
+    // Not a drag of ours.
+    return [];
+  }
+}
 
 /** The drag type the folder tree gives a folder dragged to another place: its uuid. */
 export const FOLDER_DRAG_TYPE = 'application/x-nuggets-folder';
@@ -135,3 +167,12 @@ export function folderStep(
     ? null
     : { parentUuid, position };
 }
+
+/** What a drag carries that a folder takes: documents from the list, a folder of the tree, or files from the computer. */
+export const carries = (event: React.DragEvent): 'documents' | 'folder' | 'files' | null => {
+  const types = Array.from(event.dataTransfer.types);
+  if (types.includes(DOCUMENT_DRAG_TYPE)) return 'documents';
+  if (types.includes(FOLDER_DRAG_TYPE)) return 'folder';
+  if (types.includes('Files')) return 'files';
+  return null;
+};

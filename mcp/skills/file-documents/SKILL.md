@@ -29,9 +29,10 @@ Start with a few and show the user, before you do a hundred the same way.
 | A bill that repeats: utility, phone, subscription | Bills › the budget item | `budget_item`, and the payment's `transaction` |
 | Bank, card, brokerage or loan statement | Accounts › the account | `account` |
 | Paystub, bonus or stock-vest stub | Paychecks | `paycheck` |
-| W-2 | Taxes › W2s | `w2` |
-| Any 1099 | Taxes › 1099s | `tax_filing` |
-| Return, extension, notice, other tax form | Taxes › Tax Returns | `tax_filing` |
+| W-2 | Taxes › the tax year › W2s | `w2` |
+| Any 1099 | Taxes › the tax year › 1099s | `tax_filing` |
+| Any 5498 | Taxes › the tax year › 5498s | `tax_filing` |
+| Return, extension, notice, other tax form | Taxes › the tax year › Tax Returns | `tax_filing` |
 | Grant agreement or stock plan statement | RSUs › the grant's year.month | `stock_grant` |
 | Vest confirmation | the same folder as its grant | `stock_vest` |
 | Loan or mortgage papers | Loans | `loan` |
@@ -54,6 +55,18 @@ To move a document in:
    - A grant: the year and month of its grant date: `2025.05`.
 3. `file_documents` to move it. Linking doesn't move a document.
 
+## Folders inside Taxes
+
+Tax documents go by tax year first, then by kind: `Taxes › 2026 › 1099s`. The year is the **tax year printed on the form**, not the year it arrived: a 2026 form comes in 2027.
+
+The app makes these folders at the first upload on a W-2 or a tax year, and finds them by name. When you file a document yourself, look for the year under the folder with `default_key` `taxes`, then the kind in it. Create what is missing with exactly these names: the four digits, then `W2s`, `1099s`, `5498s` or `Tax Returns`.
+
+A `W2s`, `1099s` or `Tax Returns` folder directly under Taxes is from before this. Move its documents to their years, then delete it with `delete_empty_document_folder`. If your token doesn't allow the delete, tell the user the folder is empty.
+
+## Tidy the folders
+
+`update_document_folder` renames or moves a folder with everything in it. `delete_empty_document_folder` deletes one with nothing in it, never a default one. Rename, move or delete a folder a person made only when they ask.
+
 ## Find the right record
 
 - **A receipt**: the transaction with the same total, a few days after the purchase at most. A card payment can post later, and a tip changes the total. If two fit, ask.
@@ -72,7 +85,9 @@ Never put a full account number or a Social Security number in a name or in note
 
 ## Duplicates
 
-The same file uploaded twice has the same `file_size` and the same text. Link the one that is filed, and show the user the other. No tool deletes a document: a person does that on the Documents page. A corrected form isn't a duplicate. Keep both, and say in `notes` which one replaces the other.
+Nuggets doesn't store the same file twice: an upload of one it has answers with the document that is there, `already_in_library: true`. Link that one, and don't upload again under another name.
+
+Two documents can still be the same: uploaded before Nuggets checked, or downloaded twice with a few bytes different. They have the same text, and often the same `file_size`. Link the one that is filed, and show the user the other. No tool deletes a document: a person does that on the Documents page. A corrected form isn't a duplicate. Keep both, and say in `notes` which one replaces the other.
 
 ## Report
 

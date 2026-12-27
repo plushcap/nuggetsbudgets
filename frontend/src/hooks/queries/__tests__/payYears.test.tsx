@@ -95,7 +95,7 @@ describe('The paycheck and W-2 writes', () => {
 
   it('fetch the pay years again after a paycheck is saved, not after a document is added', async () => {
     vi.mocked(createPaycheck).mockResolvedValue({} as never);
-    vi.mocked(uploadRecordDocuments).mockResolvedValue(undefined);
+    vi.mocked(uploadRecordDocuments).mockResolvedValue([]);
     const { client, wrapper } = setup();
     const { result: upload } = renderHook(() => useUploadRecordDocumentsMutation(), { wrapper });
     await upload.current.mutateAsync({ kind: 'paycheck', uuid: 'p1', files: [], folder: undefined });
@@ -109,7 +109,7 @@ describe('The paycheck and W-2 writes', () => {
 
   it('fetch the pay years again after a W-2 is saved, not after a document is added', async () => {
     vi.mocked(updateW2).mockResolvedValue({} as never);
-    vi.mocked(uploadRecordDocuments).mockResolvedValue(undefined);
+    vi.mocked(uploadRecordDocuments).mockResolvedValue([]);
     const { client, wrapper } = setup();
     const { result: upload } = renderHook(() => useUploadRecordDocumentsMutation(), { wrapper });
     await upload.current.mutateAsync({ kind: 'w2', uuid: 'w1', files: [], folder: undefined });

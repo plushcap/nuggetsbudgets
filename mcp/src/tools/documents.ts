@@ -21,7 +21,7 @@ import { ToolImageResult, defineTools } from './helpers.js';
 const uuid = z.string().uuid();
 const recordKind = z.enum(DOCUMENT_RECORD_KINDS);
 
-const DEFAULT_KEYS = DOCUMENT_FOLDER_DEFAULTS.flatMap((folder) => [folder.key, ...(folder.children ?? []).map((child) => child.key)]).join(', ');
+const DEFAULT_KEYS = DOCUMENT_FOLDER_DEFAULTS.map((folder) => folder.key).join(', ');
 
 /** Text a document's uploader or its file wrote: its names, its records' names, the text read out of it. */
 const DOCUMENT_UNTRUSTED_FIELDS = ['name', 'original_filename', 'label', 'text'];
@@ -37,7 +37,7 @@ export const DOCUMENT_TOOLS = defineTools({ untrustedFields: DOCUMENT_UNTRUSTED_
     name: 'list_document_folders',
     title: 'List document folders',
     description:
-      `List the documents library’s folders: each with uuid, parent_uuid (null at the top), name, default_key (the default folders’: ${DEFAULT_KEYS}; accounts, bills and rsus hold a folder for each account, budget item and stock grant with documents) and document_count (its own documents, not its folders’); unfiled counts the documents at the top, total every document.`,
+      `List the documents library’s folders: each with uuid, parent_uuid (null at the top), name, default_key (the default folders’: ${DEFAULT_KEYS}; accounts, bills and rsus hold a folder for each account, budget item and stock grant with documents, and taxes one for each tax year, with W2s, 1099s, 5498s and Tax Returns in it) and document_count (its own documents, not its folders’); unfiled counts the documents at the top, total every document.`,
     inputSchema: {},
     readOnly: true,
     routes: ['GET /api/documents/folders'],
@@ -161,7 +161,7 @@ export const DOCUMENT_TOOLS = defineTools({ untrustedFields: DOCUMENT_UNTRUSTED_
     name: 'add_document',
     title: 'Add a document to the library',
     description:
-      'Add a document to the library, on no record: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), the file’s bytes as content_base64 (at most 5 MB once decoded), and folder_uuid (from list_document_folders; left out or null, the top). Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). Link it with link_document. Answers { documents: [the document] }.',
+      'Add a document to the library, on no record: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), the file’s bytes as content_base64 (at most 5 MB once decoded), and folder_uuid (from list_document_folders; left out or null, the top). Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). A file whose bytes the library has already isn’t stored again: the answer is the document it has, in the folder it is in and under its own name, with already_in_library true; your notes are kept only if it has none. Link it with link_document. Answers { documents: [the document] }.',
     inputSchema: {
       file_name: z.string().min(1).max(255),
       content_base64: z.string().min(1).max(7_000_000),
@@ -187,5 +187,35 @@ export const DOCUMENT_TOOLS = defineTools({ untrustedFields: DOCUMENT_UNTRUSTED_
     routes: ['POST /api/documents/folders'],
     untrustedFields: ['name'],
     handler: async (args, { client }) => client.post('/api/documents/folders', args),
+  });
+
+  tool({
+    name: 'update_document_folder',
+    title: 'Rename or move a document folder',
+    description:
+      'Rename a folder of the documents library (name), move it with everything in it (parent_uuid; null for the top), put it at another place among the folders beside it (position, 0 first), or some of them, by its uuid. Folders nest five deep at most, never one in itself; a name is used once in a folder (409 FOLDER_NAME_TAKEN). The app’s own folders keep working when renamed or moved, but for a tax year’s in taxes, which it finds by name: renamed, the next upload makes another. Answers the folder.',
+    inputSchema: {
+      uuid,
+      name: z.string().min(1).max(100).optional(),
+      parent_uuid: uuid.nullable().optional(),
+      position: z.coerce.number().int().min(0).max(10_000).optional(),
+    },
+    destructive: true,
+    level: 2,
+    routes: ['PATCH /api/documents/folders/:uuid'],
+    untrustedFields: ['name'],
+    handler: async ({ uuid: id, ...body }, { client }) => client.patch(apiPath`/api/documents/folders/${id}`, body),
+  });
+
+  tool({
+    name: 'delete_empty_document_folder',
+    title: 'Delete an empty document folder',
+    description:
+      'Delete a folder of the documents library by its uuid, only when nothing is in it: with documents or folders in it, 409 FOLDER_NOT_EMPTY (move them first). The default folders (default_key) are never deleted this way (409 FOLDER_IS_DEFAULT). Answers its uuid.',
+    inputSchema: { uuid },
+    destructive: true,
+    level: 4,
+    routes: ['DELETE /api/documents/folders/:uuid'],
+    handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/documents/folders/${id}`),
   });
 });

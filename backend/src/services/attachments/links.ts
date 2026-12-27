@@ -2,6 +2,15 @@ import { sql } from 'kysely';
 import { getDb } from '../../db/withTenant.js';
 import type { OwnerField } from './AttachmentService.js';
 
+/** Puts document `documentId` on record `recordId` (of the kind `field` names), once: on it already, or put there by a request running alongside, is no change. */
+export async function linkTo(documentId: number, field: OwnerField, recordId: number): Promise<void> {
+  await getDb()
+    .insertInto('attachment_links')
+    .values({ attachment_id: documentId, [field]: recordId })
+    .onConflict((conflict) => conflict.columns(['tenant_id', field, 'attachment_id']).where(field, 'is not', null).doNothing())
+    .execute();
+}
+
 /**
  * Moves the documents on records `fromIds` (of the kind `field` names) onto record `toId`, on the
  * caller's transaction: a merge's or a split's delete, whose record goes. A document already on

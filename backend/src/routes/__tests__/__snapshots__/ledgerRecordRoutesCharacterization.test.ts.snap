@@ -133,6 +133,7 @@ exports[`Ledger record routes: whole answers > attachments > uploads, serves and
     "body": {
       "attachments": [
         {
+          "already_in_library": false,
           "attachment_type": "document",
           "bill_date": "2026-04-02",
           "created_at": "<instant>",
@@ -150,6 +151,7 @@ exports[`Ledger record routes: whole answers > attachments > uploads, serves and
           "uuid": "<uuid>",
         },
         {
+          "already_in_library": false,
           "attachment_type": "document",
           "bill_date": "2026-04-02",
           "created_at": "<instant>",

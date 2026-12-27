@@ -521,6 +521,15 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   grants with their vests), in the record's own under it, made at its first upload and known by its
   column in `document_folders` (`account_id`, `budget_item_id`, `stock_grant_id`), never by its name: a rename or a move keeps it. A page reads
   where from `upload_folder` in the record's documents answer, never works it out.
+- **A tax document is filed by its year, then its form:** Taxes › 2025 › W2s, 1099s, 5498s or Tax
+  Returns. A W-2's and a tax year's uploads go there (`TAX_FOLDERS`, `recordFolders.ts`), a tax
+  year's by the form its file's name says (`taxDocumentFolder`, `@nuggets/shared`). These folders
+  are ordinary ones, found by name under Taxes and made when a file first needs one: none has a
+  `default_key`, and Taxes is the only default folder of the taxes.
+- **A file is stored once a ledger:** an upload whose bytes a document has already
+  (`attachments.content_sha256`, `services/attachments/duplicates.ts`) stores nothing. The answer
+  is that document, marked `already_in_library`, and it goes on the record uploaded to as well.
+  Everything that stores an upload goes through `AttachmentService.create`, which does this.
 
 ### Security (financial app)
 - Parameterized queries only (Kysely / `sql` templates). Never interpolate input into

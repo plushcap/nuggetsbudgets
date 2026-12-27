@@ -16,7 +16,7 @@ import {
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput, decimalArg } from '../schemas.js';
-import { defineTools } from './helpers.js';
+import { ALREADY_IN_LIBRARY, defineTools } from './helpers.js';
 
 /**
  * Paychecks: each paystub's gross-to-net detail, apart from the accounts and the budget (which
@@ -481,7 +481,7 @@ export const PAYCHECK_TOOLS = defineTools({ untrustedFields: PAYCHECK_UNTRUSTED_
     name: 'attach_paycheck_document',
     title: 'Attach a paycheck document',
     description:
-      'Attach a document (the paystub) to a paycheck: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). It goes in the Paychecks folder of the documents library. Works in a closed pay year too. Answers the attachment. A stub already in the library (list_documents) is linked with link_document instead.',
+      `Attach a document (the paystub) to a paycheck: file_name with its kind’s extension (.pdf, .png, .jpg; .doc, .docx, .xls, .xlsx too), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). It goes in the Paychecks folder of the documents library. ${ALREADY_IN_LIBRARY} Works in a closed pay year too. Answers the attachment. A stub already in the library (list_documents) is linked with link_document instead.`,
     inputSchema: {
       uuid,
       file_name: z.string().min(1).max(255),

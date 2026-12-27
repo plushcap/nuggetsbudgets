@@ -3,9 +3,10 @@ import { Badge, Box, Button, DropdownMenu, Flex, IconButton, Text } from '@radix
 import { Folder, FolderOpen, GripVertical, Inbox, Library, MoreHorizontal } from 'lucide-react';
 import type { DocumentFolderListResponse } from '@nuggets/shared';
 import {
-  DOCUMENT_DRAG_TYPE,
   FOLDER_DRAG_TYPE,
   TOP_FOLDER,
+  carries,
+  droppedDocuments,
   folderDropPlace,
   folderStep,
   folderTree,
@@ -35,15 +36,6 @@ interface FolderTreeProps {
 /** A folder's indent by its depth. */
 const INDENT = ['0', '4', '6', '8', '9'] as const;
 
-/** What a drag carries that a folder takes: documents from the list, a folder of the tree, or files from the computer. */
-const carries = (event: React.DragEvent): 'documents' | 'folder' | 'files' | null => {
-  const types = Array.from(event.dataTransfer.types);
-  if (types.includes(DOCUMENT_DRAG_TYPE)) return 'documents';
-  if (types.includes(FOLDER_DRAG_TYPE)) return 'folder';
-  if (types.includes('Files')) return 'files';
-  return null;
-};
-
 /** Where on a row the pointer is: its top third is above it, its bottom third below, the rest into it. */
 const zoneOf = (event: React.DragEvent): FolderDropZone => {
   const box = event.currentTarget.getBoundingClientRect();
@@ -63,7 +55,8 @@ const DROP_MARK: Record<FolderDropZone, string> = {
  * there) or files dragged from the computer (uploaded there); with "All documents" and the top
  * ("Not in a folder") above them, and each folder's menu: a folder in it, move up or down,
  * rename, delete. A folder is dragged by its row: dropped on another folder's top or bottom edge
- * it goes above or below it, on its middle into it, and on "Not in a folder" to the top.
+ * it goes above or below it, on its middle into it, and on "Not in a folder" to the top. A folder's
+ * count is every document in it, those in its folders included.
  */
 const FolderTree: React.FC<FolderTreeProps> = ({ data, chosen, onChoose, onDropDocuments, onDropFiles, onMoveFolder, onNewFolder, onRename, onDelete }) => {
   const [over, setOver] = useState<{ key: string; zone: FolderDropZone } | null>(null);
@@ -104,12 +97,8 @@ const FolderTree: React.FC<FolderTreeProps> = ({ data, chosen, onChoose, onDropD
         if (dragged !== null && place) onMoveFolder(dragged, place);
         setDragged(null);
       } else if (kind === 'documents') {
-        try {
-          const uuids = JSON.parse(event.dataTransfer.getData(DOCUMENT_DRAG_TYPE)) as unknown;
-          if (Array.isArray(uuids) && uuids.every((uuid) => typeof uuid === 'string')) onDropDocuments(uuids as string[], folderUuid);
-        } catch {
-          // Not a drag of ours.
-        }
+        const uuids = droppedDocuments(event);
+        if (uuids.length > 0) onDropDocuments(uuids, folderUuid);
       } else {
         onDropFiles(Array.from(event.dataTransfer.files), folderUuid);
       }
@@ -174,13 +163,13 @@ const FolderTree: React.FC<FolderTreeProps> = ({ data, chosen, onChoose, onDropD
         <ul>
           {row('all', 'All documents', data.total, <Library size={15} aria-hidden />, 0, null)}
           {row(TOP_FOLDER, 'Not in a folder', data.unfiled, <Inbox size={15} aria-hidden />, 0, null)}
-          {nodes.map(({ folder, depth }) => {
+          {nodes.map(({ folder, depth, total }) => {
             const up = folderStep(nodes, folder.uuid, -1);
             const down = folderStep(nodes, folder.uuid, 1);
             return row(
               folder.uuid,
               folder.name,
-              folder.document_count,
+              total,
               chosen === folder.uuid ? <FolderOpen size={15} aria-hidden /> : <Folder size={15} aria-hidden />,
               depth,
               folder.uuid,

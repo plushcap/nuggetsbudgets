@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { DocumentFolder } from '@nuggets/shared';
-import { folderDropPlace, folderStep, folderTree } from '../documentFolders';
+import { folderDropPlace, folderStep, folderTree, uploadedMessage } from '../documentFolders';
 
 const folder = (uuid: string, name: string, parent_uuid: string | null = null): DocumentFolder => ({
   uuid,
@@ -22,6 +22,23 @@ const nodes = folderTree([
 describe('the folder tree’s order', () => {
   it('keeps the server’s order under each parent, not the names’', () => {
     expect(nodes.map((node) => node.path)).toEqual(['Receipts', 'Taxes', 'Taxes › W2s', 'Taxes › 1099s', 'Bills']);
+  });
+});
+
+describe('a folder’s documents', () => {
+  it('counts those in the folders under it, however deep', () => {
+    const counted = (uuid: string, parent: string | null, document_count: number) => ({ ...folder(uuid, uuid, parent), document_count });
+    const tree = folderTree([counted('taxes', null, 1), counted('2025', 'taxes', 0), counted('w2s', '2025', 3), counted('1099s', '2025', 4), counted('bills', null, 2)]);
+    expect(tree.map((node) => [node.folder.uuid, node.total])).toEqual([['taxes', 8], ['2025', 7], ['w2s', 3], ['1099s', 4], ['bills', 2]]);
+  });
+});
+
+describe('what an upload’s toast says', () => {
+  it('counts the files added apart from those the library had', () => {
+    expect(uploadedMessage(1, 0)).toBe('1 file uploaded');
+    expect(uploadedMessage(2, 0, { where: ' to Taxes' })).toBe('2 files uploaded to Taxes');
+    expect(uploadedMessage(3, 1, { where: ' to Taxes' })).toBe('2 files uploaded to Taxes; 1 file already in Documents, not added again');
+    expect(uploadedMessage(2, 2, { kept: 'linked here' })).toBe('2 files already in Documents, linked here');
   });
 });
 

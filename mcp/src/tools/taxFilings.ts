@@ -13,7 +13,7 @@ import {
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { decimalArg } from '../schemas.js';
-import { defineTools } from './helpers.js';
+import { ALREADY_IN_LIBRARY, defineTools } from './helpers.js';
 
 /**
  * Tax filings: a household's income tax for a year. The tools an agent keeps the record with (what
@@ -32,7 +32,7 @@ const NOT_ADVICE = 'The estimate is for planning: say so, never call it a return
 const CENTS = 'The estimate’s own figures (without_vests, with_vests) are whole cents; every other amount is written in full, 1250.00. ';
 
 const DETAIL =
-  'Answers the year: filing (how it files, and amounts, the figures typed for it by line), returns (the federal and state ones recorded: extension or filed, with their main figures), payments, forms (status expected, received or not_needed; from_records: worked out from the paychecks, accounts and loans), estimate, attachments and suggested_documents (documents in the Taxes folders that look like the year’s: link_document puts one on it, kind tax_filing). ' +
+  'Answers the year: filing (how it files, and amounts, the figures typed for it by line), returns (the federal and state ones recorded: extension or filed, with their main figures), payments, forms (status expected, received or not_needed; from_records: worked out from the paychecks, accounts and loans), estimate, attachments and suggested_documents (documents in the year’s folder in Taxes, or elsewhere in Taxes with the year in their name: link_document puts one on it, kind tax_filing). ' +
   'estimate (null for a year before the app’s tax tables): without_vests counts pay and the vests that have happened (one whose paystub isn’t in yet too, at its price), and is the answer to lead with; with_vests adds the year’s vests still to come (null with none), which aren’t the household’s until they happen; vests says how much of their federal tax withholding won’t cover (federal_gap); jobs each job’s pay and where it is from; lines every other figure with its source (entered: typed for the year; records; last_year; none: counted as 0) and instead_of, what the records come to where a typed one is used. A refund below 0 is owed. underpayment short means a penalty is likely. ' +
   CENTS;
 
@@ -181,7 +181,7 @@ export const TAX_FILING_TOOLS = defineTools({ untrustedFields: TAX_FILING_UNTRUS
     name: 'attach_tax_filing_document',
     title: 'Attach a tax filing document',
     description:
-      'Attach a document (the return, a 1099, a notice) to a tax year by its uuid: file_name with its kind’s extension (.pdf, .png, .jpg, .doc, .docx, .xls, .xlsx), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). It goes in the Tax Returns folder. Answers the attachment. One already in the library is linked with link_document instead (kind tax_filing).',
+      `Attach a document (the return, a 1099, a notice) to a tax year by its uuid: file_name with its kind’s extension (.pdf, .png, .jpg, .doc, .docx, .xls, .xlsx), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). It goes in the documents library in Taxes › the year, in the folder its file_name says: 1099s, 5498s or W2s when it names that form, else Tax Returns (also when it names a return). ${ALREADY_IN_LIBRARY} Answers the attachment. One already in the library is linked with link_document instead (kind tax_filing).`,
     inputSchema: { uuid, file_name: z.string().min(1).max(255), content_base64: z.string().min(1).max(7_000_000), notes: z.string().max(1000).nullable().optional() },
     destructive: false,
     level: 2,

@@ -6,6 +6,7 @@ import { W2_TAX_YEARS, type W2ListItem } from '@nuggets/shared';
 import { useEmployersQuery, useHouseholdPeopleQuery, useW2SummaryQuery, useW2sQuery } from '../hooks/queries';
 import { useHouseholdToday } from '../hooks/useHouseholdToday';
 import { useUrlParams } from '../hooks/useUrlParams';
+import { documentsWords } from '../utils/documentFolders';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { w2Name } from '../utils/w2s';
 import { uuidParam } from '../utils/uuidParam';
@@ -35,8 +36,6 @@ const PHONE_ONLY = 'sm:hidden';
 
 /** A W-2's row in words, for its link: "2025 W-2, Robin, Acme Corp". */
 const rowName = (w2: W2ListItem) => [w2Name(w2), w2.person.name, w2.employer.name, w2.corrected ? 'corrected' : null].filter(Boolean).join(', ');
-
-const documentsWords = (count: number) => (count === 1 ? '1 document' : `${count} documents`);
 
 /**
  * W-2s: each employer's statement of a household person's pay and withholding for a tax year,

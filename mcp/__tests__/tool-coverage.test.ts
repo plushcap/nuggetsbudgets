@@ -2377,6 +2377,14 @@ const CASES: Record<string, ToolCase[]> = {
       rejects: [{ name: '' }],
     },
   ],
+  update_document_folder: [
+    {
+      args: { uuid: FOLDER, name: '2016', parent_uuid: null, position: 2 },
+      calls: [send('PATCH', `/api/documents/folders/${FOLDER}`, { name: '2016', parent_uuid: null, position: 2 })],
+      rejects: [{ name: '' }, { position: -1 }],
+    },
+  ],
+  delete_empty_document_folder: [{ args: { uuid: FOLDER }, calls: [{ method: 'DELETE', path: `/api/documents/folders/${FOLDER}` }] }],
   // ---------------------------------------------------------------- pay years
   list_pay_years: [
     { args: {}, calls: [get('/api/pay-years')] },

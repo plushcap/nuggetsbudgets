@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Badge, Box, Button, Checkbox, DropdownMenu, Flex, Grid, IconButton, Link, Select, Table, Text, VisuallyHidden } from '@radix-ui/themes';
 import { Eye, FolderPlus, GripVertical, MoreHorizontal } from 'lucide-react';
@@ -19,7 +19,7 @@ import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useUrlParams } from '../hooks/useUrlParams';
 import { API_BASE_URL } from '../services/api';
 import { formatInstantDate, MEDIUM_DATE } from '../utils/dateUtils';
-import { DOCUMENT_DRAG_TYPE, TOP_FOLDER, fileSize, folderTree, type FolderPlace } from '../utils/documentFolders';
+import { DOCUMENT_DRAG_TYPE, TOP_FOLDER, documentsWords, fileSize, folderTree, uploadedMessage, type FolderPlace } from '../utils/documentFolders';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { apiErrorMessage } from '../utils/errors';
 import { logger } from '../utils/logger';
@@ -36,6 +36,7 @@ import ConfirmationDialog from '../components/ConfirmationDialog';
 import FilePickerButton from '../components/forms/FilePickerButton';
 import { eyebrowText } from '../components/Eyebrow';
 import FolderTree, { type FolderChoice } from '../components/documents/FolderTree';
+import SubfolderRow from '../components/documents/SubfolderRow';
 import FolderNameDialog from '../components/documents/FolderNameDialog';
 import { cx } from '../components/templateStyles';
 
@@ -80,7 +81,8 @@ type FolderDialog = { mode: 'new'; parentUuid: string | null } | { mode: 'rename
  * Documents: every document uploaded to the ledger (a paystub, a W-2, a receipt, a statement),
  * on any number of records or on none, in folders that nest. Files dropped on the page, or on a
  * folder, are uploaded there, ten at a time; documents dragged onto a folder are filed in it. The
- * folder shown, the search and the filter live in the address.
+ * folders in the one shown are listed above its documents. The folder shown, the search and the
+ * filter live in the address.
  */
 const DocumentsPage: React.FC = () => {
   const { params, set: setParams, page } = useUrlParams({ replace: true });
@@ -99,6 +101,13 @@ const DocumentsPage: React.FC = () => {
     search: settledSearch || undefined,
     linked,
   });
+  const pagination = listQuery.data;
+  // The last documents of the last page moved or deleted: show the page before it, not an empty one.
+  const lastPage = pagination ? Math.max(1, Math.ceil(pagination.total / pagination.limit)) : page;
+  const pastEnd = pagination?.page === page && page > lastPage;
+  useEffect(() => {
+    if (pastEnd) setParams({ page: lastPage === 1 ? null : String(lastPage) });
+  }, [pastEnd, lastPage, setParams]);
   const documents: readonly DocumentResponse[] = listQuery.data?.documents ?? EMPTY_LIST;
   const tree = useMemo(() => folderTree(foldersQuery.data?.folders ?? []), [foldersQuery.data]);
   const pathOf = useMemo(() => new Map(tree.map((node) => [node.folder.uuid, node.path])), [tree]);
@@ -136,14 +145,16 @@ const DocumentsPage: React.FC = () => {
     setUploading(true);
     const progress = toast.loading(`Uploading ${accepted.length} ${accepted.length === 1 ? 'file' : 'files'}…`);
     let done = 0;
+    let already = 0;
     try {
       for (let start = 0; start < accepted.length; start += BATCH) {
         const batch = accepted.slice(start, start + BATCH);
-        await upload.mutateAsync({ files: batch, folder: folderUuid });
+        const uploaded = await upload.mutateAsync({ files: batch, folder: folderUuid });
+        already += uploaded.filter((document) => document.already_in_library).length;
         done += batch.length;
-        toast.loading(`Uploaded ${done} of ${accepted.length}…`, { id: progress });
+        toast.loading(`Sent ${done} of ${accepted.length}…`, { id: progress });
       }
-      toast.success(`${done} ${done === 1 ? 'file' : 'files'} uploaded to ${folderLabel(folderUuid)}`, { id: progress });
+      toast.success(uploadedMessage(done, already, { where: ` to ${folderLabel(folderUuid)}` }), { id: progress });
     } catch (error) {
       logger.error({ err: error, uploaded: done, of: accepted.length }, 'Failed to upload documents');
       toast.error(`${apiErrorMessage(error, 'An upload failed')}${done > 0 ? ` (${done} of ${accepted.length} were uploaded)` : ''}`, { id: progress });
@@ -155,7 +166,7 @@ const DocumentsPage: React.FC = () => {
   const fileDocuments = async (documentUuids: readonly string[], folderUuid: string | null) => {
     try {
       const { moved } = await move.mutateAsync({ documentUuids, folderUuid });
-      toast.success(`${moved === 1 ? '1 document' : `${moved} documents`} moved to ${folderLabel(folderUuid)}`);
+      toast.success(`${documentsWords(moved)} moved to ${folderLabel(folderUuid)}`);
       setSelected(new Set());
     } catch (error) {
       logger.error({ err: error, count: documentUuids.length }, 'Failed to move documents');
@@ -270,7 +281,8 @@ const DocumentsPage: React.FC = () => {
   };
   const shownName = chosen === ALL ? 'All documents' : chosen === TOP_FOLDER ? 'Not in a folder' : (pathOf.get(chosen) ?? 'Folder');
   const filtered = settledSearch !== '' || linked !== undefined;
-  const pagination = listQuery.data;
+  /** The folders in the one shown, above its first page of documents; a search or a filter is of documents alone. */
+  const subfolders = filtered || page > 1 || shownFolder === null ? [] : tree.filter((node) => node.folder.parent_uuid === shownFolder);
 
   return (
     <PageContainer>
@@ -315,17 +327,20 @@ const DocumentsPage: React.FC = () => {
             className={cx('rounded-[var(--radius-3)]', dropping && 'outline-2 outline-dashed outline-offset-2 outline-[var(--accent-9)]')}
             onDragOver={(event) => {
               if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+              // Over a folder's row, the files go in that folder.
+              const taken = event.isDefaultPrevented();
               event.preventDefault();
-              setDropping(true);
+              setDropping(!taken);
             }}
             onDragLeave={(event) => {
               if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false);
             }}
             onDrop={(event) => {
               if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+              const taken = event.isDefaultPrevented();
               event.preventDefault();
               setDropping(false);
-              void sendFiles(Array.from(event.dataTransfer.files), shownFolder);
+              if (!taken) void sendFiles(Array.from(event.dataTransfer.files), shownFolder);
             }}
             data-drop-target=""
           >
@@ -391,7 +406,7 @@ const DocumentsPage: React.FC = () => {
                   label={shownName}
                   minWidth="0"
                   empty={
-                    documents.length === 0 ? (
+                    documents.length === 0 && subfolders.length === 0 ? (
                       <EmptyState
                         bare
                         title={filtered ? 'No documents match' : 'No documents here yet'}
@@ -423,6 +438,7 @@ const DocumentsPage: React.FC = () => {
                       <Table.ColumnHeaderCell width="1%">
                         <Checkbox
                           checked={allShownSelected}
+                          disabled={documents.length === 0}
                           onCheckedChange={(on) => setSelected(on === true ? new Set(documents.map((document) => document.uuid)) : new Set())}
                           aria-label="Select every document shown"
                         />
@@ -434,6 +450,15 @@ const DocumentsPage: React.FC = () => {
                     </Table.Row>
                   </Table.Header>
                   <Table.Body>
+                    {subfolders.map((node) => (
+                      <SubfolderRow
+                        key={node.folder.uuid}
+                        node={node}
+                        onOpen={() => choose(node.folder.uuid)}
+                        onDropDocuments={(uuids) => void fileDocuments(uuids, node.folder.uuid)}
+                        onDropFiles={(files) => void sendFiles(files, node.folder.uuid)}
+                      />
+                    ))}
                     {documents.map((document) => {
                       const view = () => window.open(`${API_BASE_URL}/attachments/file/${encodeURIComponent(document.uuid)}`, '_blank', 'noopener');
                       return (

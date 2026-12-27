@@ -23,7 +23,9 @@ describe('attachment files and their rows', () => {
   let other: TestTenant;
   let transactionId: number;
   let theirTransactionId: number;
-  const pdf = () => Buffer.from('%PDF-1.4 file effects');
+  let made = 0;
+  /** Its own bytes each time: a file the library has already isn't stored again. */
+  const pdf = () => Buffer.from(`%PDF-1.4 file effects ${(made += 1)}`);
   const written: string[] = [];
 
   const transactionOf = async (t: TestTenant, name: string) => {

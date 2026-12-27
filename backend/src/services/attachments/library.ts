@@ -10,6 +10,7 @@ import {
   type DocumentListResponse,
   type DocumentRecordKind,
   type DocumentResponse,
+  type UploadedDocument,
   uniqueUuids,
 } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
@@ -19,6 +20,7 @@ import { createLogger } from '../../utils/logger.js';
 import { AttachmentService, KIND_FIELDS, OWNER_TABLES, recordIdOf, type CheckedFile, type OwnerField } from './AttachmentService.js';
 import { attachmentAnswer, withBase64Document } from './documents.js';
 import { DocumentLibraryError, ancestry, lockFolderTree, nextPlaceIn } from './folderTree.js';
+import { linkTo } from './links.js';
 import { pdfText } from './pdfText.js';
 
 const logger = createLogger({ service: 'DocumentLibrary' });
@@ -40,30 +42,15 @@ const nameTaken = (name: string) =>
 // ---------------------------------------------------------------------------
 
 /**
- * The statement that seeds the active ledger's default folders, two levels deep, from
+ * The statement that seeds the active ledger's default folders, at the library's top, from
  * {@link documentFolderSeedParameter} ($1): what a new ledger and a test ledger run.
  */
 export const DOCUMENT_FOLDERS_SEED_SQL = `
-  WITH input AS (SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(name text, key text, parent text)),
-       tops AS (
-         INSERT INTO document_folders (name, default_key)
-         SELECT name, key FROM input WHERE parent IS NULL
-         RETURNING id, default_key
-       )
-  INSERT INTO document_folders (name, default_key, parent_id)
-  SELECT i.name, i.key, t.id FROM input i JOIN tops t ON t.default_key = i.parent`;
+  INSERT INTO document_folders (name, default_key)
+  SELECT name, key FROM jsonb_to_recordset($1::jsonb) AS x(name text, key text)`;
 
-/** DOCUMENT_FOLDER_DEFAULTS as {@link DOCUMENT_FOLDERS_SEED_SQL}'s parameter: each folder, with its parent's key. */
-export const documentFolderSeedParameter = (): string =>
-  JSON.stringify(
-    DOCUMENT_FOLDER_DEFAULTS.flatMap((top) => [
-      { name: top.name, key: top.key, parent: null },
-      ...(top.children ?? []).map((child) => {
-        if (child.children) throw new Error('The default folders nest two levels deep at most');
-        return { name: child.name, key: child.key, parent: top.key };
-      }),
-    ])
-  );
+/** DOCUMENT_FOLDER_DEFAULTS as {@link DOCUMENT_FOLDERS_SEED_SQL}'s parameter. */
+export const documentFolderSeedParameter = (): string => JSON.stringify(DOCUMENT_FOLDER_DEFAULTS);
 
 /** GET /api/documents/folders: every folder, with its documents' count, and the top's. */
 export async function listFolders(): Promise<DocumentFolderListResponse> {
@@ -236,11 +223,20 @@ export async function updateFolder(
 /**
  * DELETE /api/documents/folders/:uuid: the folder, its documents and its folders moved up into its
  * parent first (the top for a top folder). A folder moved up whose name is taken there is refused,
- * nothing changed.
+ * nothing changed. With `onlyEmpty` (what a token may delete: an agent), only a folder with nothing in it, and never a
+ * default one, which the app files uploads in.
  */
-export async function deleteFolder(uuid: string): Promise<{ uuid: string; moved_documents: number; moved_folders: number }> {
+export async function deleteFolder(uuid: string, { onlyEmpty = false } = {}): Promise<{ uuid: string; moved_documents: number; moved_folders: number }> {
   await lockFolderTree();
   const folder = await folderByUuid(uuid);
+  if (onlyEmpty) {
+    if (folder.default_key !== null) throw new DocumentLibraryError(409, 'FOLDER_IS_DEFAULT', `The app files uploads in “${folder.name}”, so only a person can delete it, on the Documents page.`);
+    // Held, so an upload into it under way is waited for, then counted.
+    await getDb().selectFrom('document_folders').select('id').where('id', '=', folder.id).forUpdate().execute();
+    const { rows } = await sql<{ used: boolean }>`
+      SELECT EXISTS (SELECT 1 FROM attachments WHERE folder_id = ${folder.id}) OR EXISTS (SELECT 1 FROM document_folders WHERE parent_id = ${folder.id}) AS used`.execute(getDb());
+    if (rows[0]?.used) throw new DocumentLibraryError(409, 'FOLDER_NOT_EMPTY', `“${folder.name}” has documents or folders in it. Move them first.`);
+  }
   const documents = await getDb().updateTable('attachments').set({ folder_id: folder.parent_id }).where('folder_id', '=', folder.id).executeTakeFirst();
   const children = await getDb()
     .selectFrom('document_folders')
@@ -430,18 +426,21 @@ export async function checkUploadFolder(tenantId: number, folderUuid: string | n
 
 /**
  * POST /api/documents/upload: files an upload has written and checked, added to the library of
- * ledger `tenantId` in the folder named (the top for none), on no record. Answered as documents.
+ * ledger `tenantId` in the folder named (the top for none), on no record. Answered as documents, one
+ * for each file; for a file the library has already, the one it has, where it is, `already_in_library`.
  */
 export async function addLibraryFiles(
   tenantId: number,
   files: readonly CheckedFile[],
   fields: { name: string | null; notes: string | null; folderUuid: string | null | undefined }
-): Promise<DocumentResponse[]> {
+): Promise<UploadedDocument[]> {
   const created = await attachments.create(tenantId, files, {}, { ...fields, folderUuid: fields.folderUuid ?? null, billDate: null });
-  // New, so on no record yet.
+  // One already there may be on records; it may also have been deleted since, and the rest still answer.
+  const before = created.filter((row) => row.already_in_library).map((row) => row.id);
+  const links = before.length === 0 ? new Map<number, DocumentLink[]>() : await withTenant(tenantId, () => linksOf(before));
   return created.map((row) => {
-    const { uuid, name, original_filename, file_extension, file_size, mime_type, date_uploaded, notes, created_at } = attachmentAnswer(row);
-    return { uuid, name, original_filename, file_extension, file_size, mime_type, date_uploaded, notes, created_at, folder_uuid: row.folder_uuid, links: [] };
+    const { uuid, name, original_filename, file_extension, file_size, mime_type, date_uploaded, notes, created_at, folder_uuid, already_in_library } = attachmentAnswer(row);
+    return { uuid, name, original_filename, file_extension, file_size, mime_type, date_uploaded, notes, created_at, folder_uuid, links: links.get(row.id) ?? [], already_in_library };
   });
 }
 
@@ -449,7 +448,7 @@ export async function addLibraryFiles(
 export async function addLibraryBase64(
   tenantId: number,
   body: { file_name: string; content_base64: string; notes?: string | null | undefined; folder_uuid?: string | null | undefined }
-): Promise<DocumentResponse[]> {
+): Promise<UploadedDocument[]> {
   return withBase64Document(
     body,
     () => checkUploadFolder(tenantId, body.folder_uuid),
@@ -480,14 +479,8 @@ export async function linkDocument(uuid: string, input: { kind: DocumentRecordKi
   const id = await documentIdOf(uuid);
   const recordId = await recordIdOf(input.kind, input.record_uuid);
   if (recordId === null) throw recordNotFound(input.kind);
-  const field = KIND_FIELDS[input.kind];
   try {
-    // On it already (or put there by a request running alongside) is no change: the kind's unique index.
-    await getDb()
-      .insertInto('attachment_links')
-      .values({ attachment_id: id, [field]: recordId })
-      .onConflict((conflict) => conflict.columns(['tenant_id', field, 'attachment_id']).where(field, 'is not', null).doNothing())
-      .execute();
+    await linkTo(id, KIND_FIELDS[input.kind], recordId);
   } catch (err) {
     // Deleted meanwhile (its delete committed while this waited for the key check).
     if (violates(err, 'foreignKey')) throw recordNotFound(input.kind);

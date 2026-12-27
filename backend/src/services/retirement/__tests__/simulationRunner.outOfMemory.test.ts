@@ -14,6 +14,9 @@ import { plan, projectionAnswer, spendingItem } from './retirementFixtures.js';
 // have a file of their own, which Vitest runs in a process of its own.
 setFlagsFromString('--no-concurrent-recompilation');
 setFlagsFromString('--no-concurrent-sparkplug');
+// A heap size in NODE_OPTIONS (--max-old-space-size) is the whole process's too, and wins over a
+// worker's own limit, so the plans that must not fit would: put back to V8's default.
+setFlagsFromString('--max-old-space-size=0');
 
 /** A heap the engine loads in (it needs about 24 MB), but 300,000 budget lines don't fit (over 80 MB). */
 const SMALL_HEAP: WorkerRunOptions = { timeLimitMs: 20_000, resourceLimits: { maxOldGenerationSizeMb: 48 } };

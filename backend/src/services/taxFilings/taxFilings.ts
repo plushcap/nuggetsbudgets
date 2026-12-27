@@ -126,19 +126,26 @@ export async function listTaxFilings(): Promise<TaxFilingList> {
   return { today, estimate_years: years, filings: summaries, defaults: defaultsFor(filings, people) };
 }
 
-/** The documents in Taxes with the year in their name, and the year's W-2s', that aren't on the filing. */
+/**
+ * The documents of the year in Taxes, and its W-2s', that aren't on the filing. One in a year's folder
+ * (Taxes › 2026, or a folder in it) is that year's, and so is one in Taxes whose name or folder's has
+ * the year (a 2025 form filed under 2026, when it came).
+ */
 async function suggestedDocuments(filing: FilingRow): Promise<TaxFilingDetail['suggested_documents']> {
   const year = containsPattern(String(filing.tax_year));
   const { rows } = await sql<TaxFilingDetail['suggested_documents'][number]>`
-    WITH RECURSIVE taxes(id, depth) AS (
-        SELECT id, 1 FROM document_folders WHERE default_key IN ('taxes', 'w2s', '1099s', 'tax_returns')
-      UNION
-        SELECT f.id, taxes.depth + 1 FROM document_folders f JOIN taxes ON f.parent_id = taxes.id WHERE taxes.depth < ${DOCUMENT_FOLDER_MAX_DEPTH}
+    WITH RECURSIVE taxes(id, year, depth) AS (
+        SELECT id, NULL::text, 1 FROM document_folders WHERE default_key = 'taxes'
+      UNION ALL
+        SELECT f.id, COALESCE(taxes.year, CASE WHEN f.name ~ '^(19|20)[0-9]{2}$' THEN f.name::text END), taxes.depth + 1
+          FROM document_folders f JOIN taxes ON f.parent_id = taxes.id WHERE taxes.depth < ${DOCUMENT_FOLDER_MAX_DEPTH}
     )
     SELECT a.uuid, a.name, a.file_extension, f.name AS folder_name
       FROM attachments a
       LEFT JOIN document_folders f ON f.id = a.folder_id
-     WHERE ((a.folder_id IN (SELECT id FROM taxes) AND (a.name LIKE ${year} OR a.original_filename LIKE ${year} OR f.name LIKE ${year}))
+      LEFT JOIN taxes ON taxes.id = a.folder_id
+     WHERE (taxes.year = ${String(filing.tax_year)}
+         OR (taxes.id IS NOT NULL AND (a.name LIKE ${year} OR a.original_filename LIKE ${year} OR f.name LIKE ${year}))
          OR EXISTS (SELECT 1 FROM attachment_links l JOIN w2s w ON w.id = l.w2_id WHERE l.attachment_id = a.id AND w.tax_year = ${filing.tax_year}))
        AND NOT EXISTS (SELECT 1 FROM attachment_links l WHERE l.attachment_id = a.id AND l.tax_filing_id = ${filing.id})
      ORDER BY a.name, a.id

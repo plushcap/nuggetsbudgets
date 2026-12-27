@@ -8,7 +8,8 @@ import { emptyChat, budgetItem } from '../../test/fixtures';
 import TransactionDetailPage from '../TransactionDetailPage';
 
 const updateTransaction = vi.fn().mockResolvedValue({});
-const uploadAttachments = vi.hoisted(() => vi.fn().mockResolvedValue({}));
+/** Answers each file sent as a document, as the server does. */
+const uploadAttachments = vi.hoisted(() => vi.fn(async ({ files }: { files: File[] }) => files.map(() => ({ already_in_library: false }))));
 const deleteTransaction = vi.hoisted(() => vi.fn().mockResolvedValue({}));
 // What the account's register is asked, and what it answers (the balance impact reads it).
 const registerAsked = vi.hoisted(() => vi.fn());

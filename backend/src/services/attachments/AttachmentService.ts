@@ -6,6 +6,8 @@ import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { errorCode, violates } from '../../utils/errors.js';
 import { UPLOAD_DIR } from '../../utils/uploadDir.js';
 import { readStoredFile, writeStoredFile } from './fileEncryption.js';
+import { contentSha256, documentWithContent, hashDocumentsOfSizes, lockContents } from './duplicates.js';
+import { linkTo } from './links.js';
 import { defaultUploadFolder } from './recordFolders.js';
 import type { DocumentRecordKind } from '@nuggets/shared';
 
@@ -146,9 +148,9 @@ export interface CheckedFile {
 }
 
 const ATTACHMENT_COLUMNS = [
-  'id', 'uuid', 'name', 'original_filename', 'safe_filename', 'file_extension',
-  'file_size', 'mime_type', 'date_uploaded', 'bill_date', 'notes', 'file_name',
-  'attachment_type', 'created_at', 'folder_id',
+  'a.id', 'a.uuid', 'a.name', 'a.original_filename', 'a.safe_filename', 'a.file_extension',
+  'a.file_size', 'a.mime_type', 'a.date_uploaded', 'a.bill_date', 'a.notes', 'a.file_name',
+  'a.attachment_type', 'a.created_at',
 ] as const;
 
 /**
@@ -174,20 +176,26 @@ export async function recordIdOf(kind: DocumentRecordKind, uuid: string): Promis
   return row?.id ?? null;
 }
 
+/** The first record an upload goes on, or null for the library alone. */
+function firstRecord(entityIds: OwnerIds): { column: OwnerField; id: number } | null {
+  const [first] = Object.entries(entityIds) as [OwnerField, number][];
+  return first === undefined ? null : { column: first[0], id: first[1] };
+}
+
 /**
  * The folder an upload's documents go in, on the caller's transaction: the one `folderUuid` names
  * (404 when it isn't this ledger's), none for null, and when it is left out the default folder of
- * the first record they go on (recordFolders.ts, which may make it).
+ * the first record they go on (recordFolders.ts, which may make it), for a file of this name.
  */
-export async function uploadFolder(folderUuid: string | null | undefined, entityIds: OwnerIds): Promise<{ id: number; uuid: string } | null> {
+async function uploadFolder(folderUuid: string | null | undefined, entityIds: OwnerIds, fileName: string): Promise<{ id: number } | null> {
   if (folderUuid === null) return null;
   if (folderUuid !== undefined) {
-    const folder = await getDb().selectFrom('document_folders').select(['id', 'uuid']).where('uuid', '=', folderUuid).executeTakeFirst();
+    const folder = await getDb().selectFrom('document_folders').select('id').where('uuid', '=', folderUuid).executeTakeFirst();
     if (!folder) throw new AttachmentError(404, 'Folder not found');
     return folder;
   }
-  const [first] = Object.entries(entityIds) as [OwnerField, number][];
-  return first === undefined ? null : defaultUploadFolder(FIELD_KINDS[first[0]], first[1]);
+  const first = firstRecord(entityIds);
+  return first === null ? null : defaultUploadFolder(FIELD_KINDS[first.column], first.id, fileName);
 }
 
 /** An attachment's stored file, as {@link AttachmentService.storedFile} finds it. */
@@ -230,7 +238,10 @@ export class AttachmentService {
    * none), notes and bill date, in one transaction of its own. Each file is moved from its
    * temporary path to the name its row was given; if the transaction then rolls back (a later
    * file's insert failed, or the commit), the files moved go too, so no file is left that no
-   * row names. Answers the rows, file_size a number.
+   * row names. A file whose bytes the ledger has already isn't stored: the document it has goes on
+   * the records, where it is filed and under its own name, with the upload's notes and bill date
+   * where it has none (duplicates.ts). Answers a row for each file, in
+   * order, file_size a number, `already_in_library` saying which.
    */
   async create(
     tenantId: number,
@@ -239,14 +250,31 @@ export class AttachmentService {
     fields: { name: string | null; notes: string | null; billDate: string | null; folderUuid?: string | null | undefined }
   ) {
     for (const file of files) refuseNamesTooLong(fields.name ?? file.originalname, file.originalname);
+    const hashed: { file: CheckedFile; sha256: string }[] = [];
+    for (const file of files) hashed.push({ file, sha256: contentSha256(await fsp.readFile(file.path)) });
     const moved: string[] = [];
     try {
       return await withTenant(tenantId, async () => {
         await this.assertEntitiesExist(entityIds);
-        const folder = await ownersStillThere(entityIds, () => uploadFolder(fields.folderUuid, entityIds));
-        const links = (Object.keys(entityIds) as OwnerField[]).map((field) => ({ [field]: entityIds[field] }));
+        await lockContents(hashed.map(({ sha256 }) => sha256));
+        await hashDocumentsOfSizes(files.map((file) => file.size), storedFilePath);
         const created = [];
-        for (const file of files) {
+        for (const { file, sha256 } of hashed) {
+          const existing = await documentWithContent(sha256, firstRecord(entityIds), storedFilePath);
+          if (existing !== null) {
+            // What the upload says of it fills in what the document doesn't say; it replaces nothing.
+            if (fields.notes !== null || fields.billDate !== null) {
+              await getDb()
+                .updateTable('attachments')
+                .set({ notes: sql`COALESCE(notes, ${fields.notes}::text)`, bill_date: sql`COALESCE(bill_date, ${fields.billDate}::date)` })
+                .where('id', '=', existing)
+                .execute();
+            }
+            await this.putOn(existing, entityIds);
+            created.push({ ...(await this.row(existing)), already_in_library: true });
+            continue;
+          }
+          const folder = await ownersStillThere(entityIds, () => uploadFolder(fields.folderUuid, entityIds, file.originalname));
           // Inserted with empty safe_filename/file_extension/file_name so the
           // generate_safe_filename BEFORE-INSERT trigger derives them from the
           // uuid + original filename. tenant_id defaults to the RLS GUC.
@@ -260,26 +288,22 @@ export class AttachmentService {
               file_extension: '',
               file_name: '',
               file_size: String(file.size),
+              content_sha256: sha256,
               mime_type: file.mimeType,
               notes: fields.notes,
               bill_date: fields.billDate,
               attachment_type: 'document',
             })
-            .returning(ATTACHMENT_COLUMNS)
+            .returning(['id', 'safe_filename'])
             .executeTakeFirstOrThrow());
-          if (links.length > 0) {
-            await ownersStillThere(entityIds, () =>
-              getDb().insertInto('attachment_links').values(links.map((link) => ({ ...link, attachment_id: row.id }))).execute()
-            );
-          }
+          await this.putOn(row.id, entityIds);
 
           // The file is stored, encrypted, under its final, database-derived name; the caller
           // removes the temporary one.
           const finalPath = path.join(UPLOAD_DIR, row.safe_filename);
           await writeStoredFile(finalPath, await fsp.readFile(file.path));
           moved.push(finalPath);
-          const { folder_id: _folderId, ...answer } = row;
-          created.push({ ...answer, folder_uuid: folder?.uuid ?? null, file_size: row.file_size == null ? null : Number(row.file_size) });
+          created.push({ ...(await this.row(row.id)), already_in_library: false });
         }
         return created;
       });
@@ -287,6 +311,25 @@ export class AttachmentService {
       await Promise.all(moved.map((file) => fsp.unlink(file).catch(() => undefined)));
       throw err;
     }
+  }
+
+  /** Puts attachment `id` on the rows `entityIds` names; on one already is no change. */
+  private async putOn(id: number, entityIds: OwnerIds): Promise<void> {
+    for (const [field, recordId] of Object.entries(entityIds) as [OwnerField, number][]) {
+      await ownersStillThere(entityIds, () => linkTo(id, field, recordId));
+    }
+  }
+
+  /** Attachment `id` as an upload answers it. */
+  private async row(id: number) {
+    const { file_size: size, ...row } = await getDb()
+      .selectFrom('attachments as a')
+      .leftJoin('document_folders as f', 'f.id', 'a.folder_id')
+      .select(ATTACHMENT_COLUMNS)
+      .select('f.uuid as folder_uuid')
+      .where('a.id', '=', id)
+      .executeTakeFirstOrThrow();
+    return { ...row, file_size: size == null ? null : Number(size) };
   }
 
   /**

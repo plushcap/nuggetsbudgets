@@ -246,6 +246,22 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
   **Upgrading:** each existing attachment becomes a document on the records it was on, outside
   any folder.
+- **Tax documents are filed by year.** A form dropped on a W-2 goes in Taxes › 2025 › W2s, and one
+  dropped on a tax year in that year's **1099s**, **5498s**, **W2s** or **Tax Returns**, by the
+  form its file's name says. The folders are made when a file first needs them, and agents file
+  the same way.
+
+  **Upgrading:** documents in the old W2s, 1099s and Tax Returns folders that are on a W-2 or a tax
+  year move to that year's folder (one on records of two years stays where it is). Each of the three is then removed if it is empty. One that still
+  holds documents stays as an ordinary folder, which you can rename, move or delete.
+- **The same file isn't stored twice.** Upload a file that is in Documents already, under any name,
+  and Nuggets keeps the one it has: the page says so, and on a record's page that document is
+  linked to the record. The upload answers mark such a document `already_in_library`.
+- **Folders show the folders in them.** On the Documents page, a folder lists its folders above its
+  documents: open one by its name, or drop documents or files on it. A folder's count now includes
+  the documents in the folders under it.
+- **Agents can tidy the document folders.** Two new MCP tools: `update_document_folder` renames or
+  moves a folder, and `delete_empty_document_folder` (level 4) deletes one with nothing in it.
 - **Documents on budget items.** A budget item's page has a Documents card: drop a receipt or a bill
   on it, pick one from Documents, and see the item's history, latest first. The documents on the
   item's transactions are listed there too, each with a link to its transaction; one on both the
