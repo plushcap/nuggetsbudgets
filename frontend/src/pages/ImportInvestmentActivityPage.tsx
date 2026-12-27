@@ -248,7 +248,7 @@ const ImportInvestmentActivityPage: React.FC = () => {
               <Stat label="Record only" value={current.counts.recorded} note="No money moved" />
               <Stat label="Imported before" value={current.counts.skipped} note="Left as they are" />
             </StatBand>
-            <BankRows title="Counted twice" note="The bank has these now, and so does an earlier import whose rows someone has changed or used since. Delete one of the two." rows={current.counted_twice} />
+            <BankRows title="Counted twice" note="An earlier import added these, someone has changed or used them since, and now the bank has them too. Copy what you need to the bank’s transaction, then delete these: the balance stays." rows={current.counted_twice} />
             <BankRows title="Not in the file" note="Transactions of these days that look like contributions but fit no row. They are left as they are." rows={current.unmatched} />
             <TableCard title="Rows of the file" note={counted(rows.length, 'row', 'rows')} minWidth="760px">
               <Table.Header>

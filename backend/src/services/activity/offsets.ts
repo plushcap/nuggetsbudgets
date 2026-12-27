@@ -9,32 +9,32 @@ import { lockTransactions } from '../transactions/locks.js';
  * it moves, changes and goes with it, so the balance stays as it is on every day.
  */
 
-/** The adjustments beside the transactions `ids`, but for those among them, locked and in no closed period. */
-async function offsetsBeside(ids: readonly number[], forDelete: boolean): Promise<number[]> {
-  if (ids.length === 0) return [];
-  const rows = await getDb()
-    .selectFrom('investment_activity_details')
-    .select('offset_transaction_id as id')
-    .where('transaction_id', 'in', ids)
-    .where('offset_transaction_id', 'is not', null)
-    .execute();
-  const offsets = rows.flatMap(({ id }) => (id === null || ids.includes(id) ? [] : [id]));
-  if (offsets.length === 0) return [];
-  await lockTransactions((eb) => eb('id', 'in', offsets), { forDelete });
-  await assertTransactionsOpen(offsets);
-  return offsets;
-}
+/** The adjustments beside the transactions `ids`, but for those among them. */
+const beside = (ids: readonly number[]) =>
+  getDb()
+    .selectFrom('investment_activity_details as d')
+    .innerJoin('transactions as t', 't.id', 'd.transaction_id')
+    .innerJoin('transactions as o', 'o.id', 'd.offset_transaction_id')
+    .select('o.id')
+    .where('t.id', 'in', ids)
+    .where('o.id', 'not in', ids);
 
 /** Before the transactions `ids` are deleted: deletes the adjustments beside them. */
 export async function releaseOffsets(ids: readonly number[]): Promise<void> {
-  const offsets = await offsetsBeside(ids, true);
-  if (offsets.length > 0) await getDb().deleteFrom('transactions').where('id', 'in', offsets).execute();
+  if (ids.length === 0) return;
+  const offsets = (await beside(ids).execute()).map((row) => row.id);
+  if (offsets.length === 0) return;
+  await lockTransactions((eb) => eb('id', 'in', offsets), { forDelete: true });
+  await assertTransactionsOpen(offsets);
+  await getDb().deleteFrom('transactions').where('id', 'in', offsets).execute();
 }
 
-/** After the amount or the day of the transactions `ids` changed: gives the adjustments beside them theirs. */
+/** After an edit of the transactions `ids`: gives the adjustments beside them their day and opposite amount, where those changed. */
 export async function followOffsets(ids: readonly number[]): Promise<void> {
-  const offsets = await offsetsBeside(ids, false);
+  const offsets = (await beside(ids).where(sql<boolean>`(o.amount, o.transaction_date) IS DISTINCT FROM (-t.amount, t.transaction_date)`).execute()).map((row) => row.id);
   if (offsets.length === 0) return;
+  await lockTransactions((eb) => eb('id', 'in', offsets));
+  await assertTransactionsOpen(offsets);
   await sql`
     UPDATE transactions o
        SET amount = -t.amount, transaction_date = t.transaction_date

@@ -130,6 +130,7 @@ describe('ImportInvestmentActivityPage', () => {
 
     const rows = within(await screen.findByRole('region', { name: 'Rows of the file' })).getAllByRole('row').slice(1);
     expect(rows.map((one) => one.textContent)).toEqual([expect.stringContaining('ContributionPre-taxMADE-UP FUND2.5$100.00In Nuggets already'), expect.stringContaining('Employer matchMADE-UP FUND1.25$50.00New')]);
+    expect(within(screen.getByRole('region', { name: 'Counted twice' })).getByRole('link', { name: 'POSTED SINCE' })).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Not in the file' })).getByRole('link', { name: 'SOMETHING ELSE' })).toBeInTheDocument();
     expect(api.calls(IMPORT).map((call) => (call.body as { dry_run: boolean }).dry_run)).toEqual([true]);
 

@@ -135,7 +135,7 @@ describe('parseFidelityActivity', () => {
     ['a comma for the decimals', '6/5/2026,MADE-UP PLAN,Contribution,x,MADE-UP TARGET,ROTH,1,"12,34"', 'amount isn’t'],
     ['shares with one', '6/5/2026,MADE-UP PLAN,Contribution,x,MADE-UP TARGET,ROTH,"1,5",12', 'shares aren’t'],
     ['a thousands comma without quotes', '6/5/2026,MADE-UP PLAN,Contribution,x,MADE-UP TARGET,ROTH,1,1,234.50', 'more values'],
-    ['a value over two lines', '6/5/2026,MADE-UP PLAN,Contribution,"x\ny",MADE-UP TARGET,ROTH,1,12', 'several lines'],
+    ['a quote over two lines', '6/5/2026,MADE-UP PLAN,Contribution,"x\ny",MADE-UP TARGET,ROTH,1,12', 'Lines 3 to 4 are left out'],
     ['a name too long to keep', `6/5/2026,MADE-UP PLAN,Contribution,x,${'A'.repeat(201)},ROTH,1,12`, 'longer than 200'],
   ])('leaves out a line with %s, and says so', (_, line, why) => {
     const { rows, problems } = parse(good, line);
@@ -147,5 +147,6 @@ describe('parseFidelityActivity', () => {
     expect(parse(good, '6/5/2026,"MADE-UP PLAN,Contribution,x,MADE-UP TARGET,ROTH,1,12', good)).toMatchObject({ rows: [], problems: [{ line: 3, message: expect.stringContaining('never closed') }] });
     expect(parse(good, good.replace('6/5', '13/6'))).toMatchObject({ rows: [], problems: [{ line: 3, message: expect.stringContaining('day before its month') }] });
     expect(parseFidelityActivity(`${header},More\r${good},x\r${good},x`).rows).toHaveLength(2);
+    expect(parseFidelityActivity(`${header},\n${good.slice(0, -2)}1,234.50`)).toMatchObject({ rows: [], problems: [{ line: 2 }] });
   });
 });

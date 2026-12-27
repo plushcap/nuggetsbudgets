@@ -146,20 +146,24 @@ function typeOf(kind: ActivityKind, cents: number): TransactionType {
   return cents > 0 ? transactionType.enum.income : transactionType.enum.expense;
 }
 
+const descriptionOf = (row: FileRow): string => row.description || row.investment || row.kind;
+
 interface ImportedBefore {
   /** The transaction the import added, unless the bank has taken it over; null for a row that was matched or only recorded. */
-  added: { id: number; amount: string; date: string; kind: string | null; typeId: number | null; source: string | null; detailAmount: string | null; linked: boolean } | null;
+  added: { id: number; amount: string; type: string; description: string | null; date: string; kind: string | null; typeId: number | null; source: string | null; detailAmount: string | null; linked: boolean } | null;
 }
 
 /** The rows imported into the account before, by their external id. */
 async function importedBefore(accountId: number): Promise<Map<string, ImportedBefore>> {
-  const { rows } = await sql<{ external_id: string; id: number | null; amount: string; date: string; kind: string | null; type_id: number | null; source: string | null; detail_amount: string | null; linked: boolean }>`
-    SELECT d.external_id, t.id, t.amount, t.transaction_date AS date, a.kind, a.activity_type_id AS type_id, d.source, d.amount AS detail_amount,
-           (t.is_split_parent IS TRUE OR t.transfer_transaction_id IS NOT NULL OR t.budget_item_id IS NOT NULL OR t.budget_period_id IS NOT NULL
+  const { rows } = await sql<{ external_id: string; id: number | null; amount: string; type: string; description: string | null; date: string; kind: string | null; type_id: number | null; source: string | null; detail_amount: string | null; linked: boolean }>`
+    SELECT d.external_id, t.id, t.amount, t.type, t.description, t.transaction_date AS date, a.kind, a.activity_type_id AS type_id, d.source, d.amount AS detail_amount,
+           (t.is_split_parent IS TRUE OR t.status IS DISTINCT FROM ${transactionStatus.enum.cleared} OR t.review_status IS DISTINCT FROM ${transactionReviewStatus.enum.reviewed} OR t.merchant_id IS NOT NULL OR t.transfer_transaction_id IS NOT NULL OR t.budget_item_id IS NOT NULL
+            -- Its month's period alone is the budget's doing, when the period was made; in a closed one it stays.
+            OR EXISTS (SELECT 1 FROM budget_period p JOIN transactions f ON f.budget_period_id = p.id WHERE f.id IN (t.id, d.offset_transaction_id) AND p.closed_at IS NOT NULL)
             OR t.notes IS NOT NULL OR t.assigned_to IS NOT NULL OR t.external_link IS NOT NULL
-            OR EXISTS (SELECT 1 FROM taggings g WHERE g.taggable_type = 'transaction' AND g.taggable_id = t.id AND g.type IS DISTINCT FROM 'auto')
+            OR EXISTS (SELECT 1 FROM taggings g WHERE g.taggable_type = 'transaction' AND g.taggable_id = t.id AND g.type IS DISTINCT FROM 'auto' AND g.tag_rule_id IS NULL)
             OR EXISTS (SELECT 1 FROM annotations n WHERE n.subject_type = 'transaction' AND n.subject_id = t.id)
-            OR EXISTS (SELECT 1 FROM transaction_categories c WHERE c.transaction_id = t.id AND c.type = 'manual')
+            OR EXISTS (SELECT 1 FROM transaction_categories c WHERE c.transaction_id = t.id AND c.type = 'manual' AND c.tag_rule_id IS NULL)
             OR EXISTS (SELECT 1 FROM transaction_tax_types x WHERE x.transaction_id = t.id)
             OR EXISTS (SELECT 1 FROM attachment_links l WHERE l.transaction_id = t.id)
             OR EXISTS (SELECT 1 FROM conversation_message_links l WHERE l.transaction_id = t.id)
@@ -179,12 +183,19 @@ async function importedBefore(accountId: number): Promise<Map<string, ImportedBe
 const isTouched = (before: ImportedBefore | undefined, row: FileRow): boolean => {
   const added = before?.added;
   if (!added) return false;
-  return added.linked || numericToCents(added.amount) !== row.cents || added.date !== row.date || added.kind !== row.kind || added.typeId !== null || added.source !== row.source || added.detailAmount !== null;
+  return added.linked || added.type !== typeOf(row.kind, row.cents) || added.description !== descriptionOf(row) || numericToCents(added.amount) !== row.cents || added.date !== row.date || added.kind !== row.kind || added.typeId !== null || added.source !== row.source || added.detailAmount !== null;
 };
 
 /** POST /api/investments/activity/import. Everything is decided before the first write, so a dry run answers what the import would. */
 export async function importActivity(body: ActivityImportBody, userId: number): Promise<ActivityImportResult> {
   const known = await getDb().selectFrom('accounts').select('id').where('uuid', '=', body.account_uuid).$if(!body.dry_run, (query) => query.forNoKeyUpdate()).executeTakeFirst();
+  const days = body.rows.map((row) => row.date).sort();
+  const [first, last] = [addDays(present(days[0], 'a first day'), -DAYS_BEFORE), addDays(present(days.at(-1), 'a last day'), DAYS_AFTER)];
+  if (known && !body.dry_run) {
+    // What an earlier import added, and the bank's rows of these days, are held before they are read: an edit or a delete made meanwhile is seen, or waits.
+    await lockTransactions((eb) => eb('id', 'in', eb.selectFrom('investment_activity_details').select((e) => e.ref('transaction_id').$notNull().as('id')).where('account_id', '=', known.id).where('offset_transaction_id', 'is not', null).where('transaction_id', 'is not', null)));
+    await lockTransactionsForReference((eb) => eb.and([eb('account_id', '=', known.id), eb('transaction_date', '>=', first), eb('transaction_date', '<=', last)]));
+  }
   const { accounts, rows: own } = await readActivity(known ? [known.id] : []);
   const account = accounts[0];
   if (!account) throw activityAccountMissing();
@@ -196,8 +207,6 @@ export async function importActivity(body: ActivityImportBody, userId: number): 
   const recorded = fresh.filter(movesNothing);
   const money = fresh.filter((row) => !movesNothing(row));
 
-  const days = rows.map((row) => row.date).sort();
-  const [first, last] = [addDays(present(days[0], 'a first day'), -DAYS_BEFORE), addDays(present(days.at(-1), 'a last day'), DAYS_AFTER)];
   const bank = own.filter(
     (row) => row.date >= first && row.date <= last && row.cents !== 0 && !row.details.some((detail) => detail.imported) && row.type !== transactionType.enum['starting balance'] && row.type !== transactionType.enum['balance adjustment']
   );
@@ -205,9 +214,12 @@ export async function importActivity(body: ActivityImportBody, userId: number): 
   const addedBefore = (touched: boolean) => rows.filter((row) => imported.get(row.externalId)?.added && isTouched(imported.get(row.externalId), row) === touched);
   const replaceable = addedBefore(false);
   const matched = matchRows(bank, [...money, ...replaceable]);
-  // Not one a person has worked on since: both stay, and the answer says so.
-  const twice = matchRows(bank.filter((row) => !matched.has(row.id)), addedBefore(true));
   const matchOf = new Map(bank.flatMap((row) => (matched.get(row.id) ?? []).map((one) => [one, row] as const)));
+  // Not one a person has worked on since: it stays beside the bank's, with any other the same bank row adds up, and the answer says so.
+  const touched = new Set(addedBefore(true));
+  const twice = [...matchRows(bank.filter((row) => !matched.has(row.id)), [...replaceable.filter((row) => !matchOf.has(row)), ...touched])].filter(([, some]) => some.some((row) => touched.has(row)));
+  const twiceInBank = new Set(twice.map(([id]) => id));
+  const twiceAdded = new Set(twice.flatMap(([, some]) => some.flatMap((row) => imported.get(row.externalId)?.added?.id ?? [])));
   const added = money.filter((row) => !matchOf.has(row));
   const replaced = replaceable.filter((row) => matchOf.has(row)).flatMap((row) => imported.get(row.externalId)?.added?.id ?? []);
 
@@ -235,8 +247,8 @@ export async function importActivity(body: ActivityImportBody, userId: number): 
     },
     added_amount: centsToNumber(addedCents),
     adjusted_amount: centsToNumber(body.keep_balance ? 0 - addedCents : 0),
-    unmatched: bank.filter((row) => row.stored?.kind === 'contribution' && !matched.has(row.id) && !twice.has(row.id)).map(shown),
-    counted_twice: bank.filter((row) => twice.has(row.id)).map(shown),
+    unmatched: bank.filter((row) => row.stored?.kind === 'contribution' && !matched.has(row.id) && !twiceInBank.has(row.id)).map(shown),
+    counted_twice: own.filter((row) => twiceAdded.has(row.id)).map(shown),
   };
 }
 
@@ -276,7 +288,6 @@ async function write(accountId: number, { recorded, matched, added, replaced, ke
 
   const matchedIds = [...matched.keys()];
   if (matchedIds.length > 0) {
-    await lockTransactionsForReference((eb) => eb('id', 'in', matchedIds));
     // The file's figures replace the one source or amount a person gave the row.
     await db.deleteFrom('investment_activity_details').where('transaction_id', 'in', matchedIds).execute();
   }
@@ -290,7 +301,7 @@ async function write(accountId: number, { recorded, matched, added, replaced, ke
     const base = { account_id: accountId, status: transactionStatus.enum.cleared, review_status: transactionReviewStatus.enum.reviewed };
     const inserted = await db
       .insertInto('transactions')
-      .values(added.map((row) => ({ ...base, amount: centsToAmount(row.cents), type: typeOf(row.kind, row.cents), transaction_date: row.date, description: row.description || row.investment || row.kind, external_transaction_id: `${ADDED_PREFIX}${row.externalId}` })))
+      .values(added.map((row) => ({ ...base, amount: centsToAmount(row.cents), type: typeOf(row.kind, row.cents), transaction_date: row.date, description: descriptionOf(row), external_transaction_id: `${ADDED_PREFIX}${row.externalId}` })))
       .returning(['id'])
       .execute();
     if (keepBalance) {

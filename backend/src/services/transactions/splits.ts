@@ -112,7 +112,7 @@ async function deleteSplits(parentId: number, ids: readonly number[], unlinkBill
          AND NOT EXISTS (SELECT 1 FROM tax_payments k WHERE k.transaction_id = ${parentId})
     `.execute(db);
   });
-  await takeSplitsTaxType(parentId, ids);
+  await takeSplitsTaxType(parentId);
   await db.deleteFrom('transactions').where('id', 'in', ids).execute();
 }
 
@@ -289,7 +289,7 @@ export async function splitTransaction(
   if (parent.transfer_transaction_id !== null) throw transferSplitRefused();
   // Nor a savings move left without its other side: its splits would be savings moves with no pair.
   if (parent.type === transactionType.enum['savings move']) throw savingsMoveSplitRefused();
-  if (parent.type === transactionType.enum['balance adjustment'] && (await isOffset(parent.id))) throw offsetSplitRefused();
+  if (await isOffset(parent.id)) throw offsetSplitRefused();
 
   // The splits take the parent's type and account, and a liability account takes no
   // income: an income on one from before that rule is refused here, not by the

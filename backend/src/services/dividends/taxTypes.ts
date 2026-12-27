@@ -176,14 +176,15 @@ export async function giveSplitsTaxType(parentId: number, made: readonly number[
   if (taking.length > 0) await getDb().insertInto('transaction_tax_types').values(taking.map((id) => ({ transaction_id: id, ...given }))).execute();
 }
 
-/** Before the splits `ids` of `parentId` are deleted: the tax type they all have is its own again, for it or the splits made next. */
-export async function takeSplitsTaxType(parentId: number, ids: readonly number[]): Promise<void> {
+/** Before splits of `parentId` are deleted: the tax type every one of its splits has is its own again, for it or the splits made next. */
+export async function takeSplitsTaxType(parentId: number): Promise<void> {
   await sql`
     INSERT INTO transaction_tax_types (transaction_id, tax_type, user_id)
     SELECT ${parentId}, MIN(x.tax_type), MIN(x.user_id)
-      FROM transaction_tax_types x
-     WHERE x.transaction_id = ANY (${[...ids]}::int[])
-    HAVING COUNT(*) = ${ids.length} AND MIN(x.tax_type) = MAX(x.tax_type)
+      FROM transactions t
+      LEFT JOIN transaction_tax_types x ON x.transaction_id = t.id
+     WHERE t.parent_transaction_id = ${parentId}
+    HAVING COUNT(*) = COUNT(x.id) AND MIN(x.tax_type) = MAX(x.tax_type)
     ON CONFLICT (tenant_id, transaction_id) DO NOTHING
   `.execute(getDb());
 }

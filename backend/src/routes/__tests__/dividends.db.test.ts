@@ -267,6 +267,12 @@ describe('dividends', () => {
     const [first] = await split(taxes, [-60, -20]);
     await resplit([{ uuid: first!.uuid, amount: -60 }, { amount: -20 }]);
     expect((await lines()).property_taxes).toBe(8000);
+    // A new split takes a type only when every one there had it.
+    const [, second] = (await tenant.pool.query('SELECT id, uuid FROM transactions WHERE parent_transaction_id = $1 ORDER BY id', [taxes.id])).rows as Ref[];
+    await setType(second!, { tax_type: 'charitable_gift' });
+    await resplit([{ uuid: first!.uuid, amount: -60 }, { amount: -20 }]);
+    expect(await lines()).toMatchObject({ property_taxes: 6000, charitable_gifts: 3000 });
+    for (const { id, uuid } of (await tenant.pool.query('SELECT id, uuid FROM transactions WHERE parent_transaction_id = $1', [taxes.id])).rows as Ref[]) await setType({ id, uuid }, { tax_type: 'property_tax' });
     await resplit([{ amount: -100 }, { amount: 20 }]);
     expect((await lines()).property_taxes).toBe(8000);
     await request(app).delete(`/api/transactions/${taxes.uuid}/unsplit`).expect(200);

@@ -188,7 +188,7 @@ export const activityImportResultSchema = z.object({
   adjusted_amount: responseAmount,
   /** The account's transactions of the file's days that look like contributions but fit no row: a person looks at them. */
   unmatched: z.array(importTransaction),
-  /** The bank's transactions of rows an earlier import added that a person has changed or used since: both are there, so a person deletes one. */
+  /** The transactions an earlier import added that a person has changed or used since, and that the bank has posted too: a person moves what they added to the bank's and deletes these. */
   counted_twice: z.array(importTransaction),
 });
 export type ActivityImportResult = z.infer<typeof activityImportResultSchema>;
