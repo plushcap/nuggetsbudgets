@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Button, Flex, SegmentedControl, Select, Table, Text } from '@radix-ui/themes';
+import { Button, Flex, Link as TextLink, SegmentedControl, Select, Table, Text } from '@radix-ui/themes';
 import { Upload } from 'lucide-react';
 import { ACTIVITY_GROUPS, ACTIVITY_GROUP_LABELS, ACTIVITY_SOURCE_INFO, activityKind, amountCents, centsAmount, counted, type ActivityGroup, type ActivityReportRow } from '@nuggets/shared';
 import PageContainer, { PageStack } from '../components/PageContainer';
@@ -296,7 +296,7 @@ const InvestmentActivityReportPage: React.FC = () => {
             )}
 
             <Text as="p" color="gray" className="note-text">
-              Rename the types or add your own in <Link to="/settings/activity-types">Settings</Link>. <Link to="/help#activity-types">Help</Link> says what each one means.
+              Rename the types or add your own in <TextLink asChild underline="always"><Link to="/settings/activity-types">Settings</Link></TextLink>. <TextLink asChild underline="always"><Link to="/help#activity-types">Help</Link></TextLink> says what each one means.
             </Text>
           </>
         )}

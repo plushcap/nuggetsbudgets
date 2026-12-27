@@ -185,7 +185,7 @@ const InvestmentCostsPage: React.FC = () => {
             )}
 
             {feeAccounts.length > 0 && (
-              <TableCard title="Fees by account" note={<Link to="/investments/activity-report">Open the activity report</Link>} minWidth="0">
+              <TableCard title="Fees by account" note={<TextLink asChild underline="always"><Link to="/investments/activity-report">Open the activity report</Link></TextLink>} minWidth="0">
                 <Table.Header>
                   <Table.Row>
                     <Table.ColumnHeaderCell>Account</Table.ColumnHeaderCell>

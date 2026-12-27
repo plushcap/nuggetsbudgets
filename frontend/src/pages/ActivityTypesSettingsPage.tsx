@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { DropdownMenu, Flex, IconButton, Table, Text } from '@radix-ui/themes';
 import { MoreHorizontal } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -12,7 +11,7 @@ import PageContainer, { PageStack } from '../components/PageContainer';
 import SettingsPageHeader from '../components/SettingsPageHeader';
 import PageLoader from '../components/PageLoader';
 import LoadError from '../components/LoadError';
-import Notice from '../components/Notice';
+import Notice, { NoticeLink } from '../components/Notice';
 import TableCard, { ActionsCell, ActionsHeaderCell, MoneyHeaderCell, TableRow } from '../components/TableCard';
 import ConfirmationDialog from '../components/ConfirmationDialog';
 import ActivityTypeDialog, { type ActivityTypeTarget } from '../components/investments/ActivityTypeDialog';
@@ -70,7 +69,7 @@ const ActivityTypesSettingsPage: React.FC = () => {
       <SettingsPageHeader eyebrow="Settings · This ledger" title="Activity types" subtitle="What a transaction in an investment account is: a contribution, a dividend, a fee. Rename the types, or add your own under them." />
       <PageStack>
         <Notice title="How types are given">
-          Nuggets works most of them out from the bank’s wording. To correct one, open the transaction and choose another. <Link to="/help#activity-types">Help</Link> says what each type means.
+          Nuggets works most of them out from the bank’s wording. To correct one, open the transaction and choose another. <NoticeLink to="/help#activity-types">Help</NoticeLink> says what each type means.
         </Notice>
         {query.isLoading || !query.data ? (
           <PageLoader label="Loading activity types" />

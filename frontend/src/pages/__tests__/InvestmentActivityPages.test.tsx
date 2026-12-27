@@ -148,7 +148,7 @@ describe('ImportInvestmentActivityPage', () => {
     await waitFor(() => expect(screen.getByRole('switch')).not.toBeChecked());
     const bad = `${CSV.split('\n').slice(0, 4).join('\n')}\n13/45/2026,CONTRIBUTION,MADE-UP FUND,PRE-TAX,1,10.00`;
     await userEvent.upload(container.ownerDocument.querySelector<HTMLInputElement>('input[type="file"]')!, new File([bad], 'history.csv', { type: 'text/csv' }));
-    expect(await screen.findByText(/Line 5:/)).toBeInTheDocument();
+    expect(await screen.findByText(/Line 5 is left out/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Check the file' }));
     expect(await screen.findByText('Every row is in Nuggets already')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();

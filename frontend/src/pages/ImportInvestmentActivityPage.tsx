@@ -16,7 +16,7 @@ import EmptyState from '../components/EmptyState';
 import FormActions from '../components/FormActions';
 import FormSection, { FormField, ToggleField } from '../components/FormSection';
 import InvestmentsTabs from '../components/InvestmentsTabs';
-import Notice from '../components/Notice';
+import Notice, { NoticeLink } from '../components/Notice';
 import SectionCard from '../components/SectionCard';
 import StatBand, { Stat } from '../components/StatBand';
 import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../components/TableCard';
@@ -177,9 +177,9 @@ const ImportInvestmentActivityPage: React.FC = () => {
               <Notice tone="danger" title={`${counted(problems.length, 'line', 'lines')} of the file couldn’t be read`}>
                 {problems
                   .slice(0, 5)
-                  .map((problem) => `Line ${problem.line}: ${problem.message}`)
+                  .map((problem) => problem.message)
                   .join(' ')}
-                {problems.length > 5 && ` And ${problems.length - 5} more.`} {rows.length > 0 && 'They would be left out.'}
+                {problems.length > 5 && ` And ${problems.length - 5} more.`}
               </Notice>
             )}
             {failure && (
@@ -211,7 +211,7 @@ const ImportInvestmentActivityPage: React.FC = () => {
                 <Notice title="Nothing is saved yet">Look the rows over, then import them.</Notice>
               )
             ) : (
-              <Notice tone="success" title="Imported" actions={<Link to={`${REPORT}?account=${account.uuid}`}>Open the activity report</Link>}>
+              <Notice tone="success" title="Imported" actions={<NoticeLink to={`${REPORT}?account=${account.uuid}`}>Open the activity report</NoticeLink>}>
                 Compare the report’s shares by source with your statement.
               </Notice>
             )}
