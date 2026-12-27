@@ -54,6 +54,7 @@ $ChoicesFile = Join-Path $Here 'Settings.txt'
 $SettingsFile = Join-Path $SettingsFolder 'settings.json'
 $SentFile = Join-Path $SettingsFolder 'sent.json'
 $RecordsFile = Join-Path $SettingsFolder 'files.csv'
+$WhereFile = Join-Path $SettingsFolder 'nuggets.json'
 $RootsFile = Join-Path $SettingsFolder 'locations.json'
 $PlacesFile = Join-Path $SettingsFolder 'folders.json'
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -162,7 +163,14 @@ function ConvertTo-FolderPath([string]$Path) {
 function Read-Choices {
     $choices = @{ Approved = @(); Ignored = @(); AccountFolders = $false }
     $text = $DefaultChoices
-    if ([IO.File]::Exists($ChoicesFile)) { $text = Read-Saved $ChoicesFile }
+    if ([IO.File]::Exists($ChoicesFile)) {
+        # As UTF-8, or as an older Notepad saves it: read as the wrong one, a name with an accent matches nothing.
+        try { $text = [IO.File]::ReadAllText($ChoicesFile, (New-Object Text.UTF8Encoding($false, $true))) }
+        catch {
+            if ($_.Exception.GetBaseException() -isnot [Text.DecoderFallbackException]) { Stop-As Settings "Settings.txt couldn't be opened: $($_.Exception.GetBaseException().Message)" }
+            $text = [IO.File]::ReadAllText($ChoicesFile, [Text.Encoding]::Default)
+        }
+    }
     else { try { Save-Text $ChoicesFile ($DefaultChoices -replace '\r?\n', "`r`n") } catch { Write-Verbose $_.Exception.Message } }
     $section = ''
     foreach ($line in ($text -split '\r?\n')) {
@@ -219,16 +227,21 @@ function Save-Settings($Settings) {
     Save-Json $SettingsFile @{ address = $Settings.Address; token = (ConvertFrom-SecureString $Settings.Token) }
 }
 
-# The days left before the token ends, from the token itself; null when it doesn't say.
-function Get-TokenDaysLeft([Security.SecureString]$Token) {
+# What the token says of itself; null when it can't be read.
+function Get-Claims([Security.SecureString]$Token) {
     try {
         $payload = (Get-PlainText $Token).Split('.')[1].Replace('-', '+').Replace('_', '/')
         $payload = $payload.PadRight($payload.Length + (4 - $payload.Length % 4) % 4, '=')
-        $claims = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payload)))
-        [Math]::Floor(([DateTimeOffset]::FromUnixTimeSeconds([long]$claims.exp) - [DateTimeOffset]::UtcNow).TotalDays)
+        ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payload)))
     } catch {
         $null
     }
+}
+
+# The days left before the token ends; null when it doesn't say.
+function Get-TokenDaysLeft([Security.SecureString]$Token) {
+    $ends = Get-Field (Get-Claims $Token) 'exp'
+    if ($ends) { [Math]::Floor(([DateTimeOffset]::FromUnixTimeSeconds([long]$ends) - [DateTimeOffset]::UtcNow).TotalDays) }
 }
 
 # The window that asks for the address and the token, and tries them before it closes. Null when
@@ -382,11 +395,12 @@ function Test-Access {
 }
 
 # Every document of the library, read once a run, 200 to a call: what each file is compared with,
-# so no file needs a call of its own. @{ ByUuid; ByName ("<folder's uuid>/<file name>" to its documents) }.
+# so no file needs a call of its own.
+# @{ ByUuid; ByName ("<folder's uuid>/<file name>" to its documents); At (when it was read) }
 function Get-Documents {
     if ($script:Documents) { return $script:Documents }
     for ($try = 1; ; $try++) {
-        $found = @{ ByUuid = @{}; ByName = @{} }
+        $found = @{ ByUuid = @{}; ByName = @{}; At = [DateTimeOffset]::UtcNow }
         for ($page = 1; ; $page++) {
             $answer = Get-Answer GET "/api/documents?limit=200&page=$page"
             foreach ($document in $answer.documents) { if (-not $found.ByUuid.ContainsKey($document.uuid)) { Add-Document $found $document } }
@@ -399,6 +413,8 @@ function Get-Documents {
     $script:Documents = $found
     $found
 }
+
+function Get-NameKey($Folder, [string]$Name) { "$(Get-Field $Folder 'uuid')/$Name" }
 
 function Add-Document($Documents, $Document) {
     $Documents.ByUuid[$Document.uuid] = $Document
@@ -491,11 +507,33 @@ function Find-Renamed($Library, $ParentUuid, [string]$Path) {
     Get-Folder $Library $Library.Places[$Path] | Where-Object { $_ -and $_.parent_uuid -eq $ParentUuid }
 }
 
+# A folder Nuggets hasn't yet. It is made there by New-Folder, once a file is to go in it, so none
+# is made for a file that isn't sent, or in a preview.
 function Add-Folder($Library, [string]$Name, $ParentUuid) {
-    if ($Preview) { $folder = [pscustomobject]@{ uuid = "new $([Guid]::NewGuid())"; parent_uuid = $ParentUuid; name = $Name; default_key = $null } }
-    else { $folder = Get-Answer POST '/api/documents/folders' (ConvertTo-Json -InputObject @{ name = $Name; parent_uuid = $ParentUuid }) }
+    $folder = [pscustomobject]@{ uuid = "new $([Guid]::NewGuid())"; parent_uuid = $ParentUuid; name = $Name; default_key = $null; problem = '' }
     [void]$Library.Folders.Add($folder)
     $folder
+}
+
+function New-Folder($Library, $Folder) {
+    if (-not $Folder -or $Folder.uuid -notlike 'new *') { return }
+    New-Folder $Library (Get-Folder $Library $Folder.parent_uuid)
+    # Refused once (too deep, say) is refused for its other files too. It is the folder that is, not the file.
+    if ($Folder.problem) { Stop-As Later $Folder.problem }
+    try { $made = Get-Answer POST '/api/documents/folders' (ConvertTo-Json -InputObject @{ name = $Folder.name; parent_uuid = $Folder.parent_uuid }) }
+    catch {
+        if ((Get-Kind $_) -ne 'Refused') { throw }
+        $Folder.problem = "the folder $($Folder.name) couldn't be made in Nuggets: $($_.Exception.Message)"
+        Stop-As Later $Folder.problem
+    }
+    $was = $Folder.uuid
+    $Folder.uuid = $made.uuid
+    $Folder.name = $made.name
+    foreach ($one in $Library.Folders) { if ($one.parent_uuid -eq $was) { $one.parent_uuid = $made.uuid } }
+    if ($Library.AccountOf.ContainsKey($was)) {
+        $Library.AccountOf[$made.uuid] = $Library.AccountOf[$was]
+        $Library.AccountOf.Remove($was)
+    }
 }
 
 # The accounts a folder's name means. An open one is meant before a closed or hidden one of its name.
@@ -586,8 +624,9 @@ function Sync-Folders {
             $have = @($library.AccountOf.Values | ForEach-Object { $_.uuid })
             foreach ($account in $library.Accounts) {
                 if ($account.hide_account -or $account.close_account -or $account.uuid -in $have) { continue }
-                $path = "$here/$(Get-AccountLocalName $library $account)"
-                if (-not (Test-Ignored $path)) { [void](Add-Here $path) }
+                # Not $path: that is this function's own $Path, as PowerShell reads names without case.
+                $its = "$here/$(Get-AccountLocalName $library $account)"
+                if (-not (Test-Ignored $its)) { [void](Add-Here $its) }
             }
         }
     }
@@ -605,7 +644,7 @@ function Read-File($File) {
 
 # Two things are kept from run to run, both in the settings folder.
 #   sent.json: each content ever sent, by the SHA-256 of its bytes: its document's uuid, or, from
-#     just before it is sent until the answer, "sending" and the time.
+#     just before it is sent until the answer, "sending", the time, and the folder and name it got.
 #   files.csv: each file here, by its path in $Root: its size, time and SHA-256 when it was last
 #     looked at, the document it is or was, and what came of it. A file that hasn't changed since is
 #     neither read nor asked about again.
@@ -632,6 +671,28 @@ function Save-Records($Records) {
     $rows = @($Records.Values | Sort-Object { $_.path } | Select-Object $RecordFields | ConvertTo-Csv -NoTypeInformation)
     # It can be open in Excel. What was sent is in sent.json all the same.
     try { Save-Text $RecordsFile ($rows -join "`r`n") } catch { Write-Host "  $RecordsFile couldn't be saved: $($_.Exception.GetBaseException().Message)" -ForegroundColor Yellow }
+}
+
+# The records are of one ledger of one Nuggets. With a token for another ledger, or the address of
+# another Nuggets, everything sent would seem deleted there, so they are set aside and new ones are
+# begun. Another address may also be another way to the same Nuggets: then it has what was sent.
+function Select-Records($Settings) {
+    $where = @{ address = $Settings.Address; ledger = [string](Get-Field (Get-Claims $Settings.Token) 'tenantId') }
+    $was = Read-Map $WhereFile
+    if ($was.Count -and ($was.address -ne $where.address -or $was.ledger -ne $where.ledger)) {
+        $known = @((Read-Map $SentFile).Values) + @((Read-Records).Values | ForEach-Object { $_.document }) | Where-Object { $_ -and $_ -notlike 'sending *' }
+        $here = (Get-Documents).ByUuid
+        if (@($known).Count -and -not @($known | Where-Object { $here.ContainsKey($_) }).Count) {
+            Write-Host '  This is another Nuggets, or another ledger, than before: it starts with no record of what was sent.' -ForegroundColor Yellow
+            foreach ($name in 'SentFile', 'RecordsFile', 'PlacesFile') {
+                $path = Get-Variable $name -ValueOnly
+                if ($Preview) { Set-Variable $name "$path.none" -Scope Script }
+                elseif ([IO.File]::Exists($path)) { [IO.File]::Move($path, ('{0}.{1:yyyyMMddHHmmss}.old' -f $path, (Get-Date))) }
+            }
+            Clear-Library
+        }
+    }
+    Save-Json $WhereFile $where
 }
 
 function Get-Stamp($File) { $File.LastWriteTimeUtc.ToString('o') }
@@ -682,20 +743,23 @@ function Compare-Document($File, [string]$Hash, $Document, $Sent, $Records) {
 # What Nuggets has of a file already: @{ Is; Document }, where Is is Same, Different, Unsure,
 # Deleted (it was there, and was deleted there) or empty, for a file that can be sent.
 function Find-Earlier($File, [string]$Hash, $Place, $Sent, $Records, $Record) {
-    $documents = Get-Documents
-    $named = @()
-    $key = "$(Get-Field $Place.Folder 'uuid')/$($File.Name)"
-    if ($documents.ByName.ContainsKey($key)) { $named = @($documents.ByName[$key]) }
+    $key = Get-NameKey $Place.Folder $File.Name
     $known = [string]$Sent[$Hash]
     if ($known -like 'sending *') {
-        # The answer never came (the connection or the computer stopped): it is the one of its name
-        # that the folder got since; ten minutes allow for two clocks.
-        $since = (ConvertTo-Instant $known.Substring(8)).AddMinutes(-10)
-        $its = @($named | Where-Object { (ConvertTo-Instant $_.created_at) -ge $since -and $_.uuid -notin $Sent.Values -and ($File.Extension -in $Pictures -or $_.file_size -eq $File.Length) })
+        # The answer never came (the connection or the computer stopped), for this file or a copy of
+        # it: it is the one of its name that its folder got since; ten minutes allow for two clocks.
+        $parts = $known.Split(' ', 3)
+        $since = ConvertTo-Instant $parts[1]
+        $sentAs = $key
+        if ($parts.Count -gt 2) { $sentAs = $parts[2] }
+        # Sent in this same run, after the documents were read.
+        if ($since -ge (Get-Documents).At) { $script:Documents = $null }
+        $its = @((Get-Documents).ByName[$sentAs] | Where-Object { $_ -and (ConvertTo-Instant $_.created_at) -ge $since.AddMinutes(-10) -and $_.uuid -notin $Sent.Values -and ($File.Extension -in $Pictures -or $_.file_size -eq $File.Length) })
         $known = ''
         if ($its.Count) { $known = $its[0].uuid }
         Save-Sent $Sent $Hash $known
     }
+    $documents = Get-Documents
     if ($known) {
         if ($documents.ByUuid.ContainsKey($known)) { return @{ Is = 'Same'; Document = $documents.ByUuid[$known] } }
         return @{ Is = 'Deleted'; Document = $null }
@@ -703,7 +767,7 @@ function Find-Earlier($File, [string]$Hash, $Place, $Sent, $Records, $Record) {
     # Edited since, or never sent because it was there already: once deleted, it isn't brought back either.
     if (Test-Gone $Record) { return @{ Is = 'Deleted'; Document = $null } }
     $first = $null
-    foreach ($document in $named) {
+    foreach ($document in @($documents.ByName[$key] | Where-Object { $_ })) {
         $is = Compare-Document $File $Hash $document $Sent $Records
         if ($is -eq 'Same' -or -not $first) { $first = @{ Is = $is; Document = $document } }
         if ($is -eq 'Same') { break }
@@ -747,9 +811,10 @@ function Send-File($File, [string]$Subfolder, $Sent, $Records, $Record) {
         # As if it had been sent, so that a copy of it further on is seen as one.
         $document = [pscustomobject]@{ uuid = "new $hash"; name = $File.Name; original_filename = $File.Name; file_size = $File.Length; folder_uuid = (Get-Field $place.Folder 'uuid'); links = @() }
     } else {
+        New-Folder (Get-Library) $place.Folder
         # The base64 is put in by hand: base64 needs no escaping, and ConvertTo-Json is slow over megabytes.
         $head = (ConvertTo-Json -Compress -InputObject @{ file_name = [string]$File.Name; folder_uuid = (Get-Field $place.Folder 'uuid') }).TrimEnd('}')
-        Save-Sent $Sent $hash "sending $([DateTimeOffset]::UtcNow.ToString('o'))"
+        Save-Sent $Sent $hash "sending $([DateTimeOffset]::UtcNow.ToString('o')) $(Get-NameKey $place.Folder $File.Name)"
         try { $body = Get-Answer POST '/api/documents/base64' ($head + ',"content_base64":"' + [Convert]::ToBase64String($bytes) + '"}') }
         catch {
             if ((Get-Kind $_) -eq 'Refused') { Save-Sent $Sent $hash $null }
@@ -1029,6 +1094,7 @@ function Invoke-Run {
             }
             Connect-Nuggets $settings
             if ($Schedule -eq 'On') { Test-Access } else { Write-Host "  Nuggets: $($settings.Address)" }
+            Select-Records $settings
             if ($Preview) { return Send-Files }
             if (-not (Confirm-Root)) { return 0 }
             if ($Schedule -eq 'On') { Set-Schedule On; return 0 }
