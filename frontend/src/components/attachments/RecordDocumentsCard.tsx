@@ -80,9 +80,9 @@ const RecordCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, conf
 
   const send = async (files: File[]) => {
     try {
-      const uploaded = await upload.mutateAsync({ kind, uuid: recordUuid, files, folder: picked === undefined || picked === SERVER_CHOICE ? undefined : picked === TOP_FOLDER ? null : picked });
+      const uploaded = await upload.mutateAsync({ kind, uuid: recordUuid, files, folder: picked === TOP_FOLDER ? null : picked });
       const already = uploaded.filter((attachment) => attachment.already_in_library).length;
-      toast.success(uploadedMessage(uploaded.length - already, already, { kept: 'linked here' }));
+      toast.success(uploadedMessage(uploaded.length, already, { kept: 'linked here' }));
     } catch (error) {
       logger.error({ err: error, kind, recordUuid }, 'Failed to upload documents');
       toast.error(apiErrorMessage(error, 'Failed to upload the documents'));

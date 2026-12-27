@@ -48,9 +48,13 @@ export const TOP_FOLDER = 'none';
 export const fileSize = (bytes: number): string =>
   bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
 
-/** What an upload's toast says: how many files were added, and how many the library had already. */
-export function uploadedMessage(added: number, already: number, { where = '', kept = 'not added again' } = {}): string {
+/** "1 document", "3 documents". */
+export const documentsWords = (count: number): string => (count === 1 ? '1 document' : `${count} documents`);
+
+/** What the toast says of an upload of `sent` files, `already` of them in the library before. */
+export function uploadedMessage(sent: number, already: number, { where = '', kept = 'not added again' } = {}): string {
   const files = (count: number) => (count === 1 ? '1 file' : `${count} files`);
+  const added = sent - already;
   const uploaded = `${files(added)} uploaded${where}`;
   if (already === 0) return uploaded;
   const found = `${files(already)} already in Documents, ${kept}`;
@@ -163,3 +167,12 @@ export function folderStep(
     ? null
     : { parentUuid, position };
 }
+
+/** What a drag carries that a folder takes: documents from the list, a folder of the tree, or files from the computer. */
+export const carries = (event: React.DragEvent): 'documents' | 'folder' | 'files' | null => {
+  const types = Array.from(event.dataTransfer.types);
+  if (types.includes(DOCUMENT_DRAG_TYPE)) return 'documents';
+  if (types.includes(FOLDER_DRAG_TYPE)) return 'folder';
+  if (types.includes('Files')) return 'files';
+  return null;
+};

@@ -37,13 +37,13 @@ export async function lockContents(hashes: readonly string[]): Promise<void> {
   );
 }
 
-/** Works out the hash of each document of `size` bytes that has none yet. One whose file can't be read is left without. */
-async function hashDocumentsOfSize(size: number, pathOf: (safeFilename: string) => string | null): Promise<void> {
+/** Works out the hash of each document of one of these sizes (in bytes) that has none yet. One whose file can't be read is left without. */
+export async function hashDocumentsOfSizes(sizes: readonly number[], pathOf: (safeFilename: string) => string | null): Promise<void> {
   const rows = await getDb()
     .selectFrom('attachments')
     .select(['id', 'safe_filename'])
     .where('content_sha256', 'is', null)
-    .where('file_size', '=', String(size))
+    .where('file_size', 'in', sizes.map(String))
     .orderBy('id')
     .execute();
   for (const row of rows) {
@@ -63,18 +63,17 @@ async function hashDocumentsOfSize(size: number, pathOf: (safeFilename: string) 
 /**
  * The document of the ledger whose bytes are these, or null: one already on the record `on` names
  * first, else the oldest. Held (FOR KEY SHARE) so it isn't deleted before it is linked. One whose
- * file is gone from the disk doesn't count: the upload brings it back.
+ * file is gone from the disk doesn't count: the upload brings it back. Call hashDocumentsOfSizes first.
  */
 export async function documentWithContent(
-  content: { sha256: string; size: number },
+  sha256: string,
   on: { column: string; id: number } | null,
   pathOf: (safeFilename: string) => string | null
 ): Promise<number | null> {
-  await hashDocumentsOfSize(content.size, pathOf);
   const onRecord = on === null ? sql`false` : sql`EXISTS (SELECT 1 FROM attachment_links l WHERE l.attachment_id = a.id AND ${sql.ref(`l.${on.column}`)} = ${on.id})`;
   const { rows } = await sql<{ id: number; safe_filename: string }>`
     SELECT a.id, a.safe_filename, ${onRecord} AS on_record FROM attachments a
-     WHERE a.content_sha256 = ${content.sha256}
+     WHERE a.content_sha256 = ${sha256}
      ORDER BY on_record DESC, a.id
        FOR KEY SHARE OF a`.execute(getDb());
   for (const row of rows) {

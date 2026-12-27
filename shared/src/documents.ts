@@ -156,13 +156,7 @@ export const documentFolderListResponseSchema = z.object({
 });
 export type DocumentFolderListResponse = z.infer<typeof documentFolderListResponseSchema>;
 
-/**
- * DELETE /api/documents/folders/:uuid?only_empty=true: only a folder with nothing in it, and never a
- * default one (an agent's tool); left out, what is in it moves up to its parent.
- */
-export const documentFolderDeleteQuery = z.object({ only_empty: queryBoolean() });
-
-/** DELETE /api/documents/folders/:uuid: what moved up to its parent. */
+/** DELETE /api/documents/folders/:uuid: what moved up to its parent (a token deletes only an empty folder, and never a default one). */
 export const documentFolderDeletedResponseSchema = z.object({
   uuid: z.uuid(),
   moved_documents: z.number().int(),

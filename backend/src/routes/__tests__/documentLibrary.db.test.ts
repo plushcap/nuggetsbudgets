@@ -76,6 +76,8 @@ describe('the documents library', () => {
     app.use(tenant.context());
     app.use((req: Request, _res: Response, next: NextFunction) => {
       (req as TenantRequest).tenant = { id: tenant.tenantId, isAdmin: false };
+      // As authenticateToken marks a request with an MCP token.
+      if (req.headers['x-test-token']) (req as TenantRequest).patId = 1;
       next();
     });
     app.use('/api/documents', createDocumentLibraryRoutes());
@@ -128,10 +130,10 @@ describe('the documents library', () => {
     expect((await request(app).get(`/api/documents/${document!.uuid}`).expect(200)).body.folder_uuid).toBe(made.body.uuid);
   });
 
-  it('deletes only an empty folder of a person’s when asked to (an agent’s tool)', async () => {
+  it('deletes only an empty folder of a person’s for an agent’s token', async () => {
     const make = async (name: string, parent_uuid?: string) => (await request(app).post('/api/documents/folders').send({ name, parent_uuid }).expect(201)).body as DocumentFolder;
     const remove = async (uuid: string) => {
-      const res = await request(app).delete(`/api/documents/folders/${uuid}`).query({ only_empty: 'true' });
+      const res = await request(app).delete(`/api/documents/folders/${uuid}`).set('x-test-token', '1');
       return [res.status, res.body.code];
     };
     const outer = await make('Made-up outer');

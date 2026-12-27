@@ -13,7 +13,7 @@ import {
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { decimalArg } from '../schemas.js';
-import { defineTools } from './helpers.js';
+import { ALREADY_IN_LIBRARY, defineTools } from './helpers.js';
 
 /**
  * Tax filings: a household's income tax for a year. The tools an agent keeps the record with (what
@@ -181,7 +181,7 @@ export const TAX_FILING_TOOLS = defineTools({ untrustedFields: TAX_FILING_UNTRUS
     name: 'attach_tax_filing_document',
     title: 'Attach a tax filing document',
     description:
-      'Attach a document (the return, a 1099, a notice) to a tax year by its uuid: file_name with its kind’s extension (.pdf, .png, .jpg, .doc, .docx, .xls, .xlsx), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). It goes in the documents library in Taxes › the year, in the folder its file_name says: 1099s, 5498s or W2s when it names that form, else Tax Returns (also when it names a return). A file the library has already isn’t stored again: the document it has is put on the record, where it is filed, and answered with already_in_library true. Answers the attachment. One already in the library is linked with link_document instead (kind tax_filing).',
+      `Attach a document (the return, a 1099, a notice) to a tax year by its uuid: file_name with its kind’s extension (.pdf, .png, .jpg, .doc, .docx, .xls, .xlsx), and the file’s bytes as content_base64, at most 5 MB once decoded. Its bytes must be what its name says (400 UPLOAD_REJECTED otherwise; 413 over 5 MB). It goes in the documents library in Taxes › the year, in the folder its file_name says: 1099s, 5498s or W2s when it names that form, else Tax Returns (also when it names a return). ${ALREADY_IN_LIBRARY} Answers the attachment. One already in the library is linked with link_document instead (kind tax_filing).`,
     inputSchema: { uuid, file_name: z.string().min(1).max(255), content_base64: z.string().min(1).max(7_000_000), notes: z.string().max(1000).nullable().optional() },
     destructive: false,
     level: 2,

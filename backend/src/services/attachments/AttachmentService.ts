@@ -4,10 +4,10 @@ import { sql } from 'kysely';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { errorCode, violates } from '../../utils/errors.js';
-import { present } from '../../utils/present.js';
 import { UPLOAD_DIR } from '../../utils/uploadDir.js';
 import { readStoredFile, writeStoredFile } from './fileEncryption.js';
-import { contentSha256, documentWithContent, lockContents } from './duplicates.js';
+import { contentSha256, documentWithContent, hashDocumentsOfSizes, lockContents } from './duplicates.js';
+import { linkTo } from './links.js';
 import { defaultUploadFolder } from './recordFolders.js';
 import type { DocumentRecordKind } from '@nuggets/shared';
 
@@ -176,20 +176,26 @@ export async function recordIdOf(kind: DocumentRecordKind, uuid: string): Promis
   return row?.id ?? null;
 }
 
+/** The first record an upload goes on, or null for the library alone. */
+function firstRecord(entityIds: OwnerIds): { column: OwnerField; id: number } | null {
+  const [first] = Object.entries(entityIds) as [OwnerField, number][];
+  return first === undefined ? null : { column: first[0], id: first[1] };
+}
+
 /**
  * The folder an upload's documents go in, on the caller's transaction: the one `folderUuid` names
  * (404 when it isn't this ledger's), none for null, and when it is left out the default folder of
  * the first record they go on (recordFolders.ts, which may make it), for a file of this name.
  */
-async function uploadFolder(folderUuid: string | null | undefined, entityIds: OwnerIds, fileName: string): Promise<{ id: number; uuid: string } | null> {
+async function uploadFolder(folderUuid: string | null | undefined, entityIds: OwnerIds, fileName: string): Promise<{ id: number } | null> {
   if (folderUuid === null) return null;
   if (folderUuid !== undefined) {
-    const folder = await getDb().selectFrom('document_folders').select(['id', 'uuid']).where('uuid', '=', folderUuid).executeTakeFirst();
+    const folder = await getDb().selectFrom('document_folders').select('id').where('uuid', '=', folderUuid).executeTakeFirst();
     if (!folder) throw new AttachmentError(404, 'Folder not found');
     return folder;
   }
-  const [first] = Object.entries(entityIds) as [OwnerField, number][];
-  return first === undefined ? null : defaultUploadFolder(FIELD_KINDS[first[0]], first[1], fileName);
+  const first = firstRecord(entityIds);
+  return first === null ? null : defaultUploadFolder(FIELD_KINDS[first.column], first.id, fileName);
 }
 
 /** An attachment's stored file, as {@link AttachmentService.storedFile} finds it. */
@@ -243,20 +249,17 @@ export class AttachmentService {
     fields: { name: string | null; notes: string | null; billDate: string | null; folderUuid?: string | null | undefined }
   ) {
     for (const file of files) refuseNamesTooLong(fields.name ?? file.originalname, file.originalname);
-    const hashes: string[] = [];
-    for (const file of files) hashes.push(contentSha256(await fsp.readFile(file.path)));
+    const hashed: { file: CheckedFile; sha256: string }[] = [];
+    for (const file of files) hashed.push({ file, sha256: contentSha256(await fsp.readFile(file.path)) });
     const moved: string[] = [];
     try {
       return await withTenant(tenantId, async () => {
         await this.assertEntitiesExist(entityIds);
-        const owners = Object.keys(entityIds) as OwnerField[];
-        const [firstOwner] = owners;
-        const record = firstOwner === undefined ? null : { column: firstOwner, id: present(entityIds[firstOwner], 'the id of the record') };
-        await lockContents(hashes);
+        await lockContents(hashed.map(({ sha256 }) => sha256));
+        await hashDocumentsOfSizes(files.map((file) => file.size), storedFilePath);
         const created = [];
-        for (const [i, file] of files.entries()) {
-          const sha256 = present(hashes[i], 'the file’s hash');
-          const existing = await documentWithContent({ sha256, size: file.size }, record, storedFilePath);
+        for (const { file, sha256 } of hashed) {
+          const existing = await documentWithContent(sha256, firstRecord(entityIds), storedFilePath);
           if (existing !== null) {
             await this.putOn(existing, entityIds);
             created.push({ ...(await this.row(existing)), already_in_library: true });
@@ -303,14 +306,8 @@ export class AttachmentService {
 
   /** Puts attachment `id` on the rows `entityIds` names; on one already is no change. */
   private async putOn(id: number, entityIds: OwnerIds): Promise<void> {
-    for (const field of Object.keys(entityIds) as OwnerField[]) {
-      await ownersStillThere(entityIds, () =>
-        getDb()
-          .insertInto('attachment_links')
-          .values({ attachment_id: id, [field]: entityIds[field] })
-          .onConflict((conflict) => conflict.columns(['tenant_id', field, 'attachment_id']).where(field, 'is not', null).doNothing())
-          .execute()
-      );
+    for (const [field, recordId] of Object.entries(entityIds) as [OwnerField, number][]) {
+      await ownersStillThere(entityIds, () => linkTo(id, field, recordId));
     }
   }
 

@@ -37,8 +37,8 @@ describe('what an upload’s toast says', () => {
   it('counts the files added apart from those the library had', () => {
     expect(uploadedMessage(1, 0)).toBe('1 file uploaded');
     expect(uploadedMessage(2, 0, { where: ' to Taxes' })).toBe('2 files uploaded to Taxes');
-    expect(uploadedMessage(2, 1, { where: ' to Taxes' })).toBe('2 files uploaded to Taxes; 1 file already in Documents, not added again');
-    expect(uploadedMessage(0, 2, { kept: 'linked here' })).toBe('2 files already in Documents, linked here');
+    expect(uploadedMessage(3, 1, { where: ' to Taxes' })).toBe('2 files uploaded to Taxes; 1 file already in Documents, not added again');
+    expect(uploadedMessage(2, 2, { kept: 'linked here' })).toBe('2 files already in Documents, linked here');
   });
 });
 

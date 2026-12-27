@@ -3,9 +3,9 @@ import { Badge, Box, Button, DropdownMenu, Flex, IconButton, Text } from '@radix
 import { Folder, FolderOpen, GripVertical, Inbox, Library, MoreHorizontal } from 'lucide-react';
 import type { DocumentFolderListResponse } from '@nuggets/shared';
 import {
-  DOCUMENT_DRAG_TYPE,
   FOLDER_DRAG_TYPE,
   TOP_FOLDER,
+  carries,
   droppedDocuments,
   folderDropPlace,
   folderStep,
@@ -35,15 +35,6 @@ interface FolderTreeProps {
 
 /** A folder's indent by its depth. */
 const INDENT = ['0', '4', '6', '8', '9'] as const;
-
-/** What a drag carries that a folder takes: documents from the list, a folder of the tree, or files from the computer. */
-const carries = (event: React.DragEvent): 'documents' | 'folder' | 'files' | null => {
-  const types = Array.from(event.dataTransfer.types);
-  if (types.includes(DOCUMENT_DRAG_TYPE)) return 'documents';
-  if (types.includes(FOLDER_DRAG_TYPE)) return 'folder';
-  if (types.includes('Files')) return 'files';
-  return null;
-};
 
 /** Where on a row the pointer is: its top third is above it, its bottom third below, the rest into it. */
 const zoneOf = (event: React.DragEvent): FolderDropZone => {

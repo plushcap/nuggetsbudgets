@@ -6,7 +6,6 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { promises as fsp } from 'fs';
 import {
   documentFolderCreateSchema,
-  documentFolderDeleteQuery,
   documentFolderUpdateSchema,
   documentLinkSchema,
   documentListQuery,
@@ -89,8 +88,9 @@ export function createDocumentLibraryRoutes(): Router {
     res.json(await updateFolder(uuidParam(req), req.body));
   }));
 
-  router.delete('/folders/:uuid', validateQuery(documentFolderDeleteQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
-    res.json(await deleteFolder(uuidParam(req), { onlyEmpty: parsedQuery(req, documentFolderDeleteQuery).only_empty ?? false }));
+  router.delete('/folders/:uuid', tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    // An agent's token deletes only an empty folder; a person, on the page, one with what is in it moved up.
+    res.json(await deleteFolder(uuidParam(req), { onlyEmpty: req.patId !== undefined }));
   }));
 
   // --- Documents -----------------------------------------------------------

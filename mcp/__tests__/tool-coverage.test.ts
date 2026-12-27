@@ -2361,7 +2361,7 @@ const CASES: Record<string, ToolCase[]> = {
       rejects: [{ name: '' }, { position: -1 }],
     },
   ],
-  delete_empty_document_folder: [{ args: { uuid: FOLDER }, calls: [{ method: 'DELETE', path: `/api/documents/folders/${FOLDER}`, query: { only_empty: 'true' } }] }],
+  delete_empty_document_folder: [{ args: { uuid: FOLDER }, calls: [{ method: 'DELETE', path: `/api/documents/folders/${FOLDER}` }] }],
   // ---------------------------------------------------------------- pay years
   list_pay_years: [
     { args: {}, calls: [get('/api/pay-years')] },

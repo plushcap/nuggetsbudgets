@@ -136,7 +136,7 @@ async function suggestedDocuments(filing: FilingRow): Promise<TaxFilingDetail['s
     WITH RECURSIVE taxes(id, year, depth) AS (
         SELECT id, NULL::text, 1 FROM document_folders WHERE default_key = 'taxes'
       UNION ALL
-        SELECT f.id, COALESCE(taxes.year, CASE WHEN f.name ~ '^[0-9]{4}$' THEN f.name::text END), taxes.depth + 1
+        SELECT f.id, COALESCE(taxes.year, CASE WHEN f.name ~ '^(19|20)[0-9]{2}$' THEN f.name::text END), taxes.depth + 1
           FROM document_folders f JOIN taxes ON f.parent_id = taxes.id WHERE taxes.depth < ${DOCUMENT_FOLDER_MAX_DEPTH}
     )
     SELECT a.uuid, a.name, a.file_extension, f.name AS folder_name

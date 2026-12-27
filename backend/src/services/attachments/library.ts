@@ -20,6 +20,7 @@ import { createLogger } from '../../utils/logger.js';
 import { AttachmentService, KIND_FIELDS, OWNER_TABLES, recordIdOf, type CheckedFile, type OwnerField } from './AttachmentService.js';
 import { attachmentAnswer, withBase64Document } from './documents.js';
 import { DocumentLibraryError, ancestry, lockFolderTree, nextPlaceIn } from './folderTree.js';
+import { linkTo } from './links.js';
 import { pdfText } from './pdfText.js';
 
 const logger = createLogger({ service: 'DocumentLibrary' });
@@ -222,7 +223,7 @@ export async function updateFolder(
 /**
  * DELETE /api/documents/folders/:uuid: the folder, its documents and its folders moved up into its
  * parent first (the top for a top folder). A folder moved up whose name is taken there is refused,
- * nothing changed. With `onlyEmpty` (an agent's tool), only a folder with nothing in it, and never a
+ * nothing changed. With `onlyEmpty` (what a token may delete: an agent), only a folder with nothing in it, and never a
  * default one, which the app files uploads in.
  */
 export async function deleteFolder(uuid: string, { onlyEmpty = false } = {}): Promise<{ uuid: string; moved_documents: number; moved_folders: number }> {
@@ -478,14 +479,8 @@ export async function linkDocument(uuid: string, input: { kind: DocumentRecordKi
   const id = await documentIdOf(uuid);
   const recordId = await recordIdOf(input.kind, input.record_uuid);
   if (recordId === null) throw recordNotFound(input.kind);
-  const field = KIND_FIELDS[input.kind];
   try {
-    // On it already (or put there by a request running alongside) is no change: the kind's unique index.
-    await getDb()
-      .insertInto('attachment_links')
-      .values({ attachment_id: id, [field]: recordId })
-      .onConflict((conflict) => conflict.columns(['tenant_id', field, 'attachment_id']).where(field, 'is not', null).doNothing())
-      .execute();
+    await linkTo(id, KIND_FIELDS[input.kind], recordId);
   } catch (err) {
     // Deleted meanwhile (its delete committed while this waited for the key check).
     if (violates(err, 'foreignKey')) throw recordNotFound(input.kind);

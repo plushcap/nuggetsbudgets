@@ -19,7 +19,7 @@ import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { useUrlParams } from '../hooks/useUrlParams';
 import { API_BASE_URL } from '../services/api';
 import { formatInstantDate, MEDIUM_DATE } from '../utils/dateUtils';
-import { DOCUMENT_DRAG_TYPE, TOP_FOLDER, fileSize, folderTree, uploadedMessage, type FolderPlace } from '../utils/documentFolders';
+import { DOCUMENT_DRAG_TYPE, TOP_FOLDER, documentsWords, fileSize, folderTree, uploadedMessage, type FolderPlace } from '../utils/documentFolders';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { apiErrorMessage } from '../utils/errors';
 import { logger } from '../utils/logger';
@@ -147,7 +147,7 @@ const DocumentsPage: React.FC = () => {
         done += batch.length;
         toast.loading(`Sent ${done} of ${accepted.length}…`, { id: progress });
       }
-      toast.success(uploadedMessage(done - already, already, { where: ` to ${folderLabel(folderUuid)}` }), { id: progress });
+      toast.success(uploadedMessage(done, already, { where: ` to ${folderLabel(folderUuid)}` }), { id: progress });
     } catch (error) {
       logger.error({ err: error, uploaded: done, of: accepted.length }, 'Failed to upload documents');
       toast.error(`${apiErrorMessage(error, 'An upload failed')}${done > 0 ? ` (${done} of ${accepted.length} were uploaded)` : ''}`, { id: progress });
@@ -159,7 +159,7 @@ const DocumentsPage: React.FC = () => {
   const fileDocuments = async (documentUuids: readonly string[], folderUuid: string | null) => {
     try {
       const { moved } = await move.mutateAsync({ documentUuids, folderUuid });
-      toast.success(`${moved === 1 ? '1 document' : `${moved} documents`} moved to ${folderLabel(folderUuid)}`);
+      toast.success(`${documentsWords(moved)} moved to ${folderLabel(folderUuid)}`);
       setSelected(new Set());
     } catch (error) {
       logger.error({ err: error, count: documentUuids.length }, 'Failed to move documents');

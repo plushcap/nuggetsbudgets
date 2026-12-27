@@ -4,6 +4,7 @@ import path from 'path';
 import { Pool } from 'pg';
 import { taxDocumentFolder } from '@nuggets/shared';
 import { getDirname } from '../utils/esm-compat.js';
+import { rollBackMigrationsAfter } from '../test/newerMigrations.js';
 import { createTestTenant, type TestTenant } from '../test/testTenant.js';
 
 /** A row of whatever the query picked. */
@@ -39,6 +40,7 @@ describeDb('the tax folders by year migration', () => {
     try {
       await client.query('BEGIN');
       await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [String(tenant.tenantId)]);
+      await rollBackMigrationsAfter(client, '20261227190000');
       await client.query(down);
       await work({
         rows,

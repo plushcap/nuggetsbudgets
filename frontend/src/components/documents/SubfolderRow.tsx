@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Button, Flex, Table, Text } from '@radix-ui/themes';
 import { Folder } from 'lucide-react';
-import { DOCUMENT_DRAG_TYPE, droppedDocuments, type FolderNode } from '../../utils/documentFolders';
+import { carries, documentsWords, droppedDocuments, type FolderNode } from '../../utils/documentFolders';
 import { TableRow } from '../TableCard';
 import { cx } from '../templateStyles';
 
@@ -23,21 +23,23 @@ const SubfolderRow: React.FC<SubfolderRowProps> = ({ node, onOpen, onDropDocumen
       align="center"
       className={cx(over && 'outline-2 outline-dashed -outline-offset-2 outline-[var(--accent-9)]')}
       onDragOver={(event) => {
-        const types = Array.from(event.dataTransfer.types);
-        if (!types.includes(DOCUMENT_DRAG_TYPE) && !types.includes('Files')) return;
+        const kind = carries(event);
+        if (kind !== 'documents' && kind !== 'files') return;
         // The page sees the drag is taken, and doesn't upload to the folder shown as well.
         event.preventDefault();
+        event.dataTransfer.dropEffect = kind === 'files' ? 'copy' : 'move';
         setOver(true);
       }}
       onDragLeave={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
       }}
       onDrop={(event) => {
+        const kind = carries(event);
+        if (kind !== 'documents' && kind !== 'files') return;
         event.preventDefault();
         setOver(false);
-        const files = Array.from(event.dataTransfer.files);
-        if (files.length > 0) {
-          onDropFiles(files);
+        if (kind === 'files') {
+          onDropFiles(Array.from(event.dataTransfer.files));
           return;
         }
         const uuids = droppedDocuments(event);
@@ -52,7 +54,7 @@ const SubfolderRow: React.FC<SubfolderRowProps> = ({ node, onOpen, onDropDocumen
             <Text truncate>{folder.name}</Text>
           </Button>
           <Text size="1" color="gray" className="whitespace-nowrap">
-            {total === 1 ? '1 document' : `${total} documents`}
+            {documentsWords(total)}
           </Text>
         </Flex>
       </Table.RowHeaderCell>

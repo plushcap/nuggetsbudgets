@@ -216,6 +216,6 @@ export const DOCUMENT_TOOLS = defineTools({ untrustedFields: DOCUMENT_UNTRUSTED_
     destructive: true,
     level: 4,
     routes: ['DELETE /api/documents/folders/:uuid'],
-    handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/documents/folders/${id}`, { query: { only_empty: 'true' } }),
+    handler: async ({ uuid: id }, { client }) => client.request('DELETE', apiPath`/api/documents/folders/${id}`),
   });
 });
