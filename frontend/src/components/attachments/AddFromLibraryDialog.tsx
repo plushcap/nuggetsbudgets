@@ -17,15 +17,13 @@ interface AddFromLibraryDialogProps {
   onOpenChange: (open: boolean) => void;
   kind: RecordDocumentKind;
   recordUuid: string;
-  /** The uuids of the documents on the record already. */
-  linked: ReadonlySet<string>;
 }
 
 /**
  * Puts a document already in the library on a record: the documents not on any record yet first
  * (a bulk upload waiting to be linked), or any by name.
  */
-const AddFromLibraryDialog: React.FC<AddFromLibraryDialogProps> = ({ open, onOpenChange, kind, recordUuid, linked }) => {
+const AddFromLibraryDialog: React.FC<AddFromLibraryDialogProps> = ({ open, onOpenChange, kind, recordUuid }) => {
   const [search, setSearch] = useState('');
   const [unlinkedOnly, setUnlinkedOnly] = useState(true);
   const settled = useDebouncedValue(search.trim(), 250);
@@ -71,7 +69,7 @@ const AddFromLibraryDialog: React.FC<AddFromLibraryDialogProps> = ({ open, onOpe
             <Flex direction="column" asChild>
               <ul aria-label="Documents">
                 {documents.map((document) => {
-                  const here = linked.has(document.uuid);
+                  const here = document.links.some((each) => each.record_uuid === recordUuid);
                   return (
                     <Flex asChild key={document.uuid} align="center" justify="between" gap="2" py="2" pr="2" className="border-b border-[var(--hairline-soft)] last:border-b-0">
                       <li>

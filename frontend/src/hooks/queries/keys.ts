@@ -293,7 +293,7 @@ export const payYearKeys = {
  */
 export const documentKeys = {
   all: ['documents'] as const,
-  folders: () => [...documentKeys.all, 'folders'] as const,
+  folders: (record?: { kind: string; uuid: string }) => [...documentKeys.all, 'folders', ...(record ? [record.kind, record.uuid] : [])] as const,
   lists: () => [...documentKeys.all, 'list'] as const,
   list: (params: Record<string, unknown>) => [...documentKeys.lists(), params] as const,
   records: (kind: string) => [...documentKeys.all, 'record', kind] as const,

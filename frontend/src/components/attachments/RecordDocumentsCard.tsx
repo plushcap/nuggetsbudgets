@@ -11,7 +11,7 @@ import {
 } from '../../hooks/queries';
 import type { UseConfirmationReturn } from '../../hooks/useConfirmation';
 import type { Attachment, RecordDocumentKind } from '../../services/api';
-import { folderTree, TOP_FOLDER, uploadedMessage } from '../../utils/documentFolders';
+import { folderTree, TOP_FOLDER, uploadFolderPath, uploadedMessage } from '../../utils/documentFolders';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
@@ -26,10 +26,12 @@ const ANY_DOCUMENT = [...PDF_OR_PICTURE, '.xls', '.xlsx', '.doc', '.docx'];
 /** The picker's value for a default that is no one folder there: one the upload makes, or one each file's name chooses. */
 const SERVER_CHOICE = 'default';
 
+/** The kinds whose page has the card; an account's has a Documents tab instead (DocumentBrowser). */
+type CardKind = Exclude<RecordDocumentKind, 'account'>;
+
 /** Each kind's card: its title, what to drop on it, and the extensions it takes (with their dot). */
-const CARDS: Record<RecordDocumentKind, { title: string; description: string; extensions: readonly string[] }> = {
+const CARDS: Record<CardKind, { title: string; description: string; extensions: readonly string[] }> = {
   transaction: { title: 'Attachments', description: 'Drop a receipt or photo here.', extensions: ANY_DOCUMENT },
-  account: { title: 'Documents', description: 'Drop a statement here.', extensions: ANY_DOCUMENT },
   paycheck: { title: 'Documents', description: 'Drop the paystub here: a PDF, or a photo of it.', extensions: PDF_OR_PICTURE },
   budget_item: {
     title: 'Documents',
@@ -45,14 +47,13 @@ const CARDS: Record<RecordDocumentKind, { title: string; description: string; ex
 
 interface RecordDocumentsCardProps {
   /** The kind of record, which names its routes, its default folder and its card's wording. */
-  kind: RecordDocumentKind;
+  kind: CardKind;
   recordUuid: string;
   confirmAsync: UseConfirmationReturn['confirmAsync'];
 }
 
 /**
- * The one card a record's page has for its documents (a transaction's receipts, an account's
- * statements, a budget item's receipts with its transactions', a paycheck's stub, a W-2, a loan's agreement): dropped on the card or picked, into a folder of the
+ * The one card a record's page has for its documents (a transaction's receipts, a budget item's receipts with its transactions', a paycheck's stub, a W-2, a loan's agreement): dropped on the card or picked, into a folder of the
  * documents library (the record's default one unless another is chosen), or picked from the
  * library; opened; taken off the record (it stays in the library); or deleted everywhere. Each
  * change is toasted. It reads the record's documents itself; a list that didn't load shows in the
@@ -159,7 +160,7 @@ const RecordCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, conf
                 <Select.Content>
                   {serverChooses && (
                     <Select.Item value={SERVER_CHOICE}>
-                      {[tree.find((node) => node.folder.uuid === byDefault.folder_uuid)?.path, newFolder].filter(Boolean).join(' › ')}
+                      {uploadFolderPath(byDefault, tree)}
                       {byDefault.by_file_name ? ', by the form in the file’s name' : ' (new folder)'}
                     </Select.Item>
                   )}
@@ -180,7 +181,6 @@ const RecordCard: React.FC<RecordDocumentsCardProps> = ({ kind, recordUuid, conf
         onOpenChange={setLibraryOpen}
         kind={kind}
         recordUuid={recordUuid}
-        linked={new Set(attachments.filter((attachment) => attachment.on_record).map((attachment) => attachment.uuid))}
       />
     </>
   );

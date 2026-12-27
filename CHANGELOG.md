@@ -273,6 +273,14 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   A budget item's go in a folder named after it in **Bills**. The page says where an upload will
   go, and you can still pick another folder. Rename or move one of these folders and its uploads
   keep going there. Documents already in Bank Statements or Bills stay there.
+- **An account's documents have a tab of their own.** Every account's page now has tabs:
+  **Transactions** and **Documents**, after **Holdings** on an investment account. The Documents tab
+  looks and works like the Documents page, with folders, search, drag and drop and pages, and shows
+  every document linked to the account, whichever folder it is in. Drop a file there and it is linked
+  to the account. The long list beside the transactions is gone.
+- **Folders start closed.** On the Documents page, and on an account's Documents tab, only the top
+  folders show until you open one with its arrow. The folder you are in is always in sight, and a
+  closed folder opens when you hold a drag over it.
 - **Statements links on accounts.** Save the page of the bank's site where an account's statements
   are downloaded (Edit account, **Statements page**), and a **Statements** button opens it in a
   new tab from the Accounts list and the account's page. The accounts export has it too.

@@ -5,7 +5,7 @@ import { Navigate, Routes, Route, useLocation } from 'react-router-dom';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi } from '../../test/apiServer';
-import { account, transaction, transactionsPage, type AccountWire } from '../../test/fixtures';
+import { account, transaction, transactionsPage, uuidFor, type AccountWire } from '../../test/fixtures';
 import { usePageChrome } from '../../components/shell/pageChrome';
 import type { Account } from '../../services/api';
 import AccountDetailPage, { accountUpdateBody } from '../AccountDetailPage';
@@ -322,6 +322,25 @@ describe('AccountDetailPage', () => {
     expect(await screen.findByRole('menuitem', { name: 'Hide account' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Disconnect from bank' })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Sync transactions' })).not.toBeInTheDocument();
+  });
+
+  it('has its documents on a tab of their own, whose choices stay in the address beside the register’s', async () => {
+    const receipts = { uuid: uuidFor(60, 1), name: 'Receipts', parent_uuid: null, default_key: null, document_count: 0 };
+    const server = api(connected(), '900.00', {
+      'GET /documents/folders': { folders: [receipts], unfiled: 0, total: 0, upload_folder: { folder_uuid: null, new_folder_name: null } },
+      'GET /documents': { documents: [], total: 0, page: 1, limit: 50 },
+    });
+    renderPage(connected(), `?tab=documents&doc-folder=${receipts.uuid}&search=shop`);
+    expect(await screen.findByText('No documents here yet')).toBeInTheDocument();
+    // The account's figures stay above the tabs; its register is on the other one.
+    expect((await band()).getByText('At the bank')).toBeInTheDocument();
+    expect(screen.getAllByRole('tab').map((tab) => (tab.querySelector('.rt-BaseTabListTriggerInner') ?? tab).textContent)).toEqual(['Transactions', 'Documents']);
+    expect(server.calls('GET /documents')[0]!.query.get('record')).toBe(connected().uuid);
+    expect(server.calls('GET /documents')[0]!.query.get('search')).toBeNull();
+    const address = new URLSearchParams(screen.getByTestId('search').textContent ?? '');
+    expect(Object.fromEntries(address)).toEqual({ tab: 'documents', 'doc-folder': receipts.uuid, search: 'shop' });
+    await userEvent.click(screen.getByRole('tab', { name: /Transactions/ }));
+    expect(await screen.findByRole('searchbox', { name: 'Search this account' })).toHaveValue('shop');
   });
 
   it("reads the register's filters from the address, sends them to the API and writes changes back", async () => {

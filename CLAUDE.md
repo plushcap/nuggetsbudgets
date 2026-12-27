@@ -850,8 +850,9 @@ priority order:
   `SectionCard`, `TableCard` (with `RowLink`, `MoneyCell`, `ActionsCell`), `FilterBar`,
   `KeyValueList`, `AttentionList`, `LinkCard`, `Notice`, `EmptyState`, `LoadError`,
   `SettingsSection`, `FormCard`/`FormSection`/`FormField`/`ToggleField`/`FormActions`,
-  `DetailLayout`, `AuthCard`, and `TabNav`/`ParamTabs` for a set of pages or one page's tabs
-  (`InvestmentsTabs`, `ReportTabs`, `BankConnectionTabs`, `InvestmentEventTabs`). `ViewTabs` is for
+  `DetailLayout`, `AuthCard`, `DocumentBrowser` (the documents explorer: the whole library, or the
+  documents linked to one `record`), and `TabNav`/`ParamTabs` for a set of pages or one page's tabs
+  (`AccountTabs`, `InvestmentsTabs`, `ReportTabs`, `BankConnectionTabs`, `InvestmentEventTabs`). `ViewTabs` is for
   views of one list: named sets of its filters, which stay in the address (the Transactions page). Their CSS is
   `components/display.css`; the shell (sidebar, header, breadcrumb, period stepper, settings
   menu) is `components/shell/`.

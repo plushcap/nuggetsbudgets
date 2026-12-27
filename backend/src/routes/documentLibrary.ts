@@ -6,6 +6,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { promises as fsp } from 'fs';
 import {
   documentFolderCreateSchema,
+  documentFolderListQuery,
   documentFolderUpdateSchema,
   documentLinkSchema,
   documentListQuery,
@@ -74,8 +75,8 @@ export function createDocumentLibraryRoutes(): Router {
   const router = Router();
 
   // --- Folders -------------------------------------------------------------
-  router.get('/folders', tenantHandler(async (_req: AuthenticatedRequest, res: Response) => {
-    res.json(await listFolders());
+  router.get('/folders', validateQuery(documentFolderListQuery), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
+    res.json(await listFolders(parsedQuery(req, documentFolderListQuery)));
   }));
 
   router.post('/folders', validateBody(documentFolderCreateSchema), tenantHandler(async (req: AuthenticatedRequest, res: Response) => {
