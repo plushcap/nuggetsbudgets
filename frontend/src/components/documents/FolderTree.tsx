@@ -212,8 +212,8 @@ const FolderTree: React.FC<FolderTreeProps> = ({ data, chosen, onChoose, onDropD
           {row('all', 'All documents', data.total, <Library size={15} aria-hidden />, 0, null)}
           {row(TOP_FOLDER, 'Not in a folder', data.unfiled, <Inbox size={15} aria-hidden />, 0, null)}
           {openNodes(nodes, open).map(({ folder, depth, total }) => {
-            const up = folderStep(nodes, folder.uuid, -1);
-            const down = folderStep(nodes, folder.uuid, 1);
+            const up = arrange && folderStep(nodes, folder.uuid, -1);
+            const down = arrange && folderStep(nodes, folder.uuid, 1);
             return row(
               folder.uuid,
               folder.name,

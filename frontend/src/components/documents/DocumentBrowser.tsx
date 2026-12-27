@@ -18,7 +18,7 @@ import {
 import { useConfirmation } from '../../hooks/useConfirmation';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { pageParam, useUrlParams } from '../../hooks/useUrlParams';
-import type { DocumentRecordRef, UploadFolder } from '../../services/api';
+import type { RecordDocumentKind, UploadFolder } from '../../services/api';
 import { TOP_FOLDER, documentsWords, folderTree, foldersInUse, uploadFolderPath, uploadedMessage, type FolderPlace } from '../../utils/documentFolders';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage } from '../../utils/errors';
@@ -48,30 +48,35 @@ const MAX_BYTES = 5 * 1024 * 1024;
 const EXTENSIONS = ['.pdf', '.doc', '.docx', '.jpg', '.jpeg', '.png', '.xls', '.xlsx'];
 const ALL = 'all';
 /** What a record's browser puts before its params' names in the address, which its page has params of its own in. */
-export const RECORD_PARAM_PREFIX = 'doc-';
+const RECORD_PARAM_PREFIX = 'doc-';
 
 type FolderDialog = { mode: 'new'; parentUuid: string | null } | { mode: 'rename'; folderUuid: string; name: string } | null;
 
 /** Said in place of what didn't load; the page's heading stays, whichever page this is on. */
 const NotLoaded: React.FC<{ query: { refetch: () => unknown; isFetching: boolean } }> = ({ query }) => (
-  <Box role="alert">
-    <Notice
-      tone="danger"
-      title="The documents didn’t load"
-      actions={
-        <Button size="1" variant="soft" color="gray" onClick={() => void query.refetch()} loading={query.isFetching}>
-          Try again
-        </Button>
-      }
-    >
-      The server didn’t answer, or failed to. Nothing has changed.
-    </Notice>
-  </Box>
+  <Notice
+    tone="danger"
+    title="The documents didn’t load"
+    actions={
+      <Button size="1" variant="soft" color="gray" onClick={() => void query.refetch()} loading={query.isFetching}>
+        Try again
+      </Button>
+    }
+  >
+    The server didn’t answer, or failed to. Nothing has changed.
+  </Notice>
 );
+
+/**
+ * A kind of record whose documents are those linked to it, all in one default folder. A budget item's
+ * are its transactions' too, and a tax year's go by the form each file's name says.
+ */
+type BrowsableKind = Exclude<RecordDocumentKind, 'budget_item' | 'tax_filing'>;
+type BrowserParam = 'folder' | 'linked' | 'search' | 'page';
 
 interface DocumentBrowserProps {
   /** A record (an account): only the documents on it, whichever folder each is in. Left out, the whole library. */
-  record?: DocumentRecordRef;
+  record?: { kind: BrowsableKind; uuid: string };
   /** The page's header, given its actions and the folder shown; left out, the actions stand above the browser. */
   header?: (parts: { actions: React.ReactNode; shownName: string }) => React.ReactNode;
 }
@@ -94,9 +99,9 @@ const DocumentBrowser: React.FC<DocumentBrowserProps> = (props) => <Browser key=
 const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
   const { params, set: setUrlParams } = useUrlParams({ replace: true });
   const prefix = record ? RECORD_PARAM_PREFIX : '';
-  const param = (name: 'folder' | 'linked' | 'search' | 'page') => params.get(`${prefix}${name}`);
+  const param = (name: BrowserParam) => params.get(`${prefix}${name}`);
   const setParams = useCallback(
-    (changes: Partial<Record<'folder' | 'linked' | 'search' | 'page', string | null>>) =>
+    (changes: Partial<Record<BrowserParam, string | null>>) =>
       setUrlParams(Object.fromEntries(Object.entries(changes).map(([name, value]) => [`${prefix}${name}`, value]))),
     [setUrlParams, prefix],
   );
@@ -127,10 +132,7 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
   const documents: readonly DocumentResponse[] = listQuery.data?.documents ?? EMPTY_LIST;
   const tree = useMemo(() => folderTree(foldersQuery.data?.folders ?? []), [foldersQuery.data]);
   // A record's own: the folders its documents are in. The menus still offer every folder.
-  const shownFolders = useMemo(
-    () => (record && foldersQuery.data ? { ...foldersQuery.data, folders: foldersInUse(tree, chosen) } : foldersQuery.data),
-    [record, foldersQuery.data, tree, chosen],
-  );
+  const shownNodes = record ? foldersInUse(tree, chosen) : tree;
   const pathOf = useMemo(() => new Map(tree.map((node) => [node.folder.uuid, node.path])), [tree]);
 
   const upload = useUploadDocumentsMutation();
@@ -149,11 +151,14 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
   const [dropping, setDropping] = useState(false);
 
   const shownFolder: string | null = chosen === ALL || chosen === TOP_FOLDER ? null : chosen;
-  /** Where an upload on the page goes: the folder shown, or, with all of them shown, a record's default one (undefined) or the top. */
-  const uploadFolder: UploadFolder = chosen === ALL && record ? undefined : shownFolder;
+  /** Where an upload that names no folder goes: a record's default one (undefined), or the top. */
+  const defaultFolder: UploadFolder = record ? undefined : null;
+  const uploadFolder = chosen === ALL ? defaultFolder : shownFolder;
   const recordFolder = foldersQuery.data?.upload_folder;
-  const folderLabel = (uuid: UploadFolder) =>
-    uuid === undefined && record ? (recordFolder ? uploadFolderPath(recordFolder, tree) : 'the record’s folder') : uuid ? (pathOf.get(uuid) ?? 'the folder') : 'Documents';
+  const folderLabel = (uuid: UploadFolder) => {
+    if (uuid === undefined) return recordFolder ? uploadFolderPath(recordFolder, tree) : 'the record’s folder';
+    return uuid === null ? 'Documents' : (pathOf.get(uuid) ?? 'the folder');
+  };
 
   const sendFiles = async (files: readonly File[], folder: UploadFolder) => {
     // Named before the upload, which may make it.
@@ -322,10 +327,7 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
   const shownName = chosen === ALL ? 'All documents' : chosen === TOP_FOLDER ? 'Not in a folder' : (pathOf.get(chosen) ?? 'Folder');
   const filtered = settledSearch !== '' || linked !== undefined;
   /** The folders in the one shown, above its first page of documents; a search or a filter is of documents alone. */
-  const subfolders =
-    filtered || page > 1 || shownFolder === null || !shownFolders
-      ? []
-      : folderTree(shownFolders.folders).filter((node) => node.folder.parent_uuid === shownFolder);
+  const subfolders = filtered || page > 1 || shownFolder === null ? [] : shownNodes.filter((node) => node.folder.parent_uuid === shownFolder);
 
   const actions = (
     <Flex gap="2" wrap="wrap">
@@ -358,19 +360,19 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
           {actions}
         </Flex>
       )}
-      {foldersQuery.isError && !shownFolders ? (
+      {foldersQuery.isError && !foldersQuery.data ? (
         <NotLoaded query={foldersQuery} />
-      ) : !shownFolders ? (
+      ) : !foldersQuery.data ? (
         <PageLoader label="Loading documents…" />
       ) : (
         <Grid columns={{ initial: '1', md: '280px 1fr' }} gap="4" align="start">
           <SectionCard label="Folders" padded>
             <FolderTree
-              data={shownFolders}
+              data={{ ...foldersQuery.data, folders: shownNodes.map((node) => node.folder) }}
               chosen={chosen}
               onChoose={choose}
               onDropDocuments={(uuids, folderUuid) => void fileDocuments(uuids, folderUuid)}
-              onDropFiles={(files, folderUuid) => void sendFiles(files, folderUuid === undefined && !record ? null : folderUuid)}
+              onDropFiles={(files, folderUuid) => void sendFiles(files, folderUuid === undefined ? defaultFolder : folderUuid)}
               arrange={
                 record
                   ? undefined

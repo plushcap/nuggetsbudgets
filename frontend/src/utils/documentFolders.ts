@@ -62,9 +62,9 @@ export function openNodes(nodes: readonly FolderNode[], open: ReadonlySet<string
 }
 
 /** The folders that hold a document, in them or under them, and `chosen` with those it is in, though they hold none. */
-export function foldersInUse(nodes: readonly FolderNode[], chosen: string): DocumentFolder[] {
+export function foldersInUse(nodes: readonly FolderNode[], chosen: string): FolderNode[] {
   const kept = new Set([chosen, ...foldersAbove(nodes, chosen)]);
-  return nodes.filter(({ folder, total }) => total > 0 || kept.has(folder.uuid)).map(({ folder }) => folder);
+  return nodes.filter(({ folder, total }) => total > 0 || kept.has(folder.uuid));
 }
 
 /** Where a record's upload goes by default, as a path ("Accounts › ••1009 Everyday"). */

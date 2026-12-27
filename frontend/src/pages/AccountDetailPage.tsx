@@ -72,7 +72,6 @@ import type { TransactionFilters } from '../components/SharedTransactionFilter';
 import { eyebrowText } from '../components/Eyebrow';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
 import AccountTabs from '../components/accounts/AccountTabs';
-import { RECORD_PARAM_PREFIX } from '../components/documents/DocumentBrowser';
 import { holdsInvestments } from '../utils/accountKinds';
 import { accountNumberTail } from '../utils/accountNumber';
 import { SMALL_TEXT, scaled } from '../components/templateStyles';
@@ -95,6 +94,26 @@ const NO_FILTERS: TransactionFilters = {
   budgetPeriodId: null,
   budgetItemId: null,
 };
+
+/** The address's params the register writes; the others (the tab, what its Documents show) are left as they are. */
+const REGISTER_PARAMS = Object.keys({
+  search: true,
+  reviewStatus: true,
+  dateFrom: true,
+  dateTo: true,
+  transactionType: true,
+  budgetPeriodId: true,
+  budgetItemId: true,
+  uncategorized: true,
+  taxType: true,
+  activity: true,
+  accountId: true,
+  assignee: true,
+  closedPeriod: true,
+  amountMin: true,
+  amountMax: true,
+  page: true,
+} satisfies Record<keyof TransactionFilters | 'page', true>);
 
 /** A filter's value that narrows the list (not empty, not "all"). */
 const narrows = (value: unknown) => value !== null && value !== undefined && value !== '' && value !== 'all';
@@ -417,13 +436,12 @@ const AccountDetailPage: React.FC = () => {
 
   // Keep the URL in sync with filters + current page.
   useEffect(() => {
-    const params = new URLSearchParams();
-    Object.entries(filters).forEach(([key, value]) => {
-      if (narrows(value)) params.set(key, String(value));
-    });
-    if (currentPage > 1) params.set('page', currentPage.toString());
-    // The tab (AccountTabs), and what its Documents show, stay in the address too.
-    for (const [key, value] of searchParams) if (key === 'tab' || key.startsWith(RECORD_PARAM_PREFIX)) params.set(key, value);
+    const shown: Record<string, unknown> = { ...filters, page: currentPage > 1 ? currentPage : null };
+    const params = new URLSearchParams(searchParams);
+    for (const key of REGISTER_PARAMS) {
+      if (narrows(shown[key])) params.set(key, String(shown[key]));
+      else params.delete(key);
+    }
     if (searchParams.toString() !== params.toString()) {
       // The entry keeps its state (the mark Add account leaves) as its address follows the filters.
       setSearchParams(params, { replace: true, state: location.state });
