@@ -26,6 +26,7 @@ import {
   Briefcase,
   Tags,
   FolderTree,
+  ChartCandlestick,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { mayUseSettingsPage, settingsPage, settingsPageAt, type SettingsPageKey } from '../settingsAccess';
@@ -90,6 +91,7 @@ const TENANT: SettingsMenuItem[] = [
   page('institutions', Building2, 'The banks and brokers your accounts belong to'),
   page('household-people', UsersRound, 'Who is in the household: names, birth dates, relationships'),
   page('employers', Briefcase, 'Who pays the paychecks, and how their stubs’ line items are filed'),
+  page('activity-types', ChartCandlestick, 'What the transactions of investment accounts are called'),
   page('budget-matching', Target, 'Rules that file imported transactions under budget items'),
   page('tag-rules', Tags, 'Rules that tag transactions and budget items'),
   page('category-rules', FolderTree, 'Rules that give transactions their category'),

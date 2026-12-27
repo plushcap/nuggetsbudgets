@@ -94,8 +94,9 @@ describe('InvestmentsTabs', () => {
 
   it.each([
     ['/investments/positions/abc', 'Overview', undefined, undefined],
-    ['/investments/sell', 'Activity', undefined, undefined],
-    ['/investments/prices/add', 'Activity', undefined, undefined],
+    ['/investments/sell', 'Activity', 'Activity', 'Events'],
+    ['/investments/activity-report/import', 'Activity', 'Activity', 'Activity report'],
+    ['/investments/prices/add', 'Activity', 'Activity', 'Events'],
     ['/investments/exposure', 'Analysis', 'Analysis', 'Exposure'],
     ['/investments/value-series', 'Analysis', 'Analysis', 'Value'],
     ['/investments/tax', 'Costs & tax', 'Costs & tax', 'Tax'],

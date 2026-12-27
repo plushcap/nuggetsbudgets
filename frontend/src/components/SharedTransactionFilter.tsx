@@ -4,13 +4,14 @@ import type { Account, BudgetItem, BudgetPeriod, User } from '../services/api';
 import { useSeededState } from '../hooks/useSeededState';
 import { Badge, Box, Button, Flex, Select, Text, TextField } from '@radix-ui/themes';
 import CurrencyInput from './CurrencyInput';
+import ActivityFilterField from './transactions/ActivityFilterField';
 import FieldError, { fieldErrorProps } from './forms/FieldError';
 import RadixDatePicker from './RadixDatePicker';
 import { FilterChoice, FilterField } from './FilterBar';
 import { SMALL_TEXT, cx } from './templateStyles';
 import { periodChoices, periodOptionLabel } from '../utils/budgetPeriods';
 import { personName } from '../utils/personName';
-import { TAX_TYPES, TAX_TYPE_LABELS, type TaxType, REVIEW_STATUSES, REVIEW_STATUS_LABELS, TRANSACTION_TYPE_LABELS, type TransactionReviewStatus, type TransactionType, formatMoney, budgetItemStatus } from '@nuggets/shared';
+import { TAX_TYPES, TAX_TYPE_LABELS, type ActivityKind, type TaxType, REVIEW_STATUSES, REVIEW_STATUS_LABELS, TRANSACTION_TYPE_LABELS, type TransactionReviewStatus, type TransactionType, formatMoney, budgetItemStatus } from '@nuggets/shared';
 import { TRANSACTION_TYPE_OPTIONS } from '../utils/vocabularyOptions';
 import { withAccountNumber } from '../utils/accountNumber';
 
@@ -22,6 +23,8 @@ import { withAccountNumber } from '../utils/accountNumber';
 export type TransactionAssigneeFilter = 'all' | 'mine' | 'mine-or-unassigned' | 'unassigned' | 'assigned' | `user:${number}`;
 /** A tax type, or `unsure`: what Nuggets asks about. */
 export type TransactionTaxTypeFilter = 'all' | 'unsure' | TaxType;
+/** An activity type (a built-in kind, or the ledger's own by uuid), `none` (nothing says what it is) or `sign` (it goes the other way than its type does). */
+export type TransactionActivityFilter = 'all' | 'none' | 'sign' | ActivityKind | (string & {});
 
 export interface TransactionFilters {
   search?: string;
@@ -39,6 +42,8 @@ export interface TransactionFilters {
   uncategorized?: boolean;
   /** What they are for taxes: a tax type, or `unsure`, the ones Nuggets asks about. */
   taxType?: TransactionTaxTypeFilter;
+  /** What they are in an investment account. */
+  activity?: TransactionActivityFilter;
   amountMin?: number | undefined;
   amountMax?: number | undefined;
   /** One account's transactions (the ledger's list; an account's own page has no use for it). */
@@ -90,6 +95,7 @@ export interface SharedTransactionFilterProps {
     uncategorized?: boolean;
     /** Tax type, likewise. */
     taxType?: boolean;
+    activity?: boolean;
   };
   /** The views shown before the search box. */
   views?: TransactionFilterViews;
@@ -242,6 +248,7 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
     ...(showAssignee ? { assignee: 'all' as const } : {}),
     ...(showFilters.uncategorized ? { uncategorized: false } : {}),
     ...(showFilters.taxType ? { taxType: 'all' as const } : {}),
+    ...(showFilters.activity ? { activity: 'all' } : {}),
     ...defaultFilters,
     ...Object.fromEntries(viewKeys.map((key) => [key, localFilters[key]])),
   };
@@ -265,18 +272,20 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
       (!!showFilters.uncategorized && !ofView('uncategorized') && !!localFilters.uncategorized !== !!cleared.uncategorized),
     amountRange: (localFilters.amountMin || undefined) !== (cleared.amountMin || undefined) || (localFilters.amountMax || undefined) !== (cleared.amountMax || undefined),
     taxType: !!showFilters.taxType && !ofView('taxType') && (localFilters.taxType || 'all') !== (cleared.taxType || 'all'),
+    activity: !!showFilters.activity && !ofView('activity') && (localFilters.activity || 'all') !== (cleared.activity || 'all'),
     account: showAccount && !ofView('accountId') && (localFilters.accountId || null) !== (cleared.accountId || null),
     assignee: showAssignee && !ofView('assignee') && (localFilters.assignee || 'all') !== (cleared.assignee || 'all'),
   };
   const hasActiveFilters = Object.values(set).some(Boolean);
   // The filters behind "More filters": how many of them are set, for its badge.
-  const moreShown = !!(showFilters.reviewStatus || showFilters.dateRange || showFilters.budgetItem || showFilters.amountRange || showFilters.taxType || showAssignee);
+  const moreShown = !!(showFilters.reviewStatus || showFilters.dateRange || showFilters.budgetItem || showFilters.amountRange || showFilters.taxType || showFilters.activity || showAssignee);
   const moreCount = [
     showFilters.reviewStatus && set.reviewStatus,
     showFilters.dateRange && set.dateRange,
     showFilters.budgetItem && set.budgetItem,
     showFilters.amountRange && set.amountRange,
     set.taxType,
+    set.activity,
     set.assignee,
   ].filter(Boolean).length;
   const moreId = `${fieldId}-more`;
@@ -544,6 +553,8 @@ const SharedTransactionFilter: React.FC<SharedTransactionFilterProps> = ({
                 </Select.Root>
               </FilterField>
             )}
+
+            {showFilters.activity && <ActivityFilterField id={`${fieldId}-activity`} value={localFilters.activity || 'all'} onChange={(value) => handleFilterChange('activity', value)} />}
 
             {showFilters.amountRange && (
               <Flex align="start" gap="2" wrap="wrap" role="group" aria-labelledby={`${fieldId}-amount-range`}>

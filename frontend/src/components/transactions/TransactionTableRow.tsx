@@ -23,6 +23,7 @@ import {
   TagIcons,
   TypeBadge,
 } from './TransactionCells';
+import { ActivityBadge } from './TransactionActivityField';
 import { TaxTypeBadge } from './TransactionTaxTypeField';
 
 interface TransactionTableRowProps extends TransactionRowViewProps {
@@ -112,6 +113,7 @@ const TransactionTableRow: React.FC<TransactionTableRowProps> = ({
           <Table.Cell className={cx(TIGHT, optional)}>
             <Flex direction="column" align="start" gap="1">
               <TypeBadge type={transaction.type} />
+              <ActivityBadge transaction={transaction} />
               <TaxTypeBadge transaction={transaction} />
             </Flex>
           </Table.Cell>

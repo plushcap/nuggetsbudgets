@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Badge, Box, Flex, Link, Select, Text } from '@radix-ui/themes';
 import { Link as RouterLink } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
-import { TAX_TYPES, TAX_TYPE_LABELS, namesPayer, taxType, type TransactionTaxTypeResponse, type TransactionTaxTypeSetInput } from '@nuggets/shared';
+import { TAX_TYPE_HELP, TAX_TYPE_LABELS, namesPayer, taxType, type TaxType, type TransactionTaxTypeResponse, type TransactionTaxTypeSetInput } from '@nuggets/shared';
 import { useSetTransactionTaxTypeMutation } from '../../hooks/queries';
 import { logger } from '../../utils/logger';
 import { KeyValueRow } from '../KeyValueList';
@@ -62,13 +62,18 @@ export const TaxTypeFact: React.FC<{ transaction: TaxTypeFields }> = ({ transact
 type FieldProps = { transaction: { uuid: string; description?: string | null | undefined; import_description?: string | null | undefined } & TaxTypeFields };
 
 /**
- * What the transaction is for taxes, while the page is in edit mode: a dividend, not for taxes, or
- * whatever Nuggets finds. Saved as it is chosen (PUT /transactions/:uuid/tax-type). Only money into
- * an investment account takes one.
+ * What the transaction is for taxes, while the page is in edit mode, or whatever Nuggets finds.
+ * Saved as it is chosen (PUT /transactions/:uuid/tax-type). Its account and which way the money went
+ * say which types it takes; one that takes none but has one given by hand can still be cleared.
  */
-export const TransactionTaxTypeField: React.FC<FieldProps> = ({ transaction }) => (transaction.takes_tax_type ? <TaxTypePicker transaction={transaction} /> : null);
+export const TransactionTaxTypeField: React.FC<FieldProps> = ({ transaction }) => {
+  const options = transaction.tax_type_options ?? [];
+  const chosen = transaction.tax_type_source === 'manual' && transaction.tax_type ? transaction.tax_type : null;
+  if (options.length === 0 && !chosen) return null;
+  return <TaxTypePicker transaction={transaction} options={chosen && !options.includes(chosen) ? [...options, chosen] : options} />;
+};
 
-const TaxTypePicker: React.FC<FieldProps> = ({ transaction }) => {
+const TaxTypePicker: React.FC<FieldProps & { options: readonly TaxType[] }> = ({ transaction, options }) => {
   const setTaxType = useSetTransactionTaxTypeMutation();
   const [savedAt, setSavedAt] = useState<Date | undefined>(undefined);
 
@@ -100,7 +105,7 @@ const TaxTypePicker: React.FC<FieldProps> = ({ transaction }) => {
             <Select.Trigger className="w-full" aria-labelledby={CAPTION_ID} aria-describedby={HINT_ID} />
             <Select.Content position="popper">
               <Select.Item value={AUTOMATIC}>{transaction.tax_type_source === 'found' ? `Automatic: ${taxTypeShort(transaction) ?? ''}` : 'Automatic'}</Select.Item>
-              {TAX_TYPES.map((type) => (
+              {options.map((type) => (
                 <Select.Item key={type} value={type}>
                   {TAX_TYPE_LABELS[type]}
                 </Select.Item>
@@ -117,7 +122,10 @@ const TaxTypePicker: React.FC<FieldProps> = ({ transaction }) => {
         )}
       </Flex>
       <Text as="p" id={HINT_ID} size="1" color="gray" mt="1">
-        {taxTypeSourceText(transaction)}
+        {taxTypeSourceText(transaction)} {transaction.tax_type && TAX_TYPE_HELP[transaction.tax_type]}{' '}
+        <Link asChild underline="always">
+          <RouterLink to="/help#tax-types">What the tax types mean</RouterLink>
+        </Link>
       </Text>
     </Box>
   );

@@ -20,6 +20,7 @@ import {
   TagBadges,
   TypeBadge,
 } from './TransactionCells';
+import { ActivityBadge } from './TransactionActivityField';
 import { TaxTypeBadge } from './TransactionTaxTypeField';
 
 /**
@@ -90,6 +91,7 @@ const TransactionCard: React.FC<TransactionRowViewProps> = ({
             </Badge>
           )}
           <TypeBadge type={transaction.type} />
+          <ActivityBadge transaction={transaction} />
           <TaxTypeBadge transaction={transaction} />
         </Flex>
       </Flex>

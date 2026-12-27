@@ -93,6 +93,9 @@ const LoanPayoffOrderPage = lazy(() => import('./pages/LoanPayoffOrderPage'));
 const GoalAnalysisPage = lazy(() => import('./pages/GoalAnalysisPage'));
 const CloseOutPage = lazy(() => import('./pages/CloseOutPage'));
 const ReportsPage = lazy(() => import('./pages/ReportsPage'));
+const HelpPage = lazy(() => import('./pages/HelpPage'));
+const InvestmentActivityReportPage = lazy(() => import('./pages/InvestmentActivityReportPage'));
+const ImportInvestmentActivityPage = lazy(() => import('./pages/ImportInvestmentActivityPage'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 
@@ -167,6 +170,9 @@ function App() {
                 <Route path="/investments/costs" element={<InvestmentCostsPage />} />
                 <Route path="/investments/tax" element={<InvestmentTaxPage />} />
                 <Route path="/investments/activity" element={<InvestmentActivityPage />} />
+                <Route path="/investments/activity-report" element={<InvestmentActivityReportPage />} />
+                <Route path="/investments/activity-report/import" element={<ImportInvestmentActivityPage />} />
+                <Route path="/help" element={<HelpPage />} />
                 <Route path="/transactions" element={<TransactionsPage />} />
                 <Route path="/transactions/:uuid" element={<TransactionDetailPage />} />
                 <Route path="/transfertransaction" element={<TransferMoneyPage />} />

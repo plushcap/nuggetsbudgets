@@ -72,6 +72,7 @@ export * from './paychecks';
 export * from './w2s';
 export * from './stockGrants';
 export * from './taxFilings';
+export * from './activity';
 export * from './dividends';
 
 // Re-export the documents library (folders, documents, a record's documents)

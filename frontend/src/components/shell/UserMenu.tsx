@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Button, DropdownMenu, Flex, IconButton, Text } from '@radix-ui/themes';
-import { Ellipsis, LogOut, Moon, Settings, Sun, User } from 'lucide-react';
+import { CircleHelp, Ellipsis, LogOut, Moon, Settings, Sun, User } from 'lucide-react';
 import type { MemberRole, OrganizationSummary } from '@nuggets/shared';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -40,7 +40,7 @@ const Avatar: React.FC = () => {
 };
 
 /**
- * The person signed in, and their menu: Profile and Sign out. In the sidebar it is the whole
+ * The person signed in, and their menu: Profile, Help and Sign out. In the sidebar it is the whole
  * footer row (picture, name, role and a "more" box); on a phone it is the picture in the top
  * bar, and its menu also has what the phone has no room for elsewhere: Settings and the
  * light/dark switch.
@@ -88,6 +88,13 @@ const UserMenu: React.FC<{ variant: 'sidebar' | 'phone' }> = ({ variant }) => {
           <Link to="/profile">
             <User size={16} />
             Profile
+          </Link>
+        </DropdownMenu.Item>
+
+        <DropdownMenu.Item asChild>
+          <Link to="/help">
+            <CircleHelp size={16} />
+            Help
           </Link>
         </DropdownMenu.Item>
 

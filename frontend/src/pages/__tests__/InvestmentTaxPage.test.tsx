@@ -242,7 +242,7 @@ describe('InvestmentTaxPage', () => {
   });
 
   it('asks what it isn’t sure of, and sends the answers', async () => {
-    const answer = { tax_type: 'dividend', tax_type_source: 'manual', tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, dividend_security_uuid: null, takes_tax_type: true };
+    const answer = { tax_type: 'dividend', tax_type_source: 'manual', tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, dividend_security_uuid: null, tax_type_options: ['dividend', 'interest', 'none'] };
     const api = answers({ 'PUT /transactions/:uuid/tax-type': answer });
     renderPage();
     const asked = within(await screen.findByRole('group', { name: 'Is “MADE-UP BOND ETF” a dividend?' }));

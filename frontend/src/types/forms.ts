@@ -1181,6 +1181,13 @@ export const createDefaultPaycheckForm = (startingCategories: readonly string[] 
 });
 
 /** An employer, in the Add and Edit employer dialog (`employerCreateSchema`): its name, its EIN (box b of its W-2s) and notes, '' for none. */
+export interface ActivityTypeFormData {
+  name: string;
+}
+
+/** The activity type dialog's first values: the name it has, or empty to add one. */
+export const createDefaultActivityTypeForm = (name = ''): ActivityTypeFormData => ({ name });
+
 export interface EmployerFormData {
   name: string;
   ein: string;

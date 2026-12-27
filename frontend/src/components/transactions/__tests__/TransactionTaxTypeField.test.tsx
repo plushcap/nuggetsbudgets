@@ -12,7 +12,7 @@ Object.assign(window.HTMLElement.prototype, { hasPointerCapture: () => false, re
 
 const UUID = uuidFor(141, 1);
 const FUND = uuidFor(141, 2);
-const none: TransactionTaxTypeResponse = { tax_type: null, tax_type_source: null, tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, dividend_security_uuid: null, takes_tax_type: true };
+const none: TransactionTaxTypeResponse = { tax_type: null, tax_type_source: null, tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, dividend_security_uuid: null, tax_type_options: ['dividend', 'interest', 'none'] };
 const found: TransactionTaxTypeResponse = { ...none, tax_type: 'dividend', tax_type_source: 'found', dividend_ticker: 'AAA', dividend_security_uuid: FUND, dividend_pair_uuid: uuidFor(141, 3) };
 const PUT = 'PUT /transactions/:uuid/tax-type';
 
@@ -30,7 +30,7 @@ describe('TransactionTaxTypeField', () => {
   it('says what Nuggets found, and saves another choice as it is made', async () => {
     const api = show(found, { ...none, tax_type: 'none', tax_type_source: 'manual' });
     expect(screen.getByRole('combobox', { name: 'Tax type' })).toHaveTextContent('Automatic: Dividend from AAA');
-    expect(screen.getByText('Nuggets found it. Choose another to correct it.')).toBeInTheDocument();
+    expect(screen.getByText(/^Nuggets found it\. Choose another to correct it\./)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: /Paid by/ })).toHaveTextContent('AAA · Made-up ETF'));
     await userEvent.click(screen.getByRole('combobox', { name: 'Tax type' }));
     await userEvent.click(await screen.findByRole('option', { name: 'Not for taxes' }));
@@ -54,9 +54,17 @@ describe('TransactionTaxTypeField', () => {
   });
 
   it('is not there for a transaction that takes none', () => {
-    const api = show({ ...none, takes_tax_type: false });
+    const api = show({ ...none, tax_type_options: [] });
     expect(screen.queryByRole('combobox')).toBeNull();
     expect(api.calls('GET /investments/securities')).toEqual([]);
+  });
+
+  it('offers the types its account and direction take, and one given before so that it can be cleared', async () => {
+    const api = show({ ...none, tax_type: 'charitable_gift', tax_type_source: 'manual', tax_type_options: [] });
+    await userEvent.click(screen.getByRole('combobox', { name: 'Tax type' }));
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(['Automatic', 'Charitable gift']);
+    await userEvent.click(screen.getByRole('option', { name: 'Automatic' }));
+    await waitFor(() => expect(api.calls(PUT)[0]?.body).toEqual({ tax_type: null }));
   });
 
   it('puts each case in words', () => {

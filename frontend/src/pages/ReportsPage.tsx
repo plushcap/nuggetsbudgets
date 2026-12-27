@@ -380,6 +380,11 @@ const AllReports: React.FC<AllReportsProps> = ({ period, remaining, envelopes, p
       label: 'Paychecks',
       detail: 'Gross pay, taxes and deductions by category, month by month',
     },
+    {
+      to: '/investments/activity-report',
+      label: 'Investment activity',
+      detail: 'Contributions, earnings and fees in your investment accounts, by type',
+    },
   ];
 
   return (

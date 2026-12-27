@@ -11,13 +11,13 @@ import { settingsPageAt, settingsPathNeedsLedger } from './settingsAccess';
 /**
  * Routes that are usable without an active ledger. Everything else is tenant
  * scoped and its API calls require one (the backend returns 400 NO_ACTIVE_TENANT
- * otherwise). These are account-level pages, accepting an invitation, which someone
+ * otherwise). These are account-level pages, Help, accepting an invitation, which someone
  * new does before they have a ledger, and the settings pages that don't work on one
  * (settingsAccess.ts): the Settings menu itself, MCP access, and the admin areas an
  * admin must still reach with no ledger selected — e.g. to create one — which are the
  * deployment's and an organization's by its address.
  */
-const LEDGER_OPTIONAL_PREFIXES = ['/profile', '/invitations'];
+const LEDGER_OPTIONAL_PREFIXES = ['/profile', '/invitations', '/help'];
 
 const within = (pathname: string, prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`);
 
