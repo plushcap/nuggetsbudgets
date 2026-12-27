@@ -1,11 +1,11 @@
 import { useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 
 /** A change to the address's query: a value sets the param, null or '' removes it. */
 export type UrlParamChanges = Readonly<Record<string, string | null>>;
 
 export interface UrlParamOptions {
-  /** Replace the history entry rather than add one (Back then leaves the page, not the change). */
+  /** Replace the history entry rather than add one (Back then leaves the page, not the change), keeping what the entry was opened with (`location.state`). */
   replace?: boolean;
 }
 
@@ -33,13 +33,15 @@ export const pageParam = (param: string | null): number => Math.max(1, Number.pa
  */
 export function useUrlParams(defaults: UrlParamOptions = {}): UrlParams {
   const [params, setSearchParams] = useSearchParams();
+  const { state } = useLocation();
   const replaceByDefault = defaults.replace;
   const navigation = useCallback(
     (options: UrlParamOptions | undefined) => {
       const replace = options?.replace ?? replaceByDefault;
-      return replace === undefined ? undefined : { replace };
+      if (replace === undefined) return undefined;
+      return replace ? { replace, state } : { replace };
     },
-    [replaceByDefault],
+    [replaceByDefault, state],
   );
   const set = useCallback(
     (changes: UrlParamChanges, options?: UrlParamOptions) =>

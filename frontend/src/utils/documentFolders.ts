@@ -1,5 +1,5 @@
 import type React from 'react';
-import type { DocumentFolder } from '@nuggets/shared';
+import type { DocumentFolder, UploadFolderResponse } from '@nuggets/shared';
 
 /** A folder in the tree's order (each folder followed by those in it, in their order), with its depth and path. */
 export interface FolderNode {
@@ -40,6 +40,36 @@ export function folderTree(folders: readonly DocumentFolder[]): FolderNode[] {
   visit(null, 0, '');
   return nodes;
 }
+
+/** The folders `uuid`'s folder is in, nearest first; none for a value that is no folder's. */
+export function foldersAbove(nodes: readonly FolderNode[], uuid: string): string[] {
+  const parentOf = new Map(nodes.map(({ folder }) => [folder.uuid, folder.parent_uuid]));
+  const above: string[] = [];
+  // The tree's nodes hold no cycle.
+  for (let parent = parentOf.get(uuid); parent; parent = parentOf.get(parent)) above.push(parent);
+  return above;
+}
+
+/** The nodes in sight with only the folders in `open` opened. */
+export function openNodes(nodes: readonly FolderNode[], open: ReadonlySet<string>): FolderNode[] {
+  // The depth of the closed folder passed over last: what is deeper, until the next at its depth, is in it.
+  let closedAt = Infinity;
+  return nodes.filter(({ folder, depth }) => {
+    if (depth > closedAt) return false;
+    closedAt = open.has(folder.uuid) ? Infinity : depth;
+    return true;
+  });
+}
+
+/** The folders that hold a document, in them or under them, and `chosen` with those it is in, though they hold none. */
+export function foldersInUse(nodes: readonly FolderNode[], chosen: string): FolderNode[] {
+  const kept = new Set([chosen, ...foldersAbove(nodes, chosen)]);
+  return nodes.filter(({ folder, total }) => total > 0 || kept.has(folder.uuid));
+}
+
+/** Where a record's upload goes by default, as a path ("Accounts › ••1009 Everyday"). */
+export const uploadFolderPath = ({ folder_uuid, new_folder_name }: UploadFolderResponse, nodes: readonly FolderNode[]): string =>
+  [nodes.find((node) => node.folder.uuid === folder_uuid)?.path, new_folder_name].filter(Boolean).join(' › ') || 'Documents';
 
 /** The value the pickers use for the library's top. */
 export const TOP_FOLDER = 'none';

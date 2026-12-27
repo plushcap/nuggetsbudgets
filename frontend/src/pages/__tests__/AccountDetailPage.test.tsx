@@ -4,8 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { Navigate, Routes, Route, useLocation } from 'react-router-dom';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
-import { mockApi } from '../../test/apiServer';
-import { account, transaction, transactionsPage, type AccountWire } from '../../test/fixtures';
+import { mockApi, type ApiRequest } from '../../test/apiServer';
+import { account, transaction, transactionsPage, uuidFor, type AccountWire } from '../../test/fixtures';
 import { usePageChrome } from '../../components/shell/pageChrome';
 import type { Account } from '../../services/api';
 import AccountDetailPage, { accountUpdateBody } from '../AccountDetailPage';
@@ -324,6 +324,44 @@ describe('AccountDetailPage', () => {
     expect(screen.queryByRole('menuitem', { name: 'Sync transactions' })).not.toBeInTheDocument();
   });
 
+  it('has its documents on a tab of their own, whose choices stay in the address beside the register’s', async () => {
+    const receipts = { uuid: uuidFor(60, 1), name: 'Receipts', parent_uuid: null, default_key: null, document_count: 0 };
+    const server = api(connected(), '900.00', {
+      'GET /documents/folders': { folders: [receipts], unfiled: 0, total: 0, upload_folder: { folder_uuid: null, new_folder_name: null } },
+      'GET /documents': { documents: [], total: 0, page: 1, limit: 50 },
+    });
+    renderPage(connected(), `?tab=documents&doc-folder=${receipts.uuid}&search=shop`);
+    expect(await screen.findByText('No documents here yet')).toBeInTheDocument();
+    // The account's figures stay above the tabs; its register is on the other one.
+    expect((await band()).getByText('At the bank')).toBeInTheDocument();
+    expect(screen.getAllByRole('tab').map((tab) => (tab.querySelector('.rt-BaseTabListTriggerInner') ?? tab).textContent)).toEqual(['Transactions', 'Documents']);
+    expect(server.calls('GET /documents')[0]!.query.get('record')).toBe(connected().uuid);
+    expect(server.calls('GET /documents')[0]!.query.get('search')).toBeNull();
+    const address = new URLSearchParams(screen.getByTestId('search').textContent ?? '');
+    expect(Object.fromEntries(address)).toEqual({ tab: 'documents', 'doc-folder': receipts.uuid, search: 'shop' });
+    await userEvent.click(screen.getByRole('tab', { name: /Transactions/ }));
+    expect(await screen.findByRole('searchbox', { name: 'Search this account' })).toHaveValue('shop');
+  });
+
+  it('opens another account from a document’s link on its own page, with none of this one’s filters', async () => {
+    const other = connected({ id: 9, uuid: uuidFor(61, 9), name: 'Second account' });
+    const statement = {
+      uuid: uuidFor(62, 1), name: 'both.pdf', original_filename: 'both.pdf', file_extension: 'pdf', file_size: 10, mime_type: 'application/pdf',
+      date_uploaded: '2026-12-01T12:00:00.000Z', notes: null, created_at: '2026-12-01T12:00:00.000Z', folder_uuid: null,
+      links: [{ kind: 'account', record_uuid: connected().uuid, label: 'Everyday' }, { kind: 'account', record_uuid: other.uuid, label: other.name }],
+    };
+    api(connected(), '900.00', {
+      'GET /accounts/:uuid': ({ params }: ApiRequest) => (params.uuid === other.uuid ? other : connected()),
+      'GET /documents/folders': { folders: [], unfiled: 1, total: 1, upload_folder: { folder_uuid: null, new_folder_name: null } },
+      'GET /documents': { documents: [statement], total: 1, page: 1, limit: 50 },
+    });
+    renderPage(connected(), '?tab=documents&search=shop');
+    await userEvent.click(await screen.findByRole('link', { name: 'Account: Second account' }));
+    expect(await screen.findByRole('heading', { level: 1, name: /Second account/ })).toBeInTheDocument();
+    expect(await screen.findByRole('searchbox', { name: 'Search this account' })).toHaveValue('');
+    expect(screen.getByTestId('search')).toBeEmptyDOMElement();
+  });
+
   it("reads the register's filters from the address, sends them to the API and writes changes back", async () => {
     const server = api(connected());
     renderPage(connected(), '?search=shop&reviewStatus=flagged&dateFrom=2026-10-01&page=2');
@@ -468,7 +506,10 @@ describe('AccountDetailPage', () => {
   });
 
   it('offers the next step to someone arriving from Add account, until they put it off; never otherwise', async () => {
-    api(connected({ import_account_id: null, import_balance_date: null }));
+    api(connected({ import_account_id: null, import_balance_date: null }), '900.00', {
+      'GET /documents/folders': { folders: [], unfiled: 0, total: 0, upload_folder: { folder_uuid: null, new_folder_name: null } },
+      'GET /documents': { documents: [], total: 0, page: 1, limit: 50 },
+    });
     const { unmount } = renderPage(connected());
     await band();
     expect(screen.queryByRole('button', { name: /Offer to connect/ })).not.toBeInTheDocument();
@@ -476,6 +517,10 @@ describe('AccountDetailPage', () => {
 
     renderPage(connected(), CREATED);
     await band();
+    // A look at its documents puts nothing off.
+    await userEvent.click(screen.getByRole('tab', { name: /Documents/ }));
+    await screen.findByText('No documents here yet');
+    await userEvent.click(screen.getByRole('tab', { name: /Transactions/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Offer to connect Everyday' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: /Offer to connect/ })).not.toBeInTheDocument());
     // Still the account's page.

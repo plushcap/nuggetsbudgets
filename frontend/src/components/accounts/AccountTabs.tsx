@@ -3,6 +3,7 @@ import { Flex } from '@radix-ui/themes';
 import type { AccountAllocation } from '@nuggets/shared';
 import LoadError from '../LoadError';
 import { Money } from '../LedgerMoneyFormat';
+import DocumentBrowser from '../documents/DocumentBrowser';
 import PageLoader from '../PageLoader';
 import StatBand, { Stat } from '../StatBand';
 import { ParamTabPanel, ParamTabs, type ParamTab } from '../TabNav';
@@ -12,7 +13,7 @@ import type { Account } from '../../services/api';
 import { centsOf } from '../../utils/currency';
 import AccountHoldingsTab from './AccountHoldingsTab';
 
-type AccountTab = 'holdings' | 'transactions';
+type AccountTab = 'holdings' | 'transactions' | 'documents';
 
 const pct = (value: number) => `${Number(value.toFixed(2))}%`;
 
@@ -72,30 +73,33 @@ const AccountInvestmentBand: React.FC<{ account: Account; allocation: AccountAll
   );
 };
 
-interface InvestmentAccountViewProps {
+interface AccountTabsProps {
   account: Account;
-  /** Whether the account holds investments; otherwise the page is its children, as it always was. */
-  enabled: boolean;
+  /** Whether the account holds investments: it has a band of its own, and a Holdings tab first. */
+  investments: boolean;
+  /** Another account's figures, above its tabs. */
+  band: React.ReactNode;
   /** The account's ledger view (its chart, facts and transactions): the Transactions tab. */
   children: React.ReactNode;
 }
 
 /**
- * An investment account's page: its band, then tabs (`?tab=`) for its Holdings and its
- * Transactions (the ledger view every account has).
+ * An account's page under its header: its figures, then tabs (`?tab=`) for its Transactions (the
+ * ledger view) and its Documents (those linked to it, in whichever folder), after an investment
+ * account's Holdings.
  */
-const InvestmentAccountView: React.FC<InvestmentAccountViewProps> = ({ account, enabled, children }) => {
-  const allocation = useAccountAllocationQuery(enabled ? account.uuid : undefined);
-  const { today } = useHouseholdToday({ enabled });
-  if (!enabled) return <>{children}</>;
+const AccountTabs: React.FC<AccountTabsProps> = ({ account, investments, band, children }) => {
+  const allocation = useAccountAllocationQuery(investments ? account.uuid : undefined);
+  const { today } = useHouseholdToday({ enabled: investments });
   const tabs: ParamTab<AccountTab>[] = [
-    { value: 'holdings', label: 'Holdings' },
+    ...(investments ? [{ value: 'holdings' as const, label: 'Holdings' }] : []),
     { value: 'transactions', label: 'Transactions' },
+    { value: 'documents', label: 'Documents' },
   ];
   return (
     <Flex direction="column" gap="5">
-      {allocation.data && <AccountInvestmentBand account={account} allocation={allocation.data} />}
-      <ParamTabs label={`${account.name}`} tabs={tabs}>
+      {investments ? allocation.data && <AccountInvestmentBand account={account} allocation={allocation.data} /> : band}
+      <ParamTabs label={account.name} tabs={tabs}>
         <ParamTabPanel value="holdings">
           {allocation.isError ? (
             <LoadError
@@ -116,9 +120,12 @@ const InvestmentAccountView: React.FC<InvestmentAccountViewProps> = ({ account, 
             {children}
           </Flex>
         </ParamTabPanel>
+        <ParamTabPanel value="documents">
+          <DocumentBrowser record={{ kind: 'account', uuid: account.uuid }} />
+        </ParamTabPanel>
       </ParamTabs>
     </Flex>
   );
 };
 
-export default InvestmentAccountView;
+export default AccountTabs;

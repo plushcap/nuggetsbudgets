@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { attachmentResponseSchema } from './attachments.js';
+import { attachmentResponseSchema, uploadFolderResponseSchema } from './attachments.js';
 import { queryBoolean, queryEnum, queryPage, querySentOnce, queryUuid } from './primitives.js';
 
 /**
@@ -149,11 +149,21 @@ export const documentFolderResponseSchema = z.object({
 });
 export type DocumentFolder = z.infer<typeof documentFolderResponseSchema>;
 
+/**
+ * GET /api/documents/folders: with `kind` and `record`, the counts are of the documents on that
+ * record alone (the folders are every one still), and `upload_folder` says where its next upload goes.
+ */
+export const documentFolderListQuery = z
+  .object({ kind: queryEnum(DOCUMENT_RECORD_KINDS), record: queryUuid() })
+  .refine((query) => (query.kind === undefined) === (query.record === undefined), 'Send kind and record together, or neither.');
+export type DocumentFolderListQuery = z.infer<typeof documentFolderListQuery>;
+
 /** GET /api/documents/folders: every folder, in its order under its parent; `unfiled` counts the top's documents. */
 export const documentFolderListResponseSchema = z.object({
   folders: z.array(documentFolderResponseSchema),
   unfiled: z.number().int(),
   total: z.number().int(),
+  upload_folder: uploadFolderResponseSchema.optional(),
 });
 export type DocumentFolderListResponse = z.infer<typeof documentFolderListResponseSchema>;
 

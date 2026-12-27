@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { Link, matchPath, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, matchPath, useLocation } from 'react-router-dom';
+import { useUrlParams } from '../hooks/useUrlParams';
 import { Box, Button, Flex, TabNav as RadixTabNav, Tabs, VisuallyHidden } from '@radix-ui/themes';
 import { pillProps } from './templateStyles';
 
@@ -162,21 +163,11 @@ export interface ParamTab<Value extends string = string> {
  * parameter at all, so the page's plain address stays its first tab.
  */
 export function useParamTab<Value extends string>(tabs: readonly ParamTab<Value>[], param = 'tab'): [Value, (value: Value) => void] {
-  const [params, setParams] = useSearchParams();
+  const { params, set } = useUrlParams({ replace: true });
   const first = tabs[0]?.value as Value;
   const named = params.get(param);
   const value = tabs.find((tab) => tab.value === named)?.value ?? first;
-  const setValue = (next: Value) => {
-    setParams(
-      (previous) => {
-        const updated = new URLSearchParams(previous);
-        if (next === first) updated.delete(param);
-        else updated.set(param, next);
-        return updated;
-      },
-      { replace: true },
-    );
-  };
+  const setValue = (next: Value) => set({ [param]: next === first ? null : next });
   return [value, setValue];
 }
 

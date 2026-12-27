@@ -9,7 +9,7 @@ import { account, taxLot, transactionsPage, uuidFor, type AccountWire } from '..
 import AccountDetailPage from '../AccountDetailPage';
 
 /**
- * An investment account's page: its band, then Holdings · Transactions. The Holdings
+ * An investment account's page: its band, then Holdings · Transactions · Documents. The Holdings
  * tab is GET /accounts/:uuid/allocation drawn: the allocation bar with its source and date, how the
  * holdings and cash make the balance, the gaps, the holdings (each opening to its latest lots), and
  * the account's facts beside them with "In the retirement plan".
@@ -111,7 +111,7 @@ describe('An investment account’s Holdings', () => {
     expect(figure('Holdings')).toHaveTextContent('$3,000.00');
     expect(figure('Cash')).toHaveTextContent('$1,000.00');
     expect(figure('Unrealized')).toHaveTextContent('+$500.00');
-    expect(screen.getAllByRole('tab').map(labelOf)).toEqual(['Holdings', 'Transactions']);
+    expect(screen.getAllByRole('tab').map(labelOf)).toEqual(['Holdings', 'Transactions', 'Documents']);
     expect(screen.getByRole('img', { name: /Stock 45\.0%, Bonds 30\.0%, Cash 25\.0%/ })).toBeInTheDocument();
     expect(screen.getByText('Look-through of holdings · prices as of Nov 17, 2026')).toBeInTheDocument();
     expect(pageText()).toMatch(/Holdings \$3,000\.00 \+ cash \$1,000\.00 = balance \$4,000\.00\./);
@@ -190,7 +190,7 @@ describe('An investment account’s Holdings', () => {
     expect(figure('Stock')).toHaveTextContent('$2,800.00');
     expect(figure('Bonds')).toHaveTextContent('$800.00');
     expect(screen.getByText(/None recorded\. The allocation above comes from the mix typed off a statement\./)).toBeInTheDocument();
-    expect(screen.getAllByRole('tab').map(labelOf)).toEqual(['Holdings', 'Transactions']);
+    expect(screen.getAllByRole('tab').map(labelOf)).toEqual(['Holdings', 'Transactions', 'Documents']);
   });
 
   it('gives the account’s facts beside the holdings, with Edit account and “In the retirement plan”', async () => {
@@ -205,7 +205,7 @@ describe('An investment account’s Holdings', () => {
     serve(brokerage, { status: 500, body: { error: 'down', code: 'INTERNAL_ERROR', requestId: 'r' } });
     renderPage(brokerage);
     expect(await screen.findByRole('heading', { name: 'The holdings didn’t load' })).toBeInTheDocument();
-    expect(screen.getAllByRole('tab').map(labelOf)).toEqual(['Holdings', 'Transactions']);
+    expect(screen.getAllByRole('tab').map(labelOf)).toEqual(['Holdings', 'Transactions', 'Documents']);
   });
 
   it('pages the holdings over 25', async () => {

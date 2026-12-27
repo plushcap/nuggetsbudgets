@@ -15,6 +15,7 @@ import {
   uploadDocuments,
   uploadRecordDocuments,
   type DocumentListParams,
+  type DocumentRecordRef,
   type RecordDocumentKind,
   type UploadFolder,
 } from '../../services/api';
@@ -50,8 +51,9 @@ function useDocumentWrite<A, R>(write: (args: A) => Promise<R>, errorMessage?: s
   });
 }
 
-export function useDocumentFoldersQuery(options?: QueryOverrides) {
-  return useQuery({ queryKey: documentKeys.folders(), queryFn: getDocumentFolders, ...options });
+/** Every folder, with its count of documents: of `record`'s alone when one is given. */
+export function useDocumentFoldersQuery({ record, ...options }: QueryOverrides & { record?: DocumentRecordRef | undefined } = {}) {
+  return useQuery({ queryKey: documentKeys.folders(record), queryFn: () => getDocumentFolders(record), ...options });
 }
 
 export function useDocumentsQuery(params: DocumentListParams, options?: QueryOverrides) {

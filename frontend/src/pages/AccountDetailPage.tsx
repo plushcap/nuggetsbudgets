@@ -71,8 +71,7 @@ import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import type { TransactionFilters } from '../components/SharedTransactionFilter';
 import { eyebrowText } from '../components/Eyebrow';
 import { useHideGlobalSearch } from '../components/shell/pageChrome';
-import InvestmentAccountView from '../components/accounts/InvestmentAccountView';
-import RecordDocumentsCard from '../components/attachments/RecordDocumentsCard';
+import AccountTabs from '../components/accounts/AccountTabs';
 import { holdsInvestments } from '../utils/accountKinds';
 import { accountNumberTail } from '../utils/accountNumber';
 import { SMALL_TEXT, scaled } from '../components/templateStyles';
@@ -95,6 +94,26 @@ const NO_FILTERS: TransactionFilters = {
   budgetPeriodId: null,
   budgetItemId: null,
 };
+
+/** The address's params the register writes; the others (the tab, what its Documents show) are left as they are. */
+const REGISTER_PARAMS = Object.keys({
+  search: true,
+  reviewStatus: true,
+  dateFrom: true,
+  dateTo: true,
+  transactionType: true,
+  budgetPeriodId: true,
+  budgetItemId: true,
+  uncategorized: true,
+  taxType: true,
+  activity: true,
+  accountId: true,
+  assignee: true,
+  closedPeriod: true,
+  amountMin: true,
+  amountMax: true,
+  page: true,
+} satisfies Record<keyof TransactionFilters | 'page', true>);
 
 /** A filter's value that narrows the list (not empty, not "all"). */
 const narrows = (value: unknown) => value !== null && value !== undefined && value !== '' && value !== 'all';
@@ -305,10 +324,15 @@ const RegisterFilters: React.FC<RegisterFiltersProps> = ({ filters, onChange, bu
   );
 };
 
+/** One account's page: keyed by it, so an account opened from another's starts with its own filters, page and selection. */
 const AccountDetailPage: React.FC = () => {
+  const { uuid } = useParams<{ uuid: string }>();
+  return <AccountDetail key={uuid} uuid={uuid} />;
+};
+
+const AccountDetail: React.FC<{ uuid: string | undefined }> = ({ uuid }) => {
   // The register has its own search box.
   useHideGlobalSearch();
-  const { uuid } = useParams<{ uuid: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const chart = useChartTheme();
@@ -417,13 +441,12 @@ const AccountDetailPage: React.FC = () => {
 
   // Keep the URL in sync with filters + current page.
   useEffect(() => {
-    const params = new URLSearchParams();
-    Object.entries(filters).forEach(([key, value]) => {
-      if (narrows(value)) params.set(key, String(value));
-    });
-    if (currentPage > 1) params.set('page', currentPage.toString());
-    // An investment account's tab (InvestmentAccountView) stays in the address too.
-    if (searchParams.get('tab')) params.set('tab', searchParams.get('tab') ?? '');
+    const shown: Record<string, unknown> = { ...filters, page: currentPage > 1 ? currentPage : null };
+    const params = new URLSearchParams(searchParams);
+    for (const key of REGISTER_PARAMS) {
+      if (narrows(shown[key])) params.set(key, String(shown[key]));
+      else params.delete(key);
+    }
     if (searchParams.toString() !== params.toString()) {
       // The entry keeps its state (the mark Add account leaves) as its address follows the filters.
       setSearchParams(params, { replace: true, state: location.state });
@@ -647,6 +670,49 @@ const AccountDetailPage: React.FC = () => {
   const lineColor = liability ? chart.owed : chart.accent;
   const washColor = liability ? chart.owed : 'var(--accent-9)';
 
+  const bankBand = (
+    <StatBand label={`${account.name} against the bank`}>
+      <Stat
+        lead
+        label="In Nuggets"
+        value={nuggetsBalance === null ? 'Unavailable' : <Money amount={nuggetsBalance} />}
+        note={nuggetsBalance === null ? 'The balance couldn’t be worked out' : 'Sum of recorded transactions'}
+        {...(nuggetsBalance === null ? { tone: 'gray' as const } : {})}
+      />
+      <Stat
+        label="At the bank"
+        labelTone="gold"
+        tone="gold"
+        value={<Money amount={bankBalance} />}
+        note={
+          bankBalance === null ? (
+            connected ? 'No balance from the bank yet' : 'Not connected to a bank'
+          ) : account.import_available_balance === null ? (
+            bankDay
+          ) : (
+            <>
+              {bankDay} · available <Money amount={account.import_available_balance} />
+            </>
+          )
+        }
+      />
+      <Stat
+        label="Difference"
+        tone={differenceCents === null ? 'gray' : differenceCents === 0 ? 'green' : 'red'}
+        value={<Money amount={gap} />}
+        note={
+          withHoldings && bankBalance !== null
+            ? 'Not compared: the broker’s total includes holdings'
+            : differenceCents === null
+              ? 'Nothing to compare with'
+              : differs
+                ? differs.note
+                : 'The balances match'
+        }
+      />
+    </StatBand>
+  );
+
   return (
     <PageContainer>
       <PageHeader
@@ -707,51 +773,8 @@ const AccountDetailPage: React.FC = () => {
         }
       />
       <PageStack>
-        {/* An investment account's page: its band, then Holdings · Transactions (this view). */}
-        <InvestmentAccountView account={account} enabled={investments}>
-        {!investments && (
-        <StatBand label={`${account.name} against the bank`}>
-          <Stat
-            lead
-            label="In Nuggets"
-            value={nuggetsBalance === null ? 'Unavailable' : <Money amount={nuggetsBalance} />}
-            note={nuggetsBalance === null ? 'The balance couldn’t be worked out' : 'Sum of recorded transactions'}
-            {...(nuggetsBalance === null ? { tone: 'gray' as const } : {})}
-          />
-          <Stat
-            label="At the bank"
-            labelTone="gold"
-            tone="gold"
-            value={<Money amount={bankBalance} />}
-            note={
-              bankBalance === null ? (
-                connected ? 'No balance from the bank yet' : 'Not connected to a bank'
-              ) : account.import_available_balance === null ? (
-                bankDay
-              ) : (
-                <>
-                  {bankDay} · available <Money amount={account.import_available_balance} />
-                </>
-              )
-            }
-          />
-          <Stat
-            label="Difference"
-            tone={differenceCents === null ? 'gray' : differenceCents === 0 ? 'green' : 'red'}
-            value={<Money amount={gap} />}
-            note={
-              withHoldings && bankBalance !== null
-                ? 'Not compared: the broker’s total includes holdings'
-                : differenceCents === null
-                  ? 'Nothing to compare with'
-                  : differs
-                    ? differs.note
-                    : 'The balances match'
-            }
-          />
-        </StatBand>
-        )}
-
+        {/* The account's figures, then its tabs: this view is Transactions. */}
+        <AccountTabs account={account} investments={investments} band={bankBand}>
         {justCreated && <ConnectBankOffer account={account} onDismiss={dismissCreated} />}
 
         {withHoldings && bankBalance !== null && (
@@ -785,7 +808,6 @@ const AccountDetailPage: React.FC = () => {
             <>
               <KeyValueList title="Account" items={accountFacts} />
               <LinkCard to={`/accounts/edit/${account.uuid}`} title="Edit account" description="Name, type, connection, AI instructions" />
-              <RecordDocumentsCard kind="account" recordUuid={account.uuid} confirmAsync={confirmAsync} />
             </>
           }
         >
@@ -919,7 +941,7 @@ const AccountDetailPage: React.FC = () => {
             ) : undefined
           }
         />
-        </InvestmentAccountView>
+        </AccountTabs>
       </PageStack>
 
       <AdjustBalanceModal

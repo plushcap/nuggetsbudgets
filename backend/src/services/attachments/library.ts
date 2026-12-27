@@ -4,6 +4,7 @@ import {
   DOCUMENT_FOLDER_MAX_DEPTH,
   type DocumentContentResponse,
   type DocumentFolder,
+  type DocumentFolderListQuery,
   type DocumentFolderListResponse,
   type DocumentLink,
   type DocumentListQuery,
@@ -22,6 +23,7 @@ import { attachmentAnswer, withBase64Document } from './documents.js';
 import { DocumentLibraryError, ancestry, lockFolderTree, nextPlaceIn } from './folderTree.js';
 import { linkTo } from './links.js';
 import { pdfText } from './pdfText.js';
+import { describeUploadFolder } from './recordFolders.js';
 
 const logger = createLogger({ service: 'DocumentLibrary' });
 
@@ -52,8 +54,22 @@ export const DOCUMENT_FOLDERS_SEED_SQL = `
 /** DOCUMENT_FOLDER_DEFAULTS as {@link DOCUMENT_FOLDERS_SEED_SQL}'s parameter. */
 export const documentFolderSeedParameter = (): string => JSON.stringify(DOCUMENT_FOLDER_DEFAULTS);
 
-/** GET /api/documents/folders: every folder, with its documents' count, and the top's. */
-export async function listFolders(): Promise<DocumentFolderListResponse> {
+/** The ids of the documents on the record `id` names by its attachment_links column. */
+const documentsOn = (field: OwnerField, id: number) => getDb().selectFrom('attachment_links').select('attachment_id').where(field, '=', id);
+
+/**
+ * GET /api/documents/folders: every folder, with its documents' count, and the top's; for a record,
+ * the counts are of its documents alone, and the answer says where its next upload goes.
+ */
+export async function listFolders({ kind, record }: Partial<DocumentFolderListQuery> = {}): Promise<DocumentFolderListResponse> {
+  let on: { kind: DocumentRecordKind; id: number } | null = null;
+  if (kind !== undefined && record !== undefined) {
+    const id = await recordIdOf(kind, record);
+    if (id === null) throw recordNotFound(kind);
+    on = { kind, id };
+  }
+  let counted = getDb().selectFrom('attachments as a');
+  if (on) counted = counted.where('a.id', 'in', documentsOn(KIND_FIELDS[on.kind], on.id));
   const folders = await getDb()
     .selectFrom('document_folders as f')
     .leftJoin('document_folders as p', 'p.id', 'f.parent_id')
@@ -62,20 +78,20 @@ export async function listFolders(): Promise<DocumentFolderListResponse> {
       'p.uuid as parent_uuid',
       'f.name',
       'f.default_key',
-      (eb) => eb.selectFrom('attachments as a').whereRef('a.folder_id', '=', 'f.id').select(sql<number>`count(*)::int`.as('n')).as('document_count'),
+      counted.whereRef('a.folder_id', '=', sql.ref('f.id')).select(sql<number>`count(*)::int`.as('n')).as('document_count'),
     ])
     .orderBy('f.sort_order')
     .orderBy('f.name')
     .orderBy('f.id')
     .execute();
-  const counts = await getDb()
-    .selectFrom('attachments')
-    .select([sql<number>`count(*)::int`.as('total'), sql<number>`(count(*) FILTER (WHERE folder_id IS NULL))::int`.as('unfiled')])
+  const counts = await counted
+    .select([sql<number>`count(*)::int`.as('total'), sql<number>`(count(*) FILTER (WHERE a.folder_id IS NULL))::int`.as('unfiled')])
     .executeTakeFirstOrThrow();
   return {
     folders: folders.map((folder): DocumentFolder => ({ ...folder, document_count: folder.document_count ?? 0 })),
     unfiled: counts.unfiled,
     total: counts.total,
+    ...(on && { upload_folder: await describeUploadFolder(on.kind, on.id) }),
   };
 }
 
@@ -283,7 +299,7 @@ async function filteredDocuments(query: DocumentListQuery) {
     const field: OwnerField = KIND_FIELDS[query.kind];
     if (query.record !== undefined) {
       const id = (await recordIdOf(query.kind, query.record)) ?? -1;
-      q = q.where('a.id', 'in', getDb().selectFrom('attachment_links').select('attachment_id').where(field, '=', id));
+      q = q.where('a.id', 'in', documentsOn(field, id));
     } else {
       q = q.where('a.id', 'in', getDb().selectFrom('attachment_links').select('attachment_id').where(field, 'is not', null));
     }

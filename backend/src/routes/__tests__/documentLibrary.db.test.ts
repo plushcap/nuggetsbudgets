@@ -313,6 +313,28 @@ describe('the documents library', () => {
     expect(into.status).toBe(404);
   });
 
+  it('counts a record’s own documents by folder, wherever they are filed, and says where its next upload goes', async () => {
+    const made = (await tenant.pool.query<{ uuid: string }>(`INSERT INTO accounts (name, account_type, account_group) VALUES ('Made-up savings', 'savings', 'cash') RETURNING uuid`)).rows[0]!;
+    const accounts = await folderKeyed('accounts');
+    const insurance = await folderKeyed('insurance');
+    const [filed, loose] = await upload(['policy.pdf', 'letter.pdf']);
+    await upload(['not-its-own.pdf'], `?folder=${insurance.uuid}`);
+    await request(app).post('/api/documents/move').send({ document_uuids: [filed!.uuid], folder_uuid: insurance.uuid }).expect(200);
+    for (const { uuid } of [filed!, loose!]) await request(app).post(`/api/documents/${uuid}/links`).send({ kind: 'account', record_uuid: made.uuid });
+
+    const scoped = await request(app).get('/api/documents/folders').query({ kind: 'account', record: made.uuid }).expect(200);
+    const every = await folders();
+    expect(scoped.body).toMatchObject({ total: 2, unfiled: 1, upload_folder: { folder_uuid: accounts.uuid, new_folder_name: 'Made-up savings' } });
+    expect((scoped.body.folders as DocumentFolder[]).map((f) => f.uuid)).toEqual(every.folders.map((f) => f.uuid));
+    expect((scoped.body.folders as DocumentFolder[]).filter((f) => f.document_count > 0).map((f) => [f.uuid, f.document_count])).toEqual([[insurance.uuid, 1]]);
+    expect(every).not.toHaveProperty('upload_folder');
+
+    expect((await request(app).get('/api/documents/folders').query({ kind: 'account' })).status).toBe(400);
+    const theirs = (await other.pool.query<{ uuid: string }>(`INSERT INTO accounts (name, account_type, account_group) VALUES ('Made-up savings', 'savings', 'cash') RETURNING uuid`)).rows[0]!;
+    const refused = await request(app).get('/api/documents/folders').query({ kind: 'account', record: theirs.uuid });
+    expect([refused.status, refused.body.code]).toEqual([404, 'RECORD_NOT_FOUND']);
+  });
+
   it('puts a record’s upload in its kind’s folder unless it names another', async () => {
     const paychecks = await folderKeyed('paychecks');
     const insurance = await folderKeyed('insurance');

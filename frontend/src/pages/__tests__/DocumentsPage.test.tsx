@@ -54,6 +54,24 @@ const show = (route: string) =>
 const row = async (name: RegExp) => (await within(await screen.findByRole('table')).findByRole('button', { name })).closest('tr')!;
 
 describe('DocumentsPage', () => {
+  it('shows only the top folders until one is opened', async () => {
+    show('/documents');
+    const folders = await screen.findByRole('navigation', { name: 'Folders' });
+    expect(within(folders).getByText('Paychecks')).toBeInTheDocument();
+    expect(within(folders).queryByText('Made-up Co')).not.toBeInTheDocument();
+    await userEvent.click(within(folders).getByRole('button', { name: 'Folders in Paychecks' }));
+    expect(within(folders).getByText('Made-up Co')).toBeInTheDocument();
+    expect(within(folders).queryByText('2025')).not.toBeInTheDocument();
+  });
+
+  it('keeps its heading when the documents don’t load, and offers another try', async () => {
+    api = mockApi({ 'GET /documents/folders': { status: 500, body: { error: 'Internal server error', code: 'INTERNAL_ERROR', requestId: 'req-500' } }, 'GET /documents': { documents: [], total: 0, page: 1, limit: 50 } });
+    show('/documents');
+    expect(await screen.findByRole('button', { name: 'Try again' }, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Reference req-500');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Documents');
+  });
+
   it('goes back a page when the one shown has no documents left', async () => {
     api = mockApi({
       'GET /documents/folders': { folders: [paychecks, amazon, year, empty], unfiled: 0, total: 54 },
@@ -105,5 +123,28 @@ describe('DocumentsPage', () => {
     await waitFor(() => expect(api.calls('POST /documents/move')).toHaveLength(1));
     expect(api.calls('POST /documents/move')[0]?.body).toEqual({ document_uuids: [document.uuid], folder_uuid: amazon.uuid });
     expect(api.calls('POST /documents/upload')).toHaveLength(0);
+  });
+
+  it('selects only what is listed: a document that left the list is neither counted nor moved', async () => {
+    const other: DocumentResponse = { ...document, uuid: uuidFor(4, 2), name: 'other.pdf' };
+    let listed = [document, other];
+    api = mockApi({
+      'GET /documents/folders': { folders: [paychecks, empty], unfiled: 0, total: 2 },
+      'GET /documents': () => ({ documents: listed, total: listed.length, page: 1, limit: 50 }),
+      'POST /documents/upload': { status: 201, body: { documents: [{ ...document, already_in_library: false }] } },
+      'POST /documents/move': { moved: 1 },
+    });
+    show('/documents');
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Select stub.pdf' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select other.pdf' }));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+
+    // An upload lists the documents again, and one of the two is on another page now.
+    listed = [other];
+    fireEvent.drop(screen.getByText('other.pdf'), { dataTransfer: { types: ['Files'], files: [new File(['%PDF-1.4'], 'a.pdf', { type: 'application/pdf' })] } });
+    expect(await screen.findByText('1 selected')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Move to/ }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Insurance/ }));
+    await waitFor(() => expect(api.calls('POST /documents/move')[0]?.body).toEqual({ document_uuids: [other.uuid], folder_uuid: empty.uuid }));
   });
 });

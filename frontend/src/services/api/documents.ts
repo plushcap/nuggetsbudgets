@@ -47,8 +47,19 @@ export type RecordDocumentKind = keyof typeof RECORD_DOCUMENT_PATHS;
 
 // --- folders -------------------------------------------------------------------
 
-export const getDocumentFolders = async (): Promise<DocumentFolderListResponse> =>
-  parseAnswer(documentFolderListResponseSchema, await apiGet<unknown>('/documents/folders'), 'document folders');
+/** A record whose documents alone are asked for. */
+export interface DocumentRecordRef {
+  kind: RecordDocumentKind;
+  uuid: string;
+}
+
+/** Every folder, with its count of documents: of `record`'s alone when one is given. */
+export const getDocumentFolders = async (record?: DocumentRecordRef): Promise<DocumentFolderListResponse> =>
+  parseAnswer(
+    documentFolderListResponseSchema,
+    await apiGet<unknown>(`/documents/folders${record ? `?kind=${record.kind}&record=${encodeURIComponent(record.uuid)}` : ''}`),
+    'document folders',
+  );
 
 export const createDocumentFolder = async (body: DocumentFolderCreateInput): Promise<DocumentFolder> =>
   parseAnswer(documentFolderResponseSchema, await apiPost<unknown>('/documents/folders', body), 'document folder');
