@@ -13,12 +13,20 @@ import { conversationSummaries, PARTY, partyJoins, raised, writtenBy, type Party
  * nobody. A conversation names the run it came from or is about (conversations.agent_run_id).
  */
 
+/**
+ * Where transaction `t` is filed, as `filed`: its budget item's name and id, or for a split one its
+ * parts' (the names together, and the id only while the parts share one item).
+ */
+const filedUnder = sql`LEFT JOIN LATERAL (
+    SELECT string_agg(DISTINCT b.name, ', ') AS names, CASE WHEN count(DISTINCT b.id) = 1 THEN min(b.id) END AS id
+      FROM transactions s JOIN budget_items b ON b.id = s.budget_item_id WHERE s.id = t.id OR s.parent_transaction_id = t.id) filed ON true`;
+
 /** What a transaction or a paycheck was when the run was logged. The other kinds have no day or amount. */
 async function figuresOf(records: readonly RecordLink[]) {
   const idsOf = (type: ChatRecordType) => records.filter((record) => record.type === type).map((record) => record.id);
   const { rows } = await sql<{ type: ChatRecordType; id: number; record_date: string; amount: string; filed_under: string | null; filed_budget_item_id: number | null }>`
-    SELECT 'transaction' AS type, t.id, t.transaction_date AS record_date, t.amount, b.name AS filed_under, b.id AS filed_budget_item_id
-      FROM transactions t LEFT JOIN budget_items b ON b.id = t.budget_item_id WHERE t.id = ANY (${idsOf('transaction')}::int[])
+    SELECT 'transaction' AS type, t.id, t.transaction_date AS record_date, t.amount, filed.names AS filed_under, filed.id AS filed_budget_item_id
+      FROM transactions t ${filedUnder} WHERE t.id = ANY (${idsOf('transaction')}::int[])
     UNION ALL
     SELECT 'paycheck', p.id, p.pay_date, p.net_pay, NULL, NULL FROM paychecks p WHERE p.id = ANY (${idsOf('paycheck')}::int[])`.execute(getDb());
   return new Map(rows.map(({ type, id, ...figures }) => [`${type}:${id}`, figures]));
@@ -150,19 +158,18 @@ export async function listRuns(query: AgentRunListQuery): Promise<AgentRunList> 
 
 /**
  * What a run lists, in the order logged. A transaction has moved when it is in another budget item
- * than then, or in none any more; a merge takes both ids with it, and a rename changes neither. One
- * split since is where its parts are.
+ * than then, or in none any more; a merge takes both ids with it, and a rename changes neither. A
+ * split one is where its parts are, compared by name where they were in several.
  */
 async function itemsOf(runId: number): Promise<AgentRunItem[]> {
   const { rows } = await sql<Omit<AgentRunItem, 'amount'> & { amount: string | null }>`
     SELECT i.uuid, i.record_type AS type, i.record_uuid, i.label, i.date, i.amount, i.filed_under, i.moved, CASE WHEN i.moved THEN i.now_under END AS now_under, i.note
-      FROM (SELECT l.id, l.uuid, l.record_type, ${linkedUuid} AS record_uuid, l.label, l.record_date AS date, l.amount, l.filed_under, l.note,
-                   CASE WHEN t.is_split_parent THEN (SELECT string_agg(DISTINCT p.name, ', ') FROM transactions s JOIN budget_items p ON p.id = s.budget_item_id WHERE s.parent_transaction_id = t.id)
-                        ELSE b.name END AS now_under,
-                   t.id IS NOT NULL AND (t.budget_item_id IS DISTINCT FROM l.filed_budget_item_id OR (t.budget_item_id IS NULL AND l.filed_under IS NOT NULL)) AS moved
+      FROM (SELECT l.id, l.uuid, l.record_type, ${linkedUuid} AS record_uuid, l.label, l.record_date AS date, l.amount, l.filed_under, l.note, filed.names AS now_under,
+                   t.id IS NOT NULL AND CASE WHEN l.filed_budget_item_id IS NOT NULL THEN filed.id IS DISTINCT FROM l.filed_budget_item_id
+                                             ELSE filed.names IS DISTINCT FROM l.filed_under END AS moved
               FROM agent_run_items l
               LEFT JOIN transactions t ON t.id = l.transaction_id
-              LEFT JOIN budget_items b ON b.id = t.budget_item_id
+              ${filedUnder}
              WHERE l.run_id = ${runId}) i
      ORDER BY i.id`.execute(getDb());
   return rows.map((row) => ({ ...row, amount: row.amount === null ? null : Number(row.amount) }));

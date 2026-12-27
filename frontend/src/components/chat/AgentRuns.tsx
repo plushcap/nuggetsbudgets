@@ -77,7 +77,7 @@ const AgentRuns: React.FC = () => {
   const runs = list.data?.runs ?? EMPTY_LIST;
   const total = list.data?.total ?? 0;
 
-  useOpenFirst('run', list.isPlaceholderData ? undefined : runs[0]?.uuid);
+  useOpenFirst('activity', 'run', list.isPlaceholderData ? undefined : runs[0]?.uuid);
   const pathOf = useOpenPath('run');
 
   const log = (

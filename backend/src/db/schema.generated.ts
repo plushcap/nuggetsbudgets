@@ -226,11 +226,11 @@ export interface AgentRunItems {
   attachment_id: number | null;
   budget_item_id: number | null;
   /**
-   * That budget item, to tell whether the transaction has moved since.
+   * That budget item, to tell whether the transaction has moved since; null where its splits were in several.
    */
   filed_budget_item_id: number | null;
   /**
-   * The name of the budget item a transaction was filed under when the run was logged.
+   * The name of the budget item a transaction was filed under when the run was logged, or the names of its splits'.
    */
   filed_under: string | null;
   id: Generated<number>;

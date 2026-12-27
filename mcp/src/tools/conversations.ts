@@ -10,6 +10,7 @@ import {
   CHAT_MESSAGE_KINDS,
   CHAT_RECORD_TYPES,
   CHAT_START_KINDS,
+  START_KIND_PROBLEM,
   CHAT_TOPIC_MAX,
   CONVERSATION_VIEWS,
   RUN_ITEMS_MAX,
@@ -105,7 +106,7 @@ const messageInput = {
   idempotencyKey: z.string().min(1).max(100).optional().describe('Your own key for this message, e.g. the run’s date and subject: sent again, nothing is posted twice.'),
 };
 const startKind = z
-  .enum(CHAT_START_KINDS)
+  .enum(CHAT_START_KINDS, { error: START_KIND_PROBLEM })
   .optional()
   .describe('"question" waits on the person you name, or on anyone in the ledger if you name nobody; "heads_up" is worth knowing; "message" is anything else. What a run did is no conversation: log it with log_run.');
 type MessageArgs = z.infer<z.ZodObject<typeof messageInput>>;

@@ -149,6 +149,23 @@ describe('Activity, wide', () => {
     expect(back.parentElement).toHaveTextContent(/^About Daily run/);
   });
 
+  it('leaves nothing of the tab left in the next one’s address', async () => {
+    const user = userEvent.setup();
+    show(`/agent-chat?tab=activity&run=${OLDER}`, { 'GET /conversations': conversationList([ask, said]) });
+    const open = await detail();
+    await screen.findByRole('link', { name: 'Daily run' });
+    await user.click(await open.findByRole('button', { name: 'Discuss this run' }));
+    await user.type(open.getByRole('combobox', { name: 'Discuss this run' }), 'Why?{Enter}');
+    const thread = within(await screen.findByRole('region', { name: 'Conversation' }));
+    const back = await thread.findByRole('link', { name: /^Daily run, / });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(where()).toBe(`/agent-chat?chat=${said.uuid}`);
+    await user.click(back);
+    await detail();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(where()).toBe(`/agent-chat?tab=activity&run=${RUN}`);
+  });
+
   it('shows only the runs with open questions', async () => {
     show(`/agent-chat?tab=activity&run=${OLDER}`);
     await userEvent.click(await screen.findByRole('button', { name: 'With open questions' }));

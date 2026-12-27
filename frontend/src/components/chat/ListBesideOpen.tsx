@@ -8,7 +8,9 @@ import EmptyState from '../EmptyState';
 import { HeaderBackButton } from '../PageHeader';
 import PageLoader from '../PageLoader';
 import SharedPagination from '../SharedPagination';
+import { useParamTab } from '../TabNav';
 import { CARD_FLUSH, cx } from '../templateStyles';
+import { CHAT_TABS, type ChatTab } from './chatDisplay';
 
 /** From here a list and what is open in it stand side by side; below, one at a time. */
 const SIDE_BY_SIDE = '(min-width: 1200px)';
@@ -16,12 +18,14 @@ export const useSideBySide = (): boolean => useMediaQuery(SIDE_BY_SIDE);
 
 /**
  * Side by side, an empty half helps nobody: the list's first (`first`, once it is known) opens. It
- * goes in the address (`param`), so a list that changes under it doesn't change what is open.
+ * goes in the address (`param`), so a list that changes under it doesn't change what is open. Only
+ * while `tab` is current: a tab being left renders once more with the next one's address.
  */
-export function useOpenFirst(param: string, first: string | undefined): void {
+export function useOpenFirst(tab: ChatTab, param: string, first: string | undefined): void {
   const { params, set } = useUrlParams();
   const wide = useSideBySide();
-  const nothingOpen = params.get(param) === null;
+  const [current] = useParamTab(CHAT_TABS);
+  const nothingOpen = current === tab && params.get(param) === null;
   useEffect(() => {
     if (wide && nothingOpen && first !== undefined) set({ [param]: first }, { replace: true });
   }, [wide, nothingOpen, first, param, set]);

@@ -97,8 +97,8 @@ CREATE INDEX idx_agent_run_items_attachment ON public.agent_run_items USING btre
 
 COMMENT ON TABLE public.agent_run_items IS 'A record an agent worked on in a run, as it stood when the run was logged. Deleting the record leaves the row with its name and nothing to open.';
 COMMENT ON COLUMN public.agent_run_items.label IS 'The record''s name when the run was logged, as record_date and amount are its day and amount then. No budget or balance reads them.';
-COMMENT ON COLUMN public.agent_run_items.filed_under IS 'The name of the budget item a transaction was filed under when the run was logged.';
-COMMENT ON COLUMN public.agent_run_items.filed_budget_item_id IS 'That budget item, to tell whether the transaction has moved since.';
+COMMENT ON COLUMN public.agent_run_items.filed_under IS 'The name of the budget item a transaction was filed under when the run was logged, or the names of its splits''.';
+COMMENT ON COLUMN public.agent_run_items.filed_budget_item_id IS 'That budget item, to tell whether the transaction has moved since; null where its splits were in several.';
 COMMENT ON COLUMN public.agent_run_items.note IS 'What the agent said of it.';
 
 ALTER TABLE public.agent_run_items ENABLE ROW LEVEL SECURITY;
@@ -120,7 +120,7 @@ COMMENT ON COLUMN public.conversations.agent_run_id IS 'The agent''s run it came
 -- the conversation is about that run, and closed unless it waits on a person.
 INSERT INTO public.agent_runs (tenant_id, uuid, agent_id, on_behalf_of_user_id, agent_name, title, summary, created_at)
 SELECT c.tenant_id, c.uuid, m.agent_id, m.on_behalf_of_user_id, m.author_name,
-       COALESCE(NULLIF(btrim(c.topic), ''), left(btrim(split_part(btrim(m.body), E'\n', 1)), 200)), m.body, m.created_at
+       COALESCE(NULLIF(btrim(c.topic), ''), NULLIF(left(btrim(split_part(btrim(replace(m.body, '**', '')), E'\n', 1)), 200), ''), m.author_name), m.body, m.created_at
   FROM public.conversations c
   JOIN public.conversation_messages m ON m.tenant_id = c.tenant_id AND m.conversation_id = c.id AND m.seq = 1
  WHERE m.author_kind = 'agent' AND m.kind = 'summary'
@@ -128,24 +128,27 @@ SELECT c.tenant_id, c.uuid, m.agent_id, m.on_behalf_of_user_id, m.author_name,
 
 INSERT INTO public.agent_run_items (tenant_id, run_id, record_type, label, record_date, amount, filed_under, filed_budget_item_id,
                                     transaction_id, account_id, merchant_id, budget_item_id, paycheck_id, attachment_id)
-SELECT l.tenant_id, r.id, l.record_type, l.label, COALESCE(t.transaction_date, p.pay_date), COALESCE(t.amount, p.net_pay), b.name, b.id,
+SELECT l.tenant_id, r.id, l.record_type, l.label, COALESCE(t.transaction_date, p.pay_date), COALESCE(t.amount, p.net_pay), filed.names, filed.id,
        l.transaction_id, l.account_id, l.merchant_id, l.budget_item_id, l.paycheck_id, l.attachment_id
   FROM public.agent_runs r
   JOIN public.conversations c ON c.uuid = r.uuid
   JOIN public.conversation_messages m ON m.tenant_id = c.tenant_id AND m.conversation_id = c.id AND m.seq = 1
   JOIN public.conversation_message_links l ON l.tenant_id = m.tenant_id AND l.message_id = m.id
   LEFT JOIN public.transactions t ON t.tenant_id = l.tenant_id AND t.id = l.transaction_id
-  LEFT JOIN public.budget_items b ON b.tenant_id = t.tenant_id AND b.id = t.budget_item_id
+  LEFT JOIN LATERAL (
+       SELECT string_agg(DISTINCT b.name, ', ') AS names, CASE WHEN count(DISTINCT b.id) = 1 THEN min(b.id) END AS id
+         FROM public.transactions s JOIN public.budget_items b ON b.tenant_id = s.tenant_id AND b.id = s.budget_item_id
+        WHERE s.tenant_id = t.tenant_id AND (s.id = t.id OR s.parent_transaction_id = t.id)) filed ON true
   LEFT JOIN public.paychecks p ON p.tenant_id = l.tenant_id AND p.id = l.paycheck_id
  ORDER BY r.id, l.id;
 
 UPDATE public.conversations c SET agent_run_id = r.id FROM public.agent_runs r WHERE r.uuid = c.uuid;
 
--- One that waits on a person has something to answer in it, so it stays open. An agent still
--- finds what it has yet to read in its inbox, closed or not.
+-- One that waits on a person, or on people since its agents have had their six turns in a row, has
+-- something to answer in it, so it stays open. An agent still finds what it has yet to read in its inbox, closed or not.
 UPDATE public.conversations c
    SET closed_at = now()
- WHERE c.agent_run_id IS NOT NULL AND c.closed_at IS NULL
+ WHERE c.agent_run_id IS NOT NULL AND c.closed_at IS NULL AND c.agent_turns < 6
    AND NOT EXISTS (SELECT 1 FROM public.conversation_waits w WHERE w.tenant_id = c.tenant_id AND w.conversation_id = c.id AND w.agent_id IS NULL);
 
 -- === DOWN ===

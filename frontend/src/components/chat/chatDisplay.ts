@@ -23,6 +23,7 @@ export const CHAT_TABS = [
   { value: 'discussions', label: 'Discussions' },
   { value: 'activity', label: 'Activity' },
 ] as const;
+export type ChatTab = (typeof CHAT_TABS)[number]['value'];
 
 /** The Activity tab's address with an agent's run open. */
 export const runPath = (uuid: string): string => `/agent-chat?tab=activity&run=${uuid}`;

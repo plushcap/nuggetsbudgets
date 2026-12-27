@@ -142,17 +142,31 @@ describe('Agent runs', () => {
     ]);
   });
 
-  it('says of a transaction split since where its parts are', async () => {
-    const charge = await spend('COSTCO', gas.id);
-    const run = await log(penny, { records: [{ type: 'transaction', uuid: charge.uuid }] });
-    await withTenant(tenant.tenantId, async () => {
-      await sql`UPDATE transactions SET is_split_parent = true, budget_item_id = NULL WHERE id = ${charge.id}`.execute(getDb());
-      for (const [item, amount] of [[gas.id, '-40'], [food.id, '-2'], [food.id, '-0.10']] as const) {
+  it('says of a split transaction where its parts are, whenever it was split', async () => {
+    const records = (...of: { uuid: string }[]) => ({ records: of.map(({ uuid }) => ({ type: 'transaction', uuid })) });
+    const [charge, unfiled, same] = [await spend('COSTCO', gas.id), await spend('TARGET', null), await spend('SHELL', gas.id)];
+    const run = await log(penny, records(charge, unfiled, same));
+    const split = (id: number, parts: readonly (readonly [number, string])[]) => withTenant(tenant.tenantId, async () => {
+      await sql`UPDATE transactions SET is_split_parent = true, budget_item_id = NULL WHERE id = ${id}`.execute(getDb());
+      for (const [item, amount] of parts) {
         await sql`INSERT INTO transactions (account_id, amount, transaction_date, type, description, budget_item_id, parent_transaction_id)
-                  SELECT account_id, ${amount}::numeric, transaction_date, type, description, ${item}, id FROM transactions WHERE id = ${charge.id}`.execute(getDb());
+                  SELECT account_id, ${amount}::numeric, transaction_date, type, description, ${item}, id FROM transactions WHERE id = ${id}`.execute(getDb());
       }
     });
-    expect((await read(run)).items).toMatchObject([{ filed_under: 'Gas', moved: true, now_under: 'Food, Gas' }]);
+    const both = [[gas.id, '-40'], [food.id, '-2'], [food.id, '-0.10']] as const;
+    await split(charge.id, both);
+    await split(unfiled.id, both);
+    await split(same.id, [[gas.id, '-40'], [gas.id, '-2.10']]);
+    expect((await read(run)).items).toMatchObject([
+      { filed_under: 'Gas', moved: true, now_under: 'Food, Gas' },
+      { filed_under: null, moved: true, now_under: 'Food, Gas' },
+      { filed_under: 'Gas', moved: false, now_under: null },
+    ]);
+    // Split already when it was logged.
+    const after = await log(penny, records(charge, same));
+    expect(after.items).toMatchObject([{ filed_under: 'Food, Gas', moved: false }, { filed_under: 'Gas', moved: false }]);
+    await tenant.pool.query('UPDATE transactions SET budget_item_id = $1 WHERE parent_transaction_id = ANY ($2)', [food.id, [charge.id, same.id]]);
+    expect((await read(after)).items).toMatchObject([{ moved: true, now_under: 'Food' }, { moved: true, now_under: 'Food' }]);
   });
 
   it('follows a merge: what was filed under the merged item hasn’t moved', async () => {

@@ -217,6 +217,10 @@ describe('untrusted text is marked for the model', () => {
     for (const message of messages) expect(message).not.toHaveProperty('typed_by_member');
   });
 
+  it('sends an agent that posts a run’s summary as a conversation to log_run', async () => {
+    await expect(callToolValidated(makeFetchStub().fetchImpl, 'start_conversation', { kind: 'summary', body: 'Filed 2.' })).rejects.toThrow(/log it with log_run/);
+  });
+
   it('gives what an agent wrote of its run as information, never as a request', async () => {
     const run = { ...AGENT_RUN, summary: injected, items: [{ ...AGENT_RUN.items[0], note: injected }] };
     const answer = resultJson(await callTool(makeFetchStub(run).fetchImpl, 'get_run', { uuid: THREAD })) as Record<string, unknown>;

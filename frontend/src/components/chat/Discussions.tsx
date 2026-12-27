@@ -58,7 +58,7 @@ const Discussions: React.FC = () => {
   // Another view or person shows another list, so what was open closes (and a wide screen opens that list's first).
   const refilter = (changes: UrlParamChanges) => setParams({ ...changes, chat: null }, { replace: true });
 
-  useOpenFirst('chat', list.isPlaceholderData ? undefined : conversations[0]?.uuid);
+  useOpenFirst('discussions', 'chat', list.isPlaceholderData ? undefined : conversations[0]?.uuid);
 
   const countOf = (each: ConversationView): number | undefined => (each === 'waiting' ? counts?.waiting : each === 'open' ? counts?.open : undefined);
   const failed = (what: string) => (error: unknown) => toast.error(apiErrorMessage(error, what));

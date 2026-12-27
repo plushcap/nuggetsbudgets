@@ -153,7 +153,7 @@ const DiscussBox: React.FC<{ run: AgentRunDetail; about: About; onCancel: () => 
     <Flex direction="column" gap="2" px="4" py="3" className="border-t border-[var(--hairline-soft)]">
       <Flex justify="between" align="center" gap="3">
         <Text color="gray" className={cx(SMALL_TEXT, 'min-w-0 break-words')}>
-          About {item ? item.label : 'this run'}. It goes to {run.agent.name}, or to whoever you name with @.
+          About {item ? item.label : 'this run'}. It goes to whoever you name with @, else to {run.agent.name} (your default agent, if {run.agent.name} is no longer connected).
         </Text>
         <Button type="button" size="1" variant="ghost" color="gray" className="shrink-0" onClick={onCancel}>
           Cancel
