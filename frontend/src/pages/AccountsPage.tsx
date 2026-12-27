@@ -31,7 +31,7 @@ import { TONE_TEXT } from '../components/displayTones';
 import { ownImageSrc } from '../utils/safeUrls';
 import { centsOf, centsToAmount, toCents } from '../utils/currency';
 import { bankTotalIncludesHoldings } from '../utils/accountBankComparison';
-import { formatInstantDate, MEDIUM_DATE } from '../utils/dateUtils';
+import { formatInstantDate, MEDIUM_DATE, shortDay } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 
 /** The class net worth gives an account, and the order the page lists the two in. */
@@ -108,16 +108,6 @@ const sumBalances = (list: readonly Account[]): number | null =>
 /** A figure, or "Unavailable" when it couldn't be computed: never $0. Red below zero, by its cents. */
 const Balance: React.FC<{ amount: number | null }> = ({ amount }) =>
   amount === null ? <Text color="gray">Unavailable</Text> : <Money amount={amount} tone="negative" />;
-
-/** The day an instant fell on, "Nov 13"; with its year when that isn't this one. */
-const shortDay = (instant: string): string => {
-  const sameYear = new Date(instant).getFullYear() === new Date().getFullYear();
-  return formatInstantDate(instant, undefined, {
-    month: 'short',
-    day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' }),
-  });
-};
 
 /** The row's columns: a phone stacks the bank's figure under the name; from `lg` the connection has a column of its own. */
 const ROW_COLUMNS = {

@@ -45,7 +45,7 @@ const ask = conversation({
     chatMessage({ seq: 2, author: chatPerson(), mine: true, typed_by_member: true, body: '@Receipts home, please', mentions: [{ ...receipts, written_as: 'Receipts' }] }),
   ],
 });
-const done = conversation({ uuid: DONE, topic: 'Morning run', messages: [chatMessage({ seq: 1, kind: 'summary', body: 'Filed 12 transactions.' })] });
+const done = conversation({ uuid: DONE, topic: 'Morning run', messages: [chatMessage({ seq: 1, body: 'Filed 12 transactions.' })] });
 
 let api: ReturnType<typeof mockApi>;
 const routes = {

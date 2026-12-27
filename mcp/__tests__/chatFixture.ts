@@ -1,4 +1,4 @@
-import type { ChatInbox, ConversationDetail } from '@nuggets/shared';
+import type { AgentRunDetail, ChatInbox, ConversationDetail } from '@nuggets/shared';
 
 /** Agent Chat's answers, as the API gives them: a member's request, then an agent's order. */
 const U = (n: number) => `019a3b2c-1d2e-7f00-8a00-${n.toString(16).padStart(12, '0')}`;
@@ -9,6 +9,7 @@ const AT = '2026-12-23T15:00:00.000Z';
 export const CHAT_CONVERSATION = {
   uuid: U(100),
   topic: 'Costco order',
+  run: null,
   last_seq: 2,
   last_activity_at: AT,
   created_at: AT,
@@ -32,3 +33,18 @@ export const CHAT_INBOX = {
   inbox: [{ ...CHAT_CONVERSATION, reason: 'mention', since: AT, earlier_messages: 0 }],
   more: 1,
 } satisfies ChatInbox;
+
+const { messages: [first], ...CONVERSATION } = CHAT_CONVERSATION;
+const RUN = { uuid: U(110), title: 'Daily classification', created_at: AT };
+export const AGENT_RUN = {
+  ...RUN,
+  agent: RECEIPTS,
+  summary: 'Filed 1 of 2 new transactions.',
+  left_alone: 'One pending charge.',
+  worth_knowing: null,
+  items: [
+    { uuid: U(111), type: 'transaction', record_uuid: U(6), label: 'COSTCO WHSE #1', date: '2026-12-22', amount: -84.12, filed_under: 'Groceries', moved: true, now_under: 'Household', note: 'No receipt' },
+  ],
+  questions: [{ ...CONVERSATION, run: { ...RUN, raised: true }, first_message: first, reply_count: 1 }],
+  discussions: [],
+} satisfies AgentRunDetail;

@@ -45,6 +45,7 @@ export function autoCreatedMerchant(alias: string): RawBuilder<boolean> {
     AND NOT EXISTS (SELECT 1 FROM taggings tg WHERE tg.taggable_type = 'merchant' AND tg.taggable_id = ${m('id')})
     AND NOT EXISTS (SELECT 1 FROM annotations an WHERE an.subject_type = 'merchant' AND an.subject_id = ${m('id')})
     AND NOT EXISTS (SELECT 1 FROM conversation_message_links cl WHERE cl.merchant_id = ${m('id')})
+    AND NOT EXISTS (SELECT 1 FROM agent_run_items ri WHERE ri.merchant_id = ${m('id')})
     AND NOT EXISTS (SELECT 1 FROM tenants tn WHERE tn.id = current_tenant_id() AND tn.balance_adjustment_merchant_id = ${m('id')})
   )`;
 }

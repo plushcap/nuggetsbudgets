@@ -172,7 +172,7 @@ describe('Agent Chat', () => {
     it("a person's message that names nobody goes to one agent: the latest in the conversation, else the default", async () => {
       const open = await start(josh, 'Anything odd this week?');
       expect(waiting(open)).toEqual(['Penny: message']); // the ledger's first agent is its default
-      const botThread = await start(tenantBot, 'Three transactions filed.', { kind: 'summary' });
+      const botThread = await start(tenantBot, 'Three transactions look odd.', { kind: 'heads_up' });
       expect(waiting(botThread)).toEqual([]);
       expect(waiting(await reply(ana, botThread, 'Which three?'))).toEqual(['Ledger bot: message']);
 

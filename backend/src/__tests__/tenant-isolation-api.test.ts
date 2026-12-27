@@ -146,6 +146,7 @@ describeDb('Tenant isolation through the API', () => {
     | 'agent'
     | 'conversation'
     | 'message'
+    | 'run'
     | 'occurrence'
     | 'attachment'
     | 'image'
@@ -381,6 +382,8 @@ describeDb('Tenant isolation through the API', () => {
       [seed.conversation.id, seed.agent.id, m('agent'), m('message')]
     );
     await one('INSERT INTO conversation_message_links (message_id, record_type, label, transaction_id) VALUES ($1, \'transaction\', $2, $3)', [seed.message.id, m('linkLabel'), seed.transaction.id]);
+    seed.run = await one('INSERT INTO agent_runs (agent_id, agent_name, title, summary) VALUES ($1, $2, $3, $4)', [seed.agent.id, m('agent'), m('run'), m('runSummary')]);
+    await one(`INSERT INTO agent_run_items (run_id, record_type, label, note, transaction_id) VALUES ($1, 'transaction', $2, $3, $4)`, [seed.run.id, m('runLabel'), m('runNote'), seed.transaction.id]);
     seed.occurrence = await one(
       'INSERT INTO bill_occurrences (budget_item_id, due_date, expected_amount) VALUES ($1, $2, $3)',
       [seed.bill.id, today, AMOUNTS.bill]
@@ -562,6 +565,7 @@ describeDb('Tenant isolation through the API', () => {
     const bySegment: Record<string, string> = {
       accounts: seed.account.uuid,
       agents: seed.agent.uuid,
+      'agent-runs': seed.run.uuid,
       conversations: seed.conversation.uuid,
       attachments: seed.attachment.uuid,
       documents: seed.attachment.uuid,

@@ -19,6 +19,9 @@
 4    DELETE /api/activity-types/:uuid
 3    PUT    /api/activity-types/:uuid
 3    PUT    /api/activity-types/kinds
+1    GET    /api/agent-runs
+2    POST   /api/agent-runs
+1    GET    /api/agent-runs/:uuid
 1    GET    /api/budget-periods/management
 1    GET    /api/budgets/item-matching-rules
 3    POST   /api/budgets/item-matching-rules

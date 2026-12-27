@@ -138,6 +138,18 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   `apply_annotation_learning`), so a scheduled prompt that names one needs changing: the hourly
   prompt in Settings → MCP Access does the same work. Choose which agent is the default there.
   Rolling back the migration brings the old activity back as it was, without what was said since.
+- **Agent Chat has an Activity tab: what your agents did, run by run.** Summaries no longer sit
+  among the discussions. Each run has a line in a log, by day, with what the agent did, the
+  records it worked on as they stood then (and where a transaction is now, if someone moved it),
+  what it left alone, and the questions it raised, which you can answer yes to right there.
+  **Discuss** starts a conversation about the run or one of its records, and a conversation names
+  the run it came from. A transaction's page names the runs that worked on it. Nothing in the log
+  waits on anyone, so the menu counts only discussions. Agents log a run with a new tool,
+  `log_run` (level 2), and read the log with `list_runs` and `get_run` (level 1).
+
+  **Upgrading:** summaries agents already posted move to the log. Copy the hourly prompt from
+  Settings → MCP Access into your scheduled agents again: the old one tells them to post a summary
+  as a conversation, which is now refused.
 - **Nuggets teaches agents its jobs.** Beside the skill on how to work and report, the MCP server
   now serves sixteen more: the ledger's basics, classifying transactions, cleaning up merchants,
   explaining a budget figure, reconciling an account, bills and envelopes, preparing a month to

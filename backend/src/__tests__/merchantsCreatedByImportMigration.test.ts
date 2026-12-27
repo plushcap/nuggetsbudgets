@@ -37,8 +37,9 @@ describeDb('the created_by_import migration', () => {
     const client = await owner.connect();
     try {
       await client.query('BEGIN');
-      // Agent Chat's links name documents, as the tax filings and stock grants migrations' do; the documents library moved its attachments trigger to the links, and the tag rules
+      // Agents' runs hang off Agent Chat's tables, and its links name documents, as the tax filings and stock grants migrations' do; the documents library moved its attachments trigger to the links, and the tag rules
       // migration took the auto-tag column this one's DOWN reads: put them back.
+      await rollBackMigration(client, '20261227183000');
       await rollBackMigration(client, '20261226210000');
       await rollBackMigration(client, '20261226200000');
       await rollBackMigration(client, '20261226183000');

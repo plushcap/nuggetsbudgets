@@ -46,7 +46,8 @@ export default defineConfig({
       timeout: 60_000,
       reuseExistingServer: false,
       // Its environment is the one run.sh exported (database, secret files, NODE_ENV=production).
-      env: { PORT: backendPort },
+      // The journeys are one address, and together come close to the general limit's 500 requests.
+      env: { PORT: backendPort, RATE_LIMIT_MAX_REQUESTS: '2000' },
     },
     {
       name: 'static',

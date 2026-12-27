@@ -25,6 +25,7 @@ import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 const HANGS_OFF_A_SPLIT: Record<string, string> = {
   annotations: 'moves to the transaction',
   conversation_message_links: 'moves to the transaction',
+  agent_run_items: 'moves to the transaction',
   attachment_links: 'moves to the transaction',
   paycheck_deposits: 'moves to the transaction',
   bill_occurrence_transactions: 'goes, once the person knows which bill loses a payment',

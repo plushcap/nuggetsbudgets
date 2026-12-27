@@ -185,25 +185,36 @@ export function formatInstantDate(value: DateInput, locale?: string, options?: I
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString(locale, options);
 }
 
+/** Which day an instant fell on, said from today; null when it is further off. */
+export function relativeDay(instant: string): 'Today' | 'Tomorrow' | 'Yesterday' | null {
+  const day = new Date(instant).toDateString();
+  const now = new Date();
+  const dayFromNow = (days: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days).toDateString();
+  if (day === dayFromNow(0)) return 'Today';
+  if (day === dayFromNow(1)) return 'Tomorrow';
+  return day === dayFromNow(-1) ? 'Yesterday' : null;
+}
+
+/** The day an instant fell on, "Nov 13", with the year only when it isn't this one; `options` add to it, such as the weekday. */
+export const shortDay = (instant: string, options: Intl.DateTimeFormatOptions = {}): string =>
+  formatInstantDate(instant, undefined, {
+    month: 'short',
+    day: 'numeric',
+    ...(new Date(instant).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+    ...options,
+  });
+
+/** An instant's time of day, "3:00 AM". */
+export const shortTime = (instant: string): string => new Date(instant).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
 /**
  * An instant, short, as a summary says it: "Today 3:00 AM", "Tomorrow 3:00 AM", "Nov 12, 3:00 AM",
  * with the year only when it isn't this one.
  */
 export function shortInstant(instant: string): string {
-  const then = new Date(instant);
-  if (Number.isNaN(then.getTime())) return instant;
-  const now = new Date();
-  const time = then.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  const dayFromNow = (days: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days).toDateString();
-  if (then.toDateString() === dayFromNow(0)) return `Today ${time}`;
-  if (then.toDateString() === dayFromNow(1)) return `Tomorrow ${time}`;
-  if (then.toDateString() === dayFromNow(-1)) return `Yesterday ${time}`;
-  const day = formatInstantDate(instant, undefined, {
-    month: 'short',
-    day: 'numeric',
-    ...(then.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
-  });
-  return `${day}, ${time}`;
+  if (Number.isNaN(new Date(instant).getTime())) return instant;
+  const relative = relativeDay(instant);
+  return relative ? `${relative} ${shortTime(instant)}` : `${shortDay(instant)}, ${shortTime(instant)}`;
 }
 
 /** Display presets for calendar dates, built on the helpers above. */

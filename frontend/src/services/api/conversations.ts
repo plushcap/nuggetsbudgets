@@ -1,4 +1,7 @@
 import {
+  agentRunDetailSchema,
+  agentRunListQuery,
+  agentRunListResponseSchema,
   agentSchema,
   chatDirectorySchema,
   conversationCountsSchema,
@@ -9,6 +12,8 @@ import {
   linkedRecordsResponseSchema,
   queryString,
   type Agent,
+  type AgentRunDetail,
+  type AgentRunList,
   type agentUpdateSchema,
   type ChatDirectory,
   type ChatRecordType,
@@ -42,6 +47,15 @@ export interface ConversationListParams {
   limit?: number | undefined;
 }
 
+export interface AgentRunListParams {
+  /** Only runs with a question still open. */
+  open_questions?: boolean | undefined;
+  record_type?: ChatRecordType | undefined;
+  record_uuid?: string | undefined;
+  page?: number | undefined;
+  limit?: number | undefined;
+}
+
 const detail = (raw: unknown): ConversationDetail => parseAnswer(conversationDetailSchema, raw, 'conversation');
 
 export const getConversations = async (params: ConversationListParams): Promise<ConversationList> =>
@@ -51,6 +65,12 @@ export const getConversation = async (uuid: string): Promise<ConversationDetail>
 
 export const getConversationCounts = async (): Promise<ConversationCounts> =>
   parseAnswer(conversationCountsSchema, await apiGet<unknown>('/conversations/counts'), 'conversation counts');
+
+/** Agent Chat's Activity: what the agents did, run by run. */
+export const getAgentRuns = async (params: AgentRunListParams): Promise<AgentRunList> =>
+  parseAnswer(agentRunListResponseSchema, await apiGet<unknown>(`/agent-runs${queryString(agentRunListQuery, params)}`), 'agent runs');
+
+export const getAgentRun = async (uuid: string): Promise<AgentRunDetail> => parseAnswer(agentRunDetailSchema, await apiGet<unknown>(`/agent-runs/${uuid}`), 'agent run');
 
 /** Whom an `@` may name. */
 export const getChatDirectory = async (): Promise<ChatDirectory> =>
