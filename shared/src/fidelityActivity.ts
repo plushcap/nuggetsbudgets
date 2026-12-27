@@ -1,6 +1,6 @@
-import { suggestActivity, type ActivityKind, type ActivitySource } from './investmentActivity.js';
+import { isFeeKind, suggestActivity, type ActivityKind, type ActivitySource } from './investmentActivity.js';
 import type { ActivityImportInput } from './investmentActivityApi.js';
-import { isCalendarDay } from './primitives.js';
+import { isCalendarDay, readDecimal, trimTrailingZeros } from './primitives.js';
 
 /** Reading the transaction history Fidelity NetBenefits exports for a workplace plan, as rows to import. */
 
@@ -96,12 +96,16 @@ function dayOf(text: string): string | null {
   return isCalendarDay(date) ? date : null;
 }
 
-/** '-1,234.5', '$12' or '(12.00)' as decimal text of at most `scale` places, or null. */
-function decimalOf(text: string, scale: number): string | null {
+/** '-1,234.50', '$12' or '(12.00)' as the decimal text a NUMERIC(precision, scale) column takes, or null. */
+function decimalOf(text: string, scale: number, precision: number): string | null {
   const bracketed = /^\((.*)\)$/.exec(text)?.[1];
   const plain = (bracketed ?? text).replace(/[$,\s]/g, '');
-  if (!/^-?\d+(?:\.\d*)?$|^-?\.\d+$/.test(plain) || (plain.split('.')[1] ?? '').replace(/0+$/, '').length > scale) return null;
-  return bracketed === undefined ? plain : `-${plain}`;
+  const signed = bracketed === undefined ? plain : `-${plain}`;
+  if ('problem' in readDecimal(signed, scale, precision)) return null;
+  // The API counts the places written, trailing zeros too.
+  const [whole = '', places] = signed.split('.');
+  const kept = trimTrailingZeros(places ?? '');
+  return kept === '' ? whole : `${whole}.${kept}`;
 }
 
 export function parseFidelityActivity(text: string): ActivityFile {
@@ -124,13 +128,14 @@ export function parseFidelityActivity(text: string): ActivityFile {
     if (!date && !kind) continue;
     const sourceText = cellOf('source');
     const source = sourceText === '' ? null : SOURCES[sourceText.toUpperCase()];
-    const amount = decimalOf(cellOf('amount') || '0', 2);
-    const shares = decimalOf(cellOf('shares/units') || '0', 6);
-    const wrong = !date ? 'its date isn’t month/day/year' : !kind ? `Nuggets doesn’t know the type “${type}”` : source === undefined ? `Nuggets doesn’t know the source “${sourceText}”` : amount === null ? 'its amount isn’t a number' : shares === null ? 'its shares aren’t a number' : null;
-    if (wrong !== null || !date || !kind || source === undefined || amount === null || shares === null) {
-      problems.push({ line, message: `Line ${line} is left out: ${wrong}.` });
-      continue;
-    }
+    const amount = decimalOf(cellOf('amount') || '0', 2, 12);
+    const shares = decimalOf(cellOf('shares/units') || '0', 6, 18);
+    const leftOut = (why: string) => problems.push({ line, message: `Line ${line} is left out: ${why}.` });
+    if (!date) { leftOut('its date isn’t month/day/year'); continue; }
+    if (!kind) { leftOut(`Nuggets doesn’t know the type “${type}”`); continue; }
+    if (source === undefined) { leftOut(`Nuggets doesn’t know the source “${sourceText}”`); continue; }
+    if (amount === null) { leftOut('its amount isn’t a number it can keep'); continue; }
+    if (shares === null) { leftOut('its shares aren’t a number it can keep'); continue; }
     if (cellOf('plan name')) plans.add(cellOf('plan name'));
     if (kind === 'transfer' && source === 'roth_in_plan_conversion') conversions.add(date);
     const investment = cellOf('investment') || null;
@@ -151,5 +156,5 @@ export function parseFidelityActivity(text: string): ActivityFile {
 
 const feeKind = (text: string): ActivityKind => {
   const kind = suggestActivity({ text, cents: -1, type: 'expense', dividend: null, pairedWithInvestment: null });
-  return kind?.endsWith('fee') ? kind : 'fee';
+  return isFeeKind(kind) ? kind : 'fee';
 };

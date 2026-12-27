@@ -11,7 +11,7 @@ import { FilterChoice, FilterField } from './FilterBar';
 import { SMALL_TEXT, cx } from './templateStyles';
 import { periodChoices, periodOptionLabel } from '../utils/budgetPeriods';
 import { personName } from '../utils/personName';
-import { TAX_TYPES, TAX_TYPE_LABELS, type ActivityKind, type TaxType, REVIEW_STATUSES, REVIEW_STATUS_LABELS, TRANSACTION_TYPE_LABELS, type TransactionReviewStatus, type TransactionType, formatMoney, budgetItemStatus } from '@nuggets/shared';
+import { TAX_TYPES, TAX_TYPE_LABELS, type TaxType, REVIEW_STATUSES, REVIEW_STATUS_LABELS, TRANSACTION_TYPE_LABELS, type TransactionReviewStatus, type TransactionType, formatMoney, budgetItemStatus } from '@nuggets/shared';
 import { TRANSACTION_TYPE_OPTIONS } from '../utils/vocabularyOptions';
 import { withAccountNumber } from '../utils/accountNumber';
 
@@ -23,8 +23,6 @@ import { withAccountNumber } from '../utils/accountNumber';
 export type TransactionAssigneeFilter = 'all' | 'mine' | 'mine-or-unassigned' | 'unassigned' | 'assigned' | `user:${number}`;
 /** A tax type, or `unsure`: what Nuggets asks about. */
 export type TransactionTaxTypeFilter = 'all' | 'unsure' | TaxType;
-/** An activity type (a built-in kind, or the ledger's own by uuid), `none` (nothing says what it is) or `sign` (it goes the other way than its type does). */
-export type TransactionActivityFilter = 'all' | 'none' | 'sign' | ActivityKind | (string & {});
 
 export interface TransactionFilters {
   search?: string;
@@ -43,7 +41,8 @@ export interface TransactionFilters {
   /** What they are for taxes: a tax type, or `unsure`, the ones Nuggets asks about. */
   taxType?: TransactionTaxTypeFilter;
   /** What they are in an investment account. */
-  activity?: TransactionActivityFilter;
+  /** An activity type (a built-in kind, or the ledger's own by uuid), `none` (nothing says what it is) or `sign` (it goes the other way than its type does). */
+  activity?: string;
   amountMin?: number | undefined;
   amountMax?: number | undefined;
   /** One account's transactions (the ledger's list; an account's own page has no use for it). */

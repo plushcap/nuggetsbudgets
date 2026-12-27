@@ -1,9 +1,10 @@
 import { sql } from 'kysely';
-import { activityGroupOf, activityKind, activitySignUnusual, activitySource, type ActivityKind, type ActivityReport, type ActivityReportRow, type ActivitySource } from '@nuggets/shared';
+import { activityGroupOf, activityKind, activitySignUnusual, activitySource, type ActivityKind, type ActivityReport, type ActivityReportRow, type ActivitySource, type ReportFeeType } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
 import { accountIdByUuid } from '../accounts/AccountQueries.js';
-import { readActivity, type FoundActivity } from './found.js';
+import { feesIn } from './fees.js';
+import { countedParts, readActivity, type FoundActivity } from './found.js';
 import { activityNames } from './types.js';
 
 /** One amount the report counts. */
@@ -14,17 +15,24 @@ interface Entry {
   typeId: number | null;
   source: ActivitySource | null;
   cents: number;
+  isTransaction: boolean;
 }
 
 const entriesOf = (row: FoundActivity): Entry[] => {
   const base = { accountId: row.accountId, date: row.date, kind: row.stored?.kind ?? null, typeId: row.stored?.typeId ?? null };
-  return row.details.length === 0 ? [{ ...base, source: null, cents: row.cents }] : row.details.map((detail) => ({ ...base, source: detail.source, cents: detail.cents ?? row.cents }));
+  return countedParts(row).map((part) => ({ ...base, ...part, isTransaction: true }));
 };
+
+/** The kind a fee recorded by hand counts as. */
+const KIND_OF_FEE: Partial<Record<ReportFeeType, ActivityKind>> = { advisory: 'advisory_fee', commission: 'trading_fee', account_maintenance: 'plan_fee' };
+
+/** An imported realized gain and a recorded sale this many days apart are the same sale. */
+const SAME_SALE_DAYS = 5;
 
 /**
  * GET /api/investments/reports/activity: what the investment accounts' transactions add up to by
- * account, year, type and source, with the imported records that moved no money, and what the
- * shares sold made or lost.
+ * account, year, type and source, with the imported records that moved no money, the fees recorded
+ * by hand that no transaction has, and what the shares sold made or lost.
  */
 export async function activityReport(opts: { startDate?: string; endDate?: string; accountUuid?: string } = {}): Promise<ActivityReport> {
   const only = opts.accountUuid ? [await accountIdByUuid(opts.accountUuid)] : undefined;
@@ -43,19 +51,24 @@ export async function activityReport(opts: { startDate?: string; endDate?: strin
       FROM lot_consumptions c
       JOIN holding_events e ON e.id = c.sell_event_id
      WHERE e.account_id = ANY (${accountIds}::int[])
+       AND NOT EXISTS (SELECT 1 FROM investment_activity_details d
+                        WHERE d.account_id = e.account_id AND d.record_kind = 'realized_gain' AND ABS(d.record_date - e.event_date) <= ${SAME_SALE_DAYS}::int)
   `.execute(getDb());
+  const { recorded: fees } = await feesIn(rows, accountIds);
   const entries = [
     ...rows.flatMap(entriesOf),
-    ...records.map((record): Entry => ({ accountId: record.account_id, date: record.date, kind: activityKind.parse(record.kind), typeId: null, source: record.source === null ? null : activitySource.parse(record.source), cents: numericToCents(record.amount) })),
+    ...records.map((record): Entry => ({ accountId: record.account_id, date: record.date, kind: activityKind.parse(record.kind), typeId: null, source: record.source === null ? null : activitySource.parse(record.source), cents: numericToCents(record.amount), isTransaction: false })),
+    ...fees.filter((fee) => !fee.hasTransaction).map((fee): Entry => ({ accountId: fee.accountId, date: fee.date, kind: KIND_OF_FEE[fee.type] ?? 'fee', typeId: null, source: null, cents: -fee.cents, isTransaction: false })),
   ];
 
-  const totals = new Map<string, { entry: Entry; cents: number; count: number; unusual: number }>();
+  const totals = new Map<string, { entry: Entry; cents: number; count: number; transactions: number; unusual: number }>();
   for (const entry of entries) {
     if ((opts.startDate && entry.date < opts.startDate) || (opts.endDate && entry.date > opts.endDate)) continue;
     const key = [entry.accountId, entry.date.slice(0, 4), entry.kind, entry.typeId, entry.source].join('|');
-    const total = totals.get(key) ?? { entry, cents: 0, count: 0, unusual: 0 };
+    const total = totals.get(key) ?? { entry, cents: 0, count: 0, transactions: 0, unusual: 0 };
     total.cents += entry.cents;
     total.count += 1;
+    if (entry.isTransaction) total.transactions += 1;
     if (activitySignUnusual(entry.kind, entry.cents)) total.unusual += 1;
     totals.set(key, total);
   }
@@ -73,7 +86,7 @@ export async function activityReport(opts: { startDate?: string; endDate?: strin
   const named = (accountId: number) => ({ account_uuid: accountOf.get(accountId)?.uuid ?? '', account_name: accountOf.get(accountId)?.name ?? '' });
   return {
     rows: [...totals.values()].map(
-      ({ entry, cents, count, unusual }): ActivityReportRow => ({
+      ({ entry, cents, count, transactions, unusual }): ActivityReportRow => ({
         ...named(entry.accountId),
         year: Number(entry.date.slice(0, 4)),
         kind: entry.kind,
@@ -82,6 +95,7 @@ export async function activityReport(opts: { startDate?: string; endDate?: strin
         group: entry.kind === null ? null : activityGroupOf(entry.kind),
         source: entry.source,
         count,
+        transactions,
         amount: centsToNumber(cents),
         sign_unusual: unusual,
       })

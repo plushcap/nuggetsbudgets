@@ -181,6 +181,23 @@ describe('investment activity', () => {
     });
     expect(parsed(costOfOwnershipResponseSchema, (await request(app).get(`/api/investments/reports/cost-of-ownership?account=${brokerage.uuid}`).expect(200)).body)).toMatchObject({ account_level_fees: 11, total_explicit_fees: 11 });
     expect((await request(app).get('/api/investments/reports/fees?start_date=2026-05-10&end_date=2026-05-20').expect(200)).body.total).toBe(1.5);
+    // The activity report has the same costs: the one recorded by hand alone is on no transaction.
+    const costs = (await report(`account=${brokerage.uuid}`)).rows.filter((r) => r.group === 'costs');
+    expect(costs.find((r) => r.kind === 'advisory_fee')).toMatchObject({ count: 2, transactions: 1, amount: -10 });
+    expect(costs.reduce((sum, r) => sum + r.amount, 0)).toBe(-11);
+  });
+
+  it('calls a dividend one whatever its tax type, as the dividends found do', async () => {
+    const funds = await account('Funds', 'investment');
+    const [paid, bought, back] = [await row(funds, '2026-07-01', 12, 'DIVIDEND RECEIVED'), await row(funds, '2026-07-01', -12, 'DIVIDEND RECEIVED'), await row(funds, '2026-07-20', 9, 'DIVIDEND RECEIVED CORRECTED')];
+    // Taken back, or its purchase: a person is asked.
+    expect(await activity(paid)).toMatchObject({ kind: null });
+    expect(await activity(back)).toMatchObject({ kind: null });
+    await tenant.pool.query(`INSERT INTO transaction_activities (transaction_id, kind) VALUES ($1, 'dividend')`, [paid.id]);
+    expect(await activity(bought)).toMatchObject({ kind: 'dividend_reinvestment' });
+    await tenant.pool.query(`INSERT INTO transaction_tax_types (transaction_id, tax_type) VALUES ($1, 'none')`, [paid.id]);
+    expect(await activity(paid)).toMatchObject({ kind: 'dividend' });
+    expect(await activity(bought)).toMatchObject({ kind: 'dividend_reinvestment' });
   });
 
   describe('the import', () => {
@@ -266,8 +283,8 @@ describe('investment activity', () => {
       expect(of('contribution', 'employer_match')).toMatchObject({ name: 'Employer match', count: 1, amount: 50 });
       expect(of('contribution')).toMatchObject({ count: 1, amount: 33 });
       expect(of('plan_fee')).toMatchObject({ group: 'costs', amount: -2.5 });
-      expect(of('opening_balance', 'pre_tax')).toMatchObject({ amount: 1000 });
-      expect(of('balance_adjustment')).toMatchObject({ count: 3, amount: -32.5 });
+      expect(of('opening_balance', 'pre_tax')).toMatchObject({ transactions: 0, amount: 1000 });
+      expect(of('balance_adjustment')).toMatchObject({ count: 3, transactions: 3, amount: -32.5 });
       expect(shares.map((s) => [s.source, s.shares])).toEqual([['employer_match', 5], ['pre_tax', 140]]);
       expect((await report(`account=${target.uuid}&start_date=2026-06-01&end_date=2026-06-30`)).rows.some((r) => r.kind === 'plan_fee')).toBe(false);
     });

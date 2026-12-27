@@ -2,7 +2,7 @@ import type { TransactionActivityResponse, TransactionCategoryResponse, Transact
 import { getDb } from '../../db/withTenant.js';
 import { activityOf } from '../activity/found.js';
 import { withClosedPeriodNames } from '../budgetPeriods/closedPeriods.js';
-import { dividendsIn, investmentAccounts, payingSecurities } from '../dividends/found.js';
+import { dividendsIn, investmentAccounts, payingSecurities, type PayingSecurity } from '../dividends/found.js';
 import { taxTypesOf } from '../dividends/taxTypes.js';
 import { withCategories } from './categories.js';
 
@@ -15,10 +15,10 @@ export async function withFoundFacts<T extends { id: number }>(rows: readonly T[
   const ids = rows.map((row) => row.id);
   const used = await getDb().selectFrom('transactions').select('account_id').distinct().where('id', 'in', ids).execute();
   const accounts = await investmentAccounts(used.map((row) => row.account_id));
-  const securities = await payingSecurities();
+  const securities = accounts.length === 0 ? new Map<number, PayingSecurity>() : await payingSecurities();
   const dividends = await dividendsIn(accounts, securities);
-  const taxType = await taxTypesOf(ids, accounts, dividends, securities);
-  const activity = await activityOf(ids, accounts, dividends);
+  const taxType = await taxTypesOf(ids, dividends, securities);
+  const activity = await activityOf(ids, dividends);
   return rows.map((row) => ({ ...row, ...taxType(row.id), ...activity(row.id) }));
 }
 

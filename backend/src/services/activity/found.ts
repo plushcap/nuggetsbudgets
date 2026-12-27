@@ -4,7 +4,6 @@ import {
   activityKind,
   activitySignUnusual,
   activitySource,
-  hasActivitySources,
   suggestActivity,
   type ActivityCandidate,
   type ActivityDetail,
@@ -14,7 +13,7 @@ import {
 } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
-import { dividendText, dividendsIn, investmentAccounts, payingSecurities, type AccountDividends, type DividendAccount } from '../dividends/found.js';
+import { dividendText, dividendsIn, investmentAccounts, isInvestmentAccount, payingSecurities, type AccountDividends, type DividendAccount } from '../dividends/found.js';
 import { activityNames, type ActivityNames } from './types.js';
 import { activityWordings, type StoredActivity } from './wordings.js';
 
@@ -48,21 +47,24 @@ export interface FoundActivity {
   details: Detail[];
 }
 
-/** What the reports count of a row: its details' amounts, else its own. */
-export const countedCents = ({ cents, details }: FoundActivity): number => (details.length === 0 ? cents : details.reduce((sum, detail) => sum + (detail.cents ?? cents), 0));
-export const signUnusual = (row: FoundActivity): boolean => activitySignUnusual(row.stored?.kind ?? null, countedCents(row));
+/** What the reports count of a row: each of its details, else the row itself. */
+export const countedParts = ({ cents, details }: FoundActivity): { source: ActivitySource | null; cents: number }[] =>
+  details.length === 0 ? [{ source: null, cents }] : details.map((detail) => ({ source: detail.source, cents: detail.cents ?? cents }));
+export const countedCents = (row: FoundActivity): number => countedParts(row).reduce((sum, part) => sum + part.cents, 0);
+/** Whether any of it goes the other way than its kind does. */
+export const signUnusual = (row: FoundActivity): boolean => countedParts(row).some((part) => activitySignUnusual(row.stored?.kind ?? null, part.cents));
 
 const storedOf = (kind: ActivityKind | null, typeId: number | null = null): StoredActivity | null => (kind === null ? null : { kind, typeId });
 
-/** The rows of `accounts`, or those of them in `ids`, with what each is. `dividends` are the accounts' own (dividendsIn). */
-export async function activityIn(accounts: readonly DividendAccount[], dividends: readonly AccountDividends[], ids?: readonly number[]): Promise<FoundActivity[]> {
-  if (accounts.length === 0 || ids?.length === 0) return [];
-  const accountIds = accounts.map((account) => account.id);
+/** The rows of the accounts `dividends` are of (dividendsIn), or those of them in `ids`, with what each is. */
+async function activityIn(dividends: readonly AccountDividends[], ids?: readonly number[]): Promise<FoundActivity[]> {
+  if (dividends.length === 0 || ids?.length === 0) return [];
+  const accountIds = dividends.map(({ account }) => account.id);
   const only = ids === undefined ? sql`` : sql` AND t.id = ANY (${[...ids]}::int[])`;
   const { rows } = await sql<{ id: number; uuid: string; account_id: number; date: string; amount: string; type: string; text: string; paired: boolean | null; kind: string | null; type_id: number | null }>`
     SELECT t.id, t.uuid, t.account_id, t.transaction_date AS date, t.amount, t.type, ${dividendText} AS text,
            CASE WHEN pair.account_id <> t.account_id
-                THEN COALESCE(other.account_type = 'investment' OR other.account_group = 'investments', false) END AS paired,
+                THEN COALESCE(${isInvestmentAccount('other')}, false) END AS paired,
            act.kind, act.activity_type_id AS type_id
       FROM transactions t
       LEFT JOIN transactions pair ON pair.id = t.transfer_transaction_id
@@ -86,13 +88,9 @@ export async function activityIn(accounts: readonly DividendAccount[], dividends
   }
 
   const paid = new Map<number, ActivityCandidate['dividend']>();
-  for (const found of dividends) {
-    for (const { transactionId } of found.possible) paid.set(transactionId, 'possible');
-    for (const id of found.untaxed) paid.set(id, 'dividend');
-    for (const { transactionId, purchaseId } of found.dividends) {
-      paid.set(transactionId, 'dividend');
-      if (purchaseId !== null) paid.set(purchaseId, 'reinvestment');
-    }
+  for (const { transactionId, purchaseId } of dividends.flatMap((found) => found.whateverTaxed().dividends)) {
+    paid.set(transactionId, 'dividend');
+    if (purchaseId !== null) paid.set(purchaseId, 'reinvestment');
   }
   const wordings = await activityWordings(accountIds);
   return rows.map((row) => {
@@ -118,22 +116,15 @@ export async function activityIn(accounts: readonly DividendAccount[], dividends
 /** Every row of the investment accounts, or of those of `accountIds`, with what each is. */
 export async function readActivity(accountIds?: readonly number[]): Promise<{ accounts: DividendAccount[]; rows: FoundActivity[] }> {
   const accounts = await investmentAccounts(accountIds);
-  return { accounts, rows: await activityIn(accounts, await dividendsIn(accounts, await payingSecurities())) };
-}
-
-/** The kinds of accounts whose rows have a source: the retirement ones. */
-export async function sourceAccountIds(accountIds: readonly number[]): Promise<Set<number>> {
-  if (accountIds.length === 0) return new Set();
-  const rows = await getDb().selectFrom('accounts').select(['id', 'type', 'account_type', 'subtype', 'tax_treatment']).where('id', 'in', [...accountIds]).execute();
-  return new Set(rows.filter(hasActivitySources).map((row) => row.id));
+  return { accounts, rows: await activityIn(await dividendsIn(accounts, await payingSecurities())) };
 }
 
 /** The activity field of the transactions' answers, by transaction id; null for one that has none. */
-export async function activityOf(ids: readonly number[], accounts: readonly DividendAccount[], dividends: readonly AccountDividends[]): Promise<(id: number) => TransactionActivityResponse> {
-  const rows = await activityIn(accounts, dividends, ids);
+export async function activityOf(ids: readonly number[], dividends: readonly AccountDividends[]): Promise<(id: number) => TransactionActivityResponse> {
+  const rows = await activityIn(dividends, ids);
   if (rows.length === 0) return () => ({ activity: null });
   const names = await activityNames();
-  const withSource = await sourceAccountIds(accounts.map((account) => account.id));
+  const withSource = new Set(dividends.flatMap(({ account }) => (account.takesSource ? [account.id] : [])));
   const answers = new Map(rows.map((row) => [row.id, answerOf(row, names, withSource.has(row.accountId))]));
   return (id) => ({ activity: answers.get(id) ?? null });
 }

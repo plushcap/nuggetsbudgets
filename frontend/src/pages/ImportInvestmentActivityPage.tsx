@@ -28,7 +28,7 @@ import { sharesText } from '../components/investments/LotsTable';
 import { useAccountsQuery, useImportActivityMutation } from '../hooks/queries';
 import { useConfirmation } from '../hooks/useConfirmation';
 import { holdsInvestments } from '../utils/accountKinds';
-import { MEDIUM_DATE, formatCalendarDate } from '../utils/dateUtils';
+import { localMediumDate } from '../utils/dateUtils';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { apiErrorMessage } from '../utils/errors';
 import { logger } from '../utils/logger';
@@ -236,7 +236,7 @@ const ImportInvestmentActivityPage: React.FC = () => {
                       <Table.RowHeaderCell>
                         <RowLink to={`/transactions/${row.uuid}`}>{row.description}</RowLink>
                       </Table.RowHeaderCell>
-                      <Table.Cell>{formatCalendarDate(row.date, undefined, MEDIUM_DATE)}</Table.Cell>
+                      <Table.Cell>{localMediumDate(row.date)}</Table.Cell>
                       <MoneyCell>
                         <Money amount={row.amount} tone="negative" />
                       </MoneyCell>
@@ -263,7 +263,7 @@ const ImportInvestmentActivityPage: React.FC = () => {
                   const type = activityName(row.kind, null, row.source ? [row.source] : []);
                   return (
                     <TableRow key={at} align="center">
-                      <Table.RowHeaderCell className="whitespace-nowrap">{formatCalendarDate(row.date, undefined, MEDIUM_DATE)}</Table.RowHeaderCell>
+                      <Table.RowHeaderCell className="whitespace-nowrap">{localMediumDate(row.date)}</Table.RowHeaderCell>
                       <Table.Cell>
                         <Flex direction="column">
                           <Text>{type}</Text>
@@ -287,7 +287,7 @@ const ImportInvestmentActivityPage: React.FC = () => {
                             </Badge>
                             {outcome.transaction && (
                               <Text color="gray" className="note-text">
-                                <Link to={`/transactions/${outcome.transaction.uuid}`}>{formatCalendarDate(outcome.transaction.date, undefined, MEDIUM_DATE)}</Link>, <Money amount={outcome.transaction.amount} />
+                                <Link to={`/transactions/${outcome.transaction.uuid}`}>{localMediumDate(outcome.transaction.date)}</Link>, <Money amount={outcome.transaction.amount} />
                               </Text>
                             )}
                           </Flex>

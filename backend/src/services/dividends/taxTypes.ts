@@ -75,9 +75,9 @@ async function taxChoices(ids: readonly number[], accounts: readonly DividendAcc
 }
 
 /** The tax type fields of the transactions `ids`, by id. */
-export async function taxTypesOf(ids: readonly number[], accounts: readonly DividendAccount[], found: readonly AccountDividends[], securities: ReadonlyMap<number, PayingSecurity>): Promise<(id: number) => TransactionTaxTypeResponse> {
+export async function taxTypesOf(ids: readonly number[], found: readonly AccountDividends[], securities: ReadonlyMap<number, PayingSecurity>): Promise<(id: number) => TransactionTaxTypeResponse> {
   const facts = dividendFacts(found, securities);
-  const choices = await taxChoices(ids, accounts);
+  const choices = await taxChoices(ids, found.map(({ account }) => account));
   return (id) => {
     const choice = choices.get(id);
     const given = choice?.given ?? null;
@@ -104,7 +104,7 @@ export async function transactionIdsOfTaxType(wanted: string): Promise<number[]>
 async function taxTypeOf(transactionId: number, accountId: number): Promise<TransactionTaxTypeResponse> {
   const accounts = await investmentAccounts([accountId]);
   const securities = await payingSecurities();
-  return (await taxTypesOf([transactionId], accounts, await dividendsIn(accounts, securities), securities))(transactionId);
+  return (await taxTypesOf([transactionId], await dividendsIn(accounts, securities), securities))(transactionId);
 }
 
 /** A person says what the transaction `uuid` is for taxes, or with null takes that back. Answers its fields as they then are. */

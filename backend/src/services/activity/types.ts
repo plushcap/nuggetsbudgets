@@ -1,4 +1,4 @@
-import { ACTIVITY_KINDS, ACTIVITY_KIND_INFO, activityGroupOf, activityKind, activityName, type ActivityKind, type ActivityKindRenameInput, type ActivitySource, type ActivityTypeCreateInput, type ActivityTypes } from '@nuggets/shared';
+import { ACTIVITY_KINDS, ACTIVITY_KIND_INFO, activityGroupOf, activityName, type ActivityKind, type ActivityKindRenameInput, type ActivitySource, type ActivityTypeCreateInput, type ActivityTypes } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { violates } from '../../utils/errors.js';
@@ -88,7 +88,7 @@ export async function renameActivityKind({ kind, name }: ActivityKindRenameInput
 
 export async function createActivityType({ kind, name }: ActivityTypeCreateInput): Promise<ActivityTypes> {
   await assertNameFree(name, {});
-  await named(name, () => getDb().insertInto('investment_activity_types').values({ kind: activityKind.parse(kind), name }).execute());
+  await named(name, () => getDb().insertInto('investment_activity_types').values({ kind, name }).execute());
   logger.info({ kind }, 'Activity type added');
   return listActivityTypes();
 }

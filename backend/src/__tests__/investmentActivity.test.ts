@@ -28,7 +28,7 @@ describe('suggestActivity', () => {
     ['ROLLOVER IN', 100, 'rollover'],
     ['YOU SOLD MADE-UP WORKS', 100, 'sale'],
     ['BUY MADF', -100, 'purchase'],
-    ['Dividend Received', 100, 'dividend'],
+    ['Dividend Received', 100, null], // findDividends alone says what is a dividend
     ['Dividend Received', -100, null],
     ['DIVIDEND REINVESTMENT', -100, 'dividend_reinvestment'],
     ['DIVIDEND REINVESTMENT', 100, null],
@@ -49,7 +49,6 @@ describe('suggestActivity', () => {
     expect(suggest('whatever', -5, { pairedWithInvestment: true })).toBe('transfer');
     expect(suggest('MADE-UP FUND', 5, { dividend: 'dividend' })).toBe('dividend');
     expect(suggest('MADE-UP FUND', -5, { dividend: 'reinvestment' })).toBe('dividend_reinvestment');
-    expect(suggest('MADE-UP FUND', 5, { dividend: 'possible' })).toBeNull();
   });
 });
 
@@ -95,13 +94,16 @@ describe('parseFidelityActivity', () => {
     );
     expect(problems).toEqual([]);
     expect(plans).toEqual(['MADE-UP PLAN']);
-    expect(rows[0]).toEqual({ date: '2026-06-05', kind: 'contribution', source: 'employer_match', investment: 'MADE-UP TARGET, 2050', shares: '1000.500', amount: '1234.50', description: 'CONTRIBUTION · COMPANY MATCH · MADE-UP TARGET, 2050' });
+    expect(rows[0]).toEqual({ date: '2026-06-05', kind: 'contribution', source: 'employer_match', investment: 'MADE-UP TARGET, 2050', shares: '1000.5', amount: '1234.5', description: 'CONTRIBUTION · COMPANY MATCH · MADE-UP TARGET, 2050' });
     expect(rows.slice(1).map((row) => [row.kind, row.source, row.amount, row.shares])).toEqual([
-      ['exchange', 'pre_tax', '-31.00', '-3.1'],
-      ['regulatory_fee', 'pre_tax', '-0.10', '-.01'],
-      ['realized_gain', 'pre_tax', '12.00', null],
+      ['exchange', 'pre_tax', '-31', '-3.1'],
+      ['regulatory_fee', 'pre_tax', '-0.1', '-.01'],
+      ['realized_gain', 'pre_tax', '12', null],
       ['opening_balance', 'rollover', '50', '5'],
     ]);
+    // Zeros after the cents are no more places; what a column can't hold is a line to look at.
+    expect(parse('6/5/2026,MADE-UP PLAN,CONTRIBUTION,,FUND,ROTH,1,5.230').rows[0]?.amount).toBe('5.23');
+    expect(parse('6/5/2026,MADE-UP PLAN,CONTRIBUTION,,FUND,ROTH,1,12345678901.00').problems).toHaveLength(1);
     // What it reads is what the import takes.
     expect(activityImportSchema.safeParse({ account_uuid: '01a00000-0000-7000-8000-000000000000', rows }).success).toBe(true);
   });

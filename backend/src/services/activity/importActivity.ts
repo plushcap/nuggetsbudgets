@@ -16,11 +16,11 @@ import { SHARES, requestCents, requestUnits, shareText } from '../../utils/decim
 import { createLogger } from '../../utils/logger.js';
 import { centsToAmount, centsToNumber } from '../../utils/money.js';
 import { present } from '../../utils/present.js';
-import { dividendsIn, investmentAccounts, payingSecurities } from '../dividends/found.js';
+import { balanceAdjustmentMerchantId } from '../balanceAdjustmentMerchant.js';
 import { lockTransactionsForReference } from '../transactions/locks.js';
 import { recordNetWorth } from '../transactions/lookup.js';
 import { activityAccountMissing } from './activityErrors.js';
-import { activityIn, type FoundActivity } from './found.js';
+import { readActivity, type FoundActivity } from './found.js';
 
 const logger = createLogger({ service: 'ActivityImport' });
 
@@ -37,7 +37,6 @@ const MAX_SUMMED = 12;
 const RECORDED: ReadonlySet<ActivityKind> = new Set(['opening_balance', 'realized_gain', 'stock_split']);
 
 interface FileRow extends ActivityImportRow {
-  at: number;
   cents: number;
   shareText: string | null;
   externalId: string;
@@ -48,31 +47,32 @@ const hash = (parts: readonly unknown[]): string => createHash('sha256').update(
 /** The rows with what they are known by: their account and content, and which of several alike each is, so a file sent again adds nothing. */
 function fileRows(accountUuid: string, rows: readonly ActivityImportRow[]): FileRow[] {
   const seen = new Map<string, number>();
-  return rows.map((row, at) => {
+  return rows.map((row) => {
     const cents = Number(requestCents(row.amount, 'amount'));
     const units = row.shares === null ? 0n : requestUnits(row.shares, 'shares', SHARES);
     const shares = units === 0n ? null : shareText(units);
     const key = hash([accountUuid.toLowerCase(), row.date, row.kind, row.source, row.investment, shares, cents, row.description]);
     const nth = (seen.get(key) ?? 0) + 1;
     seen.set(key, nth);
-    return { ...row, at, cents, shareText: shares, externalId: hash([key, nth]) };
+    return { ...row, cents, shareText: shares, externalId: hash([key, nth]) };
   });
 }
 
 /** The fewest of `rows` whose amounts add up to `cents` either way, or null. */
 function summing(rows: readonly FileRow[], cents: number): FileRow[] | null {
   const wanted = Math.abs(cents);
-  if (rows.length > MAX_SUMMED) {
-    const all = rows.reduce((sum, row) => sum + row.cents, 0);
-    return Math.abs(all) === wanted ? [...rows] : null;
+  if (rows.length > MAX_SUMMED) return Math.abs(rows.reduce((sum, row) => sum + row.cents, 0)) === wanted ? [...rows] : null;
+  // Each set of rows is a mask: its sum is that of the set without its first row, plus that row.
+  const sums = new Float64Array(1 << rows.length);
+  const sizes = new Uint8Array(sums.length);
+  let best = 0;
+  for (let mask = 1; mask < sums.length; mask += 1) {
+    const others = mask & (mask - 1);
+    sums[mask] = (sums[others] ?? 0) + (rows[31 - Math.clz32(mask ^ others)]?.cents ?? 0);
+    sizes[mask] = (sizes[others] ?? 0) + 1;
+    if (Math.abs(sums[mask] ?? 0) === wanted && (best === 0 || (sizes[mask] ?? 0) < (sizes[best] ?? 0))) best = mask;
   }
-  let best: FileRow[] | null = null;
-  for (let mask = 1; mask < 1 << rows.length; mask += 1) {
-    const some = rows.filter((_, bit) => mask & (1 << bit));
-    if (best && some.length >= best.length) continue;
-    if (Math.abs(some.reduce((sum, row) => sum + row.cents, 0)) === wanted) best = some;
-  }
-  return best;
+  return best === 0 ? null : rows.filter((_, at) => best & (1 << at));
 }
 
 /** Whether the bank's row may be of the file's kind: nothing says what it is, or the same, or another move of the same group. */
@@ -127,7 +127,7 @@ function typeOf(kind: ActivityKind, cents: number): TransactionType {
 /** POST /api/investments/activity/import. Everything is decided before the first write, so a dry run answers what the import would. */
 export async function importActivity(body: ActivityImportBody, userId: number): Promise<ActivityImportResult> {
   const known = await getDb().selectFrom('accounts').select('id').where('uuid', '=', body.account_uuid).$if(!body.dry_run, (query) => query.forNoKeyUpdate()).executeTakeFirst();
-  const accounts = await investmentAccounts(known ? [known.id] : []);
+  const { accounts, rows: own } = await readActivity(known ? [known.id] : []);
   const account = accounts[0];
   if (!account) throw activityAccountMissing();
 
@@ -135,19 +135,18 @@ export async function importActivity(body: ActivityImportBody, userId: number): 
   const before = await getDb().selectFrom('investment_activity_details').select('external_id').where('account_id', '=', account.id).where('external_id', 'is not', null).execute();
   const imported = new Set(before.map((row) => row.external_id));
   const fresh = rows.filter((row) => !imported.has(row.externalId));
-  const recorded = fresh.filter((row) => RECORDED.has(row.kind) || row.cents === 0);
-  const money = fresh.filter((row) => !recorded.includes(row));
+  const movesNothing = (row: FileRow) => RECORDED.has(row.kind) || row.cents === 0;
+  const recorded = fresh.filter(movesNothing);
+  const money = fresh.filter((row) => !movesNothing(row));
 
   const days = rows.map((row) => row.date).sort();
   const [first, last] = [addDays(present(days[0], 'a first day'), -DAYS_BEFORE), addDays(present(days.at(-1), 'a last day'), DAYS_AFTER)];
-  const own = await activityIn(accounts, await dividendsIn(accounts, await payingSecurities()));
   const bank = own.filter(
     (row) => row.date >= first && row.date <= last && row.cents !== 0 && !row.details.some((detail) => detail.imported) && row.type !== transactionType.enum['starting balance'] && row.type !== transactionType.enum['balance adjustment']
   );
   const matched = matchRows(bank, money);
-  const matchOf = new Map([...matched].flatMap(([id, some]) => some.map((row) => [row.at, id] as const)));
-  const added = money.filter((row) => !matchOf.has(row.at));
-  const bankById = new Map(bank.map((row) => [row.id, row]));
+  const matchOf = new Map(bank.flatMap((row) => (matched.get(row.id) ?? []).map((one) => [one, row] as const)));
+  const added = money.filter((row) => !matchOf.has(row));
 
   if (!body.dry_run) {
     await write(account.id, { recorded, matched, added, keepBalance: body.keep_balance }, userId);
@@ -158,9 +157,9 @@ export async function importActivity(body: ActivityImportBody, userId: number): 
   const addedCents = added.reduce((sum, row) => sum + row.cents, 0);
   const shown = (row: FoundActivity) => ({ uuid: row.uuid, date: row.date, amount: centsToNumber(row.cents), description: row.text });
   const results = rows.map((row): ActivityImportResult['rows'][number] => {
-    const match = bankById.get(matchOf.get(row.at) ?? NaN);
+    const match = matchOf.get(row);
     if (match) return { result: 'matched', transaction: shown(match) };
-    return { result: imported.has(row.externalId) ? 'skipped' : recorded.includes(row) ? 'recorded' : 'added', transaction: null };
+    return { result: imported.has(row.externalId) ? 'skipped' : movesNothing(row) ? 'recorded' : 'added', transaction: null };
   });
   return {
     dry_run: body.dry_run,
@@ -195,8 +194,10 @@ async function write(accountId: number, { recorded, matched, added, keepBalance 
     amount: cents === null ? null : centsToAmount(cents),
     external_id: row.externalId,
     user_id: userId,
+    record_date: transactionId === null ? row.date : null,
+    record_kind: transactionId === null ? row.kind : null,
   });
-  const details: (ReturnType<typeof detail> & { record_date: string | null; record_kind: string | null })[] = recorded.map((row) => ({ ...detail(row, null, row.cents), record_date: row.date, record_kind: row.kind }));
+  const details = recorded.map((row) => detail(row, null, row.cents));
   const kinds: { transaction_id: number; kind: string; user_id: number }[] = [];
 
   const matchedIds = [...matched.keys()];
@@ -206,7 +207,7 @@ async function write(accountId: number, { recorded, matched, added, keepBalance 
     await db.deleteFrom('investment_activity_details').where('transaction_id', 'in', matchedIds).execute();
   }
   for (const [id, rows] of matched) {
-    details.push(...rows.map((row) => ({ ...detail(row, id, row.cents), record_date: null, record_kind: null })));
+    details.push(...rows.map((row) => detail(row, id, row.cents)));
     kinds.push({ transaction_id: id, kind: present(rows[0], 'a row for each match').kind, user_id: userId });
   }
 
@@ -220,7 +221,7 @@ async function write(accountId: number, { recorded, matched, added, keepBalance 
       .execute();
     for (const [at, row] of added.entries()) {
       const { id } = present(inserted[at], 'a row for each insert');
-      details.push({ ...detail(row, id, null), record_date: null, record_kind: null });
+      details.push(detail(row, id, null));
       kinds.push({ transaction_id: id, kind: row.kind, user_id: userId });
     }
     if (keepBalance) {
@@ -228,9 +229,10 @@ async function write(accountId: number, { recorded, matched, added, keepBalance 
       for (const row of added) byDay.set(row.date, [...(byDay.get(row.date) ?? []), row]);
       const offsets = [...byDay].map(([date, rows]) => ({ date, cents: 0 - rows.reduce((sum, row) => sum + row.cents, 0), id: hash(rows.map((row) => row.externalId)) })).filter((offset) => offset.cents !== 0);
       if (offsets.length > 0) {
+        const merchantId = await balanceAdjustmentMerchantId();
         await db
           .insertInto('transactions')
-          .values(offsets.map(({ date, cents, id }) => ({ ...base, amount: centsToAmount(cents), type: transactionType.enum['balance adjustment'], transaction_date: date, description: 'Keeps the balance: imported activity already in it', external_transaction_id: `${ACTIVITY_OFFSET_PREFIX}${id}` })))
+          .values(offsets.map(({ date, cents, id }) => ({ ...base, merchant_id: merchantId, amount: centsToAmount(cents), type: transactionType.enum['balance adjustment'], transaction_date: date, description: 'Keeps the balance: imported activity already in it', external_transaction_id: `${ACTIVITY_OFFSET_PREFIX}${id}` })))
           .execute();
       }
     }

@@ -11,7 +11,8 @@ import { dayText, nullableResponseAmount, nullableResponseDecimal, responseAmoun
 export const activityKind = z.enum(ACTIVITY_KINDS);
 export const activitySource = z.enum(ACTIVITY_SOURCES);
 export const activityGroup = z.enum(ACTIVITY_GROUPS);
-const choosableKind = activityKind.refine((kind) => CHOOSABLE_ACTIVITY_KINDS.includes(kind), { message: `${ACTIVITY_KIND_INFO.realized_gain.label} is worked out from the shares sold, so it can’t be chosen.` });
+/** A kind a person can give a transaction, or put a type of their own under. */
+export const choosableKind = activityKind.refine((kind) => CHOOSABLE_ACTIVITY_KINDS.includes(kind), { message: `${ACTIVITY_KIND_INFO.realized_gain.label} is worked out from the shares sold, so it can’t be chosen.` });
 
 /** Who says so: a person of this row, a person of every row with its wording, or Nuggets. */
 export const ACTIVITY_SET_BY = ['person', 'wording', 'found'] as const;
@@ -116,6 +117,8 @@ export const activityReportSchema = z.object({
       group: activityGroup.nullable(),
       source: activitySource.nullable(),
       count: z.number().int(),
+      /** How many of them are transactions; the others are records that moved no money, or fees recorded by hand. */
+      transactions: z.number().int(),
       amount: responseAmount,
       /** How many of them go the other way than their type does. */
       sign_unusual: z.number().int(),

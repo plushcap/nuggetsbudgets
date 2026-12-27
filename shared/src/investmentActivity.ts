@@ -89,8 +89,9 @@ export const activityGroupOf = (kind: ActivityKind): ActivityGroup => ACTIVITY_K
 /** The kinds a person can give a transaction: a realized gain is worked out from the shares sold, never typed. */
 export const CHOOSABLE_ACTIVITY_KINDS: readonly ActivityKind[] = ACTIVITY_KINDS.filter((kind) => kind !== 'realized_gain');
 
-const FEE_KINDS: ReadonlySet<ActivityKind> = new Set(['fee', 'advisory_fee', 'trading_fee', 'plan_fee', 'regulatory_fee']);
-export const isFeeKind = (kind: ActivityKind | null): boolean => kind !== null && FEE_KINDS.has(kind);
+const FEE_KINDS = ['fee', 'advisory_fee', 'trading_fee', 'plan_fee', 'regulatory_fee'] as const satisfies readonly ActivityKind[];
+export type FeeKind = (typeof FEE_KINDS)[number];
+export const isFeeKind = (kind: ActivityKind | null): kind is FeeKind => (FEE_KINDS as readonly (ActivityKind | null)[]).includes(kind);
 
 /** Which pot of a retirement account a row belongs to (investment_activity_details.source). */
 export const ACTIVITY_SOURCES = [
@@ -139,8 +140,8 @@ export interface ActivityCandidate {
   cents: number;
   /** transactions.type. */
   type: string;
-  /** What the dividends found of it (dividends.ts): paid, bought with one, or perhaps one. */
-  dividend: 'dividend' | 'reinvestment' | 'possible' | null;
+  /** What the dividends found of it (dividends.ts, the one rule for what a dividend is): paid, bought with one, or neither. */
+  dividend: 'dividend' | 'reinvestment' | null;
   /** For one side of a linked pair: whether the other side is in an investment account; null for no pair. */
   pairedWithInvestment: boolean | null;
 }
@@ -160,7 +161,6 @@ const WORDINGS: readonly (readonly [RegExp, ActivityKind])[] = [
   [/\bcontributions?\b|\b(?:employer|company)\s+match\b/i, 'contribution'],
   [/\bwithdrawals?\b|\bdistributions?\b|\brmd\b/i, 'withdrawal'],
   [/\breinvest\w*/i, 'dividend_reinvestment'],
-  [/\bdividends?\s+(?:received|paid|payment|payout)\b|^\W*dividends?\W*$/i, 'dividend'],
   [/\binterest\b(?!\W+rate)/i, 'interest'],
   [/\b(?:you\s+)?sold\b|\bsell\b|\bsale\b|\bredemption\b|\bredeemed\b/i, 'sale'],
   [/\b(?:you\s+)?bought\b|\bbuy\b|\bpurchased?\b/i, 'purchase'],
@@ -179,8 +179,7 @@ export function suggestActivity({ text, cents, type, dividend, pairedWithInvestm
   if (dividend === 'reinvestment') return 'dividend_reinvestment';
   const found = WORDINGS.find(([words]) => words.test(text))?.[1] ?? null;
   // Money in called a reinvestment is the dividend it was, or one taken back: a person is asked.
-  if ((found === 'dividend_reinvestment' && cents > 0) || (found === 'dividend' && cents < 0)) return null;
-  return found;
+  return found === 'dividend_reinvestment' && cents > 0 ? null : found;
 }
 
 /**

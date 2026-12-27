@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ACTIVITY_IMPORT_MAX_ROWS, ACTIVITY_KINDS, ACTIVITY_SOURCES, CHOOSABLE_ACTIVITY_KINDS, calendarDay, investmentRangeQuery, queryString } from '@nuggets/shared';
+import { ACTIVITY_IMPORT_MAX_ROWS, ACTIVITY_KINDS, ACTIVITY_SOURCES, activityTypeCreateSchema, calendarDay, choosableKind, investmentRangeQuery, queryString } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { decimalArg } from '../schemas.js';
 import { defineTools, definedFields } from './helpers.js';
@@ -7,7 +7,7 @@ import { defineTools, definedFields } from './helpers.js';
 /** Investment activity: what each transaction of an investment account is, the household's names for the types, the report and the import of an account's history. */
 
 const uuid = z.string().uuid();
-const choosable = z.enum(ACTIVITY_KINDS).refine((kind) => CHOOSABLE_ACTIVITY_KINDS.includes(kind), { message: 'realized_gain is worked out from the shares sold, so it can’t be chosen.' });
+const typeName = activityTypeCreateSchema.shape.name;
 
 /** A provider's file names the investments, and a bank may have named the account. */
 const ACTIVITY_UNTRUSTED_FIELDS = ['description', 'investment', 'account_name'] as const;
@@ -33,7 +33,7 @@ export const INVESTMENT_ACTIVITY_TOOLS = defineTools({ untrustedFields: ACTIVITY
     name: 'rename_activity_kind',
     title: 'Rename a built-in activity type',
     description: 'Give a built-in activity type the household’s own name everywhere, or its first name again with null. What it counts as doesn’t change. Refused 409 ACTIVITY_NAME_TAKEN for a name another has. ' + TYPES,
-    inputSchema: { kind: z.enum(ACTIVITY_KINDS), name: z.string().trim().min(1).max(60).nullable().describe('null: its own name again.') },
+    inputSchema: { kind: z.enum(ACTIVITY_KINDS), name: typeName.nullable().describe('null: its own name again.') },
     destructive: true,
     level: 3,
     routes: ['PUT /api/activity-types/kinds'],
@@ -44,7 +44,7 @@ export const INVESTMENT_ACTIVITY_TOOLS = defineTools({ untrustedFields: ACTIVITY
     name: 'create_activity_type',
     title: 'Add an activity type',
     description: 'Add a type of the household’s own under a built-in kind, which it counts as for good. Only when the user asks for one: most rows need only the built-in kinds. ' + TYPES,
-    inputSchema: { kind: choosable.describe('The built-in kind it counts as. It can’t be changed later.'), name: z.string().trim().min(1).max(60) },
+    inputSchema: { kind: choosableKind.describe('The built-in kind it counts as. It can’t be changed later.'), name: typeName },
     destructive: false,
     level: 3,
     routes: ['POST /api/activity-types'],
@@ -55,7 +55,7 @@ export const INVESTMENT_ACTIVITY_TOOLS = defineTools({ untrustedFields: ACTIVITY
     name: 'rename_activity_type',
     title: 'Rename an activity type',
     description: 'Rename one of the household’s own activity types. ' + TYPES,
-    inputSchema: { uuid, name: z.string().trim().min(1).max(60) },
+    inputSchema: { uuid, name: typeName },
     destructive: true,
     level: 3,
     routes: ['PUT /api/activity-types/:uuid'],
@@ -82,7 +82,7 @@ export const INVESTMENT_ACTIVITY_TOOLS = defineTools({ untrustedFields: ACTIVITY
       'Refused 409 ACTIVITY_NOT_TAKEN outside an investment account or on a split; 409 ACTIVITY_SOURCE_NOT_TAKEN for a source outside a retirement account; 409 ACTIVITY_HAS_DETAILS for a source or amount on a row that adds up several of an imported file’s; 409 ACTIVITY_WORDING_EMPTY for sameWording where the bank’s text has no words.',
     inputSchema: {
       uuid,
-      kind: choosable.nullable().describe('null takes back the answer a person gave.'),
+      kind: choosableKind.nullable().describe('null takes back the answer a person gave.'),
       typeUuid: uuid.nullable().optional().describe('One of the household’s own types under this kind (list_activity_types).'),
       source: z.enum(ACTIVITY_SOURCES).nullable().optional().describe('Which pot of a retirement account it belongs to. Left out, it stays as it is.'),
       amount: decimalArg().nullable().optional().describe('What the reports count in place of the transaction’s amount, when the bank’s sign or amount is wrong; the transaction and the balance stay. null counts its own again.'),

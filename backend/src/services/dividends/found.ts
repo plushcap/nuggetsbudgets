@@ -1,5 +1,5 @@
 import { sql, type RawBuilder } from 'kysely';
-import { accountGroup, accountType, activityKind, findDividends, isTaxAdvantaged, securityType, taxType, type DividendMatches, type DividendSecurity } from '@nuggets/shared';
+import { accountGroup, accountType, activityKind, findDividends, hasActivitySources, isTaxAdvantaged, securityType, taxType, type DividendMatches, type DividendSecurity } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { numericToCents } from '../../utils/money.js';
 import { daysBetween } from '../../utils/calendarDate.js';
@@ -30,6 +30,8 @@ export interface DividendAccount {
   uuid: string;
   name: string;
   taxable: boolean;
+  /** Whether its rows have a source (pre-tax, Roth, …): a retirement account's do. */
+  takesSource: boolean;
 }
 
 export interface PayingSecurity extends DividendSecurity {
@@ -43,11 +45,18 @@ export interface PayingSecurity extends DividendSecurity {
 export interface AccountDividends extends DividendMatches {
   account: DividendAccount;
   transactions: Map<number, DividendTransaction>;
-  /** The payments that are dividends but for a tax type of Not for taxes: they still are, of the account's activity. */
-  untaxed: number[];
+  /** What was found for the account's activity: a tax type says how a payment is taxed, not what it is. */
+  whateverTaxed(): DividendMatches;
 }
 
 const FUND_TYPES: ReadonlySet<string> = new Set([securityType.enum.etf, securityType.enum.mutual_fund, securityType.enum.money_market]);
+
+/** Whether the account `a` is an investment one: by its type or group, or a dividend entered by hand. */
+export const isInvestmentAccount = (a: string): RawBuilder<boolean> => {
+  const column = (name: string) => sql.ref(`${a}.${name}`);
+  return sql<boolean>`(${column('account_type')} = ${sql.lit(accountType.enum.investment)} OR ${column('account_group')} = ${sql.lit(accountGroup.enum.investments)}
+    OR ${column('id')} IN (SELECT account_id FROM dividend_records))`;
+};
 
 /** The accounts that may be paid dividends, or those of `ids`: the investment ones, and any with a dividend entered by hand. */
 export async function investmentAccounts(ids?: readonly number[]): Promise<DividendAccount[]> {
@@ -55,18 +64,12 @@ export async function investmentAccounts(ids?: readonly number[]): Promise<Divid
   const rows = await getDb()
     .selectFrom('accounts')
     .select(['id', 'uuid', 'name', 'type', 'account_type', 'subtype', 'tax_treatment'])
-    .where((eb) =>
-      eb.or([
-        eb('account_type', '=', accountType.enum.investment),
-        eb('account_group', '=', accountGroup.enum.investments),
-        eb('id', 'in', eb.selectFrom('dividend_records').select('account_id')),
-      ])
-    )
+    .where(isInvestmentAccount('accounts'))
     .$if(ids !== undefined, (query) => query.where('id', 'in', [...(ids ?? [])]))
     .orderBy('name')
     .orderBy('id')
     .execute();
-  return rows.map((row) => ({ id: row.id, uuid: row.uuid, name: row.name, taxable: !isTaxAdvantaged(row) }));
+  return rows.map((row) => ({ id: row.id, uuid: row.uuid, name: row.name, taxable: !isTaxAdvantaged(row), takesSource: hasActivitySources(row) }));
 }
 
 /** The securities, by id. */
@@ -125,10 +128,14 @@ export async function dividendsIn(accounts: readonly DividendAccount[], securiti
 
   const transactionsOf = new Map(ids.map((id) => [id, new Map<number, DividendTransaction>()]));
   const wordings = await activityWordings(ids);
+  const isDividend = (kind: string | null) => (kind === null ? null : kind === activityKind.enum.dividend);
+  /** What a person says of the payments they gave another tax type: their activity type. */
+  const otherwiseTaxed = new Map<number, boolean | null>();
   for (const { tax_type, activity_kind, amount, ...row } of rows) {
     const cents = numericToCents(amount);
     const kind = activity_kind ?? wordings.of(row.account_id, row.text, cents)?.kind ?? null;
-    const choice = tax_type !== null ? tax_type === taxType.enum.dividend : kind === null ? null : kind === activityKind.enum.dividend;
+    const choice = tax_type === null ? isDividend(kind) : tax_type === taxType.enum.dividend;
+    if (tax_type !== null && !choice) otherwiseTaxed.set(row.id, isDividend(kind));
     transactionsOf.get(row.account_id)?.set(row.id, { ...row, cents, choice, taxType: tax_type });
   }
   return accounts.map((account) => {
@@ -138,14 +145,14 @@ export async function dividendsIn(accounts: readonly DividendAccount[], securiti
     const accountSecurities = [...securities.values()].filter((security) => inAccount.has(security.id));
     const names = new Map(own.map((name) => [name.name_key, name.security_id]));
     const all = [...transactions.values()];
-    const refused = new Set(all.filter((one) => one.taxType === taxType.enum.none && one.choice === false).map((one) => one.id));
-    const untaxed =
-      refused.size === 0
-        ? []
-        : findDividends(all.map((one) => (refused.has(one.id) ? { ...one, choice: null } : one)), accountSecurities, names)
-            .dividends.map((one) => one.transactionId)
-            .filter((id) => refused.has(id));
-    return { account, transactions, untaxed, ...findDividends(all, accountSecurities, names) };
+    const matches = findDividends(all, accountSecurities, names);
+    return {
+      account,
+      transactions,
+      ...matches,
+      whateverTaxed: () =>
+        all.some((one) => otherwiseTaxed.has(one.id)) ? findDividends(all.map((one) => ({ ...one, choice: otherwiseTaxed.get(one.id) ?? (otherwiseTaxed.has(one.id) ? null : one.choice) })), accountSecurities, names) : matches,
+    };
   });
 }
 

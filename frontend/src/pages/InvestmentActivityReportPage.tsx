@@ -1,8 +1,8 @@
 import React from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Button, Flex, Link as TextLink, SegmentedControl, Select, Table, Text } from '@radix-ui/themes';
 import { Upload } from 'lucide-react';
-import { ACTIVITY_GROUPS, ACTIVITY_GROUP_LABELS, ACTIVITY_SOURCE_INFO, activityKind, amountCents, centsAmount, counted, type ActivityGroup, type ActivityReportRow } from '@nuggets/shared';
+import { ACTIVITY_GROUPS, ACTIVITY_GROUP_LABELS, ACTIVITY_SOURCE_INFO, amountCents, centsAmount, counted, type ActivityGroup, type ActivityReportRow } from '@nuggets/shared';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -17,6 +17,8 @@ import { eyebrowText } from '../components/Eyebrow';
 import { Money } from '../components/LedgerMoneyFormat';
 import { sharesText } from '../components/investments/LotsTable';
 import { useAccountsQuery, useActivityReportQuery } from '../hooks/queries';
+import { useUrlParams } from '../hooks/useUrlParams';
+import { sumCents } from '../utils/currency';
 import { EMPTY_LIST } from '../utils/emptyList';
 import { oneOf } from '../utils/vocabularyOptions';
 
@@ -33,6 +35,9 @@ const GROUP_NOTES: Record<ActivityGroup, string> = {
   costs: 'Fees and tax taken in the accounts',
   internal: 'Moves inside or between your accounts, and adjustments',
 };
+
+/** The groups each year's totals are shown of. */
+const TOTALED = ['money_in', 'earnings', 'costs', 'money_out'] as const satisfies readonly ActivityGroup[];
 
 interface Line {
   key: string;
@@ -58,8 +63,9 @@ function linesOf(rows: readonly ActivityReportRow[], by: Breakdown): Line[] {
       detail: detail === name ? null : detail,
       count: 0,
       cents: 0,
-      filter: row.kind === activityKind.enum.realized_gain ? null : (row.type_uuid ?? row.kind ?? 'none'),
+      filter: null,
     };
+    if (row.transactions > 0) line.filter = row.type_uuid ?? row.kind ?? 'none';
     line.count += row.count;
     line.cents += amountCents(row.amount);
     lines.set(key, line);
@@ -67,7 +73,7 @@ function linesOf(rows: readonly ActivityReportRow[], by: Breakdown): Line[] {
   return [...lines.values()].sort((a, b) => Math.abs(b.cents) - Math.abs(a.cents) || a.name.localeCompare(b.name));
 }
 
-const totalOf = (rows: readonly ActivityReportRow[], group: ActivityGroup) => centsAmount(rows.reduce((sum, row) => sum + (row.group === group ? amountCents(row.amount) : 0), 0));
+const totalOf = (rows: readonly ActivityReportRow[], group: ActivityGroup) => centsAmount(sumCents(rows.filter((row) => row.group === group).map((row) => row.amount)));
 
 /**
  * What went into, came out of and was earned or charged in the investment accounts, by activity
@@ -75,7 +81,7 @@ const totalOf = (rows: readonly ActivityReportRow[], group: ActivityGroup) => ce
  * breakdown are in the address.
  */
 const InvestmentActivityReportPage: React.FC = () => {
-  const [params, setParams] = useSearchParams();
+  const { params, set } = useUrlParams({ replace: true });
   const { data, isLoading, isError, error, refetch, isFetching } = useActivityReportQuery();
   // Hidden accounts too: their transactions are in the report all the same.
   const { data: accounts = EMPTY_LIST } = useAccountsQuery(true);
@@ -86,12 +92,7 @@ const InvestmentActivityReportPage: React.FC = () => {
   const year = oneOf(years, params.get('year')) ?? ALL;
   const account = oneOf([...accountNames.keys()], params.get('account')) ?? ALL;
   const by = oneOf(BREAKDOWNS, params.get('by')) ?? 'type';
-  const choose = (name: string, value: string, plain: string) => {
-    const next = new URLSearchParams(params);
-    if (value === plain) next.delete(name);
-    else next.set(name, value);
-    setParams(next, { replace: true });
-  };
+  const choose = (name: string, value: string, plain: string) => set({ [name]: value === plain ? null : value });
 
   const inAccount = every.filter((row) => account === ALL || row.account_uuid === account);
   const rows = inAccount.filter((row) => year === ALL || String(row.year) === year);
@@ -242,7 +243,7 @@ const InvestmentActivityReportPage: React.FC = () => {
                 <Table.Header>
                   <Table.Row>
                     <Table.ColumnHeaderCell>Year</Table.ColumnHeaderCell>
-                    {(['money_in', 'earnings', 'costs', 'money_out'] as const).map((group) => (
+                    {TOTALED.map((group) => (
                       <MoneyHeaderCell key={group}>{ACTIVITY_GROUP_LABELS[group]}</MoneyHeaderCell>
                     ))}
                   </Table.Row>
@@ -253,7 +254,7 @@ const InvestmentActivityReportPage: React.FC = () => {
                     return (
                       <TableRow key={one} align="center">
                         <Table.RowHeaderCell>{one}</Table.RowHeaderCell>
-                        {(['money_in', 'earnings', 'costs', 'money_out'] as const).map((group) => (
+                        {TOTALED.map((group) => (
                           <MoneyCell key={group}>
                             <Money amount={totalOf(ofYear, group)} />
                           </MoneyCell>

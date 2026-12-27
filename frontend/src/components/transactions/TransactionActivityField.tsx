@@ -8,6 +8,7 @@ import {
   ACTIVITY_SOURCE_INFO,
   activitySource,
   amountCents,
+  centsAmount,
   counted,
   type ActivityKind,
   type ActivityTypes,
@@ -16,6 +17,7 @@ import {
 } from '@nuggets/shared';
 import { useActivityTypesQuery, useSetTransactionActivityMutation } from '../../hooks/queries';
 import { logger } from '../../utils/logger';
+import { sharesText } from '../investments/LotsTable';
 import { KeyValueRow } from '../KeyValueList';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import Notice from '../Notice';
@@ -68,7 +70,7 @@ export const ActivityFact: React.FC<{ transaction: WithActivity }> = ({ transact
   if (!activity) return null;
   const parts = activity.details.length > 1 ? `${activity.details.length} parts: ${activity.details.map((detail) => [detail.source ? ACTIVITY_SOURCE_INFO[detail.source].label : 'No source', ledgerMoney(detail.amount)].join(' ')).join(', ')}` : null;
   const detail = activity.details.length === 1 ? activity.details[0] : undefined;
-  const shares = detail?.shares ? `${detail.shares} shares${detail.investment ? ` of ${detail.investment}` : ''}` : (detail?.investment ?? null);
+  const shares = detail?.shares ? `${sharesText(Number(detail.shares))} shares${detail.investment ? ` of ${detail.investment}` : ''}` : (detail?.investment ?? null);
   const note = parts ?? shares;
   return <KeyValueRow label="Activity type" value={activityShort(activity) ?? 'Not set'} {...(note ? { valueNote: note } : {})} />;
 };
@@ -191,8 +193,8 @@ const ActivityPicker: React.FC<FieldProps & { activity: TransactionActivity }> =
               tone="warn"
               actions={
                 parts <= 1 ? (
-                  <Button size="1" variant="soft" disabled={setActivity.isPending} onClick={() => void save({ ...same, amount: -bankCents / 100 }, 'The reports count it the other way')}>
-                    Count it as {ledgerMoney(-bankCents / 100)}
+                  <Button size="1" variant="soft" disabled={setActivity.isPending} onClick={() => void save({ ...same, amount: centsAmount(-bankCents) }, 'The reports count it the other way')}>
+                    Count it as {ledgerMoney(centsAmount(-bankCents))}
                   </Button>
                 ) : undefined
               }
