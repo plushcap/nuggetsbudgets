@@ -44,10 +44,12 @@ The window and "Upload log.txt" say what came of each new or changed file:
                    wasn't uploaded. To upload it as well, give it another name.
    Deleted         it was in Nuggets, and was deleted there. It isn't uploaded again, even if you
                    change it. "Send deleted files again" asks which to upload after all.
-   Refused         Nuggets won't take it: it isn't a PDF, Word, Excel, JPG or PNG file, or is
-                   larger than 5 MB. It is tried again only once the file changes.
-   Left            it couldn't be sent now (Nuggets was down, the file was open, or no account has
-                   that folder's name). Every run tries it again; the schedule does once an hour.
+   Refused         Nuggets won't take it: it isn't a PDF, Word, Excel, JPG or PNG file, its
+                   contents aren't what its name says (a web page saved as .xls), or it is larger
+                   than 5 MB. It is tried again only once the file changes.
+   Left            it couldn't be sent now: Nuggets was down, the file was open, no account has
+                   that folder's name, or the folder is more than 5 deep.
+                   Every run tries it again; the schedule does once an hour.
 A file that hasn't changed since the last run is skipped without asking Nuggets about it.
 Nuggets stores a picture smaller than it was, so for a picture that the script didn't send, "Already
 there" goes by the name alone, and says so.
@@ -55,6 +57,7 @@ there" goes by the name alone, and says so.
 Left alone:
    - a folder beside Script whose name isn't one of Nuggets' folders, and all that is in it
    - a file straight in Nuggets Uploads that isn't a PDF, Word, Excel, JPG or PNG file
+   - hidden files
    - files a browser is still downloading (.crdownload, .part, .tmp), until they are finished
    - folders named Uploaded, Already in Nuggets and Failed. The first version of this script moved
      files there. To file one again, move it back to its folder: one that is in Nuggets is
@@ -69,9 +72,11 @@ Settings
    - Approved account folders: folders in Accounts that match no account in Nuggets. Files in one
      you name there are uploaded to a folder of that name, linked to no account.
    - Ignored folders: not made here, and nothing in them is uploaded. It starts with Taxes\1099s,
-     Taxes\W2s and Taxes\Tax Returns.
+     Taxes\W2s and Taxes\Tax Returns. Write them that way, from the top.
    - Make account folders: yes also makes a folder here for each open account that has none in
      Nuggets yet.
+If a line can't be followed, or an ignored folder is neither here nor in Nuggets, nothing is
+uploaded until you put it right.
 
 
 The token
