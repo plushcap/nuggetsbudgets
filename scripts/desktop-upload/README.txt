@@ -32,6 +32,9 @@ Each file then leaves the Inbox:
 A file that couldn't be sent this time (Nuggets was down, or the file was still open) stays in
 the Inbox for the next run. Nothing is deleted, so empty those folders when you like.
 
+"The same file" is one this script sent before, or a PDF, .docx or .xlsx of the same name and
+size in that folder. A picture, .doc or .xls you added on the website is sent once more.
+
 Nuggets takes PDF, Word, Excel, JPG and PNG files of up to 5 MB.
 
 

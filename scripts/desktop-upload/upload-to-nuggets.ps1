@@ -58,7 +58,9 @@ function Get-Kind($ErrorRecord) { [string]$ErrorRecord.Exception.Data['Kind'] }
 # --- Text, files --------------------------------------------------------------
 
 function Write-Log([string]$Text) {
-    [IO.File]::AppendAllText($LogFile, ('{0:yyyy-MM-dd HH:mm:ss}  {1}{2}' -f (Get-Date), $Text, [Environment]::NewLine), $Utf8)
+    $line = '{0:yyyy-MM-dd HH:mm:ss}  {1}{2}' -f (Get-Date), $Text, [Environment]::NewLine
+    # The log open in another program doesn't stop the uploads.
+    try { [IO.File]::AppendAllText($LogFile, $line, $Utf8) } catch { Write-Verbose $_.Exception.Message }
 }
 
 function Write-Result([string]$What, [string]$Path, [string]$Note, [ConsoleColor]$Colour) {
@@ -247,6 +249,8 @@ function Invoke-Api([string]$Method, [string]$Path, [string]$Json) {
             if ((Get-Field $body 'code') -eq 'TOKEN_LEVEL_TOO_LOW') { Stop-As SignIn "The token's access level is too low. Set it to level 2 in Nuggets (Settings > MCP Access)." }
             Stop-As SignIn "Nuggets refused the token: $reason"
         }
+        # Before the check for an answer that isn't Nuggets': a proxy in front of it may refuse the size itself.
+        if ($status -eq 413) { Stop-As Refused 'Nuggets, or a proxy in front of it, says it is too large' }
         if ($status -eq 429 -or $status -in 502, 503, 504) { Stop-As Unreachable "Nuggets can't answer now: $reason" }
         if ($status -ge 500) { Stop-As Later $reason }
         if ($null -eq $body) { Stop-As SignIn "Something else than Nuggets answers at $($script:Api.BaseAddress) (status $status)." }
@@ -261,9 +265,11 @@ function Get-Field($Object, [string]$Name) {
     if ($field) { $field.Value }
 }
 
-# A call that is refused (4xx) refuses the file.
+# A call that is refused (4xx) refuses the file; but a folder or a record that went or changed
+# since the library was read (404, 409) only makes it wait, and the library is read again.
 function Get-Answer([string]$Method, [string]$Path, [string]$Json) {
     $answer = Invoke-Api $Method $Path $Json
+    if ($answer.Status -in 404, 409) { $script:Library = $null; Stop-As Later $answer.Reason }
     if ($answer.Status -ge 400) { Stop-As Refused $answer.Reason }
     $answer.Body
 }
@@ -292,7 +298,7 @@ function Get-Library {
     if ($script:Library) { return $script:Library }
     $folders = New-Object Collections.ArrayList
     foreach ($folder in (Get-Answer GET '/api/documents/folders').folders) { [void]$folders.Add($folder) }
-    $library = @{ Folders = $folders; Accounts = @((Get-Answer GET '/api/accounts?include_hidden=true&exclude_balance=true').accounts); AccountOf = @{}; Documents = @{} }
+    $library = @{ Folders = $folders; Accounts = @((Get-Answer GET '/api/accounts?include_hidden=true&exclude_closed=false').accounts); AccountOf = @{}; Documents = @{} }
     $library.AccountsFolder = Get-Field ($folders | Where-Object { $_.default_key -eq 'accounts' } | Select-Object -First 1) 'uuid'
     $script:Library = $library
     if ($library.AccountsFolder) { Find-AccountFolders $library }
@@ -302,7 +308,7 @@ function Get-Library {
 # The name Nuggets gives an account's own folder (recordFolders.ts): a folder of that name is
 # taken as the account's by its next upload in Nuggets too.
 function Get-AccountFolderName($Account) {
-    $number = ([string](Get-Field $Account 'account_number')) -replace '\s', ''
+    $number = ([string](Get-Field $Account 'account_number')) -replace '[\s\u200B-\u200D\u2060\uFEFF-]+', ''
     if (-not $number) { return $Account.name }
     $tail = $number.Substring([Math]::Max(0, $number.Length - 4))
     if ($tail.Length -eq 4 -and $Account.name.TrimEnd() -match "(^|[^\p{L}\p{N}])$([regex]::Escape($tail))\)?$") { return $Account.name }
@@ -437,13 +443,16 @@ function Read-File($File) {
 }
 
 # The document this file is already, or null: one sent before that Nuggets still has, else one of
-# the same name and size in the folder it goes in (added on the website).
+# the same name and size in the folder it goes in (added on the website). The second only for the
+# kinds whose size says something: an older Word or Excel file's is rounded up, so an edited one
+# often keeps it, and Nuggets stores a picture smaller than it was sent (its metadata goes).
 function Find-Document($File, [string]$Hash, $Sent, $Place) {
     if ($Sent.ContainsKey($Hash)) {
         $answer = Invoke-Api GET "/api/documents/$($Sent[$Hash])"
         if ($answer.Status -lt 400) { return $answer.Body }
         if ($answer.Status -ne 404) { Stop-As Later $answer.Reason }
     }
+    if ($File.Extension -notin '.pdf', '.docx', '.xlsx') { return $null }
     $key = Get-Field $Place.Folder 'uuid'
     if (-not $key) { $key = 'none' }
     $library = Get-Library
@@ -511,6 +520,13 @@ function Send-Inbox {
             if ($kind -eq 'Refused') { $result = @{ To = $Failed; What = 'Failed'; Note = $why; Colour = 'Red' } }
             elseif ($kind -eq 'Later') { $result = @{ To = $null; What = 'Left'; Note = "$why; it stays in the Inbox"; Colour = 'Yellow' } }
             else { throw }
+        }
+        if ($result.To -eq $Uploaded -or $result.To -eq $Already) {
+            # Saved again since it was read (a run may wait minutes on the rate limit): the new version is still to send.
+            $now = New-Object IO.FileInfo($file.FullName)
+            if ($now.Exists -and ($now.Length -ne $file.Length -or $now.LastWriteTimeUtc -ne $file.LastWriteTimeUtc)) {
+                $result = @{ To = $null; What = 'Left'; Note = 'it changed while it was sent; the new version goes next time'; Colour = 'Yellow' }
+            }
         }
         if ($result.To) {
             try { Move-Out $file $result.To $subfolder }

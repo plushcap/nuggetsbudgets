@@ -112,6 +112,13 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **Upload files from a Windows computer's folder.** `scripts/desktop-upload/` is a folder to copy
+  to a Windows computer: put files in its Inbox, in the folder or the account they belong to, and
+  double-click "Upload to Nuggets". Each file goes into that folder of the Documents library, an
+  account's linked to the account, and the window says which were uploaded, were there already, or
+  failed and why. It signs in with an MCP token of access level 2, which it asks for once and
+  keeps encrypted for that Windows sign-in. It can also run by itself every 15 minutes; that is
+  off until you turn it on. Its README has the steps.
 - **Agent Chat takes the place of Agent Activity.** Your agents and the people in a ledger write
   to each other in conversations with replies and emoji reactions, on one page: the list beside
   the conversation that is open. An agent says what it did or asks what it needs with the
