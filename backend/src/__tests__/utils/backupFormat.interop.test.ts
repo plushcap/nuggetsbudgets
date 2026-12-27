@@ -27,20 +27,24 @@ function ageTool(name: 'age' | 'age-keygen'): string {
   return process.env.AGE_BIN ? path.join(process.env.AGE_BIN, name) : name;
 }
 
-const ageVersion = (() => {
+function versionOf(name: 'age' | 'age-keygen'): string | null {
   try {
-    return execFileSync(ageTool('age'), ['--version'], { encoding: 'utf8' }).trim();
+    return execFileSync(ageTool(name), ['--version'], { encoding: 'utf8' }).trim();
   } catch {
     return null;
   }
-})();
-// age 1.3 makes post-quantum keys; 1.1 (Ubuntu 24.04's) neither makes nor opens them.
-const runnable = ageVersion !== null && /^v?1\.([3-9]|\d{2,})\./.test(ageVersion);
-if (!runnable && process.env.CI) {
-  throw new Error(`The age interop test needs age 1.3 or later (found ${ageVersion ?? 'none'}): set AGE_BIN`);
+}
+// age 1.3 makes post-quantum keys; 1.1 (Ubuntu 24.04's) neither makes nor opens them. Both tools
+// are asked: a newer age on PATH beside the system's own age-keygen isn't enough.
+const versions = { age: versionOf('age'), 'age-keygen': versionOf('age-keygen') };
+const runnable = Object.values(versions).every((version) => version !== null && /^v?1\.([3-9]|\d{2,})\./.test(version));
+if (!runnable) {
+  const needs = `The age interop test needs age and age-keygen 1.3 or later (found age ${versions.age ?? 'none'}, age-keygen ${versions['age-keygen'] ?? 'none'}): set AGE_BIN to the directory of a newer release`;
+  if (process.env.CI) throw new Error(needs);
+  process.stderr.write(`${needs}. Skipped.\n`);
 }
 
-describe.skipIf(!runnable)(`backups and the age command line (${ageVersion})`, () => {
+describe.skipIf(!runnable)(`backups and the age command line (${versions.age})`, () => {
   const signer = signerFromSeed(randomBytes(32));
   let dir: string;
   const file = (name: string) => path.join(dir, name);
