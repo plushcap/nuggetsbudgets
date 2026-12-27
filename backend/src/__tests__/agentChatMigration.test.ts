@@ -3,6 +3,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { Pool } from 'pg';
 import { getDirname } from '../utils/esm-compat.js';
+import { rollBackMigration } from '../test/newerMigrations.js';
 import { createTestTenant, type TestTenant } from '../test/testTenant.js';
 
 /**
@@ -35,6 +36,8 @@ describeDb('the Agent Chat migration', () => {
     try {
       await client.query('BEGIN');
       await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [String(tenant.tenantId)]);
+      // Agents' runs, which came later, hang off its tables.
+      await rollBackMigration(client, '20261227183000');
       await client.query(down);
       await client.query(`UPDATE users SET first_name = 'Josh', last_name = 'Kay' WHERE id = $1`, [tenant.userId]);
       const account = await one(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Card', 'checking', 'cash', 'Asset') RETURNING id`);

@@ -15,7 +15,7 @@ import {
 import { getDb } from '../../db/withTenant.js';
 import { present } from '../../utils/present.js';
 import { tenantPeople, canAnswer, listAgents, mayOpenTenant, type ChatCaller } from './AgentService.js';
-import { agentOnly, agentsPaused, noAgent, conversationMovedOn, conversationNotFound, keyReused, messageNotFound, waitingOnPerson } from './ConversationError.js';
+import { agentOnly, agentsPaused, noAgent, conversationMovedOn, conversationNotFound, keyReused, messageNotFound, runReferenceNotFound, waitingOnPerson } from './ConversationError.js';
 import { linkColumn, linkedRecords } from './chatRecords.js';
 import { callersWait, conversationDetail, conversationFields, messagesById, waitsOn } from './conversationRows.js';
 
@@ -25,7 +25,7 @@ import { callersWait, conversationDetail, conversationFields, messagesById, wait
  *   - a name after an `@` waits on that person or agent, and on nobody else;
  *   - an agent's question that names nobody waits on anyone in the ledger;
  *   - a person's message that names nobody goes to the agent who is part of the conversation (the
- *     latest to write or be named), else to the default agent, and in a conversation people keep
+ *     latest to write or be named, else the one whose run it is about), else to the default agent, and in a conversation people keep
  *     among themselves to the others in it. One agent, so two never answer at once, and one that
  *     can answer before one with no working token of level 2 or more;
  *   - a person's reaction to an agent's message goes to that agent.
@@ -111,6 +111,9 @@ async function unnamedTargets(conversationId: number, caller: ChatCaller): Promi
         UNION ALL
         SELECT x.agent_id, m.seq FROM conversation_message_mentions x JOIN conversation_messages m ON m.id = x.message_id
          WHERE m.conversation_id = ${conversationId} AND x.agent_id IS NOT NULL
+        UNION ALL
+        SELECT r.agent_id, 0 FROM conversations c JOIN agent_runs r ON r.id = c.agent_run_id
+         WHERE c.id = ${conversationId} AND r.agent_id IS NOT NULL AND NOT ${amongPeople}::boolean
       ) took GROUP BY agent_id
     )
     SELECT a.id FROM agents a
@@ -224,15 +227,17 @@ async function postedWith(caller: ChatCaller, key: string | undefined): Promise<
 
 /** Start a conversation. An agent's same `idempotency_key` again answers the one it started. */
 export async function startConversation(input: ConversationCreateInput, caller: ChatCaller): Promise<ConversationDetail> {
-  const { topic, ...message } = input;
+  const { topic, run_uuid: runUuid, ...message } = input;
   const posted = await postedWith(caller, input.idempotency_key);
   if (posted) {
     if (posted.seq !== 1) throw keyReused();
     return conversationDetail(posted.conversation_id, caller);
   }
+  const run = runUuid === undefined ? null : await getDb().selectFrom('agent_runs').select('id').where('uuid', '=', runUuid).executeTakeFirst();
+  if (runUuid !== undefined && !run) throw runReferenceNotFound(runUuid);
   const conversation = await getDb()
     .insertInto('conversations')
-    .values({ topic: topic ?? null })
+    .values({ topic: topic ?? null, agent_run_id: run?.id ?? null })
     .returning(LOCKED)
     .executeTakeFirstOrThrow();
   await post(conversation, caller, message);

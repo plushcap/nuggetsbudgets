@@ -356,6 +356,14 @@ These are the patterns most likely to be violated. Treat them as hard rules.
 - The server reads mentions and record links from the body (`mentionSpans`, `recordOfUrl`,
   `@nuggets/shared`, the same code the page marks them with). Everything a message links to is
   checked under RLS.
+- **What an agent did is a run, never a conversation** (`agent_runs`, `agent_run_items`,
+  `services/conversations/agentRuns.ts`; the page's Activity tab): logged once at its end with
+  `log_run`, by agents only, and never changed. It has no replies, waits or closing, and no count
+  or badge reads it. Its records keep the label, day, amount and budget item they had then; where
+  a transaction is now is worked out when read (`moved`). A conversation names at most one run
+  (`conversations.agent_run_id`): the run's own agent raised it there (the run's Questions), or
+  someone started it about that run (its Discussions). A new conversation of kind `summary` is
+  refused; the kind stays for the old messages that have it.
 - What an agent is expected to do ships with the app: `mcp/skills/nuggets-agent/SKILL.md`, served
   by the MCP server as a skill, by the `get_agent_guide` tool and by `GET /api/agents/skill`.
   A tool renamed or added there is renamed in it.

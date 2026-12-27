@@ -220,6 +220,59 @@ export interface ActivityWordings {
   wording_key: string;
 }
 
+export interface AgentRunItems {
+  account_id: number | null;
+  amount: Numeric | null;
+  attachment_id: number | null;
+  budget_item_id: number | null;
+  /**
+   * That budget item, to tell whether the transaction has moved since.
+   */
+  filed_budget_item_id: number | null;
+  /**
+   * The name of the budget item a transaction was filed under when the run was logged.
+   */
+  filed_under: string | null;
+  id: Generated<number>;
+  /**
+   * The record's name when the run was logged, as record_date and amount are its day and amount then. No budget or balance reads them.
+   */
+  label: string;
+  merchant_id: number | null;
+  /**
+   * What the agent said of it.
+   */
+  note: string | null;
+  paycheck_id: number | null;
+  record_date: string | null;
+  record_type: string;
+  run_id: number;
+  tenant_id: Generated<number>;
+  transaction_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface AgentRuns {
+  agent_id: number | null;
+  /**
+   * The agent's name when it ran, kept for when it is gone.
+   */
+  agent_name: string;
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  /**
+   * The key the agent sent with it: the same key from the same agent again is the same run.
+   */
+  idempotency_key: string | null;
+  left_alone: string | null;
+  on_behalf_of_user_id: number | null;
+  summary: string;
+  tenant_id: Generated<number>;
+  title: string;
+  uuid: Generated<string>;
+  worth_knowing: string | null;
+}
+
 export interface Agents {
   created_at: Generated<Timestamp>;
   icon: Generated<string>;
@@ -687,6 +740,10 @@ export interface ConversationMessages {
 }
 
 export interface Conversations {
+  /**
+   * The agent's run it came from, or is about.
+   */
+  agent_run_id: number | null;
   /**
    * Messages agents have posted in a row since a person last wrote or closed it. At the limit they post no more until one does.
    */
@@ -2816,6 +2873,8 @@ export interface DB {
   account_institutions: AccountInstitutions;
   accounts: Accounts;
   activity_wordings: ActivityWordings;
+  agent_run_items: AgentRunItems;
+  agent_runs: AgentRuns;
   agents: Agents;
   annotations: Annotations;
   attachment_links: AttachmentLinks;

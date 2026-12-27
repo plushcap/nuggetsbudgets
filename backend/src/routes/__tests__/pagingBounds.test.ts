@@ -61,6 +61,7 @@ describeDb('Paging parameters are bounded on every list route', () => {
     { path: '/api/accounts/:account/balance-history', params: ['limit'] },
     { path: '/api/accounts/:account/transactions', params: ['page', 'limit'] },
     { path: '/api/conversations', params: ['page', 'limit'] },
+    { path: '/api/agent-runs', params: ['page', 'limit'] },
     { path: '/api/budgets/events', params: ['limit'] },
     { path: '/api/import/sync-log', params: ['limit', 'offset'] },
     { path: '/api/merchants/paginated', params: ['page', 'limit'] },

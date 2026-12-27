@@ -4,17 +4,28 @@ import {
   mentionSpans,
   recordOfUrl,
   urlSpans,
+  type AgentRunItem,
   type ChatLink,
   type ChatMessage,
   type ChatParty,
+  type ChatRun,
   type ConversationSummary,
 } from '@nuggets/shared';
-import { shortInstant } from '../../utils/dateUtils';
+import { formatInstantDate, shortInstant } from '../../utils/dateUtils';
 
 /** How Agent Chat words and addresses things. */
 
 /** The page's address with a conversation open. */
 export const conversationPath = (uuid: string): string => `/agent-chat?chat=${uuid}`;
+
+/** The page's tabs; the first is its plain address. */
+export const CHAT_TABS = [
+  { value: 'discussions', label: 'Discussions' },
+  { value: 'activity', label: 'Activity' },
+] as const;
+
+/** The Activity tab's address with an agent's run open. */
+export const runPath = (uuid: string): string => `/agent-chat?tab=activity&run=${uuid}`;
 
 /** Whose an agent is: "on behalf of Josh Kay"; null for anyone else. */
 export const onBehalfOf = (party: ChatParty): string | null => (party.type === 'agent' && party.on_behalf_of ? `on behalf of ${party.on_behalf_of}` : null);
@@ -27,6 +38,35 @@ export const KIND_LABELS: Record<string, string | undefined> = { question: 'Ques
 
 /** When a message was sent: "9:41 AM" today, then with the day ("Yesterday 9:41 AM", "Dec 3, 9:41 AM"). */
 export const messageTime = (instant: string): string => shortInstant(instant).replace(/^Today /, '');
+
+/** A day's month and day, with the year only when it isn't this one. */
+const monthDayOf = (instant: string): Intl.DateTimeFormatOptions => ({
+  month: 'short',
+  day: 'numeric',
+  ...(new Date(instant).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+});
+
+/** A day, as a heading over it says it: "Today", "Yesterday", "Friday, Dec 25", with the year only when it isn't this one. */
+export function dayHeading(instant: string): string {
+  const [first] = shortInstant(instant).split(' ');
+  if (first === 'Today' || first === 'Yesterday') return first;
+  return formatInstantDate(instant, undefined, { weekday: 'long', ...monthDayOf(instant) });
+}
+
+/** An agent's run in one line: "Daily classification, Dec 25". */
+export const runName = ({ title, created_at: at }: ChatRun): string => `${title}, ${formatInstantDate(at, undefined, monthDayOf(at))}`;
+
+/** Who ran it: "Penny, Sam Doe’s agent". */
+export const runBy = ({ name, on_behalf_of: owner }: ChatParty): string => (owner ? `${name}, ${ownersAgent(owner)}` : name);
+
+/** Where a transaction a run filed is now, when that is elsewhere. */
+export const movedWords = ({ moved, now_under: now }: AgentRunItem): string | null => (!moved ? null : now === null ? 'In no budget item now' : `Now in ${now}`);
+
+/** The records a run lists, as a message's links: an address of one in its text reads as its name. */
+export const itemLinks = (items: readonly AgentRunItem[]): ChatLink[] => items.map((item) => ({ type: item.type, uuid: item.record_uuid, label: item.label }));
+
+/** Whether an agent asked this in the run it names, or someone started it about that run. */
+export const raisedInRun = ({ author, kind }: ChatMessage): boolean => author.type === 'agent' && kind !== 'summary';
 
 /** The whole day and time, for a tooltip. */
 export const messageMoment = (instant: string): string => new Date(instant).toLocaleString();
@@ -88,7 +128,7 @@ export function textParts(body: string, mentions: ChatMessage['mentions'], links
 export const linkHref = (link: ChatLink): string | null => (link.uuid === null ? null : chatRecordPath(link.type, link.uuid));
 
 /** A message in one run of plain words, as a row or a banner shows it: a linked record by its name. */
-export const plainText = (message: ChatMessage): string =>
+export const plainText = (message: Pick<ChatMessage, 'body' | 'mentions' | 'links'>): string =>
   textParts(message.body, message.mentions, message.links)
     .map((part) => part.text)
     .join('');

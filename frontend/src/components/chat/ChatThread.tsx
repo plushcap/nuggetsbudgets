@@ -10,6 +10,7 @@ import PageLoader from '../PageLoader';
 import { CARD_FLUSH, SMALL_TEXT, cx } from '../templateStyles';
 import ChatComposer from './ChatComposer';
 import ChatMessageView from './ChatMessageView';
+import ConversationRun from './ConversationRun';
 import DividedList from './DividedList';
 import { conversationTitle, messageMoment, messageTime, waitingWords } from './chatDisplay';
 
@@ -93,6 +94,7 @@ const ChatThread: React.FC<ChatThreadProps> = ({ uuid, fill, onBack }) => {
           <Heading as="h2" size="3" ref={heading} tabIndex={-1} className="line-clamp-2 break-words outline-hidden">
             {conversationTitle(conversation.topic, conversation.messages[0])}
           </Heading>
+          {conversation.run && <ConversationRun run={conversation.run} first={conversation.messages[0]} />}
           {closed ? (
             <Text color="gray" className={SMALL_TEXT} title={messageMoment(conversation.closed_at ?? '')}>
               Closed{conversation.closed_by ? ` by ${conversation.closed_by.name}` : ''} · {messageTime(conversation.closed_at ?? '')}

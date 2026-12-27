@@ -20,7 +20,7 @@
  *   budget item in the current month, a transaction added in the last week, a bill due
  *   within 60 days, a review reminder at most 30 days apart) can't come round again
  *   after about 90 days, hence the 120-day floor.
- * - Agent Chat's conversations have no job: they are what the household and its agents said, and
+ * - Agent Chat's conversations and agents' runs have no job: they are what the household and its agents said, and
  *   a record of what was done, which stays readable once closed.
  * - The sync logs are the Bank Import and price-sync history pages; the newest row is
  *   kept so they still show when a sync last ran.

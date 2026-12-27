@@ -473,7 +473,7 @@ test('a loan is made with its account and its bill, and a plan of it changes the
 });
 
 // The agent is a real one: its token is made on the settings page and it calls /api/mcp.
-test('an agent asks about a transaction over MCP, and is answered on the Agent Chat page', async () => {
+test('an agent asks about a transaction over MCP and is answered on the Agent Chat page, and its run is in the log', async () => {
   await page.goto('/settings/mcp');
   await page.getByRole('button', { name: 'Create token' }).first().click();
   const dialog = page.getByRole('dialog');
@@ -498,7 +498,7 @@ test('an agent asks about a transaction over MCP, and is answered on the Agent C
   await page.getByRole('row', { name: new RegExp(MERCHANT) }).getByRole('link').first().click();
   await expect(page).toHaveURL(/\/transactions\/[0-9a-f-]{36}/);
   const transaction = new URL(page.url()).pathname.split('/')[2]!;
-  await tool('start_conversation', {
+  const asked = await tool<{ uuid: string }>('start_conversation', {
     topic: 'One charge, two items',
     kind: 'question',
     body: `Was this groceries, @${ADMIN.firstName} ${ADMIN.lastName}?`,
@@ -531,6 +531,31 @@ test('an agent asks about a transaction over MCP, and is answered on the Agent C
 
   await page.getByRole('region', { name: 'Conversation', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toContainText('Closed by');
+
+  // What the agent did is a line in the log, not a conversation: the count of open ones stays none.
+  await tool('log_run', {
+    title: 'Daily check',
+    summary: 'Checked **1** transaction.',
+    records: [{ type: 'transaction', uuid: transaction, note: 'Asked about it' }],
+    conversationUuids: [asked.uuid],
+  });
+  await page.goto('/agent-chat');
+  await expect(page.getByText('No open conversations')).toBeVisible();
+  await page.getByRole('tab', { name: 'Activity' }).click();
+  await expect(page.getByRole('region', { name: 'Today' }).getByRole('link', { name: 'Daily check' })).toBeVisible();
+  const run = page.getByRole('region', { name: 'Agent run', exact: true });
+  await expect(run.getByRole('region', { name: 'Questions' })).toContainText('One charge, two items');
+  await expect(run.getByRole('region', { name: 'Questions' })).toContainText('Closed');
+  await expect(run.getByRole('region', { name: 'What it worked on' })).toContainText('Asked about it');
+
+  // A discussion of one of its records opens in Discussions, and names the run.
+  await run.getByRole('button', { name: new RegExp(`^Discuss .*${MERCHANT}`) }).click();
+  await run.getByRole('combobox').fill('Thank you for asking');
+  await run.getByRole('combobox').press('Enter');
+  await expect(page).toHaveURL(/\/agent-chat\?chat=/);
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true })).toContainText('About Daily check');
+  await page.goto(`/transactions/${transaction}`);
+  await expect(page.getByRole('list', { name: 'Agent runs' })).toContainText('Daily check');
 });
 
 // The deployment-admin routes moved under /api/admin, and no journey opened a

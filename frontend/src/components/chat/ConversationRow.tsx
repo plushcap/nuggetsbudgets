@@ -5,6 +5,7 @@ import type { ConversationSummary } from '@nuggets/shared';
 import StretchedLink, { ABOVE_STRETCHED_LINK } from '../StretchedLink';
 import { SMALL_TEXT, cx } from '../templateStyles';
 import ChatAvatar from './ChatAvatar';
+import ConversationRun from './ConversationRun';
 import { MessageHead, Reactions } from './ChatMessageView';
 import { conversationTitle, messageTime, plainText, waitingWords } from './chatDisplay';
 
@@ -13,13 +14,15 @@ interface ConversationRowProps {
   /** Where the conversation opens. */
   to: string;
   current?: boolean;
+  /** On the page of its run, which it then doesn't name. */
+  inRun?: boolean;
   /** Without these the row only shows and opens the conversation. */
   onReact?: (emoji: string, remove: boolean) => void;
   onSetClosed?: (closed: boolean) => void;
 }
 
 /** A conversation in a list: who started it, how it opens, and what became of it. The whole row opens it. */
-const ConversationRow: React.FC<ConversationRowProps> = ({ conversation, to, current = false, onReact, onSetClosed }) => {
+const ConversationRow: React.FC<ConversationRowProps> = ({ conversation, to, current = false, inRun = false, onReact, onSetClosed }) => {
   const { first_message: first, reply_count: replies, topic } = conversation;
   const closed = conversation.closed_at !== null;
   const waiting = waitingWords(conversation);
@@ -58,6 +61,7 @@ const ConversationRow: React.FC<ConversationRowProps> = ({ conversation, to, cur
                 Last {messageTime(conversation.last_activity_at)}
               </Text>
             )}
+            {conversation.run && !inRun && <ConversationRun run={conversation.run} first={first} />}
             {closed ? <Badge color="gray">Closed</Badge> : waiting && <Badge color={conversation.waiting_on_me ? 'amber' : 'gray'}>{waiting}</Badge>}
           </Flex>
         </Flex>

@@ -9,16 +9,26 @@ import {
   CHAT_LINKS_MAX,
   CHAT_MESSAGE_KINDS,
   CHAT_RECORD_TYPES,
+  CHAT_START_KINDS,
   CHAT_TOPIC_MAX,
   CONVERSATION_VIEWS,
+  RUN_ITEMS_MAX,
+  RUN_NOTE_MAX,
+  RUN_QUESTIONS_MAX,
+  RUN_SUMMARY_MAX,
+  RUN_TEXT_MAX,
+  agentRunListQuery,
   calendarDay,
   conversationListQuery,
   mcpAccessLevelName,
   queryString,
+  type AgentRunDetail,
+  type AgentRunList,
   type ChatInbox,
   type ChatMessage,
   type ConversationDetail,
   type ConversationList,
+  type ConversationSummary,
 } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { booleanInput, decimalArg } from '../schemas.js';
@@ -47,6 +57,8 @@ function written({ messages, ...conversation }: ConversationDetail) {
   const latest = messages.at(-1);
   return { ...conversation, message_count: messages.length, ...(latest ? { latest_message: forAgent(latest) } : {}) };
 }
+
+const summarized = (item: ConversationSummary) => ({ ...item, first_message: forAgent(item.first_message) });
 
 const conversationUuid = z.string().uuid().describe('uuid of the conversation.');
 const seenSeq = z.coerce
@@ -83,7 +95,7 @@ const messageInput = {
   kind: z
     .enum(CHAT_MESSAGE_KINDS)
     .optional()
-    .describe('"question" waits on the person you name, or on anyone in the ledger if you name nobody; "summary" reports completed work; "heads_up" is worth knowing; "message" is anything else.'),
+    .describe('"question" waits on the person you name, or on anyone in the ledger if you name nobody; "summary" says what you did about this conversation; "heads_up" is worth knowing; "message" is anything else.'),
   links: z
     .array(z.object({ type: z.enum(CHAT_RECORD_TYPES), uuid: z.string().uuid() }))
     .max(CHAT_LINKS_MAX)
@@ -92,6 +104,10 @@ const messageInput = {
   cards: z.array(card).max(CHAT_CARDS_MAX).optional().describe('Details to show with it, such as an order with its items, tax and total. Its amounts are only shown.'),
   idempotencyKey: z.string().min(1).max(100).optional().describe('Your own key for this message, e.g. the run’s date and subject: sent again, nothing is posted twice.'),
 };
+const startKind = z
+  .enum(CHAT_START_KINDS)
+  .optional()
+  .describe('"question" waits on the person you name, or on anyone in the ledger if you name nobody; "heads_up" is worth knowing; "message" is anything else. What a run did is no conversation: log it with log_run.');
 type MessageArgs = z.infer<z.ZodObject<typeof messageInput>>;
 
 const messageBody = (args: MessageArgs) => ({
@@ -107,7 +123,7 @@ const messageBody = (args: MessageArgs) => ({
     : {}),
 });
 
-export const CONVERSATION_TOOLS = defineTools({ untrustedFields: ['topic', 'label', 'cards'] }, (tool) => {
+export const CONVERSATION_TOOLS = defineTools({ untrustedFields: ['topic', 'label', 'cards', 'title', 'summary', 'left_alone', 'worth_knowing', 'note'] }, (tool) => {
   tool({
     name: 'get_agent_guide',
     title: 'Get your guide as a Nuggets agent',
@@ -173,14 +189,14 @@ export const CONVERSATION_TOOLS = defineTools({ untrustedFields: ['topic', 'labe
           limit: args.limit,
         })
       );
-      return { conversations: conversations.map((item) => ({ ...item, first_message: forAgent(item.first_message) })), total };
+      return { conversations: conversations.map(summarized), total };
     },
   });
 
   tool({
     name: 'get_conversation',
     title: 'Read a conversation',
-    description: 'Return one conversation with every message, oldest first, its reactions and who it waits on.',
+    description: 'Return one conversation with every message, oldest first, its reactions and who it waits on. `run` is the agent’s run it came from or is about: get_run has what was done in it.',
     inputSchema: { uuid: conversationUuid },
     readOnly: true,
     routes: ['GET /api/conversations/:uuid'],
@@ -191,9 +207,9 @@ export const CONVERSATION_TOOLS = defineTools({ untrustedFields: ['topic', 'labe
     name: 'start_conversation',
     title: 'Start a conversation',
     description:
-      'Post a new conversation in Agent Chat: a summary of completed work, a question, or something worth knowing. Everyone in the ledger can read it. ' +
-      'One per run for a summary, one per decision for a question, with the records linked and enough detail (an order card) to answer without leaving the page.',
-    inputSchema: { topic: z.string().max(CHAT_TOPIC_MAX).optional().describe('A short title.'), ...messageInput },
+      'Post a new conversation in Agent Chat: a question, or something a person should answer or talk over. Everyone in the ledger can read it. ' +
+      'One per decision, with the records linked and enough detail (an order card) to answer without leaving the page. Report completed work with log_run instead.',
+    inputSchema: { topic: z.string().max(CHAT_TOPIC_MAX).optional().describe('A short title.'), ...messageInput, kind: startKind },
     destructive: false,
     level: 2,
     routes: ['POST /api/conversations'],
@@ -264,5 +280,79 @@ export const CONVERSATION_TOOLS = defineTools({ untrustedFields: ['topic', 'labe
     routes: ['PUT /api/conversations/:uuid/closed'],
     handler: async (args, { client }) =>
       written(await client.put<ConversationDetail>(apiPath`/api/conversations/${args.uuid}/closed`, { closed: args.reopen !== true, ...definedFields(args, { seenSeq: 'seen_seq' }) })),
+  });
+
+  tool({
+    name: 'log_run',
+    title: 'Log what you did in a run',
+    description:
+      'Log a finished run in Agent Chat’s Activity: what you did, the records you worked on, and the questions you raised. Call it once, at the end, and only if you changed something. ' +
+      'People read it there; nobody has to answer it, so ask anything that needs an answer with start_conversation first and name it in conversationUuids. ' +
+      'The server reads each record’s date, amount and budget item itself, as they are now: log the run after your changes.',
+    inputSchema: {
+      title: z.string().min(1).max(CHAT_TOPIC_MAX).describe('What kind of run it was, e.g. "Daily classification".'),
+      summary: z.string().min(1).max(RUN_SUMMARY_MAX).describe('The result in a sentence or two, counts first, e.g. "Filed 12 of 14 new transactions."'),
+      records: z
+        .array(
+          z.object({
+            type: z.enum(CHAT_RECORD_TYPES),
+            uuid: z.string().uuid(),
+            note: z.string().max(RUN_NOTE_MAX).optional().describe('What you did to it or why, in a few words. Leave out its date, amount and budget item.'),
+          })
+        )
+        .max(RUN_ITEMS_MAX)
+        .optional()
+        .describe('Every record you changed, each once. A bill is a budget_item.'),
+      conversationUuids: z.array(z.string().uuid()).max(RUN_QUESTIONS_MAX).optional().describe('The conversations you started in this run.'),
+      leftAlone: z.string().max(RUN_TEXT_MAX).optional().describe('What you left as it was, and why.'),
+      worthKnowing: z.string().max(RUN_TEXT_MAX).optional().describe('Anything a person should know that needs no answer.'),
+      idempotencyKey: z.string().min(1).max(100).optional().describe('Your own key for the run, e.g. its name and date: sent again, the run is logged once.'),
+    },
+    destructive: false,
+    level: 2,
+    routes: ['POST /api/agent-runs'],
+    handler: async (args, { client }) => {
+      const run = await client.post<AgentRunDetail>('/api/agent-runs', {
+        title: args.title,
+        summary: args.summary,
+        ...definedFields(args, { records: 'records', conversationUuids: 'conversations', leftAlone: 'left_alone', worthKnowing: 'worth_knowing', idempotencyKey: 'idempotency_key' }),
+      });
+      return { uuid: run.uuid, title: run.title, created_at: run.created_at, record_count: run.items.length, question_count: run.questions.length };
+    },
+  });
+
+  tool({
+    name: 'list_runs',
+    title: 'List agents’ runs',
+    description: 'List what agents did, run by run, the latest first, each with how many records it lists and how many of its questions are open. Look up a record here to see which run worked on it.',
+    inputSchema: {
+      openQuestions: booleanInput.optional().describe('Only runs with a question still open.'),
+      recordType: z.enum(CHAT_RECORD_TYPES).optional().describe('With recordUuid: only those that list this record.'),
+      recordUuid: z.string().uuid().optional(),
+      page: z.coerce.number().int().min(1).optional(),
+      limit: z.coerce.number().int().min(1).max(100).optional().describe('Default 25.'),
+    },
+    readOnly: true,
+    routes: ['GET /api/agent-runs'],
+    handler: async (args, { client }) =>
+      client.get<AgentRunList>(
+        '/api/agent-runs',
+        queryString(agentRunListQuery, { open_questions: args.openQuestions, record_type: args.recordType, record_uuid: args.recordUuid, page: args.page, limit: args.limit })
+      ),
+  });
+
+  tool({
+    name: 'get_run',
+    title: 'Read an agent’s run',
+    description:
+      'Return one run: its records with their date, amount and budget item as they were when it was logged (`moved` and `now_under` say where a transaction is now), what was left alone, ' +
+      'the questions raised in it and the discussions about it.',
+    inputSchema: { uuid: z.string().uuid().describe('uuid of the run.') },
+    readOnly: true,
+    routes: ['GET /api/agent-runs/:uuid'],
+    handler: async ({ uuid }, { client }) => {
+      const run = await client.get<AgentRunDetail>(apiPath`/api/agent-runs/${uuid}`);
+      return { ...run, questions: run.questions.map(summarized), discussions: run.discussions.map(summarized) };
+    },
   });
 });

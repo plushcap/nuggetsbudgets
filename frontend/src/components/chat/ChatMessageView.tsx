@@ -10,9 +10,9 @@ import { SMALL_TEXT, cx } from '../templateStyles';
 import ChatAvatar from './ChatAvatar';
 import { KIND_LABELS, MORE_EMOJI, QUICK_EMOJI, linkHref, messageMoment, messageTime, onBehalfOf, textParts } from './chatDisplay';
 
-const NEW_TAB = { target: '_blank', rel: 'noopener noreferrer' } as const;
+export const NEW_TAB = { target: '_blank', rel: 'noopener noreferrer' } as const;
 /** Read after a link's words: where it opens. */
-const NewTabMark: React.FC = () => <ExternalLink size={12} role="img" aria-label="(opens in a new tab)" className="shrink-0" />;
+export const NewTabMark: React.FC = () => <ExternalLink size={12} role="img" aria-label="(opens in a new tab)" className="shrink-0" />;
 
 /** Who wrote and when, on one line: name, whose agent it is, the time, and what kind of message. */
 export const MessageHead: React.FC<{ message: ChatMessage }> = ({ message }) => {
@@ -37,7 +37,7 @@ export const MessageHead: React.FC<{ message: ChatMessage }> = ({ message }) => 
 };
 
 /** A message's words, as typed: names marked, web addresses as links that open in a new tab. */
-const MessageText: React.FC<{ message: ChatMessage }> = ({ message }) => (
+export const MessageText: React.FC<{ message: Pick<ChatMessage, 'body' | 'mentions' | 'links'> }> = ({ message }) => (
   <Text as="div" size="2" className="whitespace-pre-wrap [overflow-wrap:anywhere]">
     {textParts(message.body, message.mentions, message.links).map((part, index) =>
       part.kind === 'link' ? (

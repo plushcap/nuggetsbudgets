@@ -9,8 +9,8 @@ export const messageNotFound = (): ConversationError => new ConversationError(40
 export const agentNotFound = (): ConversationError => new ConversationError(404, 'NOT_FOUND', 'Agent not found');
 
 /** A record to link that isn't in this tenant. */
-export const linkNotFound = (type: string, uuid: string): ConversationError =>
-  new ConversationError(400, 'INVALID_REFERENCE', `There is no ${type.replace('_', ' ')} with that uuid here.`, { field: 'links', record_type: type, record_uuid: uuid });
+export const linkNotFound = (type: string, uuid: string, field = 'links'): ConversationError =>
+  new ConversationError(400, 'INVALID_REFERENCE', `There is no ${type.replace('_', ' ')} with that uuid here.`, { field, record_type: type, record_uuid: uuid });
 
 /** Agents have posted their turns: a person writes next. */
 export const agentsPaused = (): ConversationError =>
@@ -33,6 +33,22 @@ export const keyReused = (): ConversationError =>
 
 export const agentOnly = (): ConversationError =>
   new ConversationError(403, CHAT_CODES.agentOnly, 'Only an agent has an inbox: call this with its MCP token.');
+
+export const runNotFound = (): ConversationError => new ConversationError(404, 'NOT_FOUND', 'Run not found');
+
+/** A run to start a conversation about that isn't in this tenant. */
+export const runReferenceNotFound = (uuid: string): ConversationError =>
+  new ConversationError(400, 'INVALID_REFERENCE', 'There is no agent run with that uuid here.', { field: 'run_uuid', run_uuid: uuid });
+
+/** A conversation a run names that isn't in this tenant. */
+export const runConversationNotFound = (uuid: string): ConversationError =>
+  new ConversationError(400, 'INVALID_REFERENCE', 'There is no conversation with that uuid here.', { field: 'conversations', conversation_uuid: uuid });
+
+export const notRaised = (uuid: string): ConversationError =>
+  new ConversationError(400, CHAT_CODES.notRaised, 'A run names only the conversations its own agent started. Leave this one out.', { field: 'conversations', conversation_uuid: uuid });
+
+export const runByAgentOnly = (): ConversationError =>
+  new ConversationError(403, CHAT_CODES.agentOnly, 'Only an agent logs a run: call this with its MCP token.');
 
 export const noAgent = (): ConversationError =>
   new ConversationError(409, CHAT_CODES.noAgent, 'This token has no agent to post as. Make a new token in Settings → MCP Access.');

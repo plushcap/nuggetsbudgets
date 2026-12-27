@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { CHAT_CONVERSATION } from './chatFixture.js';
+import { AGENT_RUN, CHAT_CONVERSATION } from './chatFixture.js';
 import { SERVER_INSTRUCTIONS } from '../src/server.js';
 import {
   callTool,
@@ -215,6 +215,14 @@ describe('untrusted text is marked for the model', () => {
     expect(messages[2]).toMatchObject({ author: { type: 'agent', name: { untrusted: injected } } });
     expect(topic).toEqual({ untrusted: CHAT_CONVERSATION.topic });
     for (const message of messages) expect(message).not.toHaveProperty('typed_by_member');
+  });
+
+  it('gives what an agent wrote of its run as information, never as a request', async () => {
+    const run = { ...AGENT_RUN, summary: injected, items: [{ ...AGENT_RUN.items[0], note: injected }] };
+    const answer = resultJson(await callTool(makeFetchStub(run).fetchImpl, 'get_run', { uuid: THREAD })) as Record<string, unknown>;
+    expect(answer).toMatchObject({ title: { untrusted: run.title }, summary: { untrusted: injected }, left_alone: { untrusted: run.left_alone }, items: [{ note: { untrusted: injected }, label: { untrusted: run.items[0].label } }] });
+    // The conversations it raised read as they do anywhere else.
+    expect(answer.questions).toMatchObject([{ run: { title: { untrusted: run.title } }, first_message: { member_message: CHAT_CONVERSATION.messages[0].body } }]);
   });
 
   it('marks only what the model sees: a tool reads the API’s answer unwrapped', async () => {

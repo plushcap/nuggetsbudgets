@@ -53,9 +53,9 @@ export async function recordOf(ref: RecordRef): Promise<RecordLink | null> {
 /**
  * The records a message links to, in the order given: those sent (`links`, and the
  * transactions its cards name; one that isn't there is a 400), then those a link in its text opens
- * (one that isn't there is only text).
+ * (one that isn't there is only text). `field` is what a refusal calls `links`.
  */
-export async function linkedRecords({ links = [], cards = [] }: { links?: readonly RecordRef[] | undefined; cards?: readonly ChatCard[] | undefined }, body: string): Promise<RecordLink[]> {
+export async function linkedRecords({ links = [], cards = [] }: { links?: readonly RecordRef[] | undefined; cards?: readonly ChatCard[] | undefined }, body: string, field?: string): Promise<RecordLink[]> {
   const wanted = new Map<string, RecordRef>();
   const keyOf = (ref: RecordRef) => `${ref.type}:${ref.uuid.toLowerCase()}`;
   const inCards = cards.flatMap((card) => card.items ?? []).flatMap((item): RecordRef[] => (item.transaction_uuid ? [{ type: 'transaction', uuid: item.transaction_uuid }] : []));
@@ -73,18 +73,18 @@ export async function linkedRecords({ links = [], cards = [] }: { links?: readon
   }
   return [...wanted].flatMap(([key, ref]) => {
     const record = found.get(key);
-    if (!record && sent.has(key)) throw linkNotFound(ref.type, ref.uuid);
+    if (!record && sent.has(key)) throw linkNotFound(ref.type, ref.uuid, field);
     return record ? [record] : [];
   });
 }
 
-/** The column of conversation_message_links a kind of record is in. */
+/** The column of conversation_message_links, and of agent_run_items, a kind of record is in. */
 export const linkColumn = (type: ChatRecordType) => RECORDS[type].column;
 
 /** The table a kind of record is in. */
 export const linkTable = (type: ChatRecordType) => RECORDS[type].table;
 
-/** The uuid of the record a link (`l`) names, null once it is deleted. */
+/** The uuid of the record a link, or a run's item, (`l`) names, null once it is deleted. */
 export const linkedUuid = sql<string | null>`CASE l.record_type ${sql.join(
   Object.entries(RECORDS).map(([type, { column, table }]) => sql`WHEN ${sql.lit(type)} THEN (SELECT r.uuid FROM ${sql.table(table)} r WHERE r.id = ${sql.ref(`l.${column}`)})`),
   sql` `
@@ -92,8 +92,13 @@ export const linkedUuid = sql<string | null>`CASE l.record_type ${sql.join(
 
 type LinkColumn = (typeof RECORDS)[ChatRecordType]['column'];
 
-/** Point the links to records `fromIds` at `toId`: a merge's, or a split's delete, whose record goes. */
+/** Point the links to records `fromIds` at `toId`, those of agents' runs too: a merge's, or a split's delete, whose record goes. */
 export async function moveConversationLinks(column: LinkColumn, fromIds: readonly number[], toId: number): Promise<void> {
   if (fromIds.length === 0) return;
-  await sql`UPDATE conversation_message_links SET ${sql.ref(column)} = ${toId}::int WHERE ${sql.ref(column)} = ANY (${[...fromIds]}::int[])`.execute(getDb());
+  const move = (table: string, moved: string) =>
+    sql`UPDATE ${sql.table(table)} SET ${sql.ref(moved)} = ${toId}::int WHERE ${sql.ref(moved)} = ANY (${[...fromIds]}::int[])`.execute(getDb());
+  await move('conversation_message_links', column);
+  await move('agent_run_items', column);
+  // What a run filed under the merged item is under this one now: it hasn't moved since.
+  if (column === 'budget_item_id') await move('agent_run_items', 'filed_budget_item_id');
 }

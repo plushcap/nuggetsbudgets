@@ -68,6 +68,9 @@ deploymentAdmin GET    /api/admin/users/:uuid/passkeys
 deploymentAdmin DELETE /api/admin/users/:uuid/passkeys/:credentialId
 deploymentAdmin DELETE /api/admin/users/:uuid/tokens
 deploymentAdmin GET    /api/admin/users/:uuid/tokens
+member          GET    /api/agent-runs
+member          POST   /api/agent-runs
+member          GET    /api/agent-runs/:uuid
 member          GET    /api/agents
 member          DELETE /api/agents/:uuid
 member          PUT    /api/agents/:uuid

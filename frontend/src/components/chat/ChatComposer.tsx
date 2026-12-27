@@ -1,4 +1,4 @@
-import React, { useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Box, Button, Flex, Text, TextArea } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import { CHAT_BODY_MAX, mentionBeing, type ChatDirectory } from '@nuggets/shared';
@@ -43,6 +43,8 @@ interface ChatComposerProps {
   draftKey: string;
   /** Posts what was typed; if it rejects, the words come back and it says why. */
   onSend: (body: string) => Promise<unknown>;
+  /** Takes the focus as it appears: someone pressed a button to write. */
+  focusOnOpen?: boolean;
 }
 
 /**
@@ -57,7 +59,7 @@ const ChatComposer: React.FC<ChatComposerProps> = (props) => {
   return <ComposerBox key={storageKey} {...props} storageKey={storageKey} />;
 };
 
-const ComposerBox: React.FC<ChatComposerProps & { storageKey: string }> = ({ label, placeholder, storageKey, onSend }) => {
+const ComposerBox: React.FC<ChatComposerProps & { storageKey: string }> = ({ label, placeholder, storageKey, onSend, focusOnOpen = false }) => {
   const listId = useId();
   const box = useRef<HTMLTextAreaElement>(null);
   const [text, setTextState] = useState(() => readStored('session', storageKey) ?? '');
@@ -66,6 +68,10 @@ const ComposerBox: React.FC<ChatComposerProps & { storageKey: string }> = ({ lab
   const [chosen, setChosen] = useState(0);
   const [sending, setSending] = useState(false);
   const { data: directory } = useChatDirectoryQuery();
+
+  useEffect(() => {
+    if (focusOnOpen) box.current?.focus();
+  }, [focusOnOpen]);
 
   const latest = useRef(text);
   const setText = (next: string) => {

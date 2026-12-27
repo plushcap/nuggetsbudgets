@@ -12,7 +12,7 @@ import {
   type StubResponse,
 } from './harness.js';
 import { ALL_TOOLS as DEFINED_TOOLS } from '../src/tools/index.js';
-import { CHAT_CONVERSATION, CHAT_INBOX } from './chatFixture.js';
+import { AGENT_RUN, CHAT_CONVERSATION, CHAT_INBOX } from './chatFixture.js';
 
 /**
  * Every registered MCP tool, table-driven: the request(s) each one sends (verb,
@@ -1359,7 +1359,7 @@ const CASES: Record<string, ToolCase[]> = {
           items: [{ name: 'Paper towels', quantity: 2, amount: 21.99, note: 'Household?', transaction_uuid: TXN2 }], totals: [{ label: 'Total', amount: 47.2 }],
         }],
       })],
-      rejects: [{ body: '' }, { kind: 'rant' }],
+      rejects: [{ body: '' }, { kind: 'rant' }, { kind: 'summary' }],
     },
   ],
   reply_to_conversation: [
@@ -1383,6 +1383,29 @@ const CASES: Record<string, ToolCase[]> = {
     { args: { uuid: THREAD, seenSeq: 4 }, responses: [CHAT_CONVERSATION], calls: [send('PUT', `/api/conversations/${THREAD}/closed`, { closed: true, seen_seq: 4 })] },
     { label: 'opened again', args: { uuid: THREAD, reopen: true }, responses: [CHAT_CONVERSATION], calls: [send('PUT', `/api/conversations/${THREAD}/closed`, { closed: false })] },
   ],
+  log_run: [
+    {
+      args: {
+        title: 'Daily classification', summary: 'Filed 1 of 2 new transactions.', records: [{ type: 'transaction', uuid: TXN, note: 'No receipt' }], conversationUuids: [THREAD],
+        leftAlone: 'One pending charge.', worthKnowing: 'The gas bill is due Friday.', idempotencyKey: 'daily-2026-12-23',
+      },
+      responses: [AGENT_RUN],
+      calls: [send('POST', '/api/agent-runs', {
+        title: 'Daily classification', summary: 'Filed 1 of 2 new transactions.', records: [{ type: 'transaction', uuid: TXN, note: 'No receipt' }], conversations: [THREAD],
+        left_alone: 'One pending charge.', worth_knowing: 'The gas bill is due Friday.', idempotency_key: 'daily-2026-12-23',
+      })],
+      rejects: [{ title: '' }, { records: [{ type: 'tag', uuid: TXN }] }],
+    },
+  ],
+  list_runs: [
+    {
+      args: { openQuestions: true, recordType: 'transaction', recordUuid: TXN, page: 2, limit: 10 },
+      responses: [{ runs: [], total: 0 }],
+      calls: [get('/api/agent-runs', { open_questions: 'true', record_type: 'transaction', record_uuid: TXN, page: '2', limit: '10' })],
+      rejects: [{ recordType: 'tag' }, { limit: 0 }],
+    },
+  ],
+  get_run: [{ args: { uuid: THREAD }, responses: [AGENT_RUN], calls: [get(`/api/agent-runs/${THREAD}`)] }],
 
   // ----------------------------------------------------------- notifications
   get_notification_rules: [{ args: {}, calls: [get('/api/notifications/rules')] }],

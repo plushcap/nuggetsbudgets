@@ -43,12 +43,17 @@ export const CHAT_CODES = {
   nameTaken: 'AGENT_NAME_TAKEN',
   /** 409: an agent with a token that still works can't be retired. */
   hasTokens: 'AGENT_HAS_TOKENS',
+  /** 400: a run names a conversation its agent didn't start. */
+  notRaised: 'CONVERSATION_NOT_RAISED',
 } as const;
 
 /** What a message is: words, something asked, a report of work done, or something worth knowing. */
 export const CHAT_MESSAGE_KINDS = ['message', 'question', 'summary', 'heads_up'] as const;
 export const chatMessageKind = z.enum(CHAT_MESSAGE_KINDS);
 export type ChatMessageKind = z.infer<typeof chatMessageKind>;
+/** What a conversation may start with: what a run did is logged (agentRuns.ts), not posted. */
+export const CHAT_START_KINDS = ['message', 'question', 'heads_up'] as const satisfies readonly ChatMessageKind[];
+export const START_KIND_PROBLEM = 'kind is message, question or heads_up. A run’s summary is no conversation: log it with log_run';
 
 /** The records a message links to. A bill is a budget item. */
 export const CHAT_RECORD_TYPES = ['transaction', 'account', 'merchant', 'budget_item', 'paycheck', 'document'] as const;
@@ -75,8 +80,10 @@ const emoji = z.string({ error: 'emoji must be an emoji' }).trim().refine(isEmoj
 
 /** Half an emoji, as text cut in the middle leaves: the database takes none. */
 const whole = (text: string) => text.replace(/\p{Surrogate}/gu, '\uFFFD');
+/** Text the database takes: with no half characters. */
+export const wholeText = z.string().transform(whole);
 
-const cardText = (name: string) => z.string().transform(whole).pipe(z.string().trim().min(1, `${name} can’t be empty`).max(CHAT_CARD_TEXT_MAX, `${name} is up to ${CHAT_CARD_TEXT_MAX} characters`));
+const cardText = (name: string) => wholeText.pipe(z.string().trim().min(1, `${name} can’t be empty`).max(CHAT_CARD_TEXT_MAX, `${name} is up to ${CHAT_CARD_TEXT_MAX} characters`));
 const cardWebsite = z.string().transform((text, ctx) => {
   const result = websiteUrlProblem(text);
   if (result.url === null) {
@@ -126,6 +133,9 @@ const messageFields = {
 export const conversationCreateSchema = z.strictObject({
   topic: z.string().trim().max(CHAT_TOPIC_MAX, `A topic is up to ${CHAT_TOPIC_MAX} characters`).transform((topic) => topic || undefined).optional(),
   ...messageFields,
+  kind: z.enum(CHAT_START_KINDS, { error: START_KIND_PROBLEM }).default('message'),
+  /** The agent's run it is about. */
+  run_uuid: z.uuid().optional(),
 });
 export type ConversationCreateInput = z.infer<typeof conversationCreateSchema>;
 
@@ -221,9 +231,15 @@ export type ChatMessage = z.infer<typeof chatMessageSchema>;
 export const chatWaitSchema = z.object({ party: chatPartySchema.nullable(), reason: chatWaitReason, since: instant });
 export type ChatWait = z.infer<typeof chatWaitSchema>;
 
+/** An agent's run, as a conversation that came from it or is about it names it (agentRuns.ts). */
+export const chatRunSchema = z.object({ uuid: z.uuid(), title: z.string(), created_at: instant });
+export type ChatRun = z.infer<typeof chatRunSchema>;
+
 const conversationFields = {
   uuid: z.uuid(),
   topic: z.string().nullable(),
+  /** The agent's run it came from or is about. */
+  run: chatRunSchema.nullable(),
   last_seq: z.number().int(),
   last_activity_at: instant,
   created_at: instant,
@@ -430,5 +446,5 @@ export function urlSpans(text: string): { start: number; end: number; url: strin
 export const AGENT_HOURLY_PROMPT = `You are my Nuggets agent. Use the Nuggets tools.
 1. Call get_agent_guide and follow it.
 2. Call get_chat_inbox and handle everything in it, oldest first.
-3. If you did anything beyond that, post one summary in Agent Chat.
+3. If you changed anything, log the run once with log_run when you are done.
 If the inbox is empty and there is nothing to do, stop.`;

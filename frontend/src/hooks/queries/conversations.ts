@@ -1,6 +1,8 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ChatRecordType, ConversationDetail } from '@nuggets/shared';
 import {
+  getAgentRun,
+  getAgentRuns,
   getAgents,
   getChatDirectory,
   getConversation,
@@ -14,6 +16,7 @@ import {
   setConversationClosed,
   startConversation,
   updateAgent,
+  type AgentRunListParams,
   type AgentUpdateBody,
   type ConversationCreateBody,
   type ConversationListParams,
@@ -48,6 +51,20 @@ export function useConversationQuery(uuid: string) {
   });
 }
 
+export function useAgentRunsQuery(params: AgentRunListParams, options: { poll?: boolean } = {}) {
+  return useQuery({
+    queryKey: chatKeys.runs(params),
+    queryFn: () => getAgentRuns(params),
+    placeholderData: keepPreviousData,
+    ...(options.poll ? { refetchInterval: CHAT_POLL_MS } : {}),
+    ...QUIET,
+  });
+}
+
+export function useAgentRunQuery(uuid: string) {
+  return useQuery({ queryKey: chatKeys.run(uuid), queryFn: () => getAgentRun(uuid), refetchInterval: CHAT_POLL_MS, ...QUIET });
+}
+
 export function useConversationCountsQuery() {
   return useQuery({ queryKey: chatKeys.counts(), queryFn: getConversationCounts, refetchInterval: COUNTS_POLL_MS, ...QUIET });
 }
@@ -70,7 +87,7 @@ function useConversationWrite<Input>(write: (input: Input) => Promise<Conversati
       // A poll already on its way would put the older conversation back.
       await qc.cancelQueries({ queryKey: chatKeys.detail(conversation.uuid) });
       qc.setQueryData(chatKeys.detail(conversation.uuid), conversation);
-      for (const queryKey of [chatKeys.lists(), chatKeys.counts(), chatKeys.allLinked()]) void qc.invalidateQueries({ queryKey });
+      for (const queryKey of [chatKeys.lists(), chatKeys.counts(), chatKeys.allLinked(), chatKeys.allRuns()]) void qc.invalidateQueries({ queryKey });
     },
   });
 }
