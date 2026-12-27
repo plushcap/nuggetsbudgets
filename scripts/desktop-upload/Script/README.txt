@@ -44,8 +44,8 @@ folders when you like.
 Left alone, never sent or moved:
    - a folder beside Script whose name isn't one of Nuggets' folders, and all that is in it
    - a file straight in Nuggets Uploads that isn't a PDF, Word, Excel, JPG or PNG file
-If you move only the Script folder to a place that holds other things, such as Documents, the
-first run there shows what it would upload and does nothing unless you answer Y.
+The first run in a place that already holds other files or folders (you moved the folder, or put
+only Script in Documents) shows what it would upload, and does nothing unless you answer Y.
 
 "The same file" is one this script sent before, or a PDF, .docx or .xlsx you added on the website
 to that folder with the same name and size. A picture, .doc or .xls added there is sent once more.

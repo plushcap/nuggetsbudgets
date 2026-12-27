@@ -17,12 +17,16 @@ param(
     [switch]$Unattended,
     [switch]$NewToken,
     [ValidateSet('On', 'Off')][string]$Schedule,
-    [string]$Root = (Split-Path -Parent $PSScriptRoot),
+    [string]$Root,
     [string]$SettingsFolder = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'NuggetsUpload')
 )
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+# Not as param()'s default: Windows PowerShell may not have set $PSScriptRoot yet there. As a full
+# path: "Turn on.cmd" names this file through its own folder and "..".
+$Here = [IO.Path]::GetFullPath($PSScriptRoot)
+if (-not $Root) { $Root = Split-Path -Parent $Here }
 Add-Type -AssemblyName System.Net.Http
 # Windows PowerShell on an older .NET offers TLS 1.0 only, unless told. 0 leaves it to Windows, which is better.
 if ([Net.ServicePointManager]::SecurityProtocol -ne 0) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 }
@@ -38,10 +42,10 @@ $Unfinished = '.crdownload', '.part', '.partial', '.download', '.tmp'
 $Uploaded = Join-Path $Root 'Uploaded'
 $Already = Join-Path $Root 'Already in Nuggets'
 $Failed = Join-Path $Root 'Failed'
-$LogFile = Join-Path $PSScriptRoot 'Upload log.txt'
+$LogFile = Join-Path $Here 'Upload log.txt'
 $AttentionFile = Join-Path $Root 'UPLOADS STOPPED - read me.txt'
 # What in $Root is the script's own: never uploaded, whatever Nuggets' folders are called.
-$OwnNames = (Split-Path -Leaf $PSScriptRoot), 'Uploaded', 'Already in Nuggets', 'Failed', (Split-Path -Leaf $AttentionFile)
+$OwnNames = (Split-Path -Leaf $Here), 'Uploaded', 'Already in Nuggets', 'Failed', (Split-Path -Leaf $AttentionFile)
 $SettingsFile = Join-Path $SettingsFolder 'settings.json'
 $SentFile = Join-Path $SettingsFolder 'sent.json'
 $RootsFile = Join-Path $SettingsFolder 'locations.json'
@@ -359,7 +363,10 @@ function Find-AccountFolders($Library) {
     $own = @($Library.Folders | Where-Object { $_.parent_uuid -eq $Library.AccountsFolder })
     foreach ($folder in $own) {
         $named = @(Find-Account $Library (ConvertTo-WindowsName $folder.name))
-        if ($named.Count -le 1 -and $Library.AccountOf.ContainsKey($folder.uuid)) { continue }
+        $was = $Library.AccountOf[$folder.uuid]
+        # Another account has the name now: whose folder it is, is for a person to say.
+        if ($was -and $named.Count -eq 1 -and $named[0].uuid -ne $was.uuid) { $Library.Ambiguous[$folder.uuid] = $true }
+        if ($was -and $named.Count -le 1) { continue }
         if ($named.Count -eq 1) { $Library.AccountOf[$folder.uuid] = $named[0] }
         elseif ($named.Count) { $Library.Ambiguous[$folder.uuid] = $true }
     }
@@ -426,7 +433,8 @@ function Resolve-Place([string]$Path) {
                 $library.AccountOf[$next[0].uuid] = $named[0]
             }
         }
-        if (-not $next.Count -and $library.Places.ContainsKey($walked)) { $next = @(Get-Folder $library $library.Places[$walked] | Where-Object { $_ }) }
+        # One renamed in Nuggets, still in the same folder there.
+        if (-not $next.Count) { $next = @(Get-Folder $library $library.Places[$walked] | Where-Object { $_ -and $_.parent_uuid -eq $parent }) }
         if (-not $next.Count -and $inAccounts) { Stop-As Later "Nuggets has no account named '$name'" }
         if (-not $next.Count) {
             if (-not $at) { Stop-As Later "Nuggets has no folder '$name'" }
@@ -434,7 +442,7 @@ function Resolve-Place([string]$Path) {
             $next = @(Add-Folder $library $name $parent)
         }
         $at = $next[0]
-        if ($library.Ambiguous.ContainsKey($at.uuid)) { Stop-As Later "Nuggets has more than one account named '$name'; use the folder with its number" }
+        if ($library.Ambiguous.ContainsKey($at.uuid)) { Stop-As Later "the folder '$name' could be for more than one account; rename it in Nuggets, or use another account folder" }
         if ($library.AccountOf.ContainsKey($at.uuid)) { $account = $library.AccountOf[$at.uuid] }
     }
     @{ Folder = $at; Account = $account }
@@ -443,7 +451,8 @@ function Resolve-Place([string]$Path) {
 # What the computer calls an account: its name, with its number only where another has the same one.
 function Get-AccountLocalName($Library, $Account) {
     $name = ConvertTo-WindowsName $Account.name
-    if (@(Find-Account $Library $name).Count -eq 1) { $name } else { ConvertTo-WindowsName (Get-AccountFolderName $Account) }
+    $named = @(Find-Account $Library $name)
+    if ($named.Count -eq 1 -and $named[0].uuid -eq $Account.uuid) { $name } else { ConvertTo-WindowsName (Get-AccountFolderName $Account) }
 }
 
 # What the computer calls a folder: its name, but for an account's own, which is called as the account
@@ -587,10 +596,11 @@ function Send-File($File, [string]$Subfolder, $Sent) {
 }
 
 # What is in $Root but for the script's own. Without -Force: a hidden file (desktop.ini) isn't yours.
+# Is there anything it may have to send? Asked before Nuggets is, so any folder with a file counts.
 function Test-Something {
     foreach ($item in (Get-RootItems)) {
         if (-not $item.PSIsContainer) { if ($item.Extension -in $Extensions) { return $true } }
-        elseif (@(Get-ChildItem -LiteralPath $item.FullName -Recurse -File | Where-Object { $_.Extension -notin $Unfinished } | Select-Object -First 1).Count) { return $true }
+        elseif (@(Get-ChildItem -LiteralPath $item.FullName -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -notin $Unfinished } | Select-Object -First 1).Count) { return $true }
     }
     $false
 }
@@ -598,7 +608,7 @@ function Test-Something {
 function Get-RootItems { @(Get-ChildItem -LiteralPath $Root | Where-Object { $_.Name -notin $OwnNames }) }
 
 # The files to send: the documents straight in $Root (another kind of file there is left alone),
-# and every file in a folder that is one of Nuggets'. Other folders are never looked into.
+# and every file in a folder that is one of Nuggets'. No file of another folder is sent or moved.
 function Get-Files($Library) {
     $files = @()
     $script:LeftAlone = @()
@@ -609,8 +619,10 @@ function Get-Files($Library) {
         }
         $name = $item.Name.Trim()
         $its = @($Library.Folders | Where-Object { -not $_.parent_uuid -and (ConvertTo-WindowsName $_.name) -eq $name })
-        if ($its.Count -or (Get-Folder $Library $Library.Places["/$name"])) {
-            $files += @(Get-ChildItem -LiteralPath $item.FullName -Recurse -File | Where-Object { $_.Extension -notin $Unfinished })
+        if (-not $its.Count) { $its = @(Get-Folder $Library $Library.Places["/$name"] | Where-Object { $_ -and -not $_.parent_uuid }) }
+        if ($its.Count) {
+            $files += @(Get-ChildItem -LiteralPath $item.FullName -Recurse -File -ErrorAction SilentlyContinue -ErrorVariable unread | Where-Object { $_.Extension -notin $Unfinished })
+            foreach ($one in $unread) { Write-Host "  Couldn't look in $($one.TargetObject): $($one.Exception.Message)" -ForegroundColor Yellow }
         } else { $script:LeftAlone += "$($item.Name)\" }
     }
     @($files | Sort-Object FullName)
@@ -632,8 +644,8 @@ function Confirm-Root {
         $files = @(Get-Files (Get-Library))
         Write-Host "  It hasn't uploaded from this folder before, and there are other things in it:" -ForegroundColor Yellow
         Write-Host "    $Root"
-        Write-Host "  Every time it runs, it uploads the documents straight in this folder and in the folders named"
-        Write-Host "  as Nuggets' are, and moves them to Uploaded. Now that is $($files.Count) file(s):"
+        Write-Host "  Every time it runs, it uploads the documents straight in this folder and every file in the"
+        Write-Host "  folders named as Nuggets' are, and moves them to Uploaded or Failed. Now that is $($files.Count) file(s):"
         Write-Some @($files | ForEach-Object { $_.FullName.Substring($Root.Length).TrimStart('\', '/') })
         # As text first: no answer at all (the window's input closed) is an empty list, which matches nothing and so isn't a no.
         $answer = [string](Read-Host '  Use this folder? Type Y for yes, or just press Enter for no')
@@ -711,7 +723,7 @@ function Set-Schedule([string]$OnOff) {
         return
     }
     # conhost --headless: no window, not even for a moment.
-    $arguments = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -Unattended' -f $PSCommandPath
+    $arguments = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -Unattended' -f (Join-Path $Here (Split-Path -Leaf $PSCommandPath))
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument $arguments
     $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 15)
     $rules = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
