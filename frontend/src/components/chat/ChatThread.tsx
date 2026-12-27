@@ -1,17 +1,16 @@
-import React, { useEffect, useLayoutEffect, useRef } from 'react';
-import { Badge, Box, Button, Card, Flex, Heading, Text } from '@radix-ui/themes';
+import React, { useLayoutEffect, useRef } from 'react';
+import { Badge, Box, Button, Flex, Heading, Text } from '@radix-ui/themes';
 import { CheckCircle2, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useConversationQuery, useHandledMutation, useReactMutation, useReplyMutation, useSetClosedMutation } from '../../hooks/queries/conversations';
 import { apiErrorMessage } from '../../utils/errors';
-import EmptyState from '../EmptyState';
-import { HeaderBackButton } from '../PageHeader';
-import PageLoader from '../PageLoader';
-import { CARD_FLUSH, SMALL_TEXT, cx } from '../templateStyles';
+import { focusOnMount } from '../../utils/focusOnMount';
+import { SMALL_TEXT, cx } from '../templateStyles';
 import ChatComposer from './ChatComposer';
 import ChatMessageView from './ChatMessageView';
 import ConversationRun from './ConversationRun';
 import DividedList from './DividedList';
+import { BackToList, OpenPane, OpenPaneLoading } from './ListBesideOpen';
 import { conversationTitle, messageMoment, messageTime, waitingWords } from './chatDisplay';
 
 /** This near the end (px), a new message scrolls into view; further up, someone is reading. */
@@ -33,7 +32,6 @@ const ChatThread: React.FC<ChatThreadProps> = ({ uuid, fill, onBack }) => {
   const handled = useHandledMutation();
   const setClosed = useSetClosedMutation();
   const log = useRef<HTMLDivElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
   const nearEnd = useRef(true);
   const conversation = query.data;
   const lastSeq = conversation?.last_seq;
@@ -44,43 +42,15 @@ const ChatThread: React.FC<ChatThreadProps> = ({ uuid, fill, onBack }) => {
     if (fill && box && lastSeq !== undefined && nearEnd.current) box.scrollTop = box.scrollHeight;
   }, [fill, lastSeq]);
 
-  // Standing alone it replaced the list someone chose it from: the reading place moves to it.
-  const alone = onBack !== undefined;
-  const loaded = conversation !== undefined;
-  useEffect(() => {
-    if (alone && loaded) heading.current?.focus();
-  }, [alone, loaded]);
-
   const failed = (what: string) => (error: unknown) => toast.error(apiErrorMessage(error, what));
 
+  const back = <BackToList items="conversations" onBack={onBack} />;
   const shell = (children: React.ReactNode) => (
-    <Card asChild size="1" className={cx(CARD_FLUSH, fill && 'h-full')}>
-      <section aria-label="Conversation">{children}</section>
-    </Card>
+    <OpenPane label="Conversation" fill={fill}>
+      {children}
+    </OpenPane>
   );
-  const back = onBack && <HeaderBackButton onClick={onBack} label="Back to all conversations" />;
-
-  if (!conversation) {
-    return shell(
-      <Box p="4">
-        {back}
-        {query.error ? (
-          <EmptyState
-            bare
-            title="The conversation didn’t load"
-            description={apiErrorMessage(query.error, 'The server could not be reached.')}
-            action={
-              <Button variant="soft" color="gray" onClick={() => void query.refetch()} loading={query.isRefetching}>
-                Try again
-              </Button>
-            }
-          />
-        ) : (
-          <PageLoader label="Loading the conversation…" minHeight="12rem" />
-        )}
-      </Box>,
-    );
-  }
+  if (!conversation) return shell(<OpenPaneLoading what="conversation" query={query} back={back} />);
 
   const closed = conversation.closed_at !== null;
   const waiting = waitingWords(conversation);
@@ -91,10 +61,11 @@ const ChatThread: React.FC<ChatThreadProps> = ({ uuid, fill, onBack }) => {
       <Flex align="start" gap="3" px="4" py="3" className="border-b border-[var(--hairline-soft)]">
         {back}
         <Flex direction="column" gap="1" flexGrow="1" minWidth="0">
-          <Heading as="h2" size="3" ref={heading} tabIndex={-1} className="line-clamp-2 break-words outline-hidden">
+          {/* Standing alone it replaced the list someone chose it from: the reading place moves to it. */}
+          <Heading as="h2" size="3" ref={onBack && focusOnMount} tabIndex={-1} className="line-clamp-2 break-words outline-hidden">
             {conversationTitle(conversation.topic, conversation.messages[0])}
           </Heading>
-          {conversation.run && <ConversationRun run={conversation.run} first={conversation.messages[0]} />}
+          {conversation.run && <ConversationRun run={conversation.run} />}
           {closed ? (
             <Text color="gray" className={SMALL_TEXT} title={messageMoment(conversation.closed_at ?? '')}>
               Closed{conversation.closed_by ? ` by ${conversation.closed_by.name}` : ''} · {messageTime(conversation.closed_at ?? '')}

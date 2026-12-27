@@ -15,7 +15,7 @@ import {
 import { getDb } from '../../db/withTenant.js';
 import { present } from '../../utils/present.js';
 import { tenantPeople, canAnswer, listAgents, mayOpenTenant, type ChatCaller } from './AgentService.js';
-import { agentOnly, agentsPaused, noAgent, conversationMovedOn, conversationNotFound, keyReused, messageNotFound, runReferenceNotFound, waitingOnPerson } from './ConversationError.js';
+import { agentOnly, agentsPaused, noAgent, conversationMovedOn, conversationNotFound, keyReused, linkNotFound, messageNotFound, waitingOnPerson } from './ConversationError.js';
 import { linkColumn, linkedRecords } from './chatRecords.js';
 import { callersWait, conversationDetail, conversationFields, messagesById, waitsOn } from './conversationRows.js';
 
@@ -234,7 +234,7 @@ export async function startConversation(input: ConversationCreateInput, caller: 
     return conversationDetail(posted.conversation_id, caller);
   }
   const run = runUuid === undefined ? null : await getDb().selectFrom('agent_runs').select('id').where('uuid', '=', runUuid).executeTakeFirst();
-  if (runUuid !== undefined && !run) throw runReferenceNotFound(runUuid);
+  if (runUuid !== undefined && !run) throw linkNotFound('agent_run', runUuid, 'run_uuid');
   const conversation = await getDb()
     .insertInto('conversations')
     .values({ topic: topic ?? null, agent_run_id: run?.id ?? null })

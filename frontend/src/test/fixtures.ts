@@ -991,7 +991,6 @@ export const agentRunList = (runs: AgentRunWire[], total = runs.length) =>
       agent: ranBy,
       summary,
       record_count: items.length,
-      question_count: questions.length,
       open_questions: questions.filter((question) => question.closed_at === null).length,
     })),
     total,

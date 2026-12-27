@@ -45,6 +45,6 @@ export const AGENT_RUN = {
   items: [
     { uuid: U(111), type: 'transaction', record_uuid: U(6), label: 'COSTCO WHSE #1', date: '2026-12-22', amount: -84.12, filed_under: 'Groceries', moved: true, now_under: 'Household', note: 'No receipt' },
   ],
-  questions: [{ ...CONVERSATION, run: RUN, first_message: first, reply_count: 1 }],
+  questions: [{ ...CONVERSATION, run: { ...RUN, raised: true }, first_message: first, reply_count: 1 }],
   discussions: [],
 } satisfies AgentRunDetail;

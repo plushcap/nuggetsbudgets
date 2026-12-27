@@ -155,12 +155,12 @@ describe('Agent runs', () => {
     const run = await log(penny, { conversations: [asked.uuid, answered.uuid.toUpperCase()] });
     await send(ana, 'put', `/api/conversations/${answered.uuid}/closed`, { closed: true });
     const about = await start(ana, 'Why not Food?', { run_uuid: run.uuid });
-    expect(about.run).toEqual({ uuid: run.uuid, title: 'Daily classification', created_at: run.created_at });
+    expect(about.run).toEqual({ uuid: run.uuid, title: 'Daily classification', created_at: run.created_at, raised: false });
 
     const now = await read(run);
     expect(now.questions.map((question) => [question.uuid, question.waiting_on_me, question.closed_at === null])).toEqual([[asked.uuid, true, true], [answered.uuid, false, false]]);
     expect(now.discussions.map((discussion) => [discussion.uuid, discussion.first_message.body])).toEqual([[about.uuid, 'Why not Food?']]);
-    expect((await list()).runs).toMatchObject([{ uuid: run.uuid, record_count: 0, question_count: 2, open_questions: 1 }]);
+    expect((await list()).runs).toMatchObject([{ uuid: run.uuid, record_count: 0, open_questions: 1 }]);
 
     // A later run that names one again leaves it with the run that raised it.
     const next = await log(penny, { conversations: [asked.uuid] });

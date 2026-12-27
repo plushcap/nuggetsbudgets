@@ -61,7 +61,7 @@ const ConversationRow: React.FC<ConversationRowProps> = ({ conversation, to, cur
                 Last {messageTime(conversation.last_activity_at)}
               </Text>
             )}
-            {conversation.run && !inRun && <ConversationRun run={conversation.run} first={first} />}
+            {conversation.run && !inRun && <ConversationRun run={conversation.run} />}
             {closed ? <Badge color="gray">Closed</Badge> : waiting && <Badge color={conversation.waiting_on_me ? 'amber' : 'gray'}>{waiting}</Badge>}
           </Flex>
         </Flex>

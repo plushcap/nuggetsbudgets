@@ -22,7 +22,8 @@ const TX = '0190a000-0104-7000-8000-000000000001';
 const TX2 = '0190a000-0104-7000-8000-000000000002';
 
 const NOW = new Date().toISOString();
-const ofRun = { uuid: RUN, title: 'Daily run', created_at: NOW };
+const named = { uuid: RUN, title: 'Daily run', created_at: NOW };
+const ofRun = { ...named, raised: true };
 const ask = conversation({
   uuid: ASK,
   topic: 'Which budget is the lamp?',
@@ -32,11 +33,11 @@ const ask = conversation({
   messages: [chatMessage({ seq: 1, kind: 'question', body: 'I would put it under **Home**. OK?' })],
 });
 const answered = conversation({ uuid: '0190a000-0103-7000-8000-000000000002', topic: 'Is this a gift?', run: ofRun, closed_at: NOW, closed_by: chatPerson(), messages: [chatMessage({ seq: 1, kind: 'question', body: 'Is it?' })] });
-const said = conversation({ uuid: '0190a000-0103-7000-8000-000000000003', run: ofRun, messages: [chatMessage({ seq: 1, author: chatPerson(), body: 'Why Groceries?' })] });
+const said = conversation({ uuid: '0190a000-0103-7000-8000-000000000003', run: { ...named, raised: false }, messages: [chatMessage({ seq: 1, author: chatPerson(), body: 'Why Groceries?' })] });
 const inList = (...conversations: ConversationWire[]) => conversationList(conversations).conversations;
 
 const run = agentRun({
-  ...ofRun,
+  ...named,
   summary: 'Filed **2** transactions.',
   left_alone: 'Two rent payments.',
   worth_knowing: 'Power was higher.',

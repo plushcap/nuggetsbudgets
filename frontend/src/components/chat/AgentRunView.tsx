@@ -1,21 +1,20 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
-import { Badge, Box, Button, Card, Flex, Heading, Link, Text } from '@radix-ui/themes';
+import { Badge, Box, Button, Flex, Heading, Link, Text } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import type { AgentRunDetail, AgentRunItem, ConversationSummary } from '@nuggets/shared';
 import { useAgentRunQuery, useReactMutation, useStartConversationMutation } from '../../hooks/queries/conversations';
 import { localMonthDay, shortInstant } from '../../utils/dateUtils';
 import { apiErrorMessage } from '../../utils/errors';
-import EmptyState from '../EmptyState';
+import { focusOnMount } from '../../utils/focusOnMount';
 import { Money } from '../LedgerMoneyFormat';
-import { HeaderBackButton } from '../PageHeader';
-import PageLoader from '../PageLoader';
-import { CARD_FLUSH, SMALL_TEXT, cx } from '../templateStyles';
+import { SMALL_TEXT, cx } from '../templateStyles';
 import ChatComposer from './ChatComposer';
 import { MessageText, NEW_TAB, NewTabMark } from './ChatMessageView';
 import ConversationRow from './ConversationRow';
 import DividedList from './DividedList';
-import { conversationPath, conversationTitle, itemLinks, linkHref, messageMoment, movedWords, runBy, waitingWords } from './chatDisplay';
+import { BackToList, OpenPane, OpenPaneLoading } from './ListBesideOpen';
+import { conversationPath, conversationTitle, itemLink, linkHref, messageMoment, movedWords, runBy, waitingWords } from './chatDisplay';
 
 const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <Box asChild>
@@ -83,7 +82,7 @@ const RunQuestion: React.FC<{ question: ConversationSummary }> = ({ question }) 
 
 /** A record the run worked on, as it was then: where it opens, and where a transaction is now when it has moved. */
 const RunItem: React.FC<{ item: AgentRunItem; onDiscuss: () => void }> = ({ item, onDiscuss }) => {
-  const href = linkHref({ type: item.type, uuid: item.record_uuid, label: item.label });
+  const href = linkHref(itemLink(item));
   const moved = movedWords(item);
   return (
     <Flex asChild justify="between" gap="3" py="2">
@@ -188,52 +187,25 @@ interface AgentRunViewProps {
 const AgentRunView: React.FC<AgentRunViewProps> = ({ uuid, fill, onBack }) => {
   const query = useAgentRunQuery(uuid);
   const [about, setAbout] = useState<About | null>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
   const run = query.data;
 
-  // Standing alone it replaced the list someone chose it from: the reading place moves to it.
-  const alone = onBack !== undefined;
-  const loaded = run !== undefined;
-  useEffect(() => {
-    if (alone && loaded) heading.current?.focus();
-  }, [alone, loaded]);
-
-  const back = onBack && <HeaderBackButton onClick={onBack} label="Back to all runs" />;
+  const back = <BackToList items="runs" onBack={onBack} />;
   const shell = (children: React.ReactNode) => (
-    <Card asChild size="1" className={cx(CARD_FLUSH, fill && 'h-full')}>
-      <section aria-label="Agent run">{children}</section>
-    </Card>
+    <OpenPane label="Agent run" fill={fill}>
+      {children}
+    </OpenPane>
   );
-  if (!run) {
-    return shell(
-      <Box p="4">
-        {back}
-        {query.error ? (
-          <EmptyState
-            bare
-            title="The run didn’t load"
-            description={apiErrorMessage(query.error, 'The server could not be reached.')}
-            action={
-              <Button variant="soft" color="gray" onClick={() => void query.refetch()} loading={query.isRefetching}>
-                Try again
-              </Button>
-            }
-          />
-        ) : (
-          <PageLoader label="Loading the run…" minHeight="12rem" />
-        )}
-      </Box>,
-    );
-  }
+  if (!run) return shell(<OpenPaneLoading what="run" query={query} back={back} />);
 
-  const links = itemLinks(run.items);
+  const links = run.items.map(itemLink);
   const words = (body: string) => <MessageText message={{ body, mentions: [], links }} />;
   return shell(
     <Flex direction="column" className={cx(fill && 'h-full')}>
       <Flex align="start" gap="3" px="4" py="3" className="border-b border-[var(--hairline-soft)]">
         {back}
         <Flex direction="column" gap="1" flexGrow="1" minWidth="0">
-          <Heading as="h2" size="3" ref={heading} tabIndex={-1} className="break-words outline-hidden">
+          {/* Standing alone it replaced the list someone chose it from: the reading place moves to it. */}
+          <Heading as="h2" size="3" ref={onBack && focusOnMount} tabIndex={-1} className="break-words outline-hidden">
             {run.title}
           </Heading>
           <Text color="gray" className={cx(SMALL_TEXT, 'break-words')} title={messageMoment(run.created_at)}>

@@ -5,8 +5,8 @@ import { refuseIfBusy } from '../../utils/apiError.js';
 import { ConversationError, linkNotFound } from './ConversationError.js';
 
 /**
- * The records a message links to: each kind's column on conversation_message_links, its table, and
- * its name, which the link keeps for when the record is deleted.
+ * The records a message links to and a run lists: each kind's column on conversation_message_links
+ * and agent_run_items, its table, and its name, which the row keeps for when the record is deleted.
  */
 const RECORDS = {
   // The merchant, as the transaction lists show it, before the bank's text.
@@ -55,30 +55,38 @@ export async function recordOf(ref: RecordRef): Promise<RecordLink | null> {
   return (await find(ref.type, [ref.uuid], false))[0] ?? null;
 }
 
+/** A record's key in the answer of `findRecords`. */
+export const recordKey = (ref: RecordRef): string => `${ref.type}:${ref.uuid.toLowerCase()}`;
+
+/** The records `refs` name, locked, by their key; one that isn't in this tenant is missing. */
+export async function findRecords(refs: readonly RecordRef[]): Promise<Map<string, RecordLink>> {
+  const found = new Map<string, RecordLink>();
+  // In the order RECORDS lists the kinds, so two writes take their locks alike.
+  for (const type of Object.keys(RECORDS) as ChatRecordType[]) {
+    const uuids = refs.filter((ref) => ref.type === type).map((ref) => ref.uuid);
+    if (uuids.length > 0) for (const record of await find(type, uuids, true)) found.set(recordKey(record), record);
+  }
+  return found;
+}
+
 /**
  * The records a message links to, in the order given: those sent (`links`, and the
  * transactions its cards name; one that isn't there is a 400), then those a link in its text opens
- * (one that isn't there is only text). `field` is what a refusal calls `links`.
+ * (one that isn't there is only text).
  */
-export async function linkedRecords({ links = [], cards = [] }: { links?: readonly RecordRef[] | undefined; cards?: readonly ChatCard[] | undefined }, body: string, field?: string): Promise<RecordLink[]> {
+export async function linkedRecords({ links = [], cards = [] }: { links?: readonly RecordRef[] | undefined; cards?: readonly ChatCard[] | undefined }, body: string): Promise<RecordLink[]> {
   const wanted = new Map<string, RecordRef>();
-  const keyOf = (ref: RecordRef) => `${ref.type}:${ref.uuid.toLowerCase()}`;
   const inCards = cards.flatMap((card) => card.items ?? []).flatMap((item): RecordRef[] => (item.transaction_uuid ? [{ type: 'transaction', uuid: item.transaction_uuid }] : []));
-  for (const ref of [...links, ...inCards]) wanted.set(keyOf(ref), ref);
+  for (const ref of [...links, ...inCards]) wanted.set(recordKey(ref), ref);
   const sent = new Set(wanted.keys());
   for (const { url } of urlSpans(body)) {
     const ref = recordOfUrl(url);
-    if (ref && !wanted.has(keyOf(ref))) wanted.set(keyOf(ref), ref);
+    if (ref && !wanted.has(recordKey(ref))) wanted.set(recordKey(ref), ref);
   }
-  const found = new Map<string, RecordLink>();
-  // In the order RECORDS lists the kinds, so two messages take their locks alike.
-  for (const type of Object.keys(RECORDS) as ChatRecordType[]) {
-    const uuids = [...wanted.values()].filter((ref) => ref.type === type).map((ref) => ref.uuid);
-    if (uuids.length > 0) for (const record of await find(type, uuids, true)) found.set(keyOf(record), record);
-  }
+  const found = await findRecords([...wanted.values()]);
   return [...wanted].flatMap(([key, ref]) => {
     const record = found.get(key);
-    if (!record && sent.has(key)) throw linkNotFound(ref.type, ref.uuid, field);
+    if (!record && sent.has(key)) throw linkNotFound(ref.type, ref.uuid);
     return record ? [record] : [];
   });
 }

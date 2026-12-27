@@ -1,13 +1,9 @@
 import React from 'react';
-import { Box, Button, Card, Flex, Select } from '@radix-ui/themes';
+import { Flex, Select } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
 import { CONVERSATION_VIEWS, type ConversationView } from '@nuggets/shared';
-import EmptyState from '../EmptyState';
 import { FilterChoice, FilterSearch } from '../FilterBar';
 import { PageStack } from '../PageContainer';
-import PageLoader from '../PageLoader';
-import SharedPagination from '../SharedPagination';
-import { CARD_FLUSH, cx } from '../templateStyles';
 import {
   useChatDirectoryQuery,
   useConversationCountsQuery,
@@ -17,7 +13,6 @@ import {
   useStartConversationMutation,
 } from '../../hooks/queries/conversations';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
-import { usePageInRange } from '../../hooks/usePageInRange';
 import { useSeededState } from '../../hooks/useSeededState';
 import { useUrlParams, type UrlParamChanges } from '../../hooks/useUrlParams';
 import { EMPTY_LIST } from '../../utils/emptyList';
@@ -26,7 +21,7 @@ import ChatComposer from './ChatComposer';
 import ChatThread from './ChatThread';
 import ConversationRow from './ConversationRow';
 import DividedList from './DividedList';
-import ListBesideOpen, { useOpenFirst, useSideBySide } from './ListBesideOpen';
+import ListBesideOpen, { ListPane, useOpenFirst, useOpenPath, useSideBySide } from './ListBesideOpen';
 
 const PAGE_SIZE = 25;
 const ANYONE = 'anyone';
@@ -59,12 +54,7 @@ const Discussions: React.FC = () => {
   const conversations = list.data?.conversations ?? EMPTY_LIST;
   const total = list.data?.total ?? 0;
 
-  usePageInRange(page, list.data && !list.isPlaceholderData ? Math.ceil(total / PAGE_SIZE) : undefined, setPage);
-  const pathOf = (uuid: string) => {
-    const next = new URLSearchParams(params);
-    next.set('chat', uuid);
-    return `/agent-chat?${next.toString()}`;
-  };
+  const pathOf = useOpenPath('chat');
   // Another view or person shows another list, so what was open closes (and a wide screen opens that list's first).
   const refilter = (changes: UrlParamChanges) => setParams({ ...changes, chat: null }, { replace: true });
 
@@ -73,62 +63,44 @@ const Discussions: React.FC = () => {
   const countOf = (each: ConversationView): number | undefined => (each === 'waiting' ? counts?.waiting : each === 'open' ? counts?.open : undefined);
   const failed = (what: string) => (error: unknown) => toast.error(apiErrorMessage(error, what));
 
+  const nothing = searched || party ? { title: 'Nothing matches', description: 'Try another word, person or agent.' } : EMPTY[view];
   const stream = (
-    <Card asChild size="1" className={cx(CARD_FLUSH, wide && 'h-full')}>
-      <section aria-label="Conversations">
-        <Flex direction="column" className={cx(wide && 'h-full')}>
-          <Box flexGrow="1" minHeight="0" className={cx(wide && 'overflow-y-auto')} {...(wide ? { tabIndex: 0, role: 'group', 'aria-label': 'List of conversations' } : {})}>
-            {list.isLoading ? (
-              <PageLoader label="Loading conversations…" />
-            ) : list.error && !list.data ? (
-              <EmptyState
-                bare
-                title="The conversations didn’t load"
-                description={apiErrorMessage(list.error, 'The server could not be reached.')}
-                action={
-                  <Button variant="soft" color="gray" onClick={() => void list.refetch()} loading={list.isRefetching}>
-                    Try again
-                  </Button>
-                }
-              />
-            ) : conversations.length === 0 ? (
-              <EmptyState bare title={searched || party ? 'Nothing matches' : EMPTY[view].title} description={searched || party ? 'Try another word, person or agent.' : EMPTY[view].description} />
-            ) : (
-              <DividedList>
-                {conversations.map((conversation) => (
-                  <ConversationRow
-                    key={conversation.uuid}
-                    conversation={conversation}
-                    to={pathOf(conversation.uuid)}
-                    current={conversation.uuid === openUuid}
-                    onReact={(emoji, remove) =>
-                      react.mutate({ uuid: conversation.uuid, message_uuid: conversation.first_message.uuid, emoji, remove }, { onError: failed('The reaction was not saved') })
-                    }
-                    onSetClosed={(closed) =>
-                      setClosed.mutate({ uuid: conversation.uuid, closed, seenSeq: conversation.last_seq }, { onError: failed(closed ? 'The conversation was not closed' : 'The conversation was not reopened') })
-                    }
-                  />
-                ))}
-              </DividedList>
-            )}
-          </Box>
-          {total > PAGE_SIZE && (
-            <Box px="4" py="2" className="border-t border-[var(--hairline-soft)]">
-              <SharedPagination variant="footer" currentPage={page} totalPages={Math.ceil(total / PAGE_SIZE)} totalItems={total} itemsPerPage={PAGE_SIZE} onPageChange={setPage} itemLabel="conversations" />
-            </Box>
-          )}
-          <Box px="4" py="3" className="border-t border-[var(--hairline-soft)]">
-            <ChatComposer
-              draftKey="new"
-              label="Start a conversation"
-              placeholder="Message an agent or a person with @"
-              // It is open, and may wait on someone else: a view it isn't in would hide it.
-              onSend={(body) => start.mutateAsync({ body }).then(({ uuid }) => setParams({ chat: uuid, view: null, with: null }))}
-            />
-          </Box>
-        </Flex>
-      </section>
-    </Card>
+    <ListPane
+      items="conversations"
+      label="Conversations"
+      query={list}
+      total={total}
+      page={page}
+      pageSize={PAGE_SIZE}
+      onPageChange={setPage}
+      empty={conversations.length === 0 ? nothing : null}
+      footer={
+        <ChatComposer
+          draftKey="new"
+          label="Start a conversation"
+          placeholder="Message an agent or a person with @"
+          // It is open, and may wait on someone else: a view it isn't in would hide it.
+          onSend={(body) => start.mutateAsync({ body }).then(({ uuid }) => setParams({ chat: uuid, view: null, with: null }))}
+        />
+      }
+    >
+      <DividedList>
+        {conversations.map((conversation) => (
+          <ConversationRow
+            key={conversation.uuid}
+            conversation={conversation}
+            to={pathOf(conversation.uuid)}
+            current={conversation.uuid === openUuid}
+            onReact={(emoji, remove) =>
+              react.mutate({ uuid: conversation.uuid, message_uuid: conversation.first_message.uuid, emoji, remove }, { onError: failed('The reaction was not saved') })
+            }
+            onSetClosed={(closed) =>
+              setClosed.mutate({ uuid: conversation.uuid, closed, seenSeq: conversation.last_seq }, { onError: failed(closed ? 'The conversation was not closed' : 'The conversation was not reopened') })
+            }
+          />
+        ))}
+      </DividedList>
+    </ListPane>
   );
 
   const thread = openUuid !== null && (

@@ -231,15 +231,15 @@ export type ChatMessage = z.infer<typeof chatMessageSchema>;
 export const chatWaitSchema = z.object({ party: chatPartySchema.nullable(), reason: chatWaitReason, since: instant });
 export type ChatWait = z.infer<typeof chatWaitSchema>;
 
-/** An agent's run, as a conversation that came from it or is about it names it (agentRuns.ts). */
+/** An agent's run by its name (agentRuns.ts). */
 export const chatRunSchema = z.object({ uuid: z.uuid(), title: z.string(), created_at: instant });
 export type ChatRun = z.infer<typeof chatRunSchema>;
 
 const conversationFields = {
   uuid: z.uuid(),
   topic: z.string().nullable(),
-  /** The agent's run it came from or is about. */
-  run: chatRunSchema.nullable(),
+  /** The agent's run it came from (`raised`: that agent started it there), or is about. */
+  run: chatRunSchema.extend({ raised: z.boolean() }).nullable(),
   last_seq: z.number().int(),
   last_activity_at: instant,
   created_at: instant,

@@ -57,8 +57,8 @@ const runFields = {
   summary: z.string(),
 };
 
-/** A run in the list: how many records it lists, how many conversations it raised, and how many of those are open. */
-export const agentRunSummarySchema = z.object({ ...runFields, record_count: z.number().int(), question_count: z.number().int(), open_questions: z.number().int() });
+/** A run in the list: how many records it lists, and how many of the conversations it raised are open. */
+export const agentRunSummarySchema = z.object({ ...runFields, record_count: z.number().int(), open_questions: z.number().int() });
 export type AgentRunSummary = z.infer<typeof agentRunSummarySchema>;
 export const agentRunListResponseSchema = z.object({ runs: z.array(agentRunSummarySchema), total: z.number().int() });
 export type AgentRunList = z.infer<typeof agentRunListResponseSchema>;

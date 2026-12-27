@@ -1,22 +1,18 @@
 import React from 'react';
-import { Badge, Box, Button, Card, Flex, Text } from '@radix-ui/themes';
+import { Badge, Box, Flex, Text } from '@radix-ui/themes';
 import type { AgentRunSummary } from '@nuggets/shared';
 import { useAgentRunsQuery } from '../../hooks/queries/conversations';
-import { usePageInRange } from '../../hooks/usePageInRange';
 import { useSeededState } from '../../hooks/useSeededState';
 import { useUrlParams } from '../../hooks/useUrlParams';
+import { shortTime } from '../../utils/dateUtils';
 import { EMPTY_LIST } from '../../utils/emptyList';
-import { apiErrorMessage } from '../../utils/errors';
-import EmptyState from '../EmptyState';
 import { FilterChoice } from '../FilterBar';
 import { PageStack } from '../PageContainer';
-import PageLoader from '../PageLoader';
-import SharedPagination from '../SharedPagination';
 import StretchedLink from '../StretchedLink';
-import { CARD_FLUSH, SMALL_TEXT, cx } from '../templateStyles';
+import { SMALL_TEXT, cx } from '../templateStyles';
 import AgentRunView from './AgentRunView';
 import DividedList from './DividedList';
-import ListBesideOpen, { useOpenFirst, useSideBySide } from './ListBesideOpen';
+import ListBesideOpen, { ListPane, useOpenFirst, useOpenPath, useSideBySide } from './ListBesideOpen';
 import { dayHeading, messageMoment, plainText, runBy } from './chatDisplay';
 
 const PAGE_SIZE = 25;
@@ -24,6 +20,10 @@ const SHOWS = [
   { value: 'all', label: 'All runs' },
   { value: 'questions', label: 'With open questions' },
 ] as const;
+const EMPTY = {
+  all: { title: 'No runs yet', description: 'When an agent finishes work here, what it did is logged in this list.' },
+  questions: { title: 'No open questions', description: 'Every question your agents raised in a run is closed.' },
+};
 
 /** A run in the list; the whole row opens it. */
 const RunRow: React.FC<{ run: AgentRunSummary; to: string; current: boolean }> = ({ run, to, current }) => (
@@ -38,7 +38,7 @@ const RunRow: React.FC<{ run: AgentRunSummary; to: string; current: boolean }> =
           {run.title}
         </StretchedLink>
         <Text color="gray" className={cx(SMALL_TEXT, 'whitespace-nowrap')} title={messageMoment(run.created_at)}>
-          {new Date(run.created_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+          {shortTime(run.created_at)}
         </Text>
       </Flex>
       <Text as="p" size="2" className="line-clamp-2 [overflow-wrap:anywhere]">
@@ -77,63 +77,26 @@ const AgentRuns: React.FC = () => {
   const runs = list.data?.runs ?? EMPTY_LIST;
   const total = list.data?.total ?? 0;
 
-  usePageInRange(page, list.data && !list.isPlaceholderData ? Math.ceil(total / PAGE_SIZE) : undefined, setPage);
   useOpenFirst('run', list.isPlaceholderData ? undefined : runs[0]?.uuid);
-  const pathOf = (uuid: string) => {
-    const next = new URLSearchParams(params);
-    next.set('run', uuid);
-    return `/agent-chat?${next.toString()}`;
-  };
+  const pathOf = useOpenPath('run');
 
   const log = (
-    <Card asChild size="1" className={cx(CARD_FLUSH, wide && 'h-full')}>
-      <section aria-label="Agent runs">
-        <Flex direction="column" className={cx(wide && 'h-full')}>
-          <Box flexGrow="1" minHeight="0" className={cx(wide && 'overflow-y-auto')} {...(wide ? { tabIndex: 0, role: 'group', 'aria-label': 'List of runs' } : {})}>
-            {list.isLoading ? (
-              <PageLoader label="Loading runs…" />
-            ) : list.error && !list.data ? (
-              <EmptyState
-                bare
-                title="The runs didn’t load"
-                description={apiErrorMessage(list.error, 'The server could not be reached.')}
-                action={
-                  <Button variant="soft" color="gray" onClick={() => void list.refetch()} loading={list.isRefetching}>
-                    Try again
-                  </Button>
-                }
-              />
-            ) : runs.length === 0 ? (
-              show === 'questions' ? (
-                <EmptyState bare title="No open questions" description="Every question your agents raised in a run is closed." />
-              ) : (
-                <EmptyState bare title="No runs yet" description="When an agent finishes work here, what it did is logged in this list." />
-              )
-            ) : (
-              byDay(runs).map(({ day, runs: ofDay }, index) => (
-                <Box asChild key={day} className={cx(index > 0 && 'border-t border-[var(--hairline)]')}>
-                  <section aria-label={day}>
-                    <Text as="p" color="gray" className={cx(SMALL_TEXT, 'px-4 pt-3')}>
-                      {day}
-                    </Text>
-                    <DividedList>
-                      {ofDay.map((run) => (
-                        <RunRow key={run.uuid} run={run} to={pathOf(run.uuid)} current={run.uuid === openUuid} />
-                      ))}
-                    </DividedList>
-                  </section>
-                </Box>
-              ))
-            )}
-          </Box>
-          {total > PAGE_SIZE && (
-            <Box px="4" py="2" className="border-t border-[var(--hairline-soft)]">
-              <SharedPagination variant="footer" currentPage={page} totalPages={Math.ceil(total / PAGE_SIZE)} totalItems={total} itemsPerPage={PAGE_SIZE} onPageChange={setPage} itemLabel="runs" />
-            </Box>
-          )}
-        </Flex>
-      </section>
-    </Card>
+    <ListPane items="runs" label="Agent runs" query={list} total={total} page={page} pageSize={PAGE_SIZE} onPageChange={setPage} empty={runs.length === 0 ? EMPTY[show] : null}>
+      {byDay(runs).map(({ day, runs: ofDay }, index) => (
+        <Box asChild key={day} className={cx(index > 0 && 'border-t border-[var(--hairline)]')}>
+          <section aria-label={day}>
+            <Text as="p" color="gray" className={cx(SMALL_TEXT, 'px-4 pt-3')}>
+              {day}
+            </Text>
+            <DividedList>
+              {ofDay.map((run) => (
+                <RunRow key={run.uuid} run={run} to={pathOf(run.uuid)} current={run.uuid === openUuid} />
+              ))}
+            </DividedList>
+          </section>
+        </Box>
+      ))}
+    </ListPane>
   );
   const open = openUuid !== null && <AgentRunView key={openUuid} uuid={openUuid} fill={wide} onBack={wide ? undefined : () => setParams({ run: null })} />;
 

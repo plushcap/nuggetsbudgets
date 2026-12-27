@@ -62,7 +62,7 @@ export function useAgentRunsQuery(params: AgentRunListParams, options: { poll?: 
 }
 
 export function useAgentRunQuery(uuid: string) {
-  return useQuery({ queryKey: chatKeys.run(uuid), queryFn: () => getAgentRun(uuid), refetchInterval: CHAT_POLL_MS, ...QUIET });
+  return useQuery({ queryKey: chatKeys.run(uuid), queryFn: () => getAgentRun(uuid), refetchInterval: COUNTS_POLL_MS, ...QUIET });
 }
 
 export function useConversationCountsQuery() {

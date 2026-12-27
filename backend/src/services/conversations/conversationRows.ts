@@ -39,9 +39,9 @@ export const PARTY = sql`
   a.uuid AS agent_uuid, a.name AS agent_name, a.icon AS agent_icon,
   CASE WHEN o.id IS NOT NULL THEN ${personName('o')} END AS agent_owner`;
 
-/** The joins PARTY reads, for a row whose person and agent are these columns. */
-export const partyJoins = (userId: string, agentId: string) => sql`
-  LEFT JOIN users u ON u.id = ${sql.ref(userId)} LEFT JOIN agents a ON a.id = ${sql.ref(agentId)} LEFT JOIN users o ON o.id = a.user_id`;
+/** The joins PARTY reads, for a row whose person and agent are these columns; `userId` null where it is always an agent. */
+export const partyJoins = (userId: string | null, agentId: string) => sql`
+  LEFT JOIN users u ON u.id = ${userId === null ? sql`NULL::int` : sql.ref(userId)} LEFT JOIN agents a ON a.id = ${sql.ref(agentId)} LEFT JOIN users o ON o.id = a.user_id`;
 
 const personParty = (uuid: string | null, name: string): ChatParty => ({ type: 'person', uuid, name, icon: null, on_behalf_of: null });
 
@@ -148,6 +148,10 @@ export const waitsOn = (caller: ChatCaller) => {
   return caller.kind === 'agent' ? sql<SqlBool>`(${waits} AND NOT ${paused})` : sql<SqlBool>`(${waits} OR (${paused} AND c.closed_at IS NULL))`;
 };
 
+/** That agent run `r` raised conversation `c`: its own agent started it. Any other conversation of a run is about it. */
+export const raised = sql<SqlBool>`EXISTS (
+  SELECT 1 FROM conversation_messages m WHERE m.conversation_id = c.id AND m.seq = 1 AND m.agent_id = r.agent_id AND m.kind <> 'summary')`;
+
 type ConversationFields = Omit<ConversationDetail, 'messages'>;
 
 /** What the answers say of the conversations `ids` besides their messages, keyed by id. */
@@ -156,11 +160,11 @@ export async function conversationFields(ids: readonly number[], caller: ChatCal
   const wanted = [...ids];
   const { rows } = await sql<
     PartyRow & { id: number; uuid: string; topic: string | null; last_seq: number; last_activity_at: Date; created_at: Date; closed_at: Date | null; waiting_on_me: boolean; paused: boolean;
-      run_uuid: string | null; run_title: string | null; run_created_at: Date | null;
+      run_uuid: string | null; run_title: string | null; run_created_at: Date | null; run_raised: boolean;
     }
   >`
     SELECT c.id, c.uuid, c.topic, c.last_seq, c.last_activity_at, c.created_at, c.closed_at, ${waitsOn(caller)} AS waiting_on_me, ${paused} AS paused,
-           r.uuid AS run_uuid, r.title AS run_title, r.created_at AS run_created_at, ${PARTY}
+           r.uuid AS run_uuid, r.title AS run_title, r.created_at AS run_created_at, ${raised} AS run_raised, ${PARTY}
       FROM conversations c LEFT JOIN agent_runs r ON r.id = c.agent_run_id ${partyJoins('c.closed_by_user_id', 'c.closed_by_agent_id')}
      WHERE c.id = ANY (${wanted}::int[])`.execute(getDb());
   const { rows: waits } = await sql<PartyRow & { conversation_id: number; reason: string; created_at: Date; here: boolean }>`
@@ -186,7 +190,10 @@ export async function conversationFields(ids: readonly number[], caller: ChatCal
     byId.set(row.id, {
       uuid: row.uuid,
       topic: row.topic,
-      run: row.run_uuid !== null && row.run_title !== null && row.run_created_at !== null ? { uuid: row.run_uuid, title: row.run_title, created_at: row.run_created_at.toISOString() } : null,
+      run:
+        row.run_uuid !== null && row.run_title !== null && row.run_created_at !== null
+          ? { uuid: row.run_uuid, title: row.run_title, created_at: row.run_created_at.toISOString(), raised: row.run_raised }
+          : null,
       last_seq: row.last_seq,
       last_activity_at: row.last_activity_at.toISOString(),
       created_at: row.created_at.toISOString(),

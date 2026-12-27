@@ -3,19 +3,15 @@ import type { AgentRunCreateInput, AgentRunDetail, AgentRunItem, AgentRunList, A
 import { getDb } from '../../db/withTenant.js';
 import { present } from '../../utils/present.js';
 import { personName, type ChatCaller } from './AgentService.js';
-import { noAgent, notRaised, runByAgentOnly, runConversationNotFound, runNotFound } from './ConversationError.js';
-import { linkColumn, linkedRecords, linkedUuid, recordOf, type RecordLink } from './chatRecords.js';
-import { conversationSummaries, PARTY, partyJoins, writtenBy, type PartyRow } from './conversationRows.js';
+import { linkNotFound, noAgent, notRaised, runByAgentOnly, runNotFound } from './ConversationError.js';
+import { findRecords, linkColumn, linkedUuid, recordKey, recordOf, type RecordLink } from './chatRecords.js';
+import { conversationSummaries, PARTY, partyJoins, raised, writtenBy, type PartyRow } from './conversationRows.js';
 
 /**
  * Agent runs, Agent Chat's Activity: what an agent did, logged once at the end of a run
  * (agent_runs), with the records it worked on as they stood then (agent_run_items). A run waits on
  * nobody. A conversation names the run it came from or is about (conversations.agent_run_id).
  */
-
-/** That the run `r`'s own agent raised conversation `c` in it. Any other of its conversations is about it. */
-const raised = sql<SqlBool>`EXISTS (
-  SELECT 1 FROM conversation_messages m WHERE m.conversation_id = c.id AND m.seq = 1 AND m.agent_id = r.agent_id AND m.kind <> 'summary')`;
 
 /** What a transaction or a paycheck was when the run was logged. The other kinds have no day or amount. */
 async function figuresOf(records: readonly RecordLink[]) {
@@ -34,7 +30,7 @@ async function raisedIn(runId: number, uuids: readonly string[], agentId: number
   const db = getDb();
   const found = await db.selectFrom('conversations').select(['id', 'uuid']).where('uuid', 'in', uuids).orderBy('id').forNoKeyUpdate().execute();
   const missing = uuids.find((uuid) => !found.some((conversation) => conversation.uuid === uuid));
-  if (missing !== undefined) throw runConversationNotFound(missing);
+  if (missing !== undefined) throw linkNotFound('conversation', missing, 'conversations');
   const ids = found.map((conversation) => conversation.id);
   const own = await db.selectFrom('conversation_messages').select('conversation_id').where('conversation_id', 'in', ids).where('seq', '=', 1).where('agent_id', '=', agentId).execute();
   const others = found.find((conversation) => !own.some((message) => message.conversation_id === conversation.id));
@@ -54,7 +50,12 @@ export async function logRun(input: AgentRunCreateInput, caller: ChatCaller): Pr
     if (logged) return runDetail(logged.id, caller);
   }
 
-  const records = await linkedRecords({ links: input.records }, '', 'records');
+  const found = await findRecords(input.records);
+  const records = input.records.map(({ note, ...ref }) => {
+    const record = found.get(recordKey(ref));
+    if (!record) throw linkNotFound(ref.type, ref.uuid, 'records');
+    return { ...record, note: note ?? null };
+  });
   const figures = await figuresOf(records);
   const run = await db
     .insertInto('agent_runs')
@@ -71,16 +72,15 @@ export async function logRun(input: AgentRunCreateInput, caller: ChatCaller): Pr
     .returning('id')
     .executeTakeFirstOrThrow();
   if (records.length > 0) {
-    // linkedRecords answers one for each sent, in the order sent.
     await db
       .insertInto('agent_run_items')
       .values(
-        records.map((record, index) => ({
+        records.map((record) => ({
           run_id: run.id,
           record_type: record.type,
           [linkColumn(record.type)]: record.id,
           label: record.label,
-          note: input.records[index]?.note ?? null,
+          note: record.note,
           record_date: null,
           amount: null,
           filed_under: null,
@@ -110,8 +110,8 @@ async function runRows(ids: readonly number[]): Promise<RunRow[]> {
   const { rows } = await sql<RunRow>`
     SELECT r.id, r.uuid, r.title, r.summary, r.left_alone, r.worth_knowing, r.agent_name AS agent_name_then, r.created_at,
            CASE WHEN b.id IS NOT NULL THEN ${personName('b')} END AS behalf, ${PARTY}
-      FROM agent_runs r CROSS JOIN LATERAL (SELECT NULL::int AS user_id) nobody
-      ${partyJoins('nobody.user_id', 'r.agent_id')}
+      FROM agent_runs r
+      ${partyJoins(null, 'r.agent_id')}
       LEFT JOIN users b ON b.id = r.on_behalf_of_user_id
      WHERE r.id = ANY (${[...ids]}::int[]) ORDER BY r.created_at DESC, r.id DESC`.execute(getDb());
   return rows;
@@ -140,12 +140,10 @@ export async function listRuns(query: AgentRunListQuery): Promise<AgentRunList> 
   const ids = page.map((row) => row.id);
   if (ids.length === 0) return { runs: [], total };
   const rows = await runRows(ids);
-  const { rows: counts } = await sql<{ id: number } & Pick<AgentRunSummary, 'record_count' | 'question_count' | 'open_questions'>>`
-    SELECT r.id, (SELECT count(*) FROM agent_run_items i WHERE i.run_id = r.id)::int AS record_count, q.question_count, q.open_questions
-      FROM agent_runs r CROSS JOIN LATERAL (
-        SELECT count(*)::int AS question_count, (count(*) FILTER (WHERE c.closed_at IS NULL))::int AS open_questions
-          FROM conversations c WHERE c.agent_run_id = r.id AND ${raised}) q
-     WHERE r.id = ANY (${ids}::int[])`.execute(db);
+  const { rows: counts } = await sql<{ id: number } & Pick<AgentRunSummary, 'record_count' | 'open_questions'>>`
+    SELECT r.id, (SELECT count(*) FROM agent_run_items i WHERE i.run_id = r.id)::int AS record_count,
+           (SELECT count(*) FROM conversations c WHERE c.agent_run_id = r.id AND c.closed_at IS NULL AND ${raised})::int AS open_questions
+      FROM agent_runs r WHERE r.id = ANY (${ids}::int[])`.execute(db);
   const countsOf = new Map(counts.map(({ id, ...count }) => [id, count]));
   return { total, runs: rows.map((row) => ({ ...runFields(row), ...present(countsOf.get(row.id), 'a run’s counts') })) };
 }
@@ -169,16 +167,15 @@ async function itemsOf(runId: number): Promise<AgentRunItem[]> {
 
 async function runDetail(id: number, caller: ChatCaller): Promise<AgentRunDetail> {
   const row = present((await runRows([id]))[0], 'a run');
-  const { rows: conversations } = await sql<{ id: number; raised: boolean }>`
-    SELECT c.id, ${raised} AS raised FROM conversations c JOIN agent_runs r ON r.id = c.agent_run_id WHERE r.id = ${id} ORDER BY c.id`.execute(getDb());
-  const idsOf = (wanted: boolean) => conversations.filter((conversation) => conversation.raised === wanted).map((conversation) => conversation.id);
+  const started = await getDb().selectFrom('conversations').select('id').where('agent_run_id', '=', id).orderBy('id').execute();
+  const conversations = await conversationSummaries(started.map((conversation) => conversation.id), caller);
   return {
     ...runFields(row),
     left_alone: row.left_alone,
     worth_knowing: row.worth_knowing,
     items: await itemsOf(id),
-    questions: await conversationSummaries(idsOf(true), caller),
-    discussions: await conversationSummaries(idsOf(false), caller),
+    questions: conversations.filter(({ run }) => run?.raised),
+    discussions: conversations.filter(({ run }) => !run?.raised),
   };
 }
 
