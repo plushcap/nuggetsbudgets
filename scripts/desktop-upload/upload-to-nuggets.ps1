@@ -1,0 +1,641 @@
+# Uploads the files in the Inbox folder beside this script to the Nuggets documents library.
+# README.txt says how to use it. It needs nothing but the PowerShell Windows comes with (5.1),
+# and calls only the API an access token reaches (Settings > MCP Access, level 2).
+#
+#   Upload to Nuggets.cmd          runs it in a window that stays open
+#   -NewToken                      asks for the address and the token again
+#   -Schedule On | Off             a Windows task that runs it every 15 minutes, or none
+#   -Unattended                    what that task runs: no window, no questions
+#
+# Exit codes: 0 done, 1 some files failed or were left, 2 it needs an address and a token,
+# 3 Nuggets couldn't be reached or refused, 4 it is running already.
+#
+# Keep this file ASCII: Windows PowerShell reads a script with no BOM in the machine's code page.
+[CmdletBinding()]
+param(
+    [switch]$Unattended,
+    [switch]$NewToken,
+    [ValidateSet('On', 'Off')][string]$Schedule,
+    [string]$Root = $PSScriptRoot,
+    [string]$SettingsFolder = (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'NuggetsUpload')
+)
+
+Set-StrictMode -Version 2.0
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Net.Http
+# Windows PowerShell on an older .NET offers TLS 1.0 only, unless told.
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+$TaskName = 'Upload to Nuggets'
+# The server's own limits (uploadChecks.ts), checked here first so a file it would refuse isn't sent.
+$MaxBytes = 5MB
+$Extensions = '.pdf', '.doc', '.docx', '.jpg', '.jpeg', '.png', '.xls', '.xlsx'
+# What a browser names a file it is still downloading.
+$Unfinished = '.crdownload', '.part', '.partial', '.download', '.tmp'
+
+$Inbox = Join-Path $Root 'Inbox'
+$Uploaded = Join-Path $Root 'Uploaded'
+$Already = Join-Path $Root 'Already in Nuggets'
+$Failed = Join-Path $Root 'Failed'
+$LogFile = Join-Path $Root 'Upload log.txt'
+$AttentionFile = Join-Path $Root 'UPLOADS STOPPED - read me.txt'
+$SettingsFile = Join-Path $SettingsFolder 'settings.json'
+$SentFile = Join-Path $SettingsFolder 'sent.json'
+$Utf8 = New-Object System.Text.UTF8Encoding($false)
+
+# --- Problems -----------------------------------------------------------------
+
+# Stop what is being done, as one of: SignIn (the address or the token), Unreachable, Refused
+# (this file or folder won't be taken), Later (this file waits for the next run).
+function Stop-As([string]$Kind, [string]$Message) {
+    $problem = New-Object System.Exception($Message)
+    $problem.Data['Kind'] = $Kind
+    throw $problem
+}
+
+function Get-Kind($ErrorRecord) { [string]$ErrorRecord.Exception.Data['Kind'] }
+
+# --- Text, files --------------------------------------------------------------
+
+function Write-Log([string]$Text) {
+    [IO.File]::AppendAllText($LogFile, ('{0:yyyy-MM-dd HH:mm:ss}  {1}{2}' -f (Get-Date), $Text, [Environment]::NewLine), $Utf8)
+}
+
+function Write-Result([string]$What, [string]$Path, [string]$Note, [ConsoleColor]$Colour) {
+    Write-Host ('  {0,-14}' -f $What) -ForegroundColor $Colour -NoNewline
+    Write-Host $Path -NoNewline
+    if ($Note) { Write-Host "  ($Note)" -ForegroundColor DarkGray } else { Write-Host '' }
+    $line = '{0,-14} {1}' -f $What, $Path
+    if ($Note) { $line += "  ($Note)" }
+    Write-Log $line
+}
+
+# Written whole or not at all: beside the file first, then over it.
+function Save-Json([string]$Path, $Value) {
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $Path))
+    $temporary = "$Path.new"
+    [IO.File]::WriteAllText($temporary, (ConvertTo-Json -InputObject $Value -Depth 5), $Utf8)
+    if ([IO.File]::Exists($Path)) { [IO.File]::Delete($Path) }
+    [IO.File]::Move($temporary, $Path)
+}
+
+# A name in Nuggets as Windows can have it: "Home/Auto" is the folder "Home_Auto" here.
+function ConvertTo-WindowsName([string]$Name) {
+    $safe = ($Name -replace '[<>:"/\\|?*\x00-\x1f]', '_').Trim().TrimEnd('.', ' ')
+    if ($safe -match '^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$') { $safe = "_$safe" }
+    if ($safe) { $safe } else { '_' }
+}
+
+# Move a file out of the Inbox, into the same subfolder of $To, never over a file already there.
+function Move-Out($File, [string]$To, [string]$Subfolder) {
+    $folder = $To
+    if ($Subfolder) { $folder = Join-Path $To $Subfolder }
+    [void][IO.Directory]::CreateDirectory($folder)
+    $path = Join-Path $folder $File.Name
+    for ($n = 2; [IO.File]::Exists($path); $n++) {
+        $path = Join-Path $folder ('{0} ({1}){2}' -f $File.BaseName, $n, $File.Extension)
+    }
+    [IO.File]::Move($File.FullName, $path)
+}
+
+# --- The address and the token --------------------------------------------------
+
+# The address someone typed or copied, as https://host[:port]: what a browser shows, or the
+# address an AI client has (it ends /api/mcp).
+function ConvertTo-Address([string]$Text) {
+    $text = $Text.Trim()
+    if ($text -and $text -notmatch '^[a-z][a-z0-9+.-]*://') { $text = "https://$text" }
+    $uri = $null
+    if (-not [Uri]::TryCreate($text, [UriKind]::Absolute, [ref]$uri) -or $uri.Scheme -notin 'https', 'http' -or -not $uri.Host) {
+        Stop-As SignIn 'Type the address you open Nuggets at, such as https://nuggets.example.com.'
+    }
+    $uri.GetLeftPart([UriPartial]::Authority)
+}
+
+function Get-PlainText([Security.SecureString]$Secret) { (New-Object Net.NetworkCredential('', $Secret)).Password }
+
+# The saved address and token, or null. Windows encrypted the token for this Windows account on
+# this computer (DPAPI): nobody else's account, and no other computer, can read it.
+function Read-Settings {
+    if (-not [IO.File]::Exists($SettingsFile)) { return $null }
+    try {
+        $saved = ConvertFrom-Json ([IO.File]::ReadAllText($SettingsFile))
+        return @{ Address = [string]$saved.address; Token = ConvertTo-SecureString $saved.token }
+    } catch {
+        return $null
+    }
+}
+
+function Save-Settings($Settings) {
+    Save-Json $SettingsFile @{ address = $Settings.Address; token = (ConvertFrom-SecureString $Settings.Token) }
+}
+
+# The days left before the token ends, from the token itself; null when it doesn't say.
+function Get-TokenDaysLeft([Security.SecureString]$Token) {
+    try {
+        $payload = (Get-PlainText $Token).Split('.')[1].Replace('-', '+').Replace('_', '/')
+        $payload = $payload.PadRight($payload.Length + (4 - $payload.Length % 4) % 4, '=')
+        $claims = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payload)))
+        [Math]::Floor(([DateTimeOffset]::FromUnixTimeSeconds([long]$claims.exp) - [DateTimeOffset]::UtcNow).TotalDays)
+    } catch {
+        $null
+    }
+}
+
+# The window that asks for the address and the token, and tries them before it closes. Null when
+# it is closed without them. With a saved token, an empty box keeps it: its level may have been
+# raised in Nuggets, or the address be what changes.
+function Read-SignIn($Saved, [string]$Why) {
+    $address = ''
+    $tokenText = 'Access &token (in Nuggets: Settings > MCP Access > Create token, level 2)'
+    if ($Saved) {
+        $address = $Saved.Address
+        $tokenText = 'Access &token (leave it empty to keep the one saved here)'
+    }
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    [Windows.Forms.Application]::EnableVisualStyles()
+    $form = New-Object Windows.Forms.Form -Property @{
+        Text = 'Upload to Nuggets'; ClientSize = '480,260'; StartPosition = 'CenterScreen'; TopMost = $true
+        FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; Font = 'Segoe UI, 9'
+    }
+    $addressLabel = New-Object Windows.Forms.Label -Property @{ Text = 'Nuggets &address (what you open in your browser)'; Location = '16,14'; Size = '448,18' }
+    $addressBox = New-Object Windows.Forms.TextBox -Property @{ Text = $address; Location = '16,34'; Size = '448,24' }
+    $tokenLabel = New-Object Windows.Forms.Label -Property @{ Text = $tokenText; Location = '16,70'; Size = '448,18' }
+    $tokenBox = New-Object Windows.Forms.TextBox -Property @{ Location = '16,90'; Size = '448,24'; UseSystemPasswordChar = $true }
+    $message = New-Object Windows.Forms.Label -Property @{ Text = $Why; Location = '16,126'; Size = '448,78'; ForeColor = 'Firebrick' }
+    $save = New-Object Windows.Forms.Button -Property @{ Text = '&Save'; Location = '282,216'; Size = '88,28' }
+    $cancel = New-Object Windows.Forms.Button -Property @{ Text = 'Cancel'; Location = '376,216'; Size = '88,28'; DialogResult = 'Cancel' }
+    $form.Controls.AddRange(@($addressLabel, $addressBox, $tokenLabel, $tokenBox, $message, $save, $cancel))
+    $form.AcceptButton = $save
+    $form.CancelButton = $cancel
+    $answer = @{ Settings = $null }
+    $save.Add_Click({
+        $message.Text = 'Checking...'
+        $form.Refresh()
+        try {
+            $where = ConvertTo-Address $addressBox.Text
+            if ($tokenBox.Text.Trim()) { $token = ConvertTo-SecureString $tokenBox.Text.Trim() -AsPlainText -Force }
+            elseif ($Saved) { $token = $Saved.Token }
+            else { Stop-As SignIn 'Paste the token Nuggets showed when you created it.' }
+            if ($where -like 'http://*' -and -not ([Uri]$where).IsLoopback) {
+                $sure = [Windows.Forms.MessageBox]::Show($form, "This address starts with http, not https, so the token and your files cross your network unencrypted. Use it anyway?", 'Upload to Nuggets', 'YesNo', 'Warning', 'Button2')
+                if ($sure -ne 'Yes') { $message.Text = 'Type the address that starts with https.'; return }
+            }
+            $settings = @{ Address = $where; Token = $token }
+            Connect-Nuggets $settings
+            Test-Access
+            $answer.Settings = $settings
+            $form.DialogResult = 'OK'
+        } catch {
+            $message.Text = $_.Exception.Message
+        }
+    })
+    $form.Add_Shown({ $form.Activate(); if ($addressBox.Text) { [void]$tokenBox.Focus() } })
+    try { [void]$form.ShowDialog() } finally { $tokenBox.Clear(); $form.Dispose() }
+    $answer.Settings
+}
+
+# --- The API --------------------------------------------------------------------
+
+$script:Api = $null
+
+function Connect-Nuggets($Settings) {
+    if ($script:Api) { $script:Api.Dispose() }
+    # Redirects aren't followed, so the token goes to the address given and nowhere else.
+    $handler = New-Object Net.Http.HttpClientHandler -Property @{ AllowAutoRedirect = $false; UseCookies = $false }
+    $script:Api = New-Object Net.Http.HttpClient($handler) -Property @{ BaseAddress = [Uri]$Settings.Address; Timeout = [TimeSpan]::FromMinutes(5) }
+    $script:Api.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', (Get-PlainText $Settings.Token))
+    # Read again from the Nuggets this is now.
+    $script:Library = $null
+}
+
+# One call. Answers @{ Status; Body }, for a status of 2xx or 4xx; what no file can be blamed for
+# stops the run (SignIn, Unreachable), and a server error leaves the file for later.
+function Invoke-Api([string]$Method, [string]$Path, [string]$Json) {
+    for ($try = 1; ; $try++) {
+        $request = New-Object Net.Http.HttpRequestMessage((New-Object Net.Http.HttpMethod($Method)), $Path)
+        if ($Json) { $request.Content = New-Object Net.Http.StringContent($Json, [Text.Encoding]::UTF8, 'application/json') }
+        try {
+            $response = $script:Api.SendAsync($request).GetAwaiter().GetResult()
+            $text = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        } catch {
+            $cause = $_.Exception
+            while ($cause.InnerException) { $cause = $cause.InnerException }
+            Stop-As Unreachable "Nuggets didn't answer at $($script:Api.BaseAddress): $($cause.Message)"
+        } finally {
+            $request.Dispose()
+        }
+        $status = [int]$response.StatusCode
+        if ($status -eq 429 -and $try -le 3) {
+            # Its limit is a number of requests in 15 minutes, for this token alone.
+            $wait = 60
+            if ($response.Headers.RetryAfter -and $response.Headers.RetryAfter.Delta) { $wait = [Math]::Ceiling($response.Headers.RetryAfter.Delta.TotalSeconds) + 1 }
+            if ($wait -le 1000) {
+                Write-Host "  Nuggets asked for a pause. Going on in $wait seconds..." -ForegroundColor DarkGray
+                Start-Sleep -Seconds $wait
+                continue
+            }
+        }
+        if ($status -ge 300 -and $status -lt 400) {
+            Stop-As SignIn "That address sends you on to $($response.Headers.Location). Use the address Nuggets is really at."
+        }
+        $body = $null
+        try { $body = ConvertFrom-Json $text } catch { $body = $null }
+        $code = Get-Field $body 'code'
+        $reason = Get-Field $body 'message'
+        if (-not $reason) { $reason = Get-Field $body 'error' }
+        if (-not $reason) { $reason = "Nuggets answered $status." }
+        if ($status -eq 401) { Stop-As SignIn "Nuggets didn't accept the token: $reason." }
+        if ($status -eq 403) {
+            if ($code -eq 'TOKEN_LEVEL_TOO_LOW') { Stop-As SignIn "The token's access level is too low. Set it to level 2 in Nuggets (Settings > MCP Access)." }
+            Stop-As SignIn "Nuggets refused the token: $reason"
+        }
+        if ($status -eq 429 -or $status -in 502, 503, 504) { Stop-As Unreachable "Nuggets can't answer now: $reason" }
+        if ($status -ge 500) { Stop-As Later $reason }
+        if ($null -eq $body) { Stop-As SignIn "Something else than Nuggets answers at $($script:Api.BaseAddress) (status $status)." }
+        return @{ Status = $status; Body = $body; Code = $code; Reason = $reason }
+    }
+}
+
+# A field of an answer, or null: strict mode refuses one that isn't there.
+function Get-Field($Object, [string]$Name) {
+    if ($Object -isnot [Management.Automation.PSCustomObject]) { return $null }
+    $field = $Object.PSObject.Properties[$Name]
+    if ($field) { $field.Value }
+}
+
+# A call that is refused (4xx) refuses the file.
+function Get-Answer([string]$Method, [string]$Path, [string]$Json) {
+    $answer = Invoke-Api $Method $Path $Json
+    if ($answer.Status -ge 400) { Stop-As Refused $answer.Reason }
+    $answer.Body
+}
+
+# The token reads the library and may add to it. The second call names no document, so it changes
+# nothing: a token of level 2 is told so (400), one of level 1 is refused (SignIn).
+function Test-Access {
+    $answer = Invoke-Api GET '/api/documents/folders'
+    if ($null -eq (Get-Field $answer.Body 'folders')) { Stop-As SignIn "That address didn't answer as Nuggets does (status $($answer.Status))." }
+    [void](Invoke-Api POST '/api/documents/move' '{"document_uuids":[],"folder_uuid":null}')
+}
+
+# Every document a query finds, page by page.
+function Get-Documents([string]$Query) {
+    for ($page = 1; ; $page++) {
+        $answer = Get-Answer GET "/api/documents?limit=200&page=$page&$Query"
+        $answer.documents
+        if ($page * 200 -ge $answer.total) { return }
+    }
+}
+
+# --- The library's folders and accounts -------------------------------------------
+
+# Read once a run: the folders, the accounts, and which folder in Accounts is which account's.
+function Get-Library {
+    if ($script:Library) { return $script:Library }
+    $folders = New-Object Collections.ArrayList
+    foreach ($folder in (Get-Answer GET '/api/documents/folders').folders) { [void]$folders.Add($folder) }
+    $library = @{ Folders = $folders; Accounts = @((Get-Answer GET '/api/accounts?include_hidden=true&exclude_balance=true').accounts); AccountOf = @{}; Documents = @{} }
+    $home_ = @($folders | Where-Object { $_.default_key -eq 'accounts' })
+    $library.AccountsFolder = $null
+    if ($home_.Count) { $library.AccountsFolder = $home_[0].uuid }
+    $script:Library = $library
+    if ($library.AccountsFolder) { Find-AccountFolders $library }
+    $library
+}
+
+# The name Nuggets gives an account's own folder (recordFolders.ts): a folder of that name is
+# taken as the account's by its next upload in Nuggets too.
+function Get-AccountFolderName($Account) {
+    $number = ([string](Get-Field $Account 'account_number')) -replace '\s', ''
+    if (-not $number) { return $Account.name }
+    $tail = $number.Substring([Math]::Max(0, $number.Length - 4))
+    if ($tail.Length -eq 4 -and $Account.name.TrimEnd() -match "(^|[^\p{L}\p{N}])$([regex]::Escape($tail))\)?$") { return $Account.name }
+    '{0}{0}{1} {2}' -f [char]0x2022, $tail, $Account.name
+}
+
+# Which account each folder in Accounts is: by its name, else by whose documents are in it (one
+# renamed, or made by hand).
+function Find-AccountFolders($Library) {
+    $own = @($Library.Folders | Where-Object { $_.parent_uuid -eq $Library.AccountsFolder })
+    $found = @{}
+    foreach ($folder in $own) {
+        $named = @($Library.Accounts | Where-Object { $folder.name -eq $_.name -or $folder.name -eq (Get-AccountFolderName $_) })
+        if ($named.Count -eq 1) { $Library.AccountOf[$folder.uuid] = $named[0]; $found[$named[0].uuid] = $true }
+    }
+    $unnamed = @($own | Where-Object { -not $Library.AccountOf.ContainsKey($_.uuid) })
+    if (-not $unnamed.Count) { return }
+    $owners = @{}
+    foreach ($account in $Library.Accounts) {
+        if ($found.ContainsKey($account.uuid)) { continue }
+        foreach ($document in (Get-Documents "kind=account&record=$($account.uuid)")) {
+            $at = Get-Folder $Library $document.folder_uuid
+            while ($at -and $at.parent_uuid -ne $Library.AccountsFolder) { $at = Get-Folder $Library $at.parent_uuid }
+            if ($at) {
+                if (-not $owners.ContainsKey($at.uuid)) { $owners[$at.uuid] = @{} }
+                $owners[$at.uuid][$account.uuid] = $account
+            }
+        }
+    }
+    foreach ($folder in $unnamed) {
+        if ($owners.ContainsKey($folder.uuid) -and $owners[$folder.uuid].Count -eq 1) { $Library.AccountOf[$folder.uuid] = @($owners[$folder.uuid].Values)[0] }
+    }
+}
+
+function Get-Folder($Library, $Uuid) {
+    if ($Uuid) { $Library.Folders | Where-Object { $_.uuid -eq $Uuid } | Select-Object -First 1 }
+}
+
+function Add-Folder($Library, [string]$Name, $ParentUuid) {
+    $folder = Get-Answer POST '/api/documents/folders' (ConvertTo-Json -InputObject @{ name = $Name; parent_uuid = $ParentUuid })
+    [void]$Library.Folders.Add($folder)
+    $folder
+}
+
+# The accounts a folder's name means. An open one is meant before a closed or hidden one of its name.
+function Find-Account($Library, [string]$Name) {
+    $named = @($Library.Accounts | Where-Object { (ConvertTo-WindowsName $_.name) -eq $Name -or (ConvertTo-WindowsName (Get-AccountFolderName $_)) -eq $Name })
+    $open = @($named | Where-Object { -not $_.hide_account -and -not $_.close_account })
+    if ($open.Count) { $open } else { $named }
+}
+
+# Where a file of the Inbox's subfolder $Path goes: @{ Folder (null is the library's top); Account }.
+# A folder Nuggets hasn't is made, but for one straight in Accounts, Bills or RSUs, whose folders
+# are each an account's, a budget item's or a stock grant's.
+function Resolve-Place([string]$Path) {
+    $library = Get-Library
+    $at = $null
+    $account = $null
+    foreach ($name in ($Path -split '[\\/]' | Where-Object { $_ })) {
+        $parent = $null
+        if ($at) { $parent = $at.uuid }
+        $inAccounts = $at -and $at.uuid -eq $library.AccountsFolder
+        $next = @($library.Folders | Where-Object { $_.parent_uuid -eq $parent -and (ConvertTo-WindowsName $_.name) -eq $name })
+        if ($next.Count -gt 1) { Stop-As Refused "Nuggets has more than one folder that could be '$name'" }
+        if (-not $next.Count -and $inAccounts) {
+            $named = @(Find-Account $library $name)
+            if (-not $named.Count) { Stop-As Refused "Nuggets has no account named '$name'" }
+            if ($named.Count -gt 1) { Stop-As Refused "Nuggets has more than one account named '$name'" }
+            $its = @($library.AccountOf.Keys | Where-Object { $library.AccountOf[$_].uuid -eq $named[0].uuid })
+            if ($its.Count) { $next = @(Get-Folder $library $its[0]) }
+            else {
+                $next = @(Add-Folder $library (Get-AccountFolderName $named[0]) $parent)
+                $library.AccountOf[$next[0].uuid] = $named[0]
+            }
+        }
+        if (-not $next.Count) {
+            if ($at -and $at.default_key -in 'bills', 'rsus') { Stop-As Refused "Nuggets has no folder '$name' in $($at.name)" }
+            $next = @(Add-Folder $library $name $parent)
+        }
+        $at = $next[0]
+        if ($inAccounts -and $library.AccountOf.ContainsKey($at.uuid)) { $account = $library.AccountOf[$at.uuid] }
+    }
+    @{ Folder = $at; Account = $account }
+}
+
+# What the Inbox calls an account: its name, with its number only where another has the same one.
+function Get-AccountInboxName($Library, $Account) {
+    $name = ConvertTo-WindowsName $Account.name
+    if (@(Find-Account $Library $name).Count -eq 1) { $name } else { ConvertTo-WindowsName (Get-AccountFolderName $Account) }
+}
+
+# What the Inbox calls a folder: its name, but for an account's own, which is called as the account
+# is, so the Inbox's folder stays the same once Nuggets has made the account's.
+function Get-InboxName($Library, $Folder) {
+    if ($Library.AccountOf.ContainsKey($Folder.uuid)) {
+        $account = $Library.AccountOf[$Folder.uuid]
+        if ($Folder.name -eq (Get-AccountFolderName $account)) { return Get-AccountInboxName $Library $account }
+    }
+    ConvertTo-WindowsName $Folder.name
+}
+
+# Give the Inbox the library's folders, and one for each open account.
+function Sync-InboxFolders {
+    $library = Get-Library
+    function Add-Below($ParentUuid, [string]$Path) {
+        foreach ($folder in @($library.Folders | Where-Object { $_.parent_uuid -eq $ParentUuid })) {
+            $here = Join-Path $Path (Get-InboxName $library $folder)
+            [void][IO.Directory]::CreateDirectory($here)
+            Add-Below $folder.uuid $here
+            if ($folder.uuid -ne $library.AccountsFolder) { continue }
+            $have = @($library.AccountOf.Values | ForEach-Object { $_.uuid })
+            foreach ($account in $library.Accounts) {
+                if ($account.hide_account -or $account.close_account -or $account.uuid -in $have) { continue }
+                [void][IO.Directory]::CreateDirectory((Join-Path $here (Get-AccountInboxName $library $account)))
+            }
+        }
+    }
+    Add-Below $null $Inbox
+}
+
+# --- Files -----------------------------------------------------------------------
+
+# What was sent, by the SHA-256 of its bytes: Nuggets itself takes the same file twice.
+function Read-Sent {
+    $sent = @{}
+    if ([IO.File]::Exists($SentFile)) {
+        try { (ConvertFrom-Json ([IO.File]::ReadAllText($SentFile))).PSObject.Properties | ForEach-Object { $sent[$_.Name] = [string]$_.Value } }
+        catch { Write-Host "  The list of files sent before couldn't be read, so it starts over." -ForegroundColor Yellow }
+    }
+    $sent
+}
+
+# The whole file, or Later while another program is writing it.
+function Read-File($File) {
+    try {
+        $stream = [IO.File]::Open($File.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    } catch {
+        Stop-As Later 'another program has it open'
+    }
+    try {
+        $bytes = New-Object byte[] $stream.Length
+        for ($read = 0; $read -lt $bytes.Length; $read += $got) {
+            $got = $stream.Read($bytes, $read, $bytes.Length - $read)
+            if ($got -eq 0) { Stop-As Later 'it changed while it was read' }
+        }
+    } finally {
+        $stream.Dispose()
+    }
+    , $bytes
+}
+
+# The document this file is already, or null: one sent before that Nuggets still has, else one of
+# the same name and size in the folder it goes in (added on the website).
+function Find-Document($File, [string]$Hash, $Sent, $Place) {
+    if ($Sent.ContainsKey($Hash)) {
+        $answer = Invoke-Api GET "/api/documents/$($Sent[$Hash])"
+        if ($answer.Status -lt 400) { return $answer.Body }
+        if ($answer.Status -ne 404) { Stop-As Later $answer.Reason }
+    }
+    $key = 'none'
+    if ($Place.Folder) { $key = $Place.Folder.uuid }
+    $library = Get-Library
+    if (-not $library.Documents.ContainsKey($key)) { $library.Documents[$key] = @(Get-Documents "folder=$key") }
+    $library.Documents[$key] | Where-Object { $_.original_filename -eq $File.Name -and $_.file_size -eq $File.Length } | Select-Object -First 1
+}
+
+# Upload one file. Answers @{ To; What; Note; Colour }.
+function Send-File($File, [string]$Subfolder, $Sent) {
+    if ($File.Length -gt $MaxBytes) { Stop-As Refused 'larger than 5 MB' }
+    if ($File.Extension -notin $Extensions) { Stop-As Refused 'not a PDF, Word, Excel, JPG or PNG file' }
+    $bytes = Read-File $File
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
+    $place = Resolve-Place $Subfolder
+    $document = Find-Document $File $hash $Sent $place
+    $new = -not $document
+    if ($new) {
+        $folderUuid = $null
+        if ($place.Folder) { $folderUuid = $place.Folder.uuid }
+        # The base64 is put in by hand: base64 needs no escaping, and ConvertTo-Json is slow over megabytes.
+        $head = (ConvertTo-Json -Compress -InputObject @{ file_name = [string]$File.Name; folder_uuid = $folderUuid }).TrimEnd('}')
+        $document = @((Get-Answer POST '/api/documents/base64' ($head + ',"content_base64":"' + [Convert]::ToBase64String($bytes) + '"}')).documents)[0]
+    }
+    # Kept before anything else can fail: the next run then finishes this file, not sends it again.
+    if (-not $Sent.ContainsKey($hash) -or $Sent[$hash] -ne $document.uuid) {
+        $Sent[$hash] = $document.uuid
+        Save-Json $SentFile $Sent
+    }
+    $note = ''
+    if ($place.Account) {
+        # Linking again changes nothing.
+        [void](Get-Answer POST "/api/documents/$($document.uuid)/links" (ConvertTo-Json -InputObject @{ kind = 'account'; record_uuid = $place.Account.uuid }))
+        $note = "linked to $($place.Account.name)"
+    } elseif ($place.Folder -and $place.Folder.parent_uuid -and $place.Folder.parent_uuid -eq (Get-Library).AccountsFolder) {
+        $note = 'not linked: no account has that name'
+    }
+    if (-not $new -and $document.name -ne $File.Name) { $note = "as $($document.name); $note".TrimEnd(' ', ';') }
+    if ($new) { @{ To = $Uploaded; What = 'Uploaded'; Note = $note; Colour = 'Green' } }
+    else { @{ To = $Already; What = 'Already there'; Note = $note; Colour = 'Cyan' } }
+}
+
+function Get-InboxFiles {
+    # Without -Force: a hidden file (desktop.ini, Thumbs.db) isn't one of yours.
+    @(Get-ChildItem -LiteralPath $Inbox -Recurse -File | Where-Object { $_.Extension -notin $Unfinished } | Sort-Object FullName)
+}
+
+# Every file of the Inbox. Answers the exit code.
+function Send-Inbox {
+    $files = @(Get-InboxFiles)
+    if (-not $files.Count) {
+        Write-Host "  The Inbox is empty. Put files in the folder they belong in, then run this again:"
+        Write-Host "  $Inbox"
+        return 0
+    }
+    $sent = Read-Sent
+    $count = @{ Uploaded = 0; 'Already there' = 0; Failed = 0; Left = 0 }
+    foreach ($file in $files) {
+        $path = $file.FullName.Substring($Inbox.Length).TrimStart('\', '/')
+        $subfolder = [string][IO.Path]::GetDirectoryName($path)
+        try {
+            # What a download makes before its first byte.
+            if ($file.Length -eq 0) { Stop-As Later 'it is empty' }
+            $result = Send-File $file $subfolder $sent
+        } catch {
+            $why = $_.Exception.Message
+            $kind = Get-Kind $_
+            if ($kind -eq 'Refused') { $result = @{ To = $Failed; What = 'Failed'; Note = $why; Colour = 'Red' } }
+            elseif ($kind -eq 'Later') { $result = @{ To = $null; What = 'Left'; Note = "$why; it stays in the Inbox"; Colour = 'Yellow' } }
+            else { throw }
+        }
+        if ($result.To) {
+            try { Move-Out $file $result.To $subfolder }
+            catch { $result.Note = "$($result.Note) It couldn't be moved out of the Inbox: $($_.Exception.Message)".Trim() }
+        }
+        $count[$result.What]++
+        Write-Result $result.What $path $result.Note $result.Colour
+    }
+    Write-Host ''
+    Write-Host ('  {0} uploaded, {1} already in Nuggets, {2} failed, {3} left in the Inbox.' -f $count.Uploaded, $count['Already there'], $count.Failed, $count.Left)
+    if ($count.Failed) { Write-Host "  The failed ones are in $Failed" }
+    if ($count.Failed + $count.Left) { 1 } else { 0 }
+}
+
+# --- The schedule ------------------------------------------------------------------
+
+function Set-Schedule([string]$OnOff) {
+    $there = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($OnOff -eq 'Off') {
+        if ($there) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false }
+        Write-Host '  The schedule is off. Double-click "Upload to Nuggets" to upload.'
+        return
+    }
+    # conhost --headless: no window, not even for a moment.
+    $arguments = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -Unattended' -f (Join-Path $Root 'upload-to-nuggets.ps1')
+    $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument $arguments
+    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 15)
+    $rules = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+    [void](Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $rules -Description 'Uploads the files in the Inbox folder to Nuggets.' -Force)
+    Write-Host '  The schedule is on: every 15 minutes while you are signed in to Windows.'
+}
+
+# --- Run -----------------------------------------------------------------------------
+
+function Invoke-Run {
+    foreach ($folder in $Inbox, $Uploaded, $Failed) { [void][IO.Directory]::CreateDirectory($folder) }
+    if ($Schedule -eq 'Off') { Set-Schedule Off; return 0 }
+    # The schedule asks nothing of Nuggets until there is something to send.
+    if ($Unattended -and -not @(Get-InboxFiles).Count) { return 0 }
+
+    $settings = Read-Settings
+    $why = ''
+    $ask = $NewToken -or -not $settings
+    while ($true) {
+        try {
+            if ($ask) {
+                if ($Unattended) { Stop-As SignIn 'It has no address and token yet.' }
+                $given = Read-SignIn $settings $why
+                if (-not $given) { Write-Host '  Nothing was uploaded: it needs an address and a token.'; return 2 }
+                $settings = $given
+                $ask = $false
+                Save-Settings $settings
+                Write-Host '  The address and the token work, and are saved for next time.'
+            }
+            Connect-Nuggets $settings
+            if ($Schedule -eq 'On') { Test-Access; Set-Schedule On; return 0 }
+            Write-Host "  Nuggets: $($settings.Address)"
+            Sync-InboxFolders
+            $code = Send-Inbox
+            if ([IO.File]::Exists($AttentionFile)) { [IO.File]::Delete($AttentionFile) }
+            $days = Get-TokenDaysLeft $settings.Token
+            if ($null -ne $days -and $days -le 14) { Write-Host "  The token ends in $days day(s). Create another in Nuggets, then run ""New token""." -ForegroundColor Yellow }
+            return $code
+        } catch {
+            $kind = Get-Kind $_
+            $problem = $_.Exception.Message
+            if ($kind -eq 'SignIn' -and -not $Unattended) {
+                Write-Host "  $problem" -ForegroundColor Yellow
+                $why = $problem
+                $ask = $true
+                continue
+            }
+            if ($kind -notin 'SignIn', 'Unreachable', 'Refused', 'Later') { throw }
+            Write-Host "  $problem" -ForegroundColor Red
+            Write-Host '  Files not uploaded yet are still in the Inbox.'
+            Write-Log "Stopped: $problem"
+            if ($kind -ne 'SignIn') { return 3 }
+            [IO.File]::WriteAllText($AttentionFile, "$problem`r`n`r`nDouble-click ""Upload to Nuggets"" to put it right. A new token is made in Nuggets: Settings > MCP Access.`r`n", $Utf8)
+            return 2
+        }
+    }
+}
+
+# One at a time: the schedule's and a double-click's would send the same files.
+$mutex = New-Object Threading.Mutex($false, 'NuggetsUpload')
+try { $mine = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $mine = $true }
+if (-not $mine) {
+    Write-Host '  It is running already. Try again in a minute.'
+    exit 4
+}
+$exitCode = 3
+try {
+    Write-Host ''
+    $exitCode = Invoke-Run
+} catch {
+    Write-Host "  Something went wrong: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Log "Stopped: $($_.Exception.Message) $($_.InvocationInfo.PositionMessage)"
+} finally {
+    if ($script:Api) { $script:Api.Dispose() }
+    $mutex.ReleaseMutex()
+}
+exit $exitCode
