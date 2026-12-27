@@ -32,7 +32,7 @@ const DAYS_AFTER = 4;
  * SimpleFin id, and never the account's opening balance (a bank transaction isn't one). Nor
  * a split's part (its parent carries the money: a bank row linked to a part drops out of the
  * balance), nor a side of a move between budget periods (two rows of the same account, linked
- * to each other: bookkeeping, never at the bank).
+ * to each other: bookkeeping, never at the bank), nor what keeps the balance beside an activity import.
  */
 function isManualEntry(table: string): RawBuilder<SqlBool> {
   const column = (name: string) => sql.ref(`${table}.${name}`);
@@ -41,10 +41,11 @@ function isManualEntry(table: string): RawBuilder<SqlBool> {
     AND ${column('import_transaction_id')} IS NULL
     AND ${column('type')} IS DISTINCT FROM ${sql.lit(transactionType.enum['starting balance'])}
     AND ${column('parent_transaction_id')} IS NULL
-    -- A scalar subquery, not NOT EXISTS: as an anti-join, the planner put the feed inside a
+    -- Scalar subqueries, not NOT EXISTS: as an anti-join, the planner put the feed inside a
     -- nested loop when the table's statistics lagged a bulk load (29 s on 100,000 rows).
     AND (SELECT pair.account_id FROM transactions pair WHERE pair.id = ${column('transfer_transaction_id')})
-        IS DISTINCT FROM ${column('account_id')}`;
+        IS DISTINCT FROM ${column('account_id')}
+    AND (SELECT MIN(beside.id) FROM investment_activity_details beside WHERE beside.offset_transaction_id = ${column('id')}) IS NULL`;
 }
 
 /**

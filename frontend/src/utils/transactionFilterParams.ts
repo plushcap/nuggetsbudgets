@@ -2,7 +2,7 @@
  * Transaction filters to and from query parameters: the API's (server-side
  * filtering) and the page URL's.
  */
-import { REVIEW_STATUSES, TAX_TYPES, TRANSACTION_TYPES } from '@nuggets/shared';
+import { ACTIVITY_KINDS, REVIEW_STATUSES, TAX_TYPES, TRANSACTION_TYPES, isUuid } from '@nuggets/shared';
 import { TransactionFilters, type TransactionAssigneeFilter } from '../components/SharedTransactionFilter';
 import { oneOf } from './vocabularyOptions';
 
@@ -106,6 +106,10 @@ export const buildTransactionFilterParams = (filters: TransactionFilters, curren
     params.tax_type = filters.taxType;
   }
 
+  if (filters.activity && filters.activity !== 'all') {
+    params.activity = filters.activity;
+  }
+
   return params;
 };
 
@@ -151,6 +155,10 @@ export const parseUrlFilters = (searchParams: URLSearchParams): Partial<Transact
   
   const taxType = oneOf(['all', 'unsure', ...TAX_TYPES] as const, searchParams.get('taxType'));
   if (taxType) filters.taxType = taxType;
+
+  // A built-in type, one of the ledger's own by its uuid, or what needs a look.
+  const activity = searchParams.get('activity');
+  if (activity && (oneOf(['all', 'none', 'sign', ...ACTIVITY_KINDS] as const, activity) || isUuid(activity))) filters.activity = activity;
 
   // An amount bound from the URL is read to the cent, as its box shows it: a hand-edited
   // `amountMin=10.005` would otherwise be put back by the box as it opens.

@@ -81,7 +81,7 @@ describe('The Settings page', () => {
     expect(cardNames('You')).toEqual(['Profile', 'MCP access']);
     expect(cardNames('This ledger · Home')).toEqual([
       'Ledger & members', 'General', 'Notifications', 'Bank connection', 'Merchants', 'Categories', 'Paycheck categories',
-      'Institutions', 'Household people', 'Employers', 'Budget matching', 'Tag rules', 'Category rules', 'Budget periods', 'Export', 'Data management', 'Net worth rebuild',
+      'Institutions', 'Household people', 'Employers', 'Activity types', 'Budget matching', 'Tag rules', 'Category rules', 'Budget periods', 'Export', 'Data management', 'Net worth rebuild',
     ]);
     expect(cardNames('Organization · Family')).toEqual(['Organization', 'Price sync']);
     // Test data is a development build's page; the tests run as one.

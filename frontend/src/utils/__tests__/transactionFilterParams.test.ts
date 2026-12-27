@@ -143,6 +143,14 @@ describe('the tax type filter', () => {
     expect(parseUrlFilters(new URLSearchParams('taxType=unsure'))).toEqual({ taxType: 'unsure' });
     expect(parseUrlFilters(new URLSearchParams('taxType=wages'))).toEqual({});
   });
+
+  it('asks for an activity type, built in or the ledger’s own, and for what needs a look', () => {
+    const own = '0190a000-0096-7000-8000-000000000001';
+    expect(buildTransactionFilterParams({ activity: 'contribution' })).toEqual({ activity: 'contribution' });
+    expect(buildTransactionFilterParams({ activity: 'all' })).toEqual({});
+    for (const activity of ['none', 'sign', 'plan_fee', own]) expect(parseUrlFilters(new URLSearchParams({ activity }))).toEqual({ activity });
+    expect(parseUrlFilters(new URLSearchParams('activity=salary'))).toEqual({});
+  });
 });
 
 describe('the uncategorized filter', () => {

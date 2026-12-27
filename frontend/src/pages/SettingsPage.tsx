@@ -43,6 +43,7 @@ const OrganizationsConsolePage = lazy(() => import('./OrganizationsConsolePage')
 const PriceSyncSettingsPage = lazy(() => import('./PriceSyncSettingsPage'));
 const HouseholdPeopleSettingsPage = lazy(() => import('./HouseholdPeopleSettingsPage'));
 const PaycheckCategoriesPage = lazy(() => import('./PaycheckCategoriesPage'));
+const ActivityTypesSettingsPage = lazy(() => import('./ActivityTypesSettingsPage'));
 const EmployersSettingsPage = lazy(() => import('./EmployersSettingsPage'));
 const NotFoundPage = lazy(() => import('./NotFoundPage'));
 
@@ -150,6 +151,7 @@ const SettingsPage: React.FC = () => {
           <Route path="household-people" element={guard('household-people', <HouseholdPeopleSettingsPage />)} />
           <Route path="paycheck-categories" element={guard('paycheck-categories', <PaycheckCategoriesPage />)} />
           <Route path="employers/*" element={guard('employers', <EmployersSettingsPage />)} />
+          <Route path="activity-types" element={guard('activity-types', <ActivityTypesSettingsPage />)} />
           <Route path="mcp" element={guard('mcp', <McpAccessPage />)} />
           <Route path="ledger" element={guard('ledger', <TenantSettingsPage />)} />
           {/* The ledger's page was /settings/budget, a name the envelope budget has. */}

@@ -2,7 +2,7 @@ import React from 'react';
 import TabNav, { type RouteTab } from './TabNav';
 
 /**
- * The investment pages, in five tabs. Analysis, Costs & tax and Data are groups: each shows its
+ * The investment pages, in five tabs. Activity, Analysis, Costs & tax and Data are groups: each shows its
  * pages as pills under the bar. Every existing /investments route has a place here (`also`
  * lists the detail and entry pages that belong to a tab), and none of them moves.
  */
@@ -11,13 +11,13 @@ export const INVESTMENT_TABS: readonly RouteTab[] = [
   {
     label: 'Activity',
     to: '/investments/activity',
-    also: [
-      '/investments/buy',
-      '/investments/sell',
-      '/investments/dividend',
-      '/investments/fee',
-      '/investments/prices/add',
-      '/investments/corporate-action',
+    pills: [
+      {
+        label: 'Events',
+        to: '/investments/activity',
+        also: ['/investments/buy', '/investments/sell', '/investments/dividend', '/investments/fee', '/investments/prices/add', '/investments/corporate-action'],
+      },
+      { label: 'Activity report', to: '/investments/activity-report', also: ['/investments/activity-report/import'] },
     ],
   },
   {

@@ -173,6 +173,26 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   `get_tax_filing`, `create_tax_filing`, `update_tax_filing`, `record_tax_return`,
   `list_tax_payment_candidates`, `record_tax_payment`, `mark_tax_form`,
   `attach_tax_filing_document`, `delete_tax_filing`).
+- **Activity types for investment transactions.** Every transaction in an investment account now
+  says what it is: a contribution, a rollover, a dividend, a fee, an exchange, and so on, each in
+  one group (Money in, Money out, Earnings, Costs or Internal moves). Nuggets works it out from
+  the bank's wording; correct one on the transaction, and use the answer for every row that says
+  the same. When the bank has a sign wrong, the reports can count it the right way while the
+  balance keeps the bank's. In a retirement account a transaction also has a **Source**, such as
+  Pre-tax, Roth or Employer match. Settings → Activity types renames them and adds your own, and
+  the transaction list has a filter for them.
+- **The activity report** (Investments → Activity) adds up contributions, earnings, fees and moves
+  across every investment account, by type, source, account and year, and checks your shares by
+  source. The Costs page counts the fees among your transactions too, by account.
+- **Import a 401(k)'s history.** The report's **Import** reads the history file of Fidelity
+  NetBenefits, shows every row and whether the bank brought it in already, and saves only once
+  you say so. An account that follows the bank's balance keeps its balance.
+- **More tax types.** Besides a dividend, a transaction can be interest, a charitable gift or a
+  property or vehicle tax, and the tax estimate adds them up on their own lines.
+- **Help**, in the menu under your name, explains these fields and every choice in them.
+- **Agent tools** for all of it (`list_activity_types`, `set_transaction_activity`,
+  `get_investment_activity_report`, `import_investment_activity` and more), and a skill,
+  `track-investment-activity`.
 - **Dividends from your imported transactions.** Nuggets finds the dividends your brokerages send
   as ordinary deposits, even those named only for the fund, and pairs each reinvested one with the
   purchase it bought. **Investments › Tax** shows a year's dividends by account and by fund, asks

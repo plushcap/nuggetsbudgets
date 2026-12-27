@@ -33,6 +33,7 @@ const NO_FILTERS = {
   budgetItemId: null,
   uncategorized: false,
   taxType: 'all',
+  activity: 'all',
   accountId: null,
   assignee: 'all',
 } as const satisfies TransactionFilters;

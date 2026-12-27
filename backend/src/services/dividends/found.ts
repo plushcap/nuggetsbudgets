@@ -1,8 +1,9 @@
 import { sql, type RawBuilder } from 'kysely';
-import { accountGroup, accountType, findDividends, isTaxAdvantaged, securityType, taxType, type DividendMatches, type DividendSecurity } from '@nuggets/shared';
+import { accountGroup, accountType, activityKind, findDividends, hasActivitySources, isTaxAdvantaged, securityType, taxType, type DividendMatches, type DividendSecurity } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { numericToCents } from '../../utils/money.js';
 import { daysBetween } from '../../utils/calendarDate.js';
+import { activityWordings } from '../activity/wordings.js';
 
 /**
  * The dividends in the ledger's investment accounts: found in their transactions when read
@@ -18,7 +19,10 @@ export interface DividendTransaction {
   date: string;
   cents: number;
   text: string;
+  /** Whether a person said it is a dividend, by its tax type or else its activity type; null when nobody has. */
   choice: boolean | null;
+  /** The tax type a person gave it. */
+  taxType: string | null;
 }
 
 export interface DividendAccount {
@@ -26,6 +30,8 @@ export interface DividendAccount {
   uuid: string;
   name: string;
   taxable: boolean;
+  /** Whether its rows have a source (pre-tax, Roth, …): a retirement account's do. */
+  takesSource: boolean;
 }
 
 export interface PayingSecurity extends DividendSecurity {
@@ -39,9 +45,18 @@ export interface PayingSecurity extends DividendSecurity {
 export interface AccountDividends extends DividendMatches {
   account: DividendAccount;
   transactions: Map<number, DividendTransaction>;
+  /** What was found for the account's activity: a tax type says how a payment is taxed, not what it is. */
+  whateverTaxed(): DividendMatches;
 }
 
 const FUND_TYPES: ReadonlySet<string> = new Set([securityType.enum.etf, securityType.enum.mutual_fund, securityType.enum.money_market]);
+
+/** Whether the account `a` is an investment one: by its type or group, or a dividend entered by hand. */
+export const isInvestmentAccount = (a: string): RawBuilder<boolean> => {
+  const column = (name: string) => sql.ref(`${a}.${name}`);
+  return sql<boolean>`(${column('account_type')} = ${sql.lit(accountType.enum.investment)} OR ${column('account_group')} = ${sql.lit(accountGroup.enum.investments)}
+    OR ${column('id')} IN (SELECT account_id FROM dividend_records))`;
+};
 
 /** The accounts that may be paid dividends, or those of `ids`: the investment ones, and any with a dividend entered by hand. */
 export async function investmentAccounts(ids?: readonly number[]): Promise<DividendAccount[]> {
@@ -49,18 +64,12 @@ export async function investmentAccounts(ids?: readonly number[]): Promise<Divid
   const rows = await getDb()
     .selectFrom('accounts')
     .select(['id', 'uuid', 'name', 'type', 'account_type', 'subtype', 'tax_treatment'])
-    .where((eb) =>
-      eb.or([
-        eb('account_type', '=', accountType.enum.investment),
-        eb('account_group', '=', accountGroup.enum.investments),
-        eb('id', 'in', eb.selectFrom('dividend_records').select('account_id')),
-      ])
-    )
+    .where(isInvestmentAccount('accounts'))
     .$if(ids !== undefined, (query) => query.where('id', 'in', [...(ids ?? [])]))
     .orderBy('name')
     .orderBy('id')
     .execute();
-  return rows.map((row) => ({ id: row.id, uuid: row.uuid, name: row.name, taxable: !isTaxAdvantaged(row) }));
+  return rows.map((row) => ({ id: row.id, uuid: row.uuid, name: row.name, taxable: !isTaxAdvantaged(row), takesSource: hasActivitySources(row) }));
 }
 
 /** The securities, by id. */
@@ -98,11 +107,12 @@ export async function dividendsIn(accounts: readonly DividendAccount[], securiti
   if (accounts.length === 0) return [];
   const ids = accounts.map((account) => account.id);
   // Money moved to or from another account is no dividend.
-  const { rows } = await sql<{ id: number; uuid: string; account_id: number; date: string; amount: string; text: string; tax_type: string | null }>`
+  const { rows } = await sql<{ id: number; uuid: string; account_id: number; date: string; amount: string; text: string; tax_type: string | null; activity_kind: string | null }>`
     SELECT t.id, t.uuid, t.account_id, t.transaction_date AS date, t.amount,
-           ${dividendText} AS text, x.tax_type
+           ${dividendText} AS text, x.tax_type, act.kind AS activity_kind
       FROM transactions t
       LEFT JOIN transaction_tax_types x ON x.transaction_id = t.id
+      LEFT JOIN transaction_activities act ON act.transaction_id = t.id
       LEFT JOIN transactions pair ON pair.id = t.transfer_transaction_id
      WHERE t.account_id = ANY (${ids}::int[])
        AND t.parent_transaction_id IS NULL
@@ -117,19 +127,32 @@ export async function dividendsIn(accounts: readonly DividendAccount[], securiti
   const named = await getDb().selectFrom('dividend_fund_names').select(['account_id', 'name_key', 'security_id']).where('account_id', 'in', ids).execute();
 
   const transactionsOf = new Map(ids.map((id) => [id, new Map<number, DividendTransaction>()]));
-  for (const { tax_type, amount, ...row } of rows) {
-    transactionsOf.get(row.account_id)?.set(row.id, { ...row, cents: numericToCents(amount), choice: tax_type === null ? null : tax_type === taxType.enum.dividend });
+  const wordings = await activityWordings(ids);
+  const isDividend = (kind: string | null) => (kind === null ? null : kind === activityKind.enum.dividend);
+  /** What a person says of the payments they gave another tax type: their activity type. */
+  const otherwiseTaxed = new Map<number, boolean | null>();
+  for (const { tax_type, activity_kind, amount, ...row } of rows) {
+    const cents = numericToCents(amount);
+    const kind = activity_kind ?? wordings.of(row.account_id, row.text, cents)?.kind ?? null;
+    const choice = tax_type === null ? isDividend(kind) : tax_type === taxType.enum.dividend;
+    if (tax_type !== null && !choice) otherwiseTaxed.set(row.id, isDividend(kind));
+    transactionsOf.get(row.account_id)?.set(row.id, { ...row, cents, choice, taxType: tax_type });
   }
   return accounts.map((account) => {
     const transactions = transactionsOf.get(account.id) ?? new Map<number, DividendTransaction>();
     const own = named.filter((name) => name.account_id === account.id);
     const inAccount = new Set([...held.filter((one) => one.account_id === account.id), ...own].map((one) => one.security_id));
-    const matches = findDividends(
-      [...transactions.values()],
-      [...securities.values()].filter((security) => inAccount.has(security.id)),
-      new Map(own.map((name) => [name.name_key, name.security_id]))
-    );
-    return { account, transactions, ...matches };
+    const accountSecurities = [...securities.values()].filter((security) => inAccount.has(security.id));
+    const names = new Map(own.map((name) => [name.name_key, name.security_id]));
+    const all = [...transactions.values()];
+    const matches = findDividends(all, accountSecurities, names);
+    return {
+      account,
+      transactions,
+      ...matches,
+      whateverTaxed: () =>
+        all.some((one) => otherwiseTaxed.has(one.id)) ? findDividends(all.map((one) => ({ ...one, choice: otherwiseTaxed.get(one.id) ?? (otherwiseTaxed.has(one.id) ? null : one.choice) })), accountSecurities, names) : matches,
+    };
   });
 }
 

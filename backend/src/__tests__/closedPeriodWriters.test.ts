@@ -58,6 +58,10 @@ const WRITERS: Record<string, Writer> = {
   // Its fixes: a budget move's side moved only in an open month; transactions through the bulk
   // edit (update.ts), the ones a closed month keeps left out, the rest locked open first.
   'services/budgetItems/BudgetItemDeletionFixes.ts': { check: 'assertPeriodsOpen' },
+  'services/activity/importActivity.ts': {
+    exempt: 'an investment account’s imported history: it only adds rows filed under no period, budget item or category, and deletes one of those the bank has posted since',
+  },
+  'services/activity/offsets.ts': { check: 'assertTransactionsOpen' },
   'services/merchants/MerchantService.ts': {
     exempt: 'a merchant merge renames the merchant on its transactions, as renaming it would: no amount, date or budget changes',
   },

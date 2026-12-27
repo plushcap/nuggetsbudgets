@@ -50,6 +50,7 @@ describe('the skills that ship with the app', () => {
       'record-stock-grants',
       'review-investments',
       'track-dividends',
+      'track-investment-activity',
     ]);
     for (const { frontmatter } of skills.entries) {
       expect(frontmatter.description.length, frontmatter.name).toBeLessThanOrEqual(1024);

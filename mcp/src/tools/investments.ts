@@ -608,7 +608,7 @@ export const INVESTMENT_TOOLS = defineTools((tool) => {
   tool({
     name: 'get_fees_summary',
     title: 'Total fees report',
-    description: 'Aggregate explicit fees paid by fee_type over a period, optionally scoped to one account.',
+    description: 'The fees paid over a period, by type (by_type) and by account (by_account), optionally for one account: the fees recorded with record_fee_event, and the accounts’ transactions whose activity type is a fee, each counted once. regulatory and unspecified are types only a transaction has. A fee given back counts against the rest.',
     inputSchema: { startDate: calendarDay.optional(), endDate: calendarDay.optional(), accountUuid: z.string().uuid().optional() },
     readOnly: true,
     routes: ['GET /api/investments/reports/fees'],

@@ -206,6 +206,20 @@ export interface Accounts {
   uuid: Generated<string>;
 }
 
+export interface ActivityWordings {
+  account_id: number;
+  activity_type_id: number | null;
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  kind: string;
+  money_in: boolean;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  user_id: number | null;
+  uuid: Generated<string>;
+  wording_key: string;
+}
+
 export interface Agents {
   created_at: Generated<Timestamp>;
   icon: Generated<string>;
@@ -1061,6 +1075,36 @@ export interface ImportSyncLog {
   transactions_imported: Generated<number | null>;
   transactions_updated: Generated<number | null>;
   user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface InvestmentActivityDetails {
+  account_id: number;
+  amount: Numeric | null;
+  created_at: Generated<Timestamp>;
+  external_id: string | null;
+  id: Generated<number>;
+  investment: string | null;
+  offset_transaction_id: number | null;
+  record_date: string | null;
+  record_kind: string | null;
+  shares: Numeric | null;
+  source: string | null;
+  tenant_id: Generated<number>;
+  transaction_id: number | null;
+  updated_at: Generated<Timestamp>;
+  user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface InvestmentActivityTypes {
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  is_built_in: Generated<boolean>;
+  kind: string;
+  name: string;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
   uuid: Generated<string>;
 }
 
@@ -2433,6 +2477,18 @@ export interface TenantUsers {
   uuid: Generated<string>;
 }
 
+export interface TransactionActivities {
+  activity_type_id: number | null;
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  kind: string;
+  tenant_id: Generated<number>;
+  transaction_id: number;
+  updated_at: Generated<Timestamp>;
+  user_id: number | null;
+  uuid: Generated<string>;
+}
+
 export interface TransactionCategories {
   category_id: number;
   created_at: Generated<Timestamp>;
@@ -2759,6 +2815,7 @@ export interface DB {
   account_imported_balance_history: AccountImportedBalanceHistory;
   account_institutions: AccountInstitutions;
   accounts: Accounts;
+  activity_wordings: ActivityWordings;
   agents: Agents;
   annotations: Annotations;
   attachment_links: AttachmentLinks;
@@ -2799,6 +2856,8 @@ export interface DB {
   holding_events: HoldingEvents;
   household_people: HouseholdPeople;
   import_sync_log: ImportSyncLog;
+  investment_activity_details: InvestmentActivityDetails;
+  investment_activity_types: InvestmentActivityTypes;
   loan_rates: LoanRates;
   loan_scenarios: LoanScenarios;
   loans: Loans;
@@ -2862,6 +2921,7 @@ export interface DB {
   tenant_settings: TenantSettings;
   tenant_users: TenantUsers;
   tenants: Tenants;
+  transaction_activities: TransactionActivities;
   transaction_categories: TransactionCategories;
   transaction_tax_types: TransactionTaxTypes;
   transactions: Transactions;

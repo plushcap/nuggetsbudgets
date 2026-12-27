@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import {
   ACCOUNT_GROUPS,
+  ACTIVITY_VOCABULARIES,
   CONTROL_PLANE_VOCABULARIES,
   TENANT_VOCABULARIES,
   REVIEW_STATUSES,
@@ -17,7 +18,7 @@ import { inputSchemaOf, makeFetchStub, registeredTools } from './harness.js';
  * 'needs_review') would be one no call could send successfully.
  */
 
-const VOCABULARY: Record<string, readonly string[]> = { ...TENANT_VOCABULARIES, ...CONTROL_PLANE_VOCABULARIES };
+const VOCABULARY: Record<string, readonly string[]> = { ...TENANT_VOCABULARIES, ...CONTROL_PLANE_VOCABULARIES, ...ACTIVITY_VOCABULARIES };
 const loose = (text: string) => text.toLowerCase().replace(/[\s_-]+/g, ' ').trim();
 const EXACT = new Set(Object.values(VOCABULARY).flat());
 const NEAR = new Map<string, string[]>();

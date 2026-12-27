@@ -15,6 +15,7 @@ import {
   invalidTagReference,
   invalidUuidReference,
   notFound,
+  offsetSplitRefused,
   savingsMoveSplitRefused,
   splitOfSplitRefused,
   splitPaysBill,
@@ -30,6 +31,8 @@ import { getTransactionDetail, type TransactionDetail } from './list.js';
 import { writeCategoriesByHand } from './categories.js';
 import { annotationSubjectType, taggableType, transactionType } from '@nuggets/shared';
 import { setTagsByHand, tagManyByHand } from '../tags/TaggingService.js';
+import { giveSplitsTaxType, takeSplitsTaxType } from '../dividends/taxTypes.js';
+import { isOffset } from '../activity/offsets.js';
 import { billsPaidBy } from '../bills/BillService.js';
 import { runTagRuleQueue } from '../tagRules/queue.js';
 
@@ -68,6 +71,7 @@ function lockSplits(parentId: number): Promise<{ id: number; uuid: string }[]> {
  *   - their paycheck links, one to a paycheck, unless the parent or a split that stays is linked to
  *     it already. The paycheck's page compares what its deposits add up to with its net pay;
  *   - one's link from a tax filing's payment, unless the parent has one: a transaction is one payment.
+ * What they are for taxes is the transaction's again, when they all say the same.
  * What says how a split was filed goes with it: its description, tags, category, and link to a bill
  * (or that it isn't the bill's payment). The bill it paid would be unpaid again without a word, and
  * on the parent the link would count the other splits' money toward it: so that is a 409
@@ -108,6 +112,7 @@ async function deleteSplits(parentId: number, ids: readonly number[], unlinkBill
          AND NOT EXISTS (SELECT 1 FROM tax_payments k WHERE k.transaction_id = ${parentId})
     `.execute(db);
   });
+  await takeSplitsTaxType(parentId);
   await db.deleteFrom('transactions').where('id', 'in', ids).execute();
 }
 
@@ -284,6 +289,7 @@ export async function splitTransaction(
   if (parent.transfer_transaction_id !== null) throw transferSplitRefused();
   // Nor a savings move left without its other side: its splits would be savings moves with no pair.
   if (parent.type === transactionType.enum['savings move']) throw savingsMoveSplitRefused();
+  if (await isOffset(parent.id)) throw offsetSplitRefused();
 
   // The splits take the parent's type and account, and a liability account takes no
   // income: an income on one from before that rule is refused here, not by the
@@ -350,9 +356,11 @@ export async function splitTransaction(
     .execute();
 
   const categories = new Map<number, number | null>();
+  const made: number[] = [];
   for (const [index, split] of splits.entries()) {
     const keptId = keptIds[index];
     const id = await writeSplit(parent, split, present(splitCents[index], "each split's cents"), keptId);
+    if (keptId === undefined) made.push(id);
     // Its tags, by hand, as listed: two of one report on a split are refused.
     if (split.tag_ids) {
       const tagIds = split.tag_ids as number[];
@@ -363,6 +371,7 @@ export async function splitTransaction(
     if (split.category_id !== undefined) categories.set(id, split.category_id);
   }
   await writeCategoriesByHand(categories, userId);
+  await giveSplitsTaxType(parent.id, made);
 
   // The rules give the splits their tags and categories now (the triggers queued them), so
   // the answer says what they have; settling again before COMMIT finds nothing.

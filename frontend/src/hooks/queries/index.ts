@@ -13,6 +13,7 @@ export * from './paychecks';
 export * from './w2s';
 export * from './stockGrants';
 export * from './taxFilings';
+export * from './activity';
 export * from './dividends';
 export * from './payYears';
 export * from './budgets';

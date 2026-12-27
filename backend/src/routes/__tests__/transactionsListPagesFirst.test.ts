@@ -118,8 +118,13 @@ function formatPaginated(row: Record<string, unknown>) {
 const asJson = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 /** What the list adds to the old query's row: no closed budget period locks it (this ledger has none). */
 // Unlocked, and in no category (none of these rows has one): the fields every list row carries.
-const noTaxType = { tax_type: null, tax_type_source: null, tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, dividend_security_uuid: null, takes_tax_type: false };
-const unlocked = <T extends object>(row: T) => ({ ...row, closed_period_name: null, category_uuid: null, category_name: null, category_source: null, category_rule_name: null, ...noTaxType });
+const noTaxType = (row: object) => {
+  const { amount, type, is_split_parent: isSplit } = row as { amount: number | string; type: string; is_split_parent?: boolean | null };
+  const moves = ['transfer', 'payment', 'savings move', 'starting balance', 'balance adjustment'].includes(type);
+  const options = isSplit || moves || Number(amount) === 0 ? [] : Number(amount) < 0 ? ['charitable_gift', 'property_tax'] : ['interest'];
+  return { tax_type: null, tax_type_source: null, tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, dividend_security_uuid: null, tax_type_options: options, activity: null };
+};
+const unlocked = <T extends object>(row: T) => ({ ...row, closed_period_name: null, category_uuid: null, category_name: null, category_source: null, category_rule_name: null, ...noTaxType(row) });
 
 describe('Transactions list pages first', () => {
   let app: Express;

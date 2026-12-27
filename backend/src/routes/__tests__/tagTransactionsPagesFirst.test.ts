@@ -78,8 +78,13 @@ type Row = { tags: { id: number }[] } & Record<string, unknown>;
 const asJson = (rows: Row[]) =>
   (JSON.parse(JSON.stringify(rows)) as Row[]).map((row) => ({ ...row, tags: [...row.tags].sort((x, y) => x.id - y.id) }));
 
-/** What every row says of its tax type: no account here is an investment one. */
-const noTaxType = { tax_type: null, tax_type_source: null, tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, dividend_security_uuid: null, takes_tax_type: false };
+/** What every row says of its tax type: no account here is an investment one, so only the types its direction takes. */
+const noTaxType = (row: object) => {
+  const { amount, type, is_split_parent: isSplit } = row as { amount: number | string; type: string; is_split_parent?: boolean | null };
+  const moves = ['transfer', 'payment', 'savings move', 'starting balance', 'balance adjustment'].includes(type);
+  const options = isSplit || moves || Number(amount) === 0 ? [] : Number(amount) < 0 ? ['charitable_gift', 'property_tax'] : ['interest'];
+  return { tax_type: null, tax_type_source: null, tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, dividend_security_uuid: null, tax_type_options: options, activity: null };
+};
 
 describe('Tag transactions page first', () => {
   let app: Express;
@@ -217,7 +222,7 @@ describe('Tag transactions page first', () => {
             const label = `${key} ${JSON.stringify(range)} limit ${limit} offset ${offset}`;
             expect(res.body.total, label).toBe(expected.total);
             // The list adds what the old query never had: no closed budget period locks a row (this ledger has none).
-            expect(asJson(res.body.transactions), label).toEqual(asJson(expected.rows).map((row) => ({ ...row, closed_period_name: null, category_uuid: null, category_name: null, category_source: null, category_rule_name: null, ...noTaxType })));
+            expect(asJson(res.body.transactions), label).toEqual(asJson(expected.rows).map((row) => ({ ...row, closed_period_name: null, category_uuid: null, category_name: null, category_source: null, category_rule_name: null, ...noTaxType(row) })));
           }
         }
       }

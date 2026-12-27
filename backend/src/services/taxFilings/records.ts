@@ -5,6 +5,7 @@ import { addDays } from '../../utils/calendarDate.js';
 import { PER_SHARE, SHARES, numericUnits, shareValueToCents } from '../../utils/decimal.js';
 import { numericToCents, toCents } from '../../utils/money.js';
 import { countedDividends } from '../dividends/dividendYear.js';
+import { markedTaxLines } from '../dividends/taxTypes.js';
 import { LoanService } from '../loans/LoanService.js';
 import { stockPricesOf } from '../stockGrants/stockPrices.js';
 
@@ -20,6 +21,10 @@ export interface RecordedLines {
   short_term_gains?: number;
   long_term_gains?: number;
   mortgage_interest?: number;
+  /** What a person marked with a tax type. */
+  interest?: number;
+  charitable_gifts?: number;
+  property_taxes?: number;
 }
 
 /** The accounts whose dividends and sales are taxed as they happen. */
@@ -71,7 +76,7 @@ async function mortgageInterest(year: number, today: string): Promise<number | u
 
 export async function recordedLines(year: number, today: string): Promise<RecordedLines> {
   const interest = await mortgageInterest(year, today);
-  return { ...(await investmentLines(year)), ...(interest === undefined ? {} : { mortgage_interest: interest }) };
+  return { ...(await investmentLines(year)), ...(await markedTaxLines(year)), ...(interest === undefined ? {} : { mortgage_interest: interest }) };
 }
 
 /** How long before and after a vest the paystub that pays it is dated. */

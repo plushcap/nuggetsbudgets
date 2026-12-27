@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Flex, Link as TextLink, Table, Text } from '@radix-ui/themes';
-import { FEE_TYPE_LABELS, vocabularyLabel, counted, joinNames } from '@nuggets/shared';
+import { REPORT_FEE_TYPE_LABELS, vocabularyLabel, counted, joinNames } from '@nuggets/shared';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -46,6 +46,7 @@ const InvestmentCostsPage: React.FC = () => {
   const heldTickers = new Set(holdings.map((holding) => holding.ticker));
   const missingRatios = (freshness?.missing_expense_ratios ?? EMPTY_LIST).map((fund) => fund.ticker).filter((ticker) => heldTickers.has(ticker));
   const feeTypes = fees?.by_type ?? EMPTY_LIST;
+  const feeAccounts = fees?.by_account ?? EMPTY_LIST;
 
   return (
     <PageContainer>
@@ -172,10 +173,33 @@ const InvestmentCostsPage: React.FC = () => {
                 <Table.Body>
                   {feeTypes.map((fee) => (
                     <TableRow key={fee.fee_type} align="center">
-                      <Table.RowHeaderCell>{vocabularyLabel(FEE_TYPE_LABELS, fee.fee_type)}</Table.RowHeaderCell>
+                      <Table.RowHeaderCell>{vocabularyLabel(REPORT_FEE_TYPE_LABELS, fee.fee_type)}</Table.RowHeaderCell>
                       <Table.Cell justify="end">{fee.count}</Table.Cell>
                       <MoneyCell>
                         <Money amount={fee.total} />
+                      </MoneyCell>
+                    </TableRow>
+                  ))}
+                </Table.Body>
+              </TableCard>
+            )}
+
+            {feeAccounts.length > 0 && (
+              <TableCard title="Fees by account" note={<TextLink asChild underline="always"><Link to="/investments/activity-report">Open the activity report</Link></TextLink>} minWidth="0">
+                <Table.Header>
+                  <Table.Row>
+                    <Table.ColumnHeaderCell>Account</Table.ColumnHeaderCell>
+                    <MoneyHeaderCell>Count</MoneyHeaderCell>
+                    <MoneyHeaderCell>Total</MoneyHeaderCell>
+                  </Table.Row>
+                </Table.Header>
+                <Table.Body>
+                  {feeAccounts.map((account) => (
+                    <TableRow key={account.account_uuid} align="center">
+                      <Table.RowHeaderCell>{account.account_name}</Table.RowHeaderCell>
+                      <Table.Cell justify="end">{account.count}</Table.Cell>
+                      <MoneyCell>
+                        <Money amount={account.total} />
                       </MoneyCell>
                     </TableRow>
                   ))}

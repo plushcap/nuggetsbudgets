@@ -27,6 +27,11 @@ member          PUT    /api/accounts/:uuid/retirement
 member          GET    /api/accounts/:uuid/retirement-plan
 member          GET    /api/accounts/:uuid/transactions
 member          GET    /api/accounts/zero-balance/:periodUuid
+member          GET    /api/activity-types
+member          POST   /api/activity-types
+member          DELETE /api/activity-types/:uuid
+member          PUT    /api/activity-types/:uuid
+member          PUT    /api/activity-types/kinds
 deploymentAdmin GET    /api/admin/database/migrations
 deploymentAdmin GET    /api/admin/database/schema
 deploymentAdmin GET    /api/admin/deployment-settings
@@ -263,6 +268,7 @@ member          GET    /api/institutions/:uuid
 member          PUT    /api/institutions/:uuid
 member          DELETE /api/institutions/:uuid/logo
 member          POST   /api/institutions/:uuid/logo
+member          POST   /api/investments/activity/import
 member          POST   /api/investments/compositions
 member          POST   /api/investments/corporate-actions/merger-cash
 member          POST   /api/investments/corporate-actions/merger-stock
@@ -288,6 +294,7 @@ member          POST   /api/investments/lots/batch-import
 member          GET    /api/investments/overview
 member          POST   /api/investments/prices
 member          POST   /api/investments/prices/bulk
+member          GET    /api/investments/reports/activity
 member          GET    /api/investments/reports/concentration
 member          GET    /api/investments/reports/cost-of-ownership
 member          GET    /api/investments/reports/data-freshness
@@ -555,6 +562,7 @@ member          POST   /api/transactions
 member          DELETE /api/transactions/:uuid
 member          GET    /api/transactions/:uuid
 member          PUT    /api/transactions/:uuid
+member          PUT    /api/transactions/:uuid/activity
 member          GET    /api/transactions/:uuid/attachments
 member          POST   /api/transactions/:uuid/attachments
 member          POST   /api/transactions/:uuid/attachments/base64

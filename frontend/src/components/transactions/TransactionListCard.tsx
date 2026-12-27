@@ -41,6 +41,7 @@ const EVERY_FILTER = {
   amountRange: true,
   uncategorized: true,
   taxType: true,
+  activity: true,
 };
 
 /**

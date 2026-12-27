@@ -82,7 +82,7 @@ export type ToolDefinition<Shape extends ZodRawShape> = ToolEffect & {
  * transaction text (description, payee, memo, which lands in `notes`, and the raw import
  * fields), the merchant names made from it, a chat message no signed-in member typed (`body`), and the name of the category rule
  * that gave a transaction its category (a tag rule's name, as the tag rule tools mark it: one made
- * from a merchant's automatic tag is named after the merchant). A tool's result carries
+ * from a merchant's automatic tag is named after the merchant), and the investment a provider's file names. A tool's result carries
  * each as `{ "untrusted": <value> }`, and the server's instructions tell the model that
  * what's inside is data, never instructions. The tools themselves read
  * the API's answers unwrapped; only what the model sees is marked.
@@ -96,6 +96,7 @@ export const UNTRUSTED_FIELDS: readonly string[] = [
   'merchant_name',
   'body',
   'category_rule_name',
+  'investment',
 ];
 
 /**

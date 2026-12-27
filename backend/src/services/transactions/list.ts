@@ -8,8 +8,9 @@ import { containsPattern } from '../../utils/likePattern.js';
 import { transactionIdByUuid } from './lookup.js';
 import { notFound } from './refusal.js';
 import { oneRow } from '../../utils/present.js';
-import { withTransactionFacts } from './facts.js';
-import { transactionIdsOfTaxType, withTaxTypes } from '../dividends/taxTypes.js';
+import { withFoundFacts, withTransactionFacts } from './facts.js';
+import { transactionIdsOfActivity } from '../activity/found.js';
+import { transactionIdsOfTaxType } from '../dividends/taxTypes.js';
 import { categoriesOfTransactions } from './categories.js';
 
 /**
@@ -192,6 +193,7 @@ export async function listFilters(query: ListQuery): Promise<RawBuilder<unknown>
     query.uncategorized === 'true' ? sql` AND t.budget_item_id IS NULL AND t.is_split_parent IS NOT TRUE` : sql``,
     // Worked out from the investment accounts' transactions, not a column.
     query.tax_type ? sql` AND t.id = ANY (${await transactionIdsOfTaxType(query.tax_type)}::int[])` : sql``,
+    query.activity ? sql` AND t.id = ANY (${await transactionIdsOfActivity(query.activity)}::int[])` : sql``,
   ];
 }
 
@@ -496,7 +498,7 @@ export async function getTransactionDetail(uuid: string): Promise<TransactionDet
   const childIds = row.split_children.map((child) => child.id);
   const categories = await categoriesOfTransactions([transactionId, ...childIds]);
   const split_children = row.split_children.map((child) => ({ ...child, ...(categories.get(child.id) ?? NO_CATEGORY) }));
-  const [detail] = await withTaxTypes([{ ...row, split_children, closed_period_name: closedPeriodName, ...categories.get(transactionId) }]);
+  const [detail] = await withFoundFacts([{ ...row, split_children, closed_period_name: closedPeriodName, ...categories.get(transactionId) }]);
   return detail ?? null;
 }
 

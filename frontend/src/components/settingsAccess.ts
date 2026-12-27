@@ -49,6 +49,8 @@ const PAGES = {
   export: { title: 'Export', level: 'member', ledger: true },
   // /api/household-people/*: a member route (shared household data; Retirement reads it too).
   'household-people': { title: 'Household people', level: 'member', ledger: true },
+  // /api/activity-types/*: member routes (what the investment accounts' transactions are called).
+  'activity-types': { title: 'Activity types', level: 'member', ledger: true },
   // /api/employers/* and /api/paycheck-category-rules/*: member routes (an import makes them).
   employers: { title: 'Employers', level: 'member', ledger: true },
   // /api/data-management/*: requireTenantAdmin.

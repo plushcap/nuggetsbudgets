@@ -262,7 +262,8 @@ describe('Reports hub', () => {
     // Only the reports there are: the made-up investment report is gone from the hub (its old address still redirects).
     // The paychecks report: a row with no figure of its own.
     expect(reportLink('Paychecks')).toHaveAttribute('href', '/reports/paychecks');
-    expect(within(screen.getByRole('region', { name: 'All reports' })).getAllByRole('link')).toHaveLength(7);
+    expect(reportLink('Investment activity')).toHaveAttribute('href', '/investments/activity-report');
+    expect(within(screen.getByRole('region', { name: 'All reports' })).getAllByRole('link')).toHaveLength(8);
     expect(screen.queryByRole('link', { name: /investment performance/i })).not.toBeInTheDocument();
   });
 

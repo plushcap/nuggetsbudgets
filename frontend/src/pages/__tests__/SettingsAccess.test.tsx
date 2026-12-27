@@ -52,6 +52,7 @@ vi.mock('../DataExportPage', () => ({ default: () => 'Export page' }));
 vi.mock('../HouseholdPeopleSettingsPage', () => ({ default: () => 'Household people page' }));
 vi.mock('../PaycheckCategoriesPage', () => ({ default: () => 'Paycheck categories page' }));
 vi.mock('../EmployersSettingsPage', () => ({ default: () => 'Employers page' }));
+vi.mock('../ActivityTypesSettingsPage', () => ({ default: () => 'Activity types page' }));
 vi.mock('../DataDeletionSettingsPage', () => ({ default: () => 'Data management page' }));
 vi.mock('../McpAccessPage', () => ({ default: () => 'MCP page' }));
 vi.mock('../TenantSettingsPage', () => ({ default: () => 'Ledger page' }));
@@ -157,6 +158,8 @@ const PAGES: Array<[path: string, page: string, refusal: string | null, outcomes
   // /api/employers and /api/paycheck-category-rules: member routes.
   ['/settings/employers', 'Employers page', null, 'PPPP LLL'],
   ['/settings/employers/e-1', 'Employers page', null, 'PPPP LLL'],
+  // GET and POST /api/activity-types: member routes.
+  ['/settings/activity-types', 'Activity types page', null, 'PPPP LLL'],
   // /api/data-management: requireTenantAdmin.
   ['/settings/data-management', 'Data management page', LEDGER_ADMINS, 'RPPP LLL'],
   // The ledger's own time zone: POST /api/settings/general is its admins'.
@@ -200,7 +203,7 @@ const cases = SCENARIO_NAMES.flatMap((scenario) =>
 const LEDGER_MENU = [
   '/settings/ledger', '/settings/general', '/settings/notification-rules', '/settings/import-settings',
   '/settings/merchants', '/settings/categories', '/settings/paycheck-categories', '/settings/institutions', '/settings/household-people',
-  '/settings/employers', '/settings/budget-matching', '/settings/tag-rules', '/settings/category-rules',
+  '/settings/employers', '/settings/activity-types', '/settings/budget-matching', '/settings/tag-rules', '/settings/category-rules',
   '/settings/budget-periods', '/settings/export', '/settings/data-management',
 ];
 const DEPLOYMENT_MENU = [

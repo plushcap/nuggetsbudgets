@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Pool } from 'pg';
-import { CHAT_VOCABULARIES, CONTROL_PLANE_VOCABULARIES, RETIREMENT_VOCABULARIES, TAG_RULE_VOCABULARIES, TAX_FILING_VOCABULARIES, TENANT_VOCABULARIES, W2_VOCABULARIES } from '@nuggets/shared';
+import { ACTIVITY_VOCABULARIES, CHAT_VOCABULARIES, CONTROL_PLANE_VOCABULARIES, RETIREMENT_VOCABULARIES, TAG_RULE_VOCABULARIES, TAX_FILING_VOCABULARIES, TENANT_VOCABULARIES, W2_VOCABULARIES } from '@nuggets/shared';
 import { TENANT_SETTING_KEYS } from '../services/tenantSettings.js';
 
 /**
@@ -27,6 +27,7 @@ const VOCABULARIES: Readonly<Record<string, readonly string[]>> = {
   ...RETIREMENT_VOCABULARIES,
   ...TAG_RULE_VOCABULARIES,
   ...W2_VOCABULARIES,
+  ...ACTIVITY_VOCABULARIES,
   ...TAX_FILING_VOCABULARIES,
   ...CHAT_VOCABULARIES,
   ...CONTROL_PLANE_VOCABULARIES,
@@ -46,6 +47,9 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'holding_events.holding_events_adjusted_through_action_check': 'the event types that can be adjusted for later splits, a few of the list',
   'tax_filings.tax_filings_person_check': 'only a single return names a person, one of the list',
   'tax_filings.tax_filings_state_check': 'two capital letters (regex)',
+  'investment_activity_types.investment_activity_types_name_check': 'a name that says something, and not too long',
+  'activity_wordings.activity_wordings_wording_check': 'a wording that says something, and not too long',
+  'investment_activity_details.investment_activity_details_investment_check': 'a name that says something, and not too long',
   'dividend_fund_names.dividend_fund_names_name_check': 'a name that says something, and not too long',
   'tax_filing_amounts.tax_filing_amounts_amount_check': 'the lines that may be below zero, a few of the list',
   'tax_returns.tax_returns_filed_check': 'a filed return has its day',

@@ -23,6 +23,7 @@ Goal: Nuggets shows the same shares, cost and dates as the broker. Work from the
 - **Dividend paid in cash**: `record_dividend_event`.
 - **Dividend reinvested**: the same tool with `reinvest: true` and the `pricePerShare` paid. If it bought a different security, add `reinvestIntoSecurityUuid`. Don't also record a buy.
 - **Fee paid by selling shares**: `record_fee_event`, and `record_sell_event` for the shares, with the same `externalReference`.
+- **Fee the bank already brought in as a transaction**: leave it. The fee reports count it from the transaction. Record a fee event only for one that isn't there.
 - **Split, spinoff, merger or return of capital**: the matching `record_..._event` tool. Never imitate one with buys and sells, because that loses the dates and cost.
 
 Transferred shares keep their original date and cost. Recording the transfer as a new purchase at today's price makes every later gain wrong.

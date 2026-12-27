@@ -1,4 +1,5 @@
 import { sql, type Selectable, type Updateable } from 'kysely';
+import { followOffsets, releaseOffsets } from '../activity/offsets.js';
 import { websiteUrlProblem, transactionType } from '@nuggets/shared';
 import type { Transactions } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
@@ -455,6 +456,8 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
       .execute();
   }
 
+  if ('amount' in updateData || 'transaction_date' in updateData) await followOffsets(otherSide ? [updated.id, otherSide.id] : [updated.id]);
+
   if (updated.account_id) await recordNetWorth();
 
   // Multi-join t.* select, kept as raw sql
@@ -517,6 +520,7 @@ export async function deleteTransaction(uuid: string): Promise<void> {
   await lockTransactions((eb) => eb.or([eb('id', 'in', ids), eb('parent_transaction_id', 'in', ids)]), { forDelete: true });
   // Not out of a closed period (409 BUDGET_PERIOD_CLOSED): either side's, or a split's.
   await assertTransactionsOpen(ids);
+  await releaseOffsets(ids);
   const result = await getDb().deleteFrom('transactions').where('id', 'in', ids).executeTakeFirst();
   if (Number(result.numDeletedRows) === 0) throw notFound('Transaction not found');
 

@@ -42,7 +42,7 @@ const FRESHNESS = 'GET /investments/reports/data-freshness';
 const answers = (overrides: Record<string, unknown> = {}) =>
   mockApi({
     [COSTS]: costs,
-    [FEES]: { by_type: [{ fee_type: 'account_maintenance', total: 5, count: 2 }, { fee_type: 'advisory', total: 4, count: 1 }], total: 9 },
+    [FEES]: { by_type: [{ fee_type: 'account_maintenance', total: 5, count: 2 }, { fee_type: 'advisory', total: 4, count: 1 }], by_account: [{ account_uuid: uuidFor(150, 1), account_name: 'Made-up 401(k)', total: 9, count: 3 }], total: 9 },
     [FRESHNESS]: NO_STALE,
     ...overrides,
   });
@@ -87,7 +87,7 @@ describe('InvestmentCostsPage', () => {
   });
 
   it('leaves the fees table out when no fee is recorded', async () => {
-    answers({ [FEES]: { by_type: [], total: 0 } });
+    answers({ [FEES]: { by_type: [], by_account: [], total: 0 } });
     renderPage();
     await screen.findByRole('region', { name: 'By holding' });
     expect(screen.queryByRole('region', { name: 'Fees by type' })).not.toBeInTheDocument();
@@ -126,5 +126,12 @@ describe('InvestmentCostsPage', () => {
     renderPage();
     expect(await screen.findByRole('heading', { name: "The cost of ownership didn't load" })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
+  });
+
+  it('says which accounts the fees were charged in', async () => {
+    answers();
+    renderPage();
+    const table = within(await screen.findByRole('region', { name: 'Fees by account' }));
+    expect(table.getAllByRole('row').slice(1).map((row) => row.textContent)).toEqual(['Made-up 401(k)3$9.00']);
   });
 });

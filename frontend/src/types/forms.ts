@@ -1180,6 +1180,14 @@ export const createDefaultPaycheckForm = (startingCategories: readonly string[] 
   line_items: startingCategories.length > 0 ? startingCategories.map((uuid) => createDefaultPaycheckLineItem(uuid)) : [createDefaultPaycheckLineItem()],
 });
 
+/** An activity type's name, in the dialog that names one. */
+export interface ActivityTypeFormData {
+  name: string;
+}
+
+/** The activity type dialog's first values: the name it has, or empty to add one. */
+export const createDefaultActivityTypeForm = (name = ''): ActivityTypeFormData => ({ name });
+
 /** An employer, in the Add and Edit employer dialog (`employerCreateSchema`): its name, its EIN (box b of its W-2s) and notes, '' for none. */
 export interface EmployerFormData {
   name: string;

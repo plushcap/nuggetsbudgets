@@ -431,6 +431,19 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   (`transaction_tax_types`), which security a bank's name is (`dividend_fund_names`), and an
   account's 1099-DIV (`dividend_statements`), whose boxes replace what was found for that year.
   Never write what was found, or add a second rule for what a dividend is.
+- **What an investment transaction is, is found too** (`suggestActivity`,
+  `shared/src/investmentActivity.ts`; read through `services/activity/found.ts`): its activity type,
+  from a fixed list the reports read, each in one group worked out from it, never stored or chosen.
+  Only a person's answers are stored: for a row (`transaction_activities`), for an account's rows
+  with a wording (`activity_wordings`), and what a row is made of (`investment_activity_details`:
+  source, investment, shares, and the amount the reports count when the bank's is wrong). A
+  household's own type counts as its built-in kind for good. An activity type changes no amount,
+  balance or budget; it reaches the taxes only by saying what is a dividend. Fees are
+  `services/activity/fees.ts`'s, which counts a fee event and the transaction of the same fee once.
+  An import's row of money new to the ledger gets a same-day opposite adjustment of its own
+  (`investment_activity_details.offset_transaction_id`) where the account's balance follows the
+  bank's; code that deletes such a transaction, or changes its amount or day, calls
+  `releaseOffsets` / `followOffsets` (`services/activity/offsets.ts`).
 - **A tax estimate is worked out when read, never stored** (`services/taxFilings/`, the math in
   `shared/src/taxEstimate.ts`, whole cents), for two years: the one not filed yet and the next. A
   figure a person typed (`tax_filing_amounts`) wins over what the records show; one not typed and not

@@ -1,5 +1,6 @@
 import { sql } from 'kysely';
-import { currentTenant, getDb } from '../db/withTenant.js';
+import { balanceAdjustmentMerchantId } from './balanceAdjustmentMerchant.js';
+import { getDb } from '../db/withTenant.js';
 import { createLogger } from '../utils/logger.js';
 import { rowErrorFields } from '../utils/logSafeErrors.js';
 import { appToday } from '../utils/appDate.js';
@@ -157,20 +158,6 @@ export class BalanceRebalanceService {
     return { balance: Number(row?.balance ?? 0), pending: Number(row?.pending ?? 0), posted: Number(row?.posted ?? 0) };
   }
 
-  /**
-   * The ledger's configured balance-adjustment merchant (or null). Read from the
-   * control-plane `tenants` row for the ACTIVE tenant via the RLS GUC, so it works
-   * identically for scheduled syncs (forEachTenant) and HTTP requests.
-   */
-  private async resolveBalanceAdjustmentMerchantId(): Promise<number | null> {
-    const row = await getDb()
-      .selectFrom('tenants')
-      .select('balance_adjustment_merchant_id')
-      .where('id', '=', currentTenant)
-      .executeTakeFirst();
-    return row?.balance_adjustment_merchant_id ?? null;
-  }
-
   async createBalanceAdjustmentTransaction(
     accountId: number,
     adjustmentAmount: number,
@@ -220,7 +207,7 @@ export class BalanceRebalanceService {
       }
 
       // The ledger-configured merchant for balance adjustments (null when unset).
-      const merchantId = await this.resolveBalanceAdjustmentMerchantId();
+      const merchantId = await balanceAdjustmentMerchantId();
 
       // Create transaction record for balance adjustment
       const inserted = await db

@@ -14,6 +14,11 @@
 1    GET    /api/accounts/:uuid/balance-history
 3    PUT    /api/accounts/:uuid/instructions
 3    PUT    /api/accounts/:uuid/retirement
+1    GET    /api/activity-types
+3    POST   /api/activity-types
+4    DELETE /api/activity-types/:uuid
+3    PUT    /api/activity-types/:uuid
+3    PUT    /api/activity-types/kinds
 1    GET    /api/budget-periods/management
 1    GET    /api/budgets/item-matching-rules
 3    POST   /api/budgets/item-matching-rules
@@ -63,6 +68,7 @@
 4    DELETE /api/household-people/:uuid/social-security-statement
 1    GET    /api/household-people/:uuid/social-security-statement
 3    POST   /api/household-people/:uuid/social-security-statement
+3    POST   /api/investments/activity/import
 3    POST   /api/investments/compositions
 3    POST   /api/investments/corporate-actions/merger-cash
 3    POST   /api/investments/corporate-actions/merger-stock
@@ -82,6 +88,7 @@
 3    POST   /api/investments/lots/batch-import
 3    POST   /api/investments/prices
 3    POST   /api/investments/prices/bulk
+1    GET    /api/investments/reports/activity
 1    GET    /api/investments/reports/concentration
 1    GET    /api/investments/reports/cost-of-ownership
 1    GET    /api/investments/reports/data-freshness
@@ -226,6 +233,7 @@ mcp  POST   /api/mcp
 4    DELETE /api/transactions/:uuid
 1    GET    /api/transactions/:uuid
 2    PUT    /api/transactions/:uuid
+2    PUT    /api/transactions/:uuid/activity
 2    PUT    /api/transactions/:uuid/category
 2    POST   /api/transactions/:uuid/split
 2    DELETE /api/transactions/:uuid/tags/:tagUuid
