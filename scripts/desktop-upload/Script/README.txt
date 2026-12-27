@@ -76,7 +76,8 @@ Settings
      you name there are uploaded to a folder of that name, linked to no account.
    - Ignored folders: not made here, and nothing in them is uploaded. It starts with Taxes\1099s,
      Taxes\W2s and Taxes\Tax Returns. Write them that way, from the top, with the name a folder
-     has here or in Nuggets. One renamed in Nuggets later is still ignored; one moved there isn't.
+     has here or in Nuggets (_ for a / in it). One renamed in Nuggets later is still ignored; one
+     moved there isn't.
    - Make account folders: yes also makes a folder here for each open account that has none in
      Nuggets yet.
 If a line can't be followed, or an ignored folder is neither here nor in Nuggets, nothing is
