@@ -707,6 +707,7 @@ $DeletedNote = 'deleted in Nuggets, so not uploaded again'
 
 function Read-Records {
     $records = New-Map
+    $script:FoundAs = New-Map
     if (-not [IO.File]::Exists($RecordsFile)) { return $records }
     $text = Read-Saved $RecordsFile
     if (-not $text.Trim()) { return $records }
