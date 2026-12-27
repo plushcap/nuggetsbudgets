@@ -22,7 +22,7 @@ import { dayHeading, messageMoment, plainText, runBy } from './chatDisplay';
 const PAGE_SIZE = 25;
 const SHOWS = [
   { value: 'all', label: 'All runs' },
-  { value: 'open', label: 'With open questions' },
+  { value: 'questions', label: 'With open questions' },
 ] as const;
 
 /** A run in the list; the whole row opens it. */
@@ -70,10 +70,10 @@ function byDay(runs: readonly AgentRunSummary[]): { day: string; runs: AgentRunS
 const AgentRuns: React.FC = () => {
   const { params, set: setParams } = useUrlParams();
   const wide = useSideBySide();
-  const show = params.get('runs') === 'open' ? 'open' : 'all';
+  const show = params.get('runs') === 'questions' ? 'questions' : 'all';
   const openUuid = params.get('run');
   const [page, setPage] = useSeededState(() => 1, [show]);
-  const list = useAgentRunsQuery({ open_questions: show === 'open', page, limit: PAGE_SIZE }, { poll: true });
+  const list = useAgentRunsQuery({ open_questions: show === 'questions', page, limit: PAGE_SIZE }, { poll: true });
   const runs = list.data?.runs ?? EMPTY_LIST;
   const total = list.data?.total ?? 0;
 
@@ -104,7 +104,7 @@ const AgentRuns: React.FC = () => {
                 }
               />
             ) : runs.length === 0 ? (
-              show === 'open' ? (
+              show === 'questions' ? (
                 <EmptyState bare title="No open questions" description="Every question your agents raised in a run is closed." />
               ) : (
                 <EmptyState bare title="No runs yet" description="When an agent finishes work here, what it did is logged in this list." />

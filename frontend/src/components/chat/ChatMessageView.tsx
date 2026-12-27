@@ -12,7 +12,7 @@ import { KIND_LABELS, MORE_EMOJI, QUICK_EMOJI, linkHref, messageMoment, messageT
 
 export const NEW_TAB = { target: '_blank', rel: 'noopener noreferrer' } as const;
 /** Read after a link's words: where it opens. */
-export const NewTabMark: React.FC = () => <ExternalLink size={12} role="img" aria-label="(opens in a new tab)" className="shrink-0" />;
+export const NewTabMark: React.FC = () => <ExternalLink size={12} role="img" aria-label="(opens in a new tab)" className="inline shrink-0" />;
 
 /** Who wrote and when, on one line: name, whose agent it is, the time, and what kind of message. */
 export const MessageHead: React.FC<{ message: ChatMessage }> = ({ message }) => {

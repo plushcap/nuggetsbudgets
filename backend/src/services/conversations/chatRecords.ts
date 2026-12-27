@@ -9,7 +9,12 @@ import { ConversationError, linkNotFound } from './ConversationError.js';
  * its name, which the link keeps for when the record is deleted.
  */
 const RECORDS = {
-  transaction: { column: 'transaction_id', table: 'transactions', label: sql<string>`COALESCE(NULLIF(btrim(r.description), ''), 'Transaction')` },
+  // The merchant, as the transaction lists show it, before the bank's text.
+  transaction: {
+    column: 'transaction_id',
+    table: 'transactions',
+    label: sql<string>`COALESCE((SELECT m.name FROM merchants m WHERE m.id = r.merchant_id), NULLIF(btrim(r.description), ''), 'Transaction')`,
+  },
   account: { column: 'account_id', table: 'accounts', label: sql<string>`r.name` },
   merchant: { column: 'merchant_id', table: 'merchants', label: sql<string>`r.name` },
   budget_item: { column: 'budget_item_id', table: 'budget_items', label: sql<string>`r.name` },

@@ -155,7 +155,7 @@ describe('Activity, wide', () => {
       const calls = api.calls('GET /agent-runs');
       expect(calls[calls.length - 1]?.query.get('open_questions')).toBe('true');
     });
-    await waitFor(() => expect(where()).toBe(`/agent-chat?tab=activity&runs=open&run=${RUN}`));
+    await waitFor(() => expect(where()).toBe(`/agent-chat?tab=activity&runs=questions&run=${RUN}`));
   });
 });
 

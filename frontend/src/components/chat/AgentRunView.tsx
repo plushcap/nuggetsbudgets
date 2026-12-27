@@ -132,7 +132,7 @@ const RunItem: React.FC<{ item: AgentRunItem; onDiscuss: () => void }> = ({ item
             </Text>
           )}
           {href !== null && (
-            <Button type="button" size="1" variant="ghost" className="m-0" aria-label={`Discuss ${item.label}`} onClick={onDiscuss}>
+            <Button type="button" size="1" variant="ghost" aria-label={`Discuss ${item.label}`} onClick={onDiscuss}>
               Discuss
             </Button>
           )}
@@ -156,7 +156,7 @@ const DiscussBox: React.FC<{ run: AgentRunDetail; about: About; onCancel: () => 
         <Text color="gray" className={cx(SMALL_TEXT, 'min-w-0 break-words')}>
           About {item ? item.label : 'this run'}. It goes to {run.agent.name}, or to whoever you name with @.
         </Text>
-        <Button type="button" size="1" variant="ghost" color="gray" className="m-0" onClick={onCancel}>
+        <Button type="button" size="1" variant="ghost" color="gray" className="shrink-0" onClick={onCancel}>
           Cancel
         </Button>
       </Flex>
