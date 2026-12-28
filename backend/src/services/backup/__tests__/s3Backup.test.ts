@@ -193,6 +193,53 @@ describe('S3BackupService', () => {
     expect(aws.objects.size).toBe(0);
   });
 
+  it('stops a backup sent in one request on disconnect, and doesn’t send it again', async () => {
+    await addBackup('small.tar.age');
+    await connected();
+    let puts = 0;
+    const started = new Promise<void>((resolve) => {
+      aws.onPut = () => {
+        puts++;
+        resolve();
+        // The first is never answered; a second would be taken.
+        return puts === 1 ? new Promise(() => {}) : undefined;
+      };
+    });
+    const run = service.copyMissing();
+    await started;
+    await service.disconnect();
+    expect(await run).toBeNull();
+    await new Promise((later) => setTimeout(later, 500));
+    expect(puts).toBe(1);
+    expect(aws.objects.size).toBe(0);
+  });
+
+  it('doesn’t save a connection when S3 was disconnected while AWS was asked', async () => {
+    await connected();
+    let asked = () => {};
+    const listing = new Promise<void>((resolve) => (asked = resolve));
+    let answer = () => {};
+    aws.onList = () => {
+      asked();
+      return new Promise((resolve) => (answer = resolve));
+    };
+    const connecting = service.connect(connection());
+    await listing;
+    await service.disconnect();
+    answer();
+    await expect(connecting).rejects.toMatchObject({ code: 'S3_CHANGED' });
+    expect(await service.status()).toMatchObject({ certificate: null, connection: null });
+  });
+
+  it('says so when the certificate has ended', async () => {
+    await addBackup('a.tar.age');
+    await connected();
+    const sixYearsOn = Date.now() + 6 * 366 * 24 * 60 * 60 * 1000;
+    const now = vi.spyOn(Date, 'now').mockReturnValue(sixYearsOn);
+    expect(await service.copyMissing()).toMatchObject({ copied: 0, problem: expect.stringMatching(/certificate for AWS has ended/) });
+    now.mockRestore();
+  });
+
   it('records a run AWS refused altogether', async () => {
     await addBackup('a.tar.age');
     await connected();

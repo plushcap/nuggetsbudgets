@@ -10,6 +10,7 @@ import {
 } from '../../hooks/queries';
 import StatBand, { Stat, type StatProps } from '../StatBand';
 import { shortInstant } from '../../utils/dateUtils';
+import { certificateState } from './s3Certificate';
 import { SCHEDULE_DEFAULTS } from './BackupScheduleSection';
 
 type Figure = Pick<StatProps, 'value' | 'note' | 'tone' | 'noteTone'>;
@@ -96,16 +97,21 @@ const BackupHealthBand: React.FC<BackupHealthBandProps> = ({ newestFileCreated }
       ...(oneDrive?.configured && oneDrive.connected ? [{ name: 'OneDrive', automatic: oneDrive.autoSyncEnabled ?? false, failed: false }] : []),
       ...(s3?.connection ? [{ name: 'S3', automatic: s3.autoCopy, failed: Boolean(s3.lastCopy?.problem) }] : []),
     ];
+    const unread = !oneDrive || !s3 ? `${oneDrive ? 'S3' : 'OneDrive'}’s status didn’t load` : null;
     if (places.length > 0) {
       const value = places.map((place) => place.name).join(' · ');
       const failed = places.find((place) => place.failed);
       if (failed) return { value, tone: 'amber', note: `The last copy to ${failed.name} failed`, noteTone: 'red' };
+      const { ended, endsSoon } = certificateState(s3?.connection ? s3.certificate : null, s3Query.dataUpdatedAt);
+      if (ended) return { value, tone: 'amber', note: 'The certificate for S3 has ended', noteTone: 'red' };
+      if (unread) return { value, note: unread };
+      if (endsSoon) return { value, tone: 'amber', note: 'The certificate for S3 ends soon' };
       const byHand = places.filter((place) => !place.automatic).map((place) => place.name);
       if (byHand.length === 0) return { value, tone: 'green', note: 'New backups are copied automatically' };
       return { value, tone: 'green', note: byHand.length === places.length ? 'Automatic copies are off' : `Automatic copies to ${byHand.join(' and ')} are off` };
     }
-    if (!oneDrive || !s3) return { value: 'Unknown', note: `${oneDrive ? 'S3' : 'OneDrive'}’s status didn’t load` };
-    if (oneDrive.configured) return { value: 'Not connected', tone: 'amber', note: 'OneDrive is set up, not connected' };
+    if (unread) return { value: 'Unknown', note: unread };
+    if (oneDrive?.configured) return { value: 'Not connected', tone: 'amber', note: 'OneDrive is set up, not connected' };
     return { value: 'Not set up', note: 'Backups stay on this server' };
   })();
 

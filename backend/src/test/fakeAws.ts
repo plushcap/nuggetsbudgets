@@ -19,6 +19,8 @@ export interface FakeAws {
   refusePut: string | null;
   /** Called at the start of every PUT, to hold it up or see it. */
   onPut: ((key: string) => Promise<void> | void) | null;
+  /** Called at the start of every list, the same way. */
+  onList: (() => Promise<void> | void) | null;
   bucket: string;
   multipartUploads: number;
   /** Uploads in parts given up on. */
@@ -90,6 +92,7 @@ export async function startFakeAws(): Promise<FakeAws> {
     objects: new Map(),
     refusePut: null,
     onPut: null,
+    onList: null,
     bucket: 'backups-test',
     multipartUploads: 0,
     abortedUploads: 0,
@@ -146,6 +149,7 @@ export async function startFakeAws(): Promise<FakeAws> {
     if (req.headers['x-amz-security-token'] !== 'made-up-session-token') return void s3Error(res, 403, 'AccessDenied');
     if (bucket !== aws.bucket) return void s3Error(res, 404, 'NoSuchBucket');
     if (req.method === 'GET' && url.searchParams.get('list-type') === '2') {
+      await aws.onList?.();
       const keys = [...aws.objects.keys()].filter((k) => k.startsWith(url.searchParams.get('prefix') ?? '')).sort();
       const from = Number(url.searchParams.get('continuation-token') ?? 0);
       const more = from + 2 < keys.length;

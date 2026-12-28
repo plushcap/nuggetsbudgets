@@ -21,7 +21,7 @@ import { errorCode } from '../../utils/errors.js';
 import type { BackupService, ListedBackup } from '../BackupService.js';
 import { EncryptionKeyUnavailableError, EncryptionService } from '../EncryptionService.js';
 import { readSystemSetting, readSystemSettings, writeSystemSetting } from '../systemSettings.js';
-import { s3KeyUnreadable, s3NoCertificate, s3NotConnected, s3Refused } from './errors.js';
+import { s3CertificateEnded, s3Changed, s3KeyUnreadable, s3NoCertificate, s3NotConnected, s3Refused } from './errors.js';
 import { S3_SETTINGS as KEYS } from './s3Settings.js';
 import { S3_FOLDER, S3_TEMPLATE_FILE_NAME, s3Template } from './s3Template.js';
 
@@ -57,7 +57,7 @@ function copyProblem(error: unknown): string {
   if (UNREADABLE.has(errorCode(error) ?? '')) return "This server couldn't read its own backups. The server log has the details.";
   if (error instanceof RoleSessionError) {
     if (error.status === 403) {
-      return "AWS didn't accept this server's certificate for that role. Check that the stack was made, or updated, with the template downloaded last, and that its trust anchor is on.";
+      return "AWS didn't accept this server's certificate for that role. Check that the stack was made, or updated, with the template downloaded last, that its trust anchor is on, and that this server's clock is right.";
     }
     if (error.status === 404) return 'AWS has no trust anchor, profile or role with those ARNs. Copy them again from the stack’s outputs.';
     return `AWS couldn't sign this server in (${error.status}). Try again in a few minutes.`;
@@ -95,6 +95,8 @@ export class S3BackupService {
   private running = 0;
   /** Stops the copy running, when what it copies to is no longer what is set. */
   private stop: AbortController | null = null;
+  /** The write of its settings running or last run: what one checks still holds when it writes. */
+  private writing: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly backups: Pick<BackupService, 'readBackups'>,
@@ -106,6 +108,13 @@ export class S3BackupService {
 
   private write(key: string, value: string, db: Kysely<DB> = this.db): Promise<void> {
     return writeSystemSetting(key, value, { category: 'backup' }, db);
+  }
+
+  /** Run `work`, which reads and writes the settings, after any other. */
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.writing.then(work);
+    this.writing = run.catch(() => {});
+    return run;
   }
 
   async status(): Promise<Omit<S3Status, 'success'>> {
@@ -126,14 +135,16 @@ export class S3BackupService {
    * unless asked to `replace` it, which ends the stack's trust until it is updated. Says if it made one.
    */
   async createCertificate({ replace }: { replace: boolean }): Promise<boolean> {
-    if (!replace && (await this.readCertificates())) return false;
-    const { privateKey, ...certificates } = await createClientIdentity(CERTIFICATE_NAME);
-    const sealed = await new EncryptionService().encryptString(privateKey);
-    await this.db.transaction().execute(async (trx) => {
-      await this.write(KEYS.certificate, JSON.stringify(certificates), trx);
-      await this.write(KEYS.privateKey, sealed, trx);
+    return this.exclusive(async () => {
+      if (!replace && (await this.readCertificates())) return false;
+      const { privateKey, ...certificates } = await createClientIdentity(CERTIFICATE_NAME);
+      const sealed = await new EncryptionService().encryptString(privateKey);
+      await this.db.transaction().execute(async (trx) => {
+        await this.write(KEYS.certificate, JSON.stringify(certificates), trx);
+        await this.write(KEYS.privateKey, sealed, trx);
+      });
+      return true;
     });
-    return true;
   }
 
   /** The CloudFormation template that trusts this server's certificate. */
@@ -145,20 +156,27 @@ export class S3BackupService {
 
   /** Save where backups go, once AWS has let this server list the bucket; nothing is saved if it doesn't. */
   async connect(connection: S3ConfigRequest): Promise<void> {
-    await this.listBucket(connection);
-    await this.db.transaction().execute(async (trx) => {
-      await this.write(KEYS.connection, JSON.stringify(connection), trx);
-      await this.write(KEYS.lastCopy, '', trx);
+    const identity = await this.identity();
+    await this.listBucket(connection, identity);
+    await this.exclusive(async () => {
+      // Listing takes seconds: a certificate replaced or forgotten since isn't the one AWS let in.
+      if ((await this.readCertificates())?.certificate !== identity.certificate) throw s3Changed();
+      await this.db.transaction().execute(async (trx) => {
+        await this.write(KEYS.connection, JSON.stringify(connection), trx);
+        await this.write(KEYS.lastCopy, '', trx);
+      });
+      this.stop?.abort();
     });
-    this.stop?.abort();
   }
 
   /** Forget the bucket and this server's certificate, and stop a copy running. The copies in the bucket stay. */
   async disconnect(): Promise<void> {
-    await this.db.transaction().execute(async (trx) => {
-      for (const key of Object.values(KEYS)) await this.write(key, '', trx);
+    await this.exclusive(async () => {
+      await this.db.transaction().execute(async (trx) => {
+        for (const key of Object.values(KEYS)) await this.write(key, '', trx);
+      });
+      this.stop?.abort();
     });
-    this.stop?.abort();
   }
 
   async setAutoCopy(autoCopy: boolean): Promise<void> {
@@ -169,7 +187,7 @@ export class S3BackupService {
   async listFileNames(): Promise<string[]> {
     const connection = await this.readConnection();
     if (!connection) throw s3NotConnected();
-    return [...(await this.listBucket(connection))];
+    return [...(await this.listBucket(connection, await this.identity()))];
   }
 
   /**
@@ -227,7 +245,7 @@ export class S3BackupService {
     let problem: string | null = null;
     let client: S3Client | null = null;
     try {
-      client = this.client(connection, await this.identity());
+      client = this.client(connection, await this.identity(), stop.signal);
       const there = await this.fileNames(connection, client);
       for (const backup of await this.backups.readBackups()) {
         if (stop.signal.aborted) break;
@@ -256,13 +274,13 @@ export class S3BackupService {
     } finally {
       client?.destroy();
     }
-    if (stop.signal.aborted) return null;
     const result: S3LastCopy = { finishedAt: new Date().toISOString(), copied, failed, problem };
-    // Not over a connection changed or ended meanwhile, whose page would show this one's result.
-    if (JSON.stringify(await this.readConnection()) === JSON.stringify(connection)) {
+    return this.exclusive(async () => {
+      // Not over a connection changed or ended meanwhile, whose page would show this one's result.
+      if (stop.signal.aborted) return null;
       await this.write(KEYS.lastCopy, JSON.stringify(result));
-    }
-    return result;
+      return result;
+    });
   }
 
   private async upload(connection: S3ConfigRequest, client: S3Client, backup: ListedBackup, stop: AbortController): Promise<void> {
@@ -288,8 +306,8 @@ export class S3BackupService {
   }
 
   /** The backups in the bucket, for a person who asked: a failure is a refusal that says why. */
-  private async listBucket(connection: S3ConfigRequest): Promise<Set<string>> {
-    const client = this.client(connection, await this.identity());
+  private async listBucket(connection: S3ConfigRequest, identity: ClientIdentity): Promise<Set<string>> {
+    const client = this.client(connection, identity);
     try {
       return await this.fileNames(connection, client);
     } catch (err) {
@@ -325,6 +343,7 @@ export class S3BackupService {
     const certificates = parseSetting(certificatesSchema, stored[KEYS.certificate]);
     const sealed = stored[KEYS.privateKey];
     if (!certificates || !sealed) throw s3NoCertificate();
+    if (certificateExpiry(certificates.certificate).getTime() <= Date.now()) throw s3CertificateEnded();
     try {
       return { certificate: certificates.certificate, privateKey: await new EncryptionService().decryptString(sealed) };
     } catch (err) {
@@ -334,15 +353,31 @@ export class S3BackupService {
     }
   }
 
-  /** An S3 client signed in as the role, for one piece of work: the SDK renews the credentials before they end. */
-  private client(connection: S3ConfigRequest, identity: ClientIdentity): S3Client {
-    return new S3Client({
+  /**
+   * An S3 client signed in as the role, for one piece of work: the SDK renews the credentials
+   * before they end. Once `stop` aborts, its requests end and it makes no other (the SDK would send
+   * an ended one again), but the one that clears up a half-sent upload.
+   */
+  private client(connection: S3ConfigRequest, identity: ClientIdentity, stop?: AbortSignal): S3Client {
+    const client = new S3Client({
       region: arnRegion(connection.trustAnchorArn),
       // A bucket named by hand may be in another region than the trust anchor.
       followRegionRedirects: true,
-      credentials: () => createRoleSession(connection, identity, { endpoint: this.endpoints?.rolesAnywhere }),
+      credentials: () => createRoleSession(connection, identity, { endpoint: this.endpoints?.rolesAnywhere, signal: stop }),
       requestHandler: { connectionTimeout: CONNECT_TIMEOUT_MS, socketTimeout: IDLE_TIMEOUT_MS },
       ...(this.endpoints ? { endpoint: this.endpoints.s3, forcePathStyle: true } : {}),
     });
+    if (stop) {
+      // Innermost of its step, so it runs for each try of a request.
+      client.middlewareStack.add(
+        (next, context) => (args) => {
+          if (context.commandName !== 'AbortMultipartUploadCommand') stop.throwIfAborted();
+          return next(args);
+        },
+        { step: 'finalizeRequest', priority: 'low', name: 'stopCopying' }
+      );
+      stop.addEventListener('abort', () => client.destroy(), { once: true });
+    }
+    return client;
   }
 }

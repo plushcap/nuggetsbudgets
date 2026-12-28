@@ -32,6 +32,14 @@ export const s3NoCertificate = (): BackupError =>
 export const s3KeyUnreadable = (): BackupError =>
   new BackupError(409, 'S3_KEY_UNREADABLE', "This server can't open its AWS certificate's private key: make a new certificate, and update the stack with its template.");
 
+/** The certificate's five years are over: AWS lets it in no more. */
+export const s3CertificateEnded = (): BackupError =>
+  new BackupError(409, 'S3_CERTIFICATE_ENDED', "This server's certificate for AWS has ended: make a new one, and update the stack with its template.");
+
+/** The certificate was replaced, or S3 disconnected, while a connection was being checked. */
+export const s3Changed = (): BackupError =>
+  new BackupError(409, 'S3_CHANGED', "This server's certificate for AWS was changed meanwhile, so nothing was saved. Reload the page and try again.");
+
 /** AWS didn't let this server in, or couldn't be reached; the message is written for people, never AWS's own text. */
 export const s3Refused = (message: string): BackupError => new BackupError(422, 'S3_REFUSED', message);
 

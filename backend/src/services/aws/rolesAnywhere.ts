@@ -217,7 +217,7 @@ async function readRefusal(response: Response): Promise<RoleSessionError> {
 export async function createRoleSession(
   target: RoleTarget,
   identity: ClientIdentity,
-  options: { endpoint?: string | undefined } = {}
+  options: { endpoint?: string | undefined; signal?: AbortSignal | undefined } = {}
 ): Promise<RoleCredentials> {
   const region = arnRegion(target.trustAnchorArn);
   const url = new URL('/sessions', options.endpoint ?? `https://rolesanywhere.${region}.amazonaws.com`);
@@ -230,7 +230,7 @@ export async function createRoleSession(
     headers,
     body,
     redirect: 'error',
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.any([AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...(options.signal ? [options.signal] : [])]),
   });
   if (!response.ok) throw await readRefusal(response);
   const answer = createSessionAnswer.safeParse(await response.json());

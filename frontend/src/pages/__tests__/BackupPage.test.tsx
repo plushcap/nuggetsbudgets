@@ -378,6 +378,20 @@ describe('BackupPage', () => {
       expect(await screen.findByText('The last copy to S3 failed')).toBeInTheDocument();
     });
 
+    it('says when the certificate for S3 has ended', async () => {
+      api.s3Status.mockResolvedValue(s3Status({ ...inS3, certificate: { expiresAt: '2026-01-02T00:00:00.000Z' } }));
+      renderPage();
+      expect(await screen.findByText('The certificate for S3 has ended')).toBeInTheDocument();
+    });
+
+    it('doesn’t call the copies fine while one place’s status didn’t load', async () => {
+      api.s3Status.mockResolvedValue(s3Status(inS3));
+      api.onedriveStatus.mockRejectedValue(new Error('down'));
+      renderPage();
+      expect(await screen.findByText('OneDrive’s status didn’t load', undefined, { timeout: 5000 })).toBeInTheDocument();
+      expect(screen.queryByText('New backups are copied automatically')).not.toBeInTheDocument();
+    });
+
     it("opens the cloud tab for OneDrive's answer to its sign-in", async () => {
       renderWithProviders(<Theme><BackupPage /></Theme>, { route: '/settings/backup?onedrive=success' });
       await waitFor(() => expect(tabNamed('Cloud')).toHaveAttribute('aria-selected', 'true'));

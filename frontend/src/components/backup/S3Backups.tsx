@@ -20,6 +20,7 @@ import { apiErrorMessage } from '../../utils/errors';
 import { logger } from '../../utils/logger';
 import { saveBlob } from '../../utils/saveBlob';
 import ConfirmationDialog from '../ConfirmationDialog';
+import { certificateState } from './s3Certificate';
 import FormActions from '../FormActions';
 import FormSection, { FormField, ToggleField } from '../FormSection';
 import KeyValueList from '../KeyValueList';
@@ -34,9 +35,6 @@ const ABOUT = 'Copies of your backups in an S3 bucket in your own AWS account. T
 
 const CLOUDFORMATION_URL = 'https://console.aws.amazon.com/cloudformation/home';
 const TRUST_ANCHORS_URL = 'https://console.aws.amazon.com/rolesanywhere/home';
-
-/** How long before the certificate ends the section starts saying so. */
-const EXPIRES_SOON_MS = 90 * 24 * 60 * 60 * 1000;
 
 /** The stack's four outputs, by the names CloudFormation shows. */
 const OUTPUTS = [
@@ -199,7 +197,7 @@ const S3Backups: React.FC = () => {
 
   if (!connection) {
     return (
-      <SettingsSection title="Amazon S3" description={ABOUT} headerAction={<StatusDot tone="gray">Not set up</StatusDot>}>
+      <SettingsSection title="Amazon S3" description={ABOUT} headerAction={<StatusDot tone="gray" className="whitespace-nowrap">Not set up</StatusDot>}>
         <FormSection
           title="1. Set up AWS"
           description="The template makes a private bucket and a role that can add backups to it and list them, but not read, replace or delete them."
@@ -232,19 +230,21 @@ const S3Backups: React.FC = () => {
     );
   }
 
-  const endsSoon = certificate !== null && Date.parse(certificate.expiresAt) - dataUpdatedAt < EXPIRES_SOON_MS;
+  const { ended, endsSoon } = certificateState(certificate, dataUpdatedAt);
   const state = status.copying
     ? { tone: 'blue' as const, text: 'Copying…' }
-    : lastCopy?.problem
-      ? { tone: 'red' as const, text: 'Last copy failed' }
-      : { tone: 'green' as const, text: 'Connected' };
+    : ended
+      ? { tone: 'red' as const, text: 'Certificate ended' }
+      : lastCopy?.problem
+        ? { tone: 'red' as const, text: 'Last copy failed' }
+        : { tone: 'green' as const, text: 'Connected' };
 
   return (
     <>
       <SettingsSection
         title="Amazon S3"
         description={ABOUT}
-        headerAction={<StatusDot tone={state.tone}>{state.text}</StatusDot>}
+        headerAction={<StatusDot tone={state.tone} className="whitespace-nowrap">{state.text}</StatusDot>}
         actionsStart={
           <Button size="3" variant="soft" color="red" onClick={() => void disconnect()} disabled={busy}>
             Disconnect
@@ -269,7 +269,12 @@ const S3Backups: React.FC = () => {
             {lastCopy.problem} The next copy tries again.
           </Notice>
         )}
-        {endsSoon && (
+        {ended && (
+          <Notice tone="danger" title="The certificate has ended">
+            Backups aren’t copied until you make a new one and update the stack with its template.
+          </Notice>
+        )}
+        {endsSoon && certificate && (
           <Notice tone="warn" title="The certificate ends soon">
             Make a new one and update the stack with its template, or copies stop on {formatInstantDate(certificate.expiresAt, undefined, MEDIUM_DATE)}.
           </Notice>

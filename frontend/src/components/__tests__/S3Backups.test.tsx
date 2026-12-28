@@ -90,6 +90,13 @@ describe('S3Backups', () => {
     expect(await screen.findByText('The certificate ends soon')).toBeInTheDocument();
   });
 
+  it('says the certificate has ended, not that it is connected', async () => {
+    show({ ...connected, certificate: { expiresAt: '2026-01-02T12:00:00.000Z' } });
+    expect(await screen.findByText('Certificate ended')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('The certificate has ended');
+    expect(screen.queryByText('The certificate ends soon')).not.toBeInTheDocument();
+  });
+
   it('makes a new certificate only once confirmed, and downloads its template', async () => {
     show(connected);
     expect(await screen.findByText('Connected')).toBeInTheDocument();

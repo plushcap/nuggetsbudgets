@@ -129,7 +129,8 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   then copied, with any the bucket is missing, and the page says how the last copy went, when the
   certificate ends, and how to shut a stolen server out of AWS. Only encrypted backups are copied.
   To restore one, download it from the AWS console and choose it on the Restore tab. The S3
-  connection stays with the running server through a restore.
+  connection stays with the running server through a restore. A migration lets a deployment setting
+  be longer than 500 characters, for the certificate.
 - **Agent Chat takes the place of Agent Activity.** Your agents and the people in a ledger write
   to each other in conversations with replies and emoji reactions, on one page: the list beside
   the conversation that is open. An agent says what it did or asks what it needs with the

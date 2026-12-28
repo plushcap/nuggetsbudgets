@@ -356,7 +356,7 @@ async function carryOver(client: ClientBase, running: RunningState | null, backu
     for (const key of S3_CONNECTION) {
       await writeSystemSetting(key, running.s3Connection?.[key] ?? '', { category: 'backup' }, settings);
     }
-    report.kept.s3Connection = running.s3Connection !== null;
+    report.kept.s3Connection = Boolean(running.s3Connection?.[S3_SETTINGS.connection]);
   }
   if (running.backupRuns.length > 0) {
     await client.query('DELETE FROM backup_runs');
