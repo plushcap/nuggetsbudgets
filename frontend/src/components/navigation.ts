@@ -46,7 +46,9 @@ export const NAV_ITEMS: NavItem[] = [
   // Right after Accounts: it reads the same accounts.
   { name: 'Investments', href: '/investments', section: 'ledger', beta: true },
   { name: 'Transactions', href: '/transactions', section: 'ledger', tab: 'Activity', also: ['/transfertransaction'], ownSearch: true },
-  // Right after Transactions: a paycheck is a record of what was paid, as a transaction is.
+  // What was bought behind the transactions at the household's stores.
+  { name: 'Orders', href: '/orders', section: 'ledger', ownSearch: true },
+  // A paycheck is a record of what was paid, as a transaction is.
   // Its tabs: paychecks, stock grants, W-2s and pay years.
   { name: 'Pay & Taxes', href: '/paychecks', section: 'ledger' },
   // Every document uploaded, in folders: paystubs, W-2s, receipts, statements.

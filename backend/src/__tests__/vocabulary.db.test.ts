@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Pool } from 'pg';
-import { ACTIVITY_VOCABULARIES, CHAT_VOCABULARIES, CONTROL_PLANE_VOCABULARIES, RETIREMENT_VOCABULARIES, TAG_RULE_VOCABULARIES, TAX_FILING_VOCABULARIES, TENANT_VOCABULARIES, W2_VOCABULARIES } from '@nuggets/shared';
+import { ACTIVITY_VOCABULARIES, CHAT_VOCABULARIES, CONTROL_PLANE_VOCABULARIES, RETIREMENT_VOCABULARIES, STORE_ORDER_VOCABULARIES, TAG_RULE_VOCABULARIES, TAX_FILING_VOCABULARIES, TENANT_VOCABULARIES, W2_VOCABULARIES } from '@nuggets/shared';
 import { TENANT_SETTING_KEYS } from '../services/tenantSettings.js';
 
 /**
@@ -28,6 +28,7 @@ const VOCABULARIES: Readonly<Record<string, readonly string[]>> = {
   ...TAG_RULE_VOCABULARIES,
   ...W2_VOCABULARIES,
   ...ACTIVITY_VOCABULARIES,
+  ...STORE_ORDER_VOCABULARIES,
   ...TAX_FILING_VOCABULARIES,
   ...CHAT_VOCABULARIES,
   ...CONTROL_PLANE_VOCABULARIES,
@@ -55,6 +56,8 @@ const NOT_LISTS: Readonly<Record<string, string>> = {
   'tax_returns.tax_returns_filed_check': 'only a filed return has a day',
   'attachments.attachments_content_sha256_check': 'a hex digest (regex)',
   'login_throttles.login_throttles_throttle_key_check': 'a hex digest (regex)',
+  'store_order_charges.store_order_charges_card_ending_check': 'four digits (regex)',
+  'payment_cards.payment_cards_ending_check': 'four digits (regex)',
   'retirement_plans.retirement_plans_settings_check': 'the settings are a JSON object',
   'social_security_statements.social_security_statements_estimates_check': 'the estimates are a JSON object',
   'tag_rules.tag_rules_conditions_check': 'the conditions are a JSON object',

@@ -11,6 +11,7 @@ import { oneRow } from '../../utils/present.js';
 import { withFoundFacts, withTransactionFacts } from './facts.js';
 import { transactionIdsOfActivity } from '../activity/found.js';
 import { transactionIdsOfTaxType } from '../dividends/taxTypes.js';
+import { orderMatches } from '../storeOrders/chargeSql.js';
 import { categoriesOfTransactions } from './categories.js';
 
 /**
@@ -139,7 +140,8 @@ function idByUuid(table: 'merchants' | 'budget_items' | 'accounts', uuid: unknow
  * any tag aggregated, and the count needs no join at all.
  *
  * The search matches what the joined names did: the description, the account's,
- * the budget item's, the period item's budget item's or the merchant's name. Under
+ * the budget item's, the period item's budget item's or the merchant's name, and the number
+ * and the products of the store order it paid for. Under
  * RLS a trigram index can't serve ILIKE (texticlike isn't leakproof, so Postgres
  * won't run it below the tenant policy), so each name arm is a hashed lookup of
  * the few matching ids rather than a join of every row.
@@ -165,6 +167,9 @@ export async function listFilters(query: ListQuery): Promise<RawBuilder<unknown>
               JOIN budget_items bi ON bi.id = bpi.budget_item_id
              WHERE bi.name ILIKE ${search})
           OR t.merchant_id IN (SELECT m.id FROM merchants m WHERE m.name ILIKE ${search})
+          OR t.id IN (
+            SELECT c.transaction_id FROM store_order_charges c JOIN store_orders o ON o.id = c.order_id
+             WHERE c.transaction_id IS NOT NULL AND ${orderMatches(search)})
         )`
       : sql``,
     query.review_status && query.review_status !== 'all' ? sql` AND t.review_status = ${query.review_status}` : sql``,

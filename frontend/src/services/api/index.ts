@@ -61,6 +61,7 @@ export * from './goals';
 
 // Re-export all loan operations
 export * from './loans';
+export * from './storeOrders';
 
 // Re-export all retirement planning operations
 export * from './retirement';

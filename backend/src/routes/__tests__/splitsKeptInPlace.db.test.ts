@@ -37,6 +37,7 @@ const HANGS_OFF_A_SPLIT: Record<string, string> = {
   transaction_tax_types: 'goes: it says what that split was for taxes',
   transaction_activities: 'goes: a split takes none, and only a row that became one could have it',
   investment_activity_details: 'goes, as its activity type does',
+  store_order_charges: 'has none: an order charge links to the transaction, never to a split of it',
   transactions: "a split's parent, or a transfer's other side: a split has neither splits nor one",
 };
 

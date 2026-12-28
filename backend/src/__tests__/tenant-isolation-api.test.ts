@@ -162,6 +162,9 @@ describeDb('Tenant isolation through the API', () => {
     | 'paycheckAttachment'
     | 'w2'
     | 'w2Attachment'
+    | 'store'
+    | 'storeOrder'
+    | 'storeCharge'
     | 'stockGrant'
     | 'stockVest'
     | 'taxFiling'
@@ -483,6 +486,13 @@ describeDb('Tenant isolation through the API', () => {
     );
     seed.stockVest = await one(`INSERT INTO stock_vests (grant_id, vest_date, shares) VALUES ($1, '2024-08-15', 5)`, [seed.stockGrant.id]);
 
+    // A store of A's, an order from it with a product, and its charge, paid by A's transaction.
+    seed.store = await one(`INSERT INTO stores (name) VALUES ($1)`, [m('store')]);
+    seed.storeOrder = await one(`INSERT INTO store_orders (store_id, order_number, person_id) VALUES ($1, $2, $3)`, [seed.store.id, m('store-order'), seed.person.id]);
+    await one(`INSERT INTO store_order_items (order_id, position, name, budget_item_id) VALUES ($1, 0, $2, $3)`, [seed.storeOrder.id, m('store-item'), seed.budgetItem.id]);
+    seed.storeCharge = await one(`INSERT INTO store_order_charges (order_id, charge_date, amount, transaction_id, link_method) VALUES ($1, '2024-02-29', -7, $2, 'person')`, [seed.storeOrder.id, seed.transaction.id]);
+    await one(`INSERT INTO payment_cards (ending, account_id) VALUES ('4321', $1)`, [seed.account.id]);
+
     await one(`INSERT INTO dividend_statements (account_id, tax_year, ordinary_dividends, qualified_dividends) VALUES ($1, 2024, $2, 0)`, [seed.brokerage.id, AMOUNTS.dividendStatement]);
 
     // An activity type of A's, an answer for a wording, and a brokerage row with a source.
@@ -606,6 +616,9 @@ describeDb('Tenant isolation through the API', () => {
       'activity-types': seed.activityType.uuid,
       paychecks: seed.paycheck.uuid,
       w2s: seed.w2.uuid,
+      stores: seed.store.uuid,
+      'store-orders': seed.storeOrder.uuid,
+      charges: seed.storeCharge.uuid,
       'stock-grants': seed.stockGrant.uuid,
       'stock-vests': seed.stockVest.uuid,
       'tax-filings': seed.taxFiling.uuid,
@@ -752,6 +765,11 @@ describeDb('Tenant isolation through the API', () => {
       [`/api/w2s/${seed.w2.uuid}`, marker],
       [`/api/w2s/${seed.w2.uuid}/attachments`, marker],
       [`/api/attachments/file/${seed.w2Attachment.uuid}`, marker],
+      ['/api/stores', marker],
+      ['/api/store-orders', marker],
+      [`/api/store-orders/${seed.storeOrder.uuid}`, marker],
+      [`/api/store-orders/transaction/${seed.transaction.uuid}`, marker],
+      ['/api/store-orders/cards', seed.account.uuid],
       ['/api/stock-grants', marker],
       [`/api/stock-grants/${seed.stockGrant.uuid}`, marker],
       [`/api/stock-vests/${seed.stockVest.uuid}`, marker],

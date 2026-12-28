@@ -1304,6 +1304,10 @@ export interface Merchants {
   merchant_website: string | null;
   name: string;
   notes: string | null;
+  /**
+   * The store whose charges come in under this merchant.
+   */
+  store_id: number | null;
   tenant_id: Generated<number>;
   updated_at: Generated<Timestamp | null>;
   uuid: Generated<string>;
@@ -1679,6 +1683,16 @@ export interface Paychecks {
   tenant_id: Generated<number>;
   updated_at: Generated<Timestamp>;
   updated_by_user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface PaymentCards {
+  account_id: number | null;
+  created_at: Generated<Timestamp>;
+  ending: string;
+  id: Generated<number>;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
   uuid: Generated<string>;
 }
 
@@ -2227,6 +2241,101 @@ export interface StoredImages {
   data: Buffer;
   id: Generated<number>;
   mime_type: string;
+  tenant_id: Generated<number>;
+  updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+}
+
+export interface StoreOrderCharges {
+  amount: Numeric;
+  /**
+   * A person unlinked it: the matching rule leaves it alone.
+   */
+  auto_link_off: Generated<boolean>;
+  card_ending: string | null;
+  charge_date: string;
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  /**
+   * Who linked its transaction: the matching rule or a person. Read only while there is a transaction.
+   */
+  link_method: string | null;
+  order_id: number;
+  /**
+   * Paid with something no account here has, such as a gift card: no transaction is looked for.
+   */
+  paid_elsewhere: Generated<boolean>;
+  payment_method: string | null;
+  pending: Generated<boolean>;
+  /**
+   * The first day it was shown on while pending, kept once it posts: an older copy of the order sent again is known by it.
+   */
+  pending_from: string | null;
+  /**
+   * The last day it was shown on while pending.
+   */
+  pending_to: string | null;
+  tenant_id: Generated<number>;
+  transaction_id: number | null;
+  updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+}
+
+export interface StoreOrderItems {
+  /**
+   * The budget item the product was filed under: offered for the next order of it. No budget figure reads it.
+   */
+  budget_item_id: number | null;
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  line_total: Numeric | null;
+  name: string;
+  order_id: number;
+  position: number;
+  quantity: Generated<Numeric>;
+  tenant_id: Generated<number>;
+  unit_price: Numeric | null;
+  updated_at: Generated<Timestamp>;
+  uuid: Generated<string>;
+}
+
+export interface StoreOrders {
+  created_at: Generated<Timestamp>;
+  created_by_user_id: number | null;
+  /**
+   * What it comes to now, after a cancelled or changed item; null when the store has said no other.
+   */
+  current_total: Numeric | null;
+  id: Generated<number>;
+  link: string | null;
+  order_date: string | null;
+  order_number: string;
+  person_id: number | null;
+  ship_to: string | null;
+  status: Generated<string>;
+  /**
+   * The status in the store's own words.
+   */
+  status_text: string | null;
+  store_id: number;
+  tenant_id: Generated<number>;
+  /**
+   * What the order came to when it was placed.
+   */
+  total: Numeric | null;
+  updated_at: Generated<Timestamp>;
+  updated_by_user_id: number | null;
+  uuid: Generated<string>;
+}
+
+export interface Stores {
+  created_at: Generated<Timestamp>;
+  id: Generated<number>;
+  name: string;
+  /**
+   * The address of one of its orders, with {order_number} where the number goes.
+   */
+  order_link: string | null;
   tenant_id: Generated<number>;
   updated_at: Generated<Timestamp>;
   uuid: Generated<string>;
@@ -2956,6 +3065,7 @@ export interface DB {
   paycheck_deposits: PaycheckDeposits;
   paycheck_line_items: PaycheckLineItems;
   paychecks: Paychecks;
+  payment_cards: PaymentCards;
   personal_access_tokens: PersonalAccessTokens;
   portfolio_value_snapshots: PortfolioValueSnapshots;
   push_subscriptions: PushSubscriptions;
@@ -2973,7 +3083,11 @@ export interface DB {
   social_security_statements: SocialSecurityStatements;
   stock_grants: StockGrants;
   stock_vests: StockVests;
+  store_order_charges: StoreOrderCharges;
+  store_order_items: StoreOrderItems;
+  store_orders: StoreOrders;
   stored_images: StoredImages;
+  stores: Stores;
   system_settings: SystemSettings;
   tag_exclusions: TagExclusions;
   tag_rule_queue: TagRuleQueue;

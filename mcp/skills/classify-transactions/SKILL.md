@@ -43,7 +43,7 @@ Work through these in order:
 
 Watch for context that changes the answer: a work trip, a vacation, a known project, or a gift season. A restaurant charge in another city during a work trip may be a work expense, not dining out. Look at nearby charges, such as flights, hotels and rides.
 
-Merchants that sell everything (Amazon, Target, Walmart, Costco, DoorDash) are decided per transaction from what was bought.
+Merchants that sell everything (Amazon, Target, Walmart, Costco, DoorDash) are decided per transaction from what was bought. `get_transaction_order` answers that when the household keeps the store's orders.
 
 Read [references/special-cases.md](references/special-cases.md) for online orders, splits, refunds, reimbursements, gifts and savings.
 
@@ -52,7 +52,7 @@ Read [references/special-cases.md](references/special-cases.md) for online order
 - **One transaction, confident**: `accept_task` with `budgetItemId`, `budgetPeriodId` and `merchantId`. It classifies and marks reviewed in one call.
 - **Classified, but a person will review**: `classify_transaction`. It leaves the review status alone. Use it when the user wants to do their own reviewing.
 - **Many with the same answer**: `bulk_classify` with `reviewStatus`. It doesn't change the merchant. If any one is in a closed period, none change.
-- **Mixed purchase**: `split_transaction`.
+- **Mixed purchase**: `split_transaction_by_order` when its order is linked, else `split_transaction`.
 
 Give the period along with the budget item. Normally it is the open period that contains the transaction date. Keep the period the import assigned unless it is wrong.
 

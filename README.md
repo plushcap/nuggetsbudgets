@@ -180,6 +180,9 @@ hundred tools. They cover:
   classifying transactions, reconciling an account, importing a paycheck, preparing a month to
   close and more. A client that takes skills over MCP loads the one it needs; any other
   agent reads it with a tool.
+- **Reads your store orders.** An agent that can see your order history at an online store saves
+  the orders to Nuggets, each linked to the transaction that paid for it. The transaction then
+  shows what was bought, and can be split by its items.
 - **Answers questions.** How much is left in the holiday envelope? What did we spend on eating
   out this quarter? Which envelopes are overspent?
 

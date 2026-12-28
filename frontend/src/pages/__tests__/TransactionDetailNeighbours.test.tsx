@@ -64,6 +64,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useTagsQuery: () => ({ data: empty }),
     useTransactionTagsQuery: () => ({ data: empty }),
     useRecordDocumentsQuery: () => ({ data: { attachments: empty } }),
+    useTransactionOrderQuery: () => ({ data: undefined }),
     useAccountTransactionsQuery: () => ({ data: undefined, isLoading: false }),
     useUploadRecordDocumentsMutation: noop,
     useUnlinkDocumentMutation: noop,

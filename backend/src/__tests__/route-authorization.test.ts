@@ -238,6 +238,8 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['* /api/w2s/*', 'member'], // W-2s' boxes: shared household data, as paychecks are
   ['* /api/stock-grants/*', 'member'], // stock grants and their vests, as W-2s are
   ['* /api/stock-vests/*', 'member'],
+  ['* /api/stores/*', 'member'], // the stores the household orders from, and their orders
+  ['* /api/store-orders/*', 'member'],
   ['* /api/activity-types', 'member'], // a household's names for investment activity: shared, as its tags are
   ['* /api/activity-types/*', 'member'],
   ['* /api/dividends/*', 'member'], // dividends and 1099-DIVs: shared household data, as tax filings are

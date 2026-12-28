@@ -72,6 +72,10 @@ const PAYCHECK_RULE = U(35);
 const W2 = U(36);
 const GRANT = U(37);
 const VEST = U(38);
+const STORE = U(80);
+const ORDER = U(81);
+const CHARGE = U(82);
+const ORDER_ITEM = U(83);
 const FILING = U(901);
 const ACTIVITY_TYPE = U(902);
 const TAX_PAYMENT = U(902);
@@ -2037,6 +2041,79 @@ const CASES: Record<string, ToolCase[]> = {
     },
   ],
   // ---------------------------------------------------------------- W-2s
+  // ---------------------------------------------------------------- Store orders
+  list_stores: [{ args: {}, calls: [get('/api/stores')] }],
+  create_store: [
+    { args: { name: 'Shop', order_link: 'https://shop.example/{order_number}', merchant_uuids: [MERCHANT] }, calls: [send('POST', '/api/stores', { name: 'Shop', order_link: 'https://shop.example/{order_number}', merchant_uuids: [MERCHANT] })] },
+  ],
+  update_store: [{ args: { uuid: STORE, order_link: null, merchant_uuids: [MERCHANT] }, calls: [send('PUT', `/api/stores/${STORE}`, { order_link: null, merchant_uuids: [MERCHANT] })] }],
+  import_orders: [
+    {
+      args: {
+        store_uuid: STORE,
+        orders: [
+          {
+            order_number: 'A-1',
+            order_date: '2026-03-02',
+            person: 'Alex',
+            status_text: 'Delivered',
+            total: '21.50',
+            items: [{ name: 'Tea', quantity: 2, line_total: '20.00' }],
+            charges: [{ charge_date: '2026-03-03', amount: '-21.50', payment_method: 'Visa ****1234' }],
+          },
+        ],
+      },
+      calls: [
+        send('POST', '/api/store-orders/import', {
+          store_uuid: STORE,
+          orders: [
+            {
+              order_number: 'A-1',
+              order_date: '2026-03-02',
+              person: 'Alex',
+              status_text: 'Delivered',
+              total: '21.50',
+              items: [{ name: 'Tea', quantity: 2, line_total: '20.00' }],
+              charges: [{ charge_date: '2026-03-03', amount: '-21.50', payment_method: 'Visa ****1234' }],
+            },
+          ],
+        }),
+      ],
+      rejects: [{ orders: [] }, { orders: [{ order_number: '' }] }],
+    },
+  ],
+  list_orders: [
+    { args: {}, calls: [get('/api/store-orders')] },
+    {
+      label: 'filtered',
+      args: { store: STORE, person: PERSON, status: 'delivered', date_from: '2026-03-01', date_to: '2026-03-31', search: 'tea', view: 'needs_transaction', page: 2, limit: 20 },
+      calls: [get('/api/store-orders', { store: STORE, person: PERSON, status: 'delivered', date_from: '2026-03-01', date_to: '2026-03-31', search: 'tea', view: 'needs_transaction', page: '2', limit: '20' })],
+      rejects: [{ limit: 101 }, { view: 'some' }],
+    },
+  ],
+  get_order: [{ args: { uuid: ORDER }, calls: [get(`/api/store-orders/${ORDER}`)] }],
+  get_transaction_order: [{ args: { transaction_uuid: TXN }, calls: [get(`/api/store-orders/transaction/${TXN}`)] }],
+  list_transactions_without_order: [{ args: { store: STORE, page: 1, limit: 10 }, calls: [get('/api/store-orders/missing', { store: STORE, page: '1', limit: '10' })] }],
+  list_order_charge_candidates: [{ args: { charge_uuid: CHARGE }, calls: [get(`/api/store-orders/charges/${CHARGE}/candidates`)] }],
+  link_order_charge: [
+    { args: { charge_uuid: CHARGE, transaction_uuid: TXN }, calls: [send('PATCH', `/api/store-orders/charges/${CHARGE}`, { transaction_uuid: TXN })] },
+    { label: 'unlinked', args: { charge_uuid: CHARGE, transaction_uuid: null }, calls: [send('PATCH', `/api/store-orders/charges/${CHARGE}`, { transaction_uuid: null })] },
+    { label: 'paid elsewhere', args: { charge_uuid: CHARGE, paid_elsewhere: true }, calls: [send('PATCH', `/api/store-orders/charges/${CHARGE}`, { paid_elsewhere: true })] },
+  ],
+  set_order_item_budget_items: [
+    { args: { uuid: ORDER, items: [{ item_uuid: ORDER_ITEM, budget_item_uuid: null }] }, calls: [send('PUT', `/api/store-orders/${ORDER}/item-budgets`, { items: [{ item_uuid: ORDER_ITEM, budget_item_uuid: null }] })] },
+  ],
+  split_transaction_by_order: [
+    {
+      args: { charge_uuid: CHARGE, items: [{ item_uuid: ORDER_ITEM, budget_item_uuid: ITEM }], replace: true },
+      calls: [send('POST', `/api/store-orders/charges/${CHARGE}/split`, { items: [{ item_uuid: ORDER_ITEM, budget_item_uuid: ITEM }], replace: true })],
+      rejects: [{ items: [] }],
+    },
+  ],
+  list_payment_cards: [{ args: {}, calls: [get('/api/store-orders/cards')] }],
+  set_payment_card: [
+    { args: { ending: '1234', kept: 'account', account_uuid: ACCOUNT }, calls: [send('PUT', '/api/store-orders/cards', { ending: '1234', kept: 'account', account_uuid: ACCOUNT })], rejects: [{ ending: '12345' }, { kept: 'maybe' }] },
+  ],
   list_stock_grants: [{ args: {}, calls: [get('/api/stock-grants')] }],
   get_stock_grant: [{ args: { uuid: GRANT }, calls: [get(`/api/stock-grants/${GRANT}`)] }],
   create_stock_grant: [

@@ -49,6 +49,7 @@ describe('the skills that ship with the app', () => {
       'record-investments',
       'record-stock-grants',
       'review-investments',
+      'save-store-orders',
       'track-dividends',
       'track-investment-activity',
     ]);

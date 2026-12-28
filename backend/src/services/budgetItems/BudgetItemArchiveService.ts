@@ -16,6 +16,8 @@ import { ControlPlaneError } from '../controlPlaneErrors.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { oneRow } from '../../utils/present.js';
 import { tenantMoneyText } from '../tenantMoneyFormat.js';
+import { lockStoreOrders } from '../storeOrders/locks.js';
+import { moveOrderItemsToBudgetItem } from '../storeOrders/merges.js';
 import { BUDGET_ACTUAL_TYPES, budgetExpenseType, budgetItemStatus, plural, sameBudgetItemKind, transactionType } from '@nuggets/shared';
 import { lockTagRulesIfNamed, repointTagRules } from '../tagRules/TagRuleService.js';
 
@@ -408,7 +410,9 @@ export class BudgetItemArchiveService {
    */
   async merge(uuid: string, intoUuid: string, moveRules: boolean, userId: number): Promise<{ transactions: number; rules: number }> {
     if (uuid === intoUuid) throw new BudgetItemArchiveError('Choose a different budget item to merge into.', 400);
-    // The tag rules naming it are repointed: their lock first, before any write.
+    // Its store orders' products move too, which an import or a split of an order writes: their lock
+    // first, as those take it, then the tag rules' naming it, before any write.
+    await lockStoreOrders();
     const merged = await getDb().selectFrom('budget_items').select('id').where('uuid', '=', uuid).executeTakeFirst();
     if (merged) await lockTagRulesIfNamed('budget_item', [merged.id]);
     await lockBudgetItemRows('retire', 'nothing was merged');
@@ -432,6 +436,7 @@ export class BudgetItemArchiveService {
     if (!sameBudgetItemKind(item, into)) throw new BudgetItemKindMismatchError(item, into);
     // The loan the merged item pays, the target pays from now on (refused when it can't).
     await moveLoanToBill(item, into);
+    await moveOrderItemsToBudgetItem(item.id, into.id);
     // The merged item's transactions are locked first, in id order, before anything is
     // written, as every write of several transactions locks them: a period delete
     // locks them, then its period items. Moving the budget events first took their rows and

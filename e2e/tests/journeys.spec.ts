@@ -10,7 +10,8 @@ import { databaseUrl, householdDay, setHouseholdZone } from '../support/deployme
  * expense item, its figures under their column headings on a wide screen; a goal, on its own pages
  * and not in the budget), a transaction that shows in the account, the transaction list and the
  * budget, that transaction edited and saved, a transfer to a second account, a loan with its account
- * and its bill, a payoff plan of it tried, saved and used, an agent's question
+ * and its bill, a payoff plan of it tried, saved and used, a store's order
+ * brought in from a file and linked to the transaction that paid for it, an agent's question
  * about the transaction, asked over MCP and answered on the Agent Chat page, the deployment admin's users and organizations pages (their /api/admin routes), a passkey that signs in
  * without an email, an older passkey replaced as the profile page says, and a deleted one taken
  * off the device. One deployment, one user, in order: each step starts where the one before it
@@ -28,6 +29,8 @@ const INCOME_ITEM = 'Paycheck';
 const GOAL = 'Emergency Fund';
 const MERCHANT = 'Corner Grocer';
 const LOAN = 'Cabin mortgage';
+const STORE = 'Corner Grocer Online';
+const ORDER = 'CG-1001';
 const AGENT = 'Receipts agent';
 
 // One page for the whole file: the session (its cookies) carries from step to step.
@@ -470,6 +473,47 @@ test('a loan is made with its account and its bill, and a plan of it changes the
   const bill = page.getByRole('row', { name: new RegExp(LOAN) });
   await expect(bill).toContainText(usd(1250));
   await expect(bill.getByRole('link', { name: LOAN }).last()).toHaveAttribute('href', /\/loans\/[0-9a-f-]{36}$/);
+});
+
+test("a store's order comes in from a file, and is linked to its transaction once its card's account is known", async () => {
+  await page.goto('/orders/stores');
+  await page.getByRole('button', { name: 'Add store' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Name').fill(STORE);
+  await dialog.getByRole('button', { name: /^Merchants/ }).click();
+  await page.getByRole('option', { name: MERCHANT, exact: true }).click();
+  await dialog.getByRole('button', { name: 'Add store' }).click();
+  await expect(page.getByRole('row', { name: new RegExp(STORE) })).toContainText(MERCHANT);
+
+  const orders = [
+    {
+      order_number: ORDER,
+      order_date: today,
+      status_text: 'Delivered',
+      total: 82.5,
+      items: [{ name: 'Coffee beans', unit_price: 25 }, { name: 'Paper towels', quantity: 2, unit_price: 25 }],
+      charges: [{ charge_date: today, amount: -82.5, payment_method: 'Visa ****4321' }],
+    },
+  ];
+  await page.goto('/orders/import');
+  await page.locator('input[type="file"]').setInputFiles({ name: 'orders.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ store: STORE, orders })) });
+  await page.getByRole('button', { name: 'Import 1 order' }).click();
+  await expect(page.getByRole('link', { name: 'See the charges to find' })).toBeVisible();
+
+  // The card's account said, the rule finds the transaction.
+  await page.goto('/orders/stores');
+  await page.getByRole('combobox', { name: 'Card ending 4321' }).click();
+  await page.getByRole('option', { name: ACCOUNT }).click();
+  await expect(page.getByText('Card saved')).toBeVisible();
+  await page.goto('/orders?search=coffee');
+  const row = page.getByRole('row', { name: /Coffee beans and 1 more/ });
+  await expect(row).toContainText('Linked');
+  await row.getByRole('link').click();
+  await expect(page.getByRole('heading', { level: 1, name: `Order ${ORDER}` })).toBeVisible();
+  await page.getByRole('link', { name: MERCHANT, exact: true }).click();
+  await expect(page).toHaveURL(/\/transactions\/[0-9a-f-]{36}/);
+  await expect(page.getByText(`${STORE} order`)).toBeVisible();
+  await expect(page.getByText('Paper towels × 2')).toBeVisible();
 });
 
 // The agent is a real one: its token is made on the settings page and it calls /api/mcp.

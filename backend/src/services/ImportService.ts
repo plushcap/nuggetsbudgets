@@ -33,6 +33,7 @@ import { BudgetPeriodResolver } from './import/BudgetPeriodResolver.js';
 import { MerchantMatcher } from './import/MerchantMatcher.js';
 import { TransactionImporter, type SyncStats } from './import/TransactionImporter.js';
 import { AccountSyncer } from './import/AccountSyncer.js';
+import { linkChargesByRule } from './storeOrders/matching.js';
 import type { ImportSyncOptions, SimplefinAccountSet } from './import/types.js';
 
 export { NoSimpleFinConnectionError, SyncInProgressError, SimpleFinUpstreamError, SYNC_FAILED_REASON } from './import/errors.js';
@@ -142,6 +143,15 @@ export class ImportService {
     } catch (err) {
       this.periods.forget(tenantId);
       throw err;
+    }
+  }
+
+  /** The store orders' charges the sync brought the transactions of; a failure costs the sync nothing. */
+  private async linkOrderCharges(): Promise<void> {
+    try {
+      await this.periods.savepoint(() => linkChargesByRule());
+    } catch (err) {
+      this.logger.error({ err }, 'Could not link order charges after the bank sync');
     }
   }
 
@@ -320,6 +330,8 @@ export class ImportService {
         .where('id', '=', logId!)
         .execute();
       
+      await this.linkOrderCharges();
+
       // CRITICAL FIX: Trigger net worth calculation after single account sync
       if (syncResult.transactionsImported > 0 || syncResult.transactionsUpdated > 0 || syncResult.balanceAdjustments > 0) {
         this.logger.info('📊 Triggering net worth snapshot after single account sync');
@@ -571,6 +583,8 @@ export class ImportService {
         })
         .where('id', '=', logId!)
         .execute();
+
+      await this.linkOrderCharges();
 
       // CRITICAL FIX: Trigger comprehensive net worth calculation after successful sync
       if (totalAccountsSynced > 0 || totalTransactionsImported > 0 || totalTransactionsUpdated > 0 || totalBalanceAdjustments > 0) {

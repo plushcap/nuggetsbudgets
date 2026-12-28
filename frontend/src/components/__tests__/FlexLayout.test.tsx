@@ -163,7 +163,7 @@ describe('FlexLayout (the app shell)', () => {
       expect(within(menu).getAllByRole('list').map((list) => list.getAttribute('aria-labelledby')).length).toBe(4);
       expect(group('Overview')).toEqual(['Home', 'Tasks', 'Agent Chat 2']);
       expect(group('Planning')).toEqual(['Budgets', 'Goals', 'Loans', 'Bills', 'Retirement', 'Close-Out']);
-      expect(group('Ledger')).toEqual(['Accounts', 'Investments Beta', 'Transactions', 'Pay & Taxes', 'Documents', 'Tags']);
+      expect(group('Ledger')).toEqual(['Accounts', 'Investments Beta', 'Transactions', 'Orders', 'Pay & Taxes', 'Documents', 'Tags']);
       expect(group('Insights')).toEqual(['Reports']);
     });
 

@@ -332,6 +332,29 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   lock from it (`isLockedByClosedPeriod`, `transactionRows.ts`), never from the periods list;
   a new transaction list answers it too.
 
+### Store orders: what was bought behind a transaction
+- **For any store, none named in code** (`services/storeOrders/`): a `stores` row has its merchants
+  (`merchants.store_id`) and its link to an order; an order (`store_orders`) is known by its store
+  and its number there, with its items and its charges and refunds. An agent or a file brings them in;
+  nothing here signs in to a store.
+- **An order moves no figure.** No balance, budget or report reads one, so linking or saving is
+  allowed in a closed month. Only the split by items (`splitByItems`) changes a transaction, through
+  the ordinary split and filing writers and their refusals.
+- **An import is safe to send again** (`importOrders`): an order is saved once by store and number,
+  a field left out stays, items sent replace the items, and a charge already there is not added twice,
+  nor is a posted one made pending again by an older copy (`pending_from`, `pending_to`).
+- **A charge is the household's money**, signed as a transaction; one transaction is at most one
+  charge's. One matcher links on its own, `linkChargesByRule` (`matching.ts`): by the order's number and
+  amount, else by store merchant, amount, day and card (any account when the store shows no card),
+  and only where the charge fits that one transaction and it that one charge. It never changes a link, nor links again what a person unlinked
+  (`auto_link_off`). A bank sync, an import, a card's account and a store's merchants saved
+  call it; a transaction added or moved to a store's merchant by hand waits for the next of them. A charge on a card nobody has said the account of isn't linked, and
+  its transaction isn't given to another charge either. Never guess between two that fit.
+- Every write in `services/storeOrders/` takes the ledger's store orders lock first
+  (`lockStoreOrders`), as a budget item's merge does; a merchant's merge moves its store without it. The split's math is
+  `planOrderSplit` (`@nuggets/shared`), the same for the page's figures and the server's.
+- Names, statuses and addresses are the store's text: untrusted in the MCP answers.
+
 ### Agent Chat: people and named agents in one conversation
 - **Every member of a ledger sees every conversation**, and may write in it, close it and reopen
   it: there is no private chat. An @name says whom a message is for, never who may read it.
@@ -857,7 +880,7 @@ priority order:
   `SettingsSection`, `FormCard`/`FormSection`/`FormField`/`ToggleField`/`FormActions`,
   `DetailLayout`, `AuthCard`, `DocumentBrowser` (the documents explorer: the whole library, or the
   documents linked to one `record`), and `TabNav`/`ParamTabs` for a set of pages or one page's tabs
-  (`AccountTabs`, `InvestmentsTabs`, `ReportTabs`, `BankConnectionTabs`, `InvestmentEventTabs`). `ViewTabs` is for
+  (`AccountTabs`, `InvestmentsTabs`, `ReportTabs`, `BankConnectionTabs`, `InvestmentEventTabs`, `StoreOrderTabs`). `ViewTabs` is for
   views of one list: named sets of its filters, which stay in the address (the Transactions page). Their CSS is
   `components/display.css`; the shell (sidebar, header, breadcrumb, period stepper, settings
   menu) is `components/shell/`.
