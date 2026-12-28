@@ -166,9 +166,17 @@ describe('One tax year', () => {
     const returns = [filedReturn({ refund: 500 })];
     show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ filing: { state: 'TX' }, estimate: { ...notVesting, without_vests: estimateTax(estimateInput({ state: 'TX', state_withheld: 0 })) }, returns }) });
     expect((await screen.findByText('Net refund')).parentElement).toHaveTextContent('Net refund$500.00As filed');
+    // Nothing to file there, so nothing to show.
+    expect(screen.queryByText('TX refund')).not.toBeInTheDocument();
     cleanup();
     show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ estimate: notVesting, returns }) });
     expect((await screen.findByText(/^Net (refund|owed)$/)).parentElement).toHaveTextContent('Part filed, part estimated');
+  });
+
+  it('says a filed return has no refund entered, rather than show the estimate as its own', async () => {
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ returns: [filedReturn({ refund: null })] }) });
+    expect((await screen.findByText('Federal refund')).parentElement).toHaveTextContent('Federal refundNot enteredThe filed return has no refund entered');
+    expect(screen.getByText('Net refund').parentElement).toHaveTextContent('Net refundNot known yetNeeds the federal amount');
   });
 
   it('opens on the notes, with the forms and the documents on tabs of their own', async () => {
@@ -250,6 +258,18 @@ describe('One tax year', () => {
     await choose(user, edit.getByRole('combobox', { name: 'Status' }), 'Missing');
     await user.click(edit.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/forms')[2]?.body).toEqual({ uuid: uuidFor(130, 11), form: '1098', issuer: 'Lakeside Bank', status: 'expected' }));
+  });
+
+  it('keeps an added form its account’s when only its status changes, a space in the account’s name or not', async () => {
+    const user = userEvent.setup();
+    const [, interest] = filingDetail().forms;
+    const added = { ...interest!, uuid: uuidFor(130, 13), form: '1099-MISC' as const, issuer: 'Rainy Day ', from_records: false };
+    show(`${PATH}?tab=forms`, { 'GET /tax-filings/:uuid': filingDetail({ forms: [added] }), 'PUT /tax-filings/:uuid/forms': filingDetail() });
+    await user.click((await table('Forms')).getByRole('button', { name: /^Edit 1099-MISC from Rainy Day/ }));
+    const edit = within(await screen.findByRole('dialog', { name: 'Edit form' }));
+    await choose(user, edit.getByRole('combobox', { name: 'Status' }), 'Received');
+    await user.click(edit.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/forms')[0]?.body).toEqual({ uuid: uuidFor(130, 13), form: '1099-MISC', account_uuid: uuidFor(130, 10), status: 'received' }));
   });
 
   it('removes a form the records expect by marking it not needed, out of the list until asked for', async () => {

@@ -34,7 +34,10 @@ import { useBreadcrumb } from '../components/shell/pageChrome';
 
 type Outcome = ReturnType<typeof outcomeOf>;
 
-/** One return's refund, below 0 owed: the filed one's (`filed`), else the estimate's (`shown` is either), and what the vests to come would make it. */
+/**
+ * One return's refund, below 0 owed: the filed one's (`filed`), else the estimate's (`shown` is either), and what the
+ * vests to come would make it. A return filed (`recorded`) without its refund shows none, as the list does.
+ */
 function outcomeOf({ returns, estimate }: Pick<TaxFilingDetail, 'returns' | 'estimate'>, jurisdiction: TaxJurisdiction) {
   const read = (which: 'without_vests' | 'with_vests') => {
     const found = estimate?.[which];
@@ -43,9 +46,10 @@ function outcomeOf({ returns, estimate }: Pick<TaxFilingDetail, 'returns' | 'est
     // A state Nuggets can't estimate has a refund of 0 there, which isn't one.
     return found.state.method === 'none' ? null : found.state.refund / 100;
   };
-  const filed = filedReturn(returns, jurisdiction)?.refund ?? null;
+  const recorded = filedReturn(returns, jurisdiction);
+  const filed = recorded?.refund ?? null;
   const estimated = read('without_vests');
-  return { filed, estimated, shown: filed ?? estimated, vested: read('with_vests') };
+  return { recorded: recorded !== undefined, filed, estimated, shown: recorded ? filed : estimated, vested: read('with_vests') };
 }
 
 /** An amount not filed yet: what the vests to come would make it, when there are any. */
@@ -71,8 +75,8 @@ const AmountStat: React.FC<AmountStatProps> = ({ name, amount, unknown, note, le
 );
 
 /** Where one return's amount is from. */
-function outcomeNote({ filed, estimated, shown, vested }: Outcome): string {
-  if (shown === null) return 'Record the return to see it';
+function outcomeNote({ recorded, filed, estimated, shown, vested }: Outcome): string {
+  if (shown === null) return recorded ? 'The filed return has no refund entered' : 'Record the return to see it';
   if (filed === null) return estimateNote(vested);
   return estimated === null ? 'As filed' : `As filed. Estimated: ${refundInSentence(estimated)}`;
 }
@@ -80,8 +84,7 @@ function outcomeNote({ filed, estimated, shown, vested }: Outcome): string {
 /** Where the net amount is from, or which return it still needs. */
 function netNote(state: string | null, net: number | null, federal: Outcome, stateOutcome: Outcome | null): string {
   if (net === null) return `Needs the ${federal.shown === null ? 'federal' : (state ?? 'state')} amount`;
-  // A state with no income tax has nothing to file, unless pay had tax withheld for it.
-  const parts = [federal, ...(stateOutcome && (stateCounts(state) || stateOutcome.shown) ? [stateOutcome] : [])];
+  const parts = [federal, ...(stateOutcome && stateOutcome.shown !== null ? [stateOutcome] : [])];
   const waiting = parts.filter((part) => part.filed === null);
   if (waiting.length === 0) return 'As filed';
   const vested = waiting.some((part) => part.vested !== null) ? netRefund(state, federal.filed ?? federal.vested, stateOutcome && (stateOutcome.filed ?? stateOutcome.vested)) : null;
@@ -126,7 +129,9 @@ const TaxFilingPage: React.FC = () => {
   const state = returnOf(returns, 'state');
   const stateEstimated = estimate !== null && filing.state !== null && estimate.without_vests.state.method !== 'none';
   const federalOutcome = outcomeOf(detail, 'federal');
-  const stateOutcome = filing.state !== null || state ? outcomeOf(detail, 'state') : null;
+  // A state with no income tax has nothing to file, unless pay had tax withheld for it or a return is recorded.
+  const ofState = outcomeOf(detail, 'state');
+  const stateOutcome = stateCounts(filing.state) || state || ofState.shown ? ofState : null;
   const net = netRefund(filing.state, federalOutcome.shown, stateOutcome?.shown ?? null);
 
   const requestDelete = async () => {

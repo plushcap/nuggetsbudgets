@@ -16,6 +16,9 @@ const COLOR = { expected: 'amber', received: 'green', not_needed: 'gray' } as co
 const nameOf = (form: TaxFormAnswer) => `${formKindName(form.form)} from ${form.issuer}`;
 /** A W-2 of a job here: recorded, changed and deleted on the W-2s page. */
 const isJobsW2 = (form: TaxFormAnswer) => form.form === 'W-2' && form.from_records && form.account_uuid === null;
+/** One the records expect is given a uuid when it is first marked: keyed by what it is, its row stays, and so does the focus in it. */
+const rowKey = (form: TaxFormAnswer) =>
+  form.w2_uuid ?? (form.uuid !== null && !form.from_records ? form.uuid : `${form.form}:${form.account_uuid ?? form.issuer}:${form.person?.uuid ?? ''}`);
 
 interface TaxFormsCardProps {
   filingUuid: string;
@@ -118,7 +121,7 @@ const TaxFormsCard: React.FC<TaxFormsCardProps> = ({ filingUuid, forms, confirmA
         </Table.Header>
         <Table.Body>
           {listed.map((form) => (
-            <TableRow key={form.uuid ?? form.w2_uuid ?? `${form.form}:${form.account_uuid ?? form.issuer}:${form.person?.uuid ?? ''}`} align="center">
+            <TableRow key={rowKey(form)} align="center">
               <Table.RowHeaderCell>
                 <Flex direction="column">
                   <Text>{formKindName(form.form)}</Text>

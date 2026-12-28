@@ -244,7 +244,7 @@ export const taxFormBody = (existing: TaxFormAnswer | null, { form, issuer, stat
   ...(existing?.uuid ? { uuid: existing.uuid } : {}),
   form,
   status,
-  ...(existing?.account_uuid && issuer === existing.issuer ? { account_uuid: existing.account_uuid } : { issuer }),
+  ...(existing?.account_uuid && issuer.trim() === existing.issuer.trim() ? { account_uuid: existing.account_uuid } : { issuer }),
 });
 
 export const NO_TRANSACTION = 'none';
