@@ -292,9 +292,9 @@ export const getS3Status = async (): Promise<S3Status> =>
 export const getS3Files = async (): Promise<string[]> =>
   parseAnswer(s3FilesResponseSchema, await apiGet<unknown>('/s3/files'), 'backups in S3').fileNames;
 
-/** Make this server a certificate for AWS, in place of any it has: AWS trusts it once the stack has the new template. */
-export const createS3Certificate = async (): Promise<SettingsActionResponse> =>
-  parseAnswer(settingsActionResponseSchema, await apiPost<unknown>('/s3/certificate'), 'S3');
+/** Make this server a certificate for AWS, if it has none or to replace it: AWS trusts a new one once the stack has its template. */
+export const createS3Certificate = async (replace: boolean): Promise<SettingsActionResponse> =>
+  parseAnswer(settingsActionResponseSchema, await apiPost<unknown>('/s3/certificate', { replace }), 'S3');
 
 /** The CloudFormation template that sets AWS up for this server's certificate. */
 export const getS3Template = async (): Promise<S3Template> =>

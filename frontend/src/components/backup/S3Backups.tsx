@@ -119,14 +119,16 @@ const S3Backups: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const refresh = () => queryClient.invalidateQueries({ queryKey: s3StatusQueryKey });
 
-  /** Run one of the section's actions: its failure is a toast with the server's reason. */
-  const act = async (work: () => Promise<unknown>, failed: string) => {
+  /** Run one of the section's actions, and say if it worked: its failure is a toast with the server's reason. */
+  const act = async (work: () => Promise<unknown>, failed: string): Promise<boolean> => {
     setBusy(true);
     try {
       await work();
+      return true;
     } catch (error) {
       logger.error({ err: error }, failed);
       toast.error(apiErrorMessage(error, failed));
+      return false;
     } finally {
       await refresh();
       setBusy(false);
@@ -140,7 +142,8 @@ const S3Backups: React.FC = () => {
 
   const downloadTemplate = () =>
     act(async () => {
-      if (!status?.certificate) await createS3Certificate();
+      // Only if it has none, which another tab may have changed: the stack trusts the one there is.
+      await createS3Certificate(false);
       await saveTemplate();
     }, "The template didn't download");
 
@@ -153,11 +156,11 @@ const S3Backups: React.FC = () => {
       confirmText: 'Make a new certificate',
     });
     if (!confirmed) return;
+    if (!(await act(() => createS3Certificate(true), "The new certificate wasn't made"))) return;
     await act(async () => {
-      await createS3Certificate();
       await saveTemplate();
       toast.success('New template downloaded. Update the stack with it, then choose Copy now.', { duration: 8000 });
-    }, "The new certificate wasn't made");
+    }, "The new certificate was made, but its template didn't download. Choose Download the template.");
   };
 
   const disconnect = async () => {
@@ -199,7 +202,7 @@ const S3Backups: React.FC = () => {
       <SettingsSection title="Amazon S3" description={ABOUT} headerAction={<StatusDot tone="gray">Not set up</StatusDot>}>
         <FormSection
           title="1. Set up AWS"
-          description="The template makes a private bucket and a role that can add backups to it and list them, but not read or delete them."
+          description="The template makes a private bucket and a role that can add backups to it and list them, but not read, replace or delete them."
           columns={1}
         >
           <Box asChild m="0" pl="5">
@@ -249,6 +252,9 @@ const S3Backups: React.FC = () => {
         }
         actions={
           <>
+            <Button size="3" variant="soft" color="gray" onClick={() => void downloadTemplate()} disabled={busy}>
+              Download the template
+            </Button>
             <Button size="3" variant="soft" color="gray" onClick={() => void newCertificate()} disabled={busy}>
               New certificate…
             </Button>
@@ -287,7 +293,7 @@ const S3Backups: React.FC = () => {
         />
         <Notice tone="neutral" title="If this server is stolen">
           Turn off the <Code>nuggets-backups</Code> trust anchor in <Outside href={TRUST_ANCHORS_URL}>IAM Roles Anywhere</Outside>, in the bucket’s
-          region. This server can’t sign in to AWS after that; a sign-in it already has ends within an hour. It could never read or delete the copies.
+          region. This server can’t sign in to AWS after that; a sign-in it already has ends within an hour. It could never read, replace or delete the copies.
         </Notice>
         <Text as="p" color="gray" className={SMALL_TEXT}>
           To restore a copy, download it from the bucket in the AWS console and choose it on the Restore tab. You need your backup key.

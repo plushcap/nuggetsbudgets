@@ -2458,10 +2458,18 @@ export class BackupService {
     }
   }
 
-  /**
-   * List available backups
-   */
+  /** The backups there are, newest first; none when the backup directory can't be read, which is logged. */
   async listBackups(): Promise<ListedBackup[]> {
+    try {
+      return await this.readBackups();
+    } catch (error) {
+      logger.error({ err: error }, 'Failed to list backups');
+      return [];
+    }
+  }
+
+  /** The backups there are, newest first. Unlike listBackups, a directory it can't read throws. */
+  async readBackups(): Promise<ListedBackup[]> {
     try {
       // Regular files only: a symlink named *.tar.age or *.enc would otherwise be listed,
       // uploaded and restored as the file it points at, and a dangling one made the whole
@@ -2496,8 +2504,7 @@ export class BackupService {
     } catch (error) {
       // No backup directory yet: nothing has been backed up.
       if (errorCode(error) === 'ENOENT') return [];
-      logger.error({ err: error }, 'Failed to list backups');
-      return [];
+      throw error;
     }
   }
 

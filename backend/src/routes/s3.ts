@@ -1,5 +1,5 @@
 import express, { type Response, type Router } from 'express';
-import { s3ConfigRequestSchema, s3SettingsRequestSchema, type S3ConfigRequest, type S3SettingsRequest } from '@nuggets/shared';
+import { s3ConfigRequestSchema, s3CertificateRequestSchema, s3SettingsRequestSchema, type S3CertificateRequest, type S3ConfigRequest, type S3SettingsRequest } from '@nuggets/shared';
 import { validateBody } from '../middleware/validate.js';
 import { createLogger } from '../utils/logger.js';
 import { authHandler, type AuthenticatedRequest } from '../utils/routeHandler.js';
@@ -27,13 +27,13 @@ export function createS3Routes({ s3BackupService }: Pick<RouteDependencies, 's3B
   }));
 
   /**
-   * POST /api/s3/certificate: make this server a certificate for AWS, in place of any it has.
+   * POST /api/s3/certificate: make this server a certificate for AWS, if it has none or to replace it.
    * Its private key stays on the server, sealed.
    */
-  router.post('/certificate', authHandler(async (req: AuthenticatedRequest, res: Response) => {
-    await s3BackupService.createCertificate();
-    logger.info({ userId: req.user.userId }, 'New certificate made for S3 backup copies');
-    res.json({ success: true, message: 'Certificate made' });
+  router.post('/certificate', validateBody(s3CertificateRequestSchema), authHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const made = await s3BackupService.createCertificate(req.body as S3CertificateRequest);
+    if (made) logger.info({ userId: req.user.userId }, 'New certificate made for S3 backup copies');
+    res.json({ success: true, message: made ? 'Certificate made' : 'This server has a certificate already' });
   }));
 
   /** GET /api/s3/template: the CloudFormation template that sets AWS up for this server's certificate. */

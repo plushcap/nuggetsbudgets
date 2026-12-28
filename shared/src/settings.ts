@@ -369,6 +369,10 @@ export const s3ConfigRequestSchema = z
   });
 export type S3ConfigRequest = z.infer<typeof s3ConfigRequestSchema>;
 
+/** POST /api/s3/certificate: make a certificate if there is none, or a new one in place of it. */
+export const s3CertificateRequestSchema = z.object({ replace: z.boolean({ error: 'replace must be a boolean' }) });
+export type S3CertificateRequest = z.infer<typeof s3CertificateRequestSchema>;
+
 /** POST /api/s3/settings: whether each new backup is copied to S3. */
 export const s3SettingsRequestSchema = z.object({
   autoCopy: z.boolean({ error: 'autoCopy must be a boolean' }),

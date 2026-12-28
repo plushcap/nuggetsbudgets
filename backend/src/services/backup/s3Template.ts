@@ -8,8 +8,8 @@ export const S3_TEMPLATE_FILE_NAME = 'nuggets-backups-s3.yaml';
  * bucket, a role that may add backups to it and list them, and IAM Roles Anywhere trusting
  * `authority`, the one that issued this server's certificate. It holds no secret.
  *
- * The role can't read, delete or expire a backup, and the bucket keeps what an overwrite
- * replaced, so someone with this server's files can't take the copies away. The bucket has no
+ * The role can't read, replace, delete or expire a backup (S3 takes its uploads only as new
+ * objects, `s3:if-none-match`), so someone with this server's files can't take the copies away. The bucket has no
  * name of its own (AWS makes one up) and outlives the stack.
  *
  * Making it again with a new certificate changes only the trust anchor's certificate: updating
@@ -126,10 +126,22 @@ ${certificate}
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              # Only new objects: never in place of a backup that is there.
               - Effect: Allow
-                Action:
-                  - s3:PutObject
-                  - s3:AbortMultipartUpload
+                Action: s3:PutObject
+                Resource: !Sub '\${BackupBucket.Arn}/${S3_FOLDER}*'
+                Condition:
+                  'Null':
+                    s3:if-none-match: 'false'
+              # The parts of a large upload, which make no object until it is completed.
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub '\${BackupBucket.Arn}/${S3_FOLDER}*'
+                Condition:
+                  Bool:
+                    s3:ObjectCreationOperation: 'false'
+              - Effect: Allow
+                Action: s3:AbortMultipartUpload
                 Resource: !Sub '\${BackupBucket.Arn}/${S3_FOLDER}*'
               - Effect: Allow
                 Action: s3:ListBucket

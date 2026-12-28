@@ -21,6 +21,8 @@ export interface FakeAws {
   onPut: ((key: string) => Promise<void> | void) | null;
   bucket: string;
   multipartUploads: number;
+  /** Uploads in parts given up on. */
+  abortedUploads: number;
   close(): Promise<void>;
 }
 
@@ -90,6 +92,7 @@ export async function startFakeAws(): Promise<FakeAws> {
     onPut: null,
     bucket: 'backups-test',
     multipartUploads: 0,
+    abortedUploads: 0,
     close: () =>
       new Promise((resolve) => {
         server.close(() => resolve());
@@ -106,6 +109,14 @@ export async function startFakeAws(): Promise<FakeAws> {
     res.writeHead(status, { 'content-type': 'application/xml', ...headers }).end(`<?xml version="1.0" encoding="UTF-8"?>${body}`);
   const s3Error = (res: http.ServerResponse, status: number, code: string) =>
     xml(res, status, `<Error><Code>${code}</Code><Message>AWS internal text</Message></Error>`);
+
+  /** The role's policy (s3Template.ts) and S3 itself: an object only where there is none, asked for so. */
+  const refusedObject = (req: http.IncomingMessage, res: http.ServerResponse, key: string): boolean => {
+    if (req.headers['if-none-match'] !== '*') s3Error(res, 403, 'AccessDenied');
+    else if (aws.objects.has(key)) s3Error(res, 412, 'PreconditionFailed');
+    else return false;
+    return true;
+  };
 
   async function answer(req: http.IncomingMessage, res: http.ServerResponse, raw: Buffer): Promise<void> {
     if (req.url?.split('?')[0] === '/sessions') {
@@ -151,6 +162,7 @@ export async function startFakeAws(): Promise<FakeAws> {
       if (aws.refusePut && key.includes(aws.refusePut)) return void s3Error(res, 403, 'AccessDenied');
       const body = unchunk(req, raw);
       if (uploadId) parts.get(uploadId)?.set(Number(url.searchParams.get('partNumber')), body);
+      else if (refusedObject(req, res, key)) return;
       else aws.objects.set(key, body);
       return void res.writeHead(200, { etag: `"${sha256(body)}"` }).end();
     }
@@ -160,10 +172,12 @@ export async function startFakeAws(): Promise<FakeAws> {
       return void xml(res, 200, `<InitiateMultipartUploadResult><UploadId>${id}</UploadId></InitiateMultipartUploadResult>`);
     }
     if (req.method === 'POST' && uploadId) {
+      if (refusedObject(req, res, key)) return;
       const sent = [...(parts.get(uploadId) ?? new Map<number, Buffer>())].sort(([a], [b]) => a - b).map(([, part]) => part);
       aws.objects.set(key, Buffer.concat(sent));
       return void xml(res, 200, `<CompleteMultipartUploadResult><Key>${key}</Key><ETag>"done"</ETag></CompleteMultipartUploadResult>`);
     }
+    if (req.method === 'DELETE' && uploadId) aws.abortedUploads++;
     if (req.method === 'DELETE') return void res.writeHead(204).end();
     s3Error(res, 400, 'NotImplemented');
   }

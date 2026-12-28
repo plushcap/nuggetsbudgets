@@ -356,19 +356,21 @@ describe('BackupScheduler', () => {
     });
   });
 
-  it('copies to S3 before old backups are deleted, whatever OneDrive does', async () => {
+  it('copies to S3 whatever OneDrive does, and doesn’t wait for it', async () => {
     vi.setSystemTime(new Date('2026-01-10T12:00:00Z'));
     const old = [backupAt('2025-01-01T03:00:00Z'), backupAt('2025-01-02T03:00:00Z'), backupAt('2025-01-03T03:00:00Z')];
     const t = setup(enabled(), old, { oneDriveConfigured: true, autoSyncUsers: [4] });
     t.oneDrive.uploadFile.mockRejectedValue(new Error('OneDrive is down'));
+    // The first copy of many backups can take hours.
+    t.s3.copyNewBackup.mockReturnValue(new Promise(() => {}));
     scheduler = t.scheduler;
     await scheduler.startScheduler();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(t.s3.copyNewBackup).toHaveBeenCalledTimes(1);
     const [copied] = t.s3.copyNewBackup.mock.invocationCallOrder;
     expect(copied).toBeGreaterThan(t.backupService.createBackup.mock.invocationCallOrder[0]);
-    for (const deleted of t.backupService.deleteBackup.mock.invocationCallOrder) expect(copied).toBeLessThan(deleted);
     expect(t.backupService.deleteBackup).toHaveBeenCalled();
+    expect(await scheduler.hasRunningBackupOperation()).toBe(false);
   });
 
   describe('missed backups', () => {

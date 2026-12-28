@@ -47,12 +47,13 @@ describe('S3Backups', () => {
     api.getS3Status.mockResolvedValue(s3Status({ certificate }));
     await userEvent.click(download);
     expect(await screen.findByLabelText('BucketName')).toBeInTheDocument();
-    expect(api.createS3Certificate).toHaveBeenCalledTimes(1);
+    // Asked for only if there is none: another tab may have made one, which the stack trusts.
+    expect(api.createS3Certificate.mock.calls).toEqual([[false]]);
     expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'nuggets-backups-s3.yaml');
     // Again: the same certificate, which the stack may have already.
     await userEvent.click(screen.getByRole('button', { name: 'Download the template again' }));
     await waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(2));
-    expect(api.createS3Certificate).toHaveBeenCalledTimes(1);
+    expect(api.createS3Certificate.mock.calls).toEqual([[false], [false]]);
   });
 
   it('checks the outputs before sending them, and says why AWS refused', async () => {
@@ -97,7 +98,18 @@ describe('S3Backups', () => {
     expect(api.createS3Certificate).not.toHaveBeenCalled();
     await userEvent.click(await screen.findByRole('button', { name: 'Make a new certificate' }));
     await waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(1));
-    expect(api.createS3Certificate).toHaveBeenCalledTimes(1);
+    expect(api.createS3Certificate.mock.calls).toEqual([[true]]);
+  });
+
+  it('says a new certificate was made when only its template failed, which can be downloaded again', async () => {
+    show(connected);
+    api.getS3Template.mockRejectedValueOnce(new Error('Failed to fetch'));
+    await userEvent.click(await screen.findByRole('button', { name: 'New certificate…' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Make a new certificate' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^The new certificate was made, but/)));
+    await userEvent.click(screen.getByRole('button', { name: 'Download the template' }));
+    await waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(1));
+    expect(api.createS3Certificate.mock.calls).toEqual([[true], [false]]);
   });
 
   it('turns automatic copies off, and disconnects once confirmed', async () => {

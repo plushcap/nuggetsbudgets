@@ -32,6 +32,7 @@ describe('S3BackupService', () => {
   let aws: FakeAws;
   let dir: string;
   let backups: ListedBackup[];
+  let fakeDb: Kysely<DB>;
   let service: InstanceType<typeof S3BackupService>;
 
   const addBackup = async (fileName: string, options: { format?: ListedBackup['format']; bytes?: Buffer } = {}) => {
@@ -49,7 +50,7 @@ describe('S3BackupService', () => {
     aws.authority = pem.replace(/^ +/gm, '');
   };
   const connected = async () => {
-    await service.createCertificate();
+    await service.createCertificate({ replace: true });
     await runTemplate();
     await service.connect(connection());
   };
@@ -62,7 +63,8 @@ describe('S3BackupService', () => {
     await writeFile(path.join(dir, 'key'), randomBytes(32).toString('base64'));
     vi.stubEnv('DATA_ENCRYPTION_KEY_FILE', path.join(dir, 'key'));
     const db = { transaction: () => ({ execute: (work: (trx: unknown) => Promise<unknown>) => work(db) }) };
-    service = new S3BackupService({ listBackups: async () => [...backups] }, { db: db as unknown as Kysely<DB>, endpoints: aws.endpoints });
+    fakeDb = db as unknown as Kysely<DB>;
+    service = new S3BackupService({ readBackups: async () => [...backups] }, { db: fakeDb, endpoints: aws.endpoints });
   });
   afterEach(async () => {
     vi.unstubAllEnvs();
@@ -87,14 +89,14 @@ describe('S3BackupService', () => {
   });
 
   it('saves nothing when AWS doesn’t let it in, and says why without AWS’s own text', async () => {
-    await service.createCertificate();
+    await service.createCertificate({ replace: true });
     await runTemplate();
     await expect(service.connect({ ...connection(), bucket: 'another-bucket' })).rejects.toMatchObject({
       code: 'S3_REFUSED',
       message: 'There is no S3 bucket with that name.',
     });
     // A new certificate the stack doesn't have yet.
-    await service.createCertificate();
+    await service.createCertificate({ replace: true });
     await expect(service.connect(connection())).rejects.toMatchObject({ code: 'S3_REFUSED', message: expect.stringMatching(/didn't accept this server's certificate/) });
     expect((await service.status()).connection).toBeNull();
   });
@@ -141,10 +143,60 @@ describe('S3BackupService', () => {
     expect(aws.objects.has('nuggets/bad.tar.age')).toBe(true);
   });
 
+  it('says it failed when it can’t read the backups here, all or one', async () => {
+    await connected();
+    await addBackup('good.tar.age');
+    // Its first bytes couldn't be read, and still can't: /proc/self/mem fails with EIO, as a bad disk does.
+    backups.push({ fileName: 'bad.tar.age', filePath: '/proc/self/mem', size: 1, created: new Date(), format: 'unknown' });
+    expect(await service.copyMissing()).toMatchObject({ copied: 1, failed: 1, problem: expect.stringMatching(/couldn't read its own backups/) });
+    const unreadable = new S3BackupService(
+      { readBackups: () => Promise.reject(Object.assign(new Error('EIO: i/o error, scandir'), { code: 'EIO' })) },
+      { db: fakeDb, endpoints: aws.endpoints }
+    );
+    expect(await unreadable.copyMissing()).toMatchObject({ copied: 0, problem: expect.stringMatching(/couldn't read its own backups/) });
+  });
+
+  it('never replaces a copy, even one that came after the bucket was listed', async () => {
+    await addBackup('a.tar.age');
+    await connected();
+    aws.onPut = (key) => void aws.objects.set(key, Buffer.from('came first'));
+    expect(await service.copyMissing()).toMatchObject({ copied: 0, failed: 0, problem: null });
+    expect(aws.objects.get('nuggets/a.tar.age')?.toString()).toBe('came first');
+  });
+
+  it('keeps the certificate it has unless asked to replace it', async () => {
+    expect(await service.createCertificate({ replace: false })).toBe(true);
+    const { template } = await service.template();
+    expect(await service.createCertificate({ replace: false })).toBe(false);
+    expect((await service.template()).template).toBe(template);
+    expect(await service.createCertificate({ replace: true })).toBe(true);
+    expect((await service.template()).template).not.toBe(template);
+  });
+
+  it.each(['disconnect', 'connect'] as const)('stops the copy running on %s, and sends nothing more', async (end) => {
+    await addBackup('large.tar.age', { bytes: randomBytes(35 * 1024 * 1024) });
+    await addBackup('next.tar.age');
+    await connected();
+    const started = new Promise<void>((resolve) => {
+      aws.onPut = async () => {
+        resolve();
+        await new Promise((later) => setTimeout(later, 200));
+      };
+    });
+    const run = service.copyMissing();
+    await started;
+    if (end === 'disconnect') await service.disconnect();
+    else await service.connect({ ...connection(), roleArn: `${arns.roleArn}-2` });
+    expect(await run).toBeNull();
+    expect(await service.status()).toMatchObject({ copying: false, lastCopy: null });
+    await vi.waitFor(() => expect(aws.abortedUploads).toBe(1));
+    expect(aws.objects.size).toBe(0);
+  });
+
   it('records a run AWS refused altogether', async () => {
     await addBackup('a.tar.age');
     await connected();
-    await service.createCertificate();
+    await service.createCertificate({ replace: true });
     expect(await service.copyMissing()).toMatchObject({ copied: 0, failed: 0, problem: expect.stringMatching(/certificate/) });
   });
 

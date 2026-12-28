@@ -289,6 +289,9 @@ export class ApplicationLifecycleService {
     if (this.isShuttingDown) return;
     this.startupState = 'ready';
     logger.info('All services initialized successfully');
+
+    // A copy to S3 the last shutdown cut short goes on (never rejects).
+    void this.s3BackupService.copyNewBackup();
   }
 
   /** Whether the background services have started (initializeServices). */

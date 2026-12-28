@@ -502,8 +502,8 @@ export class BackupScheduler implements Scheduler {
       logger.warn({ err: error }, 'OneDrive auto-upload check failed during scheduled backup');
     }
 
-    // Before old backups are deleted: one that didn't go to S3 when it was made still can.
-    await this.s3BackupService.copyNewBackup();
+    // Not waited for: the first copy sends every backup, which can take hours (never rejects).
+    void this.s3BackupService.copyNewBackup();
   }
 
   private async cleanupOldBackups(settings: BackupSettings): Promise<void> {

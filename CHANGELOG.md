@@ -125,8 +125,8 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   The server signs in to AWS as an IAM role with a certificate it makes itself (IAM Roles
   Anywhere), so no AWS access key is made or stored. You run one CloudFormation template,
   downloaded from the page, and paste the stack's four outputs. It makes a private bucket and a
-  role that can add backups and list them, but not read or delete them. Each new backup is then
-  copied, with any the bucket is missing, and the page says how the last copy went, when the
+  role that can add backups and list them, but not read, replace or delete them. Each new backup is
+  then copied, with any the bucket is missing, and the page says how the last copy went, when the
   certificate ends, and how to shut a stolen server out of AWS. Only encrypted backups are copied.
   To restore one, download it from the AWS console and choose it on the Restore tab. The S3
   connection stays with the running server through a restore.
