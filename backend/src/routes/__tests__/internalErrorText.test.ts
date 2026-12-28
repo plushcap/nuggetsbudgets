@@ -47,6 +47,7 @@ const { routeDependencies } = await import('../dependencies.js');
 const { createGoalRoutes } = await import('../goals.js');
 const { createInvestmentsRoutes } = await import('../investments.js');
 const { BackupService, BackupKeyMissingError } = await import('../../services/BackupService.js');
+const { S3BackupService } = await import('../../services/backup/s3Backup.js');
 const { EmailDeliveryService } = await import('../../services/EmailDeliveryService.js');
 const { EmailTemplateService } = await import('../../services/EmailTemplateService.js');
 const { NotificationRuleService } = await import('../../services/notifications/NotificationRuleService.js');
@@ -90,7 +91,7 @@ describe('a failing handler answers without the error text', () => {
     });
     app.use('/api/settings', createSettingsRoutes());
     app.use('/api/budgets', createBudgetRoutes());
-    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool) }));
+    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool), s3BackupService: new S3BackupService(new BackupService(pool)) }));
     app.use('/api/admin/notifications', createNotificationAdminRoutes({ lifecycleService: failingLifecycle, config: config() }));
     app.use('/api/notifications', createNotificationRoutes({ notificationRuleService: new NotificationRuleService() }));
     app.use('/api/backup', createBackupRoutes(routeDependencies({ lifecycleService: failingLifecycle, backupService: new BackupService(pool) })));

@@ -331,16 +331,15 @@ export const oneDriveUploadRequestSchema = z.object({
 });
 
 /**
- * An ARN IAM Roles Anywhere signs in with: `service` and `resource` as the CloudFormation
- * stack's outputs give them. Not in the China regions, whose AWS is another one.
+ * An ARN IAM Roles Anywhere signs in with, as the CloudFormation stack's outputs give it. Not in the China regions, whose AWS is another one.
  */
 const awsArn = (what: string, pattern: RegExp) =>
   z.string({ error: `The ${what} is required` }).trim().max(2048).regex(pattern, `Paste the ${what} from the stack's outputs`);
 
 /** The parts of an ARN used here: `arn:partition:service:region:account:resource`. */
 const arnParts = (arn: string) => {
-  const [, partition, , region, account] = arn.split(':');
-  return { partition, region, account };
+  const [, , , region, account] = arn.split(':');
+  return { region, account };
 };
 
 /**
@@ -728,7 +727,7 @@ export const s3StatusResponseSchema = z.object({
   certificate: z.object({ expiresAt: z.iso.datetime({ offset: true }) }).nullable(),
   /** Where backups go, once it has connected. */
   connection: z
-    .object({ bucket: z.string(), folder: z.string(), trustAnchorArn: z.string(), profileArn: z.string(), roleArn: z.string() })
+    .object({ bucket: z.string(), folder: z.string() })
     .nullable(),
   autoCopy: z.boolean(),
   /** Backups are being copied now. */

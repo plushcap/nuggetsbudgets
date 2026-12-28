@@ -3,6 +3,7 @@ import request from 'supertest';
 import express, { type Express } from 'express';
 import type { PoolClient } from 'pg';
 import pool from '../../db.js';
+import { S3BackupService } from '../../services/backup/s3Backup.js';
 import { createDataManagementRoutes } from '../data-management.js';
 import { selectionKeyNow } from '../../services/transactions/rangeDeletion.js';
 import { BackupService } from '../../services/BackupService.js';
@@ -41,7 +42,7 @@ describe('delete-transactions with concurrent writes', () => {
       (req as TenantRequest).isDeploymentAdmin = true;
       next();
     });
-    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool) }));
+    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool), s3BackupService: new S3BackupService(new BackupService(pool)) }));
     accountId = (
       await tenant.pool.query(
         `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Concurrent deletion', 'checking', 'cash', 'Asset') RETURNING id`

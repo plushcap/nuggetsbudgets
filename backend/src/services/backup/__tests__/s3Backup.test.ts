@@ -11,6 +11,7 @@ import type { ListedBackup } from '../../BackupService.js';
 /** The settings table, in memory. */
 const settings = vi.hoisted(() => new Map<string, string>());
 vi.mock('../../systemSettings.js', () => ({
+  readSystemSetting: async (key: string) => settings.get(key),
   readSystemSettings: async (keys: string[]) => Object.fromEntries(keys.filter((k) => settings.has(k)).map((k) => [k, settings.get(k)])),
   writeSystemSetting: async (key: string, value: string) => void settings.set(key, value),
 }));
@@ -45,7 +46,7 @@ describe('S3BackupService', () => {
   const runTemplate = async () => {
     const { template } = await service.template();
     const pem = /-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/.exec(template)?.[0] ?? '';
-    aws.authority = `${pem.replace(/^ +/gm, '')}\n`;
+    aws.authority = pem.replace(/^ +/gm, '');
   };
   const connected = async () => {
     await service.createCertificate();
@@ -72,7 +73,7 @@ describe('S3BackupService', () => {
   it('connects with the template’s certificate, and stores its private key only sealed', async () => {
     expect(await service.status()).toEqual({ certificate: null, connection: null, autoCopy: true, copying: false, lastCopy: null });
     await connected();
-    expect(await service.status()).toMatchObject({ connection: { bucket: aws.bucket, folder: 'nuggets/', ...arns }, certificate: { expiresAt: expect.any(String) } });
+    expect(await service.status()).toMatchObject({ connection: { bucket: aws.bucket, folder: 'nuggets/' }, certificate: { expiresAt: expect.any(String) } });
     expect(settings.get('s3_private_key')).toBeTruthy();
     expect([...settings.values()].join('\n')).not.toContain('PRIVATE KEY');
     expect((await service.template()).template).not.toContain('PRIVATE KEY');

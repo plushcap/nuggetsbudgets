@@ -28,7 +28,7 @@ const outputs = {
   roleArn: 'arn:aws:iam::123456789012:role/nuggets-backups',
 };
 const certificate = { expiresAt: '2099-01-01T12:00:00.000Z' };
-const connected = { certificate, connection: { ...outputs, folder: 'nuggets/' } };
+const connected = { certificate, connection: { bucket: outputs.bucket, folder: 'nuggets/' } };
 const show = (status: Parameters<typeof s3Status>[0]) => {
   api.getS3Status.mockResolvedValue(s3Status(status));
   renderWithProviders(<Theme><S3Backups /></Theme>);
@@ -67,7 +67,7 @@ describe('S3Backups', () => {
 
     await userEvent.clear(screen.getByLabelText('ProfileArn'));
     await userEvent.type(screen.getByLabelText('ProfileArn'), outputs.profileArn);
-    api.saveS3Config.mockRejectedValueOnce(new Error('There is no S3 bucket with that name.'));
+    api.saveS3Config.mockRejectedValueOnce(Object.assign(new Error('There is no S3 bucket with that name.'), { status: 422 }));
     await userEvent.click(screen.getByRole('button', { name: 'Connect to S3' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('There is no S3 bucket with that name.', expect.anything()));
     expect(api.saveS3Config).toHaveBeenCalledWith(outputs);

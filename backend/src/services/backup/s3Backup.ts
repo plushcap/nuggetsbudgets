@@ -1,6 +1,6 @@
-import { createReadStream } from 'fs';
+import { createReadStream, existsSync } from 'fs';
 import type { Kysely } from 'kysely';
-import { ListObjectsV2Command, S3Client, S3ServiceException } from '@aws-sdk/client-s3';
+import { S3Client, S3ServiceException, paginateListObjectsV2 } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import { s3ConfigRequestSchema, s3LastCopySchema, type S3ConfigRequest, type S3LastCopy, type S3Status } from '@nuggets/shared';
 import { z } from 'zod';
@@ -18,28 +18,12 @@ import {
 } from '../aws/rolesAnywhere.js';
 import type { BackupService, ListedBackup } from '../BackupService.js';
 import { EncryptionKeyUnavailableError, EncryptionService } from '../EncryptionService.js';
-import { readSystemSettings, writeSystemSetting } from '../systemSettings.js';
+import { readSystemSetting, readSystemSettings, writeSystemSetting } from '../systemSettings.js';
 import { s3KeyUnreadable, s3NoCertificate, s3NotConnected, s3Refused } from './errors.js';
+import { S3_SETTINGS as KEYS } from './s3Settings.js';
 import { S3_FOLDER, S3_TEMPLATE_FILE_NAME, s3Template } from './s3Template.js';
 
 const logger = createLogger({ service: 'S3BackupService' });
-
-/**
- * Its rows in system_settings (a restore takes them from the running server:
- * restoreCarryOver.ts). Disconnecting empties them; an empty one is unset.
- */
-const KEYS = {
-  /** The bucket and the three ARNs, as JSON ({@link S3ConfigRequest}). */
-  connection: 's3_connection',
-  /** This server's certificate for AWS and the authority that issued it, as JSON. */
-  certificate: 's3_certificate',
-  /** The certificate's private key, sealed (ENCRYPTED_SETTINGS, services/secretRewrap.ts). */
-  privateKey: 's3_private_key',
-  /** 'false' when new backups aren't copied by themselves. */
-  autoCopy: 's3_auto_copy',
-  /** How the last copy went, as JSON ({@link S3LastCopy}). */
-  lastCopy: 's3_last_copy',
-} as const;
 
 const certificatesSchema = z.object({ certificate: z.string(), authority: z.string() });
 
@@ -116,17 +100,13 @@ export class S3BackupService {
     return writeSystemSetting(key, value, { category: 'backup' }, db);
   }
 
-  private async readCertificates(): Promise<z.infer<typeof certificatesSchema> | null> {
-    return parseSetting(certificatesSchema, (await readSystemSettings([KEYS.certificate], this.db))[KEYS.certificate]);
-  }
-
   async status(): Promise<Omit<S3Status, 'success'>> {
     const stored = await readSystemSettings([KEYS.connection, KEYS.certificate, KEYS.autoCopy, KEYS.lastCopy], this.db);
     const connection = parseSetting(s3ConfigRequestSchema, stored[KEYS.connection]);
     const certificates = parseSetting(certificatesSchema, stored[KEYS.certificate]);
     return {
       certificate: certificates && { expiresAt: certificateExpiry(certificates.certificate).toISOString() },
-      connection: connection && { ...connection, folder: S3_FOLDER },
+      connection: connection && { bucket: connection.bucket, folder: S3_FOLDER },
       autoCopy: stored[KEYS.autoCopy] !== 'false',
       copying: this.running > 0,
       lastCopy: connection && parseSetting(s3LastCopySchema, stored[KEYS.lastCopy]),
@@ -145,22 +125,14 @@ export class S3BackupService {
 
   /** The CloudFormation template that trusts this server's certificate. */
   async template(): Promise<{ fileName: string; template: string }> {
-    const certificates = await this.readCertificates();
+    const certificates = parseSetting(certificatesSchema, await readSystemSetting(KEYS.certificate, this.db));
     if (!certificates) throw s3NoCertificate();
     return { fileName: S3_TEMPLATE_FILE_NAME, template: s3Template(certificates.authority) };
   }
 
   /** Save where backups go, once AWS has let this server list the bucket; nothing is saved if it doesn't. */
   async connect(connection: S3ConfigRequest): Promise<void> {
-    const client = this.client(connection, await this.identity());
-    try {
-      await this.fileNames(connection, client);
-    } catch (err) {
-      logger.warn({ err }, 'Could not connect to the S3 bucket');
-      throw s3Refused(awsProblem(err));
-    } finally {
-      client.destroy();
-    }
+    await this.listBucket(connection);
     await this.db.transaction().execute(async (trx) => {
       await this.write(KEYS.connection, JSON.stringify(connection), trx);
       await this.write(KEYS.lastCopy, '', trx);
@@ -182,15 +154,7 @@ export class S3BackupService {
   async listFileNames(): Promise<string[]> {
     const connection = await this.readConnection();
     if (!connection) throw s3NotConnected();
-    const client = this.client(connection, await this.identity());
-    try {
-      return [...(await this.fileNames(connection, client))];
-    } catch (err) {
-      logger.warn({ err }, 'Could not list the backups in S3');
-      throw s3Refused(awsProblem(err));
-    } finally {
-      client.destroy();
-    }
+    return [...(await this.listBucket(connection))];
   }
 
   /** After a backup was made: copy it, and any before it that didn't go, unless that is off. Never throws. */
@@ -252,7 +216,7 @@ export class S3BackupService {
           logger.info({ fileName: backup.fileName, size: backup.size }, 'Backup copied to S3');
         } catch (err) {
           // One deleted since it was listed isn't a failure.
-          if (await this.isGone(backup)) continue;
+          if (!existsSync(backup.filePath)) continue;
           failed++;
           problem ??= awsProblem(err);
           logger.error({ err, fileName: backup.fileName }, 'Failed to copy a backup to S3');
@@ -272,10 +236,6 @@ export class S3BackupService {
     return result;
   }
 
-  private async isGone(backup: ListedBackup): Promise<boolean> {
-    return !(await this.backups.listBackups()).some((b) => b.fileName === backup.fileName);
-  }
-
   private async upload(connection: S3ConfigRequest, client: S3Client, backup: ListedBackup): Promise<void> {
     const body = createReadStream(backup.filePath);
     try {
@@ -290,24 +250,32 @@ export class S3BackupService {
     }
   }
 
+  /** The backups in the bucket, for a person who asked: a failure is a refusal that says why. */
+  private async listBucket(connection: S3ConfigRequest): Promise<Set<string>> {
+    const client = this.client(connection, await this.identity());
+    try {
+      return await this.fileNames(connection, client);
+    } catch (err) {
+      logger.warn({ err }, 'Could not list the backups in S3');
+      throw s3Refused(awsProblem(err));
+    } finally {
+      client.destroy();
+    }
+  }
+
   /** The backups in the bucket, by file name. */
   private async fileNames(connection: S3ConfigRequest, client: S3Client): Promise<Set<string>> {
     const names = new Set<string>();
-    let token: string | undefined;
-    do {
-      const page = await client.send(
-        new ListObjectsV2Command({ Bucket: connection.bucket, Prefix: S3_FOLDER, ...(token ? { ContinuationToken: token } : {}) })
-      );
+    for await (const page of paginateListObjectsV2({ client }, { Bucket: connection.bucket, Prefix: S3_FOLDER })) {
       for (const object of page.Contents ?? []) {
         if (object.Key) names.add(object.Key.slice(S3_FOLDER.length));
       }
-      token = page.NextContinuationToken;
-    } while (token);
+    }
     return names;
   }
 
   private async readConnection(): Promise<S3ConfigRequest | null> {
-    return parseSetting(s3ConfigRequestSchema, (await readSystemSettings([KEYS.connection], this.db))[KEYS.connection]);
+    return parseSetting(s3ConfigRequestSchema, await readSystemSetting(KEYS.connection, this.db));
   }
 
   /** What this server signs in to AWS with: its certificate, and the private key unsealed. */

@@ -16,6 +16,7 @@ import { createTransactionsRoutes } from '../transactions.js';
 import { createTransferRoutes } from '../transfer.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { BackupService } from '../../services/BackupService.js';
+import { S3BackupService } from '../../services/backup/s3Backup.js';
 
 /**
  * Delete Transactions against the writes that lock the same rows.
@@ -41,7 +42,7 @@ describe('delete-transactions against writes that lock the same rows', () => {
     app = express();
     app.use(express.json());
     app.use(tenant.context());
-    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool) }));
+    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool), s3BackupService: new S3BackupService(new BackupService(pool)) }));
     app.use('/api/transactions', createTransactionsRoutes());
     app.use('/api/transfer', createTransferRoutes());
     const account = async (name: string) =>

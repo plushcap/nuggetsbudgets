@@ -483,6 +483,7 @@ describe.skipIf(!runnable)(`backup and restore round trip (pg_dump ${tools}, ser
         [c.id]
       );
       await setSetting('backup_enabled', 'false');
+      await setSetting('s3_connection', 'connection-at-backup');
       const backup = await backups.createBackup();
 
       // Since the backup, on the running server.
@@ -498,6 +499,9 @@ describe.skipIf(!runnable)(`backup and restore round trip (pg_dump ${tools}, ser
       await live('UPDATE tenant_users SET is_admin = false WHERE user_id = $1 AND tenant_id = 1', [c.id]);
       await backups.addRecipient({ recipient: await identityToRecipient(await generateHybridIdentity()), label: 'added since', checked: false, createdBy: adminId });
       await setSetting('onedrive_client_id', 'live-client');
+      await setSetting('s3_connection', 'live-connection');
+      await setSetting('s3_certificate', 'live-certificate');
+      await setSetting('s3_private_key', 'sealed-live-key');
       await setSetting('onedrive_client_secret', 'sealed-live-secret');
       await live("INSERT INTO onedrive_tokens (user_id, access_token, refresh_token, expires_at) VALUES ($1, 'sealed-access', 'sealed-refresh', now() + interval '1 hour')", [adminId]);
       await setSetting('backup_enabled', 'true');
@@ -509,7 +513,7 @@ describe.skipIf(!runnable)(`backup and restore round trip (pg_dump ${tools}, ser
         sameDeployment: true,
         taken: { passwords: 1, passkeysRemoved: 1, passkeyCounters: 1, deploymentRoles: 1, loginThrottles: 1, deliveries: 1 },
         lockedDeletedSince: 1,
-        kept: { backupKeys: true, oneDriveRegistration: true, oneDriveConnections: 1, backupRuns: true, automaticBackupsKeptOn: true },
+        kept: { backupKeys: true, oneDriveRegistration: true, oneDriveConnections: 1, s3Connection: true, backupRuns: true, automaticBackupsKeptOn: true },
       });
       expect(restored.carryOver?.taken.locks).toBeGreaterThanOrEqual(1);
       expect(restored.carryOver?.ended).toMatchObject({ challenges: 1, invitations: 1, notifications: 1 });
@@ -541,6 +545,11 @@ describe.skipIf(!runnable)(`backup and restore round trip (pg_dump ${tools}, ser
       // Kept.
       expect((await live('SELECT label FROM backup_recipients ORDER BY label')).map((r) => r.label)).toEqual(['added since', 'test key']);
       expect(await one("SELECT setting_value FROM system_settings WHERE setting_key = 'onedrive_client_id'")).toEqual({ setting_value: 'live-client' });
+      expect(await live("SELECT setting_key, setting_value FROM system_settings WHERE setting_key LIKE 's3%' AND setting_value <> '' ORDER BY setting_key")).toEqual([
+        { setting_key: 's3_certificate', setting_value: 'live-certificate' },
+        { setting_key: 's3_connection', setting_value: 'live-connection' },
+        { setting_key: 's3_private_key', setting_value: 'sealed-live-key' },
+      ]);
       expect(await live('SELECT user_id, access_token FROM onedrive_tokens')).toEqual([{ user_id: adminId, access_token: 'sealed-access' }]);
       expect(await one("SELECT setting_value FROM system_settings WHERE setting_key = 'backup_enabled'")).toEqual({ setting_value: 'true' });
       expect((await live('SELECT file_name, outcome FROM backup_runs')).map((r) => r.file_name)).toContain(backup.fileName);

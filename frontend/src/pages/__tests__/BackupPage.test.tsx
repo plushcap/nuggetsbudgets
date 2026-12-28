@@ -356,7 +356,7 @@ describe('BackupPage', () => {
 
     const inS3 = {
       certificate: { expiresAt: '2031-12-27T00:00:00.000Z' },
-      connection: { bucket: 'backups-test', folder: 'nuggets/', trustAnchorArn: 'a', profileArn: 'b', roleArn: 'c' },
+      connection: { bucket: 'backups-test', folder: 'nuggets/' },
     };
 
     it('says which backups S3 has, and that new ones are copied', async () => {

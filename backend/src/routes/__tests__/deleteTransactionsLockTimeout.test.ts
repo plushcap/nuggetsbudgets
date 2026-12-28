@@ -16,6 +16,7 @@ import pool from '../../db.js';
 import { createDataManagementRoutes } from '../data-management.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { BackupService } from '../../services/BackupService.js';
+import { S3BackupService } from '../../services/backup/s3Backup.js';
 
 /**
  * Delete Transactions when a lock it needs is held past the pool's lock_timeout.
@@ -33,7 +34,7 @@ describe('delete-transactions when a lock wait times out', () => {
     app = express();
     app.use(express.json());
     app.use(tenant.context());
-    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool) }));
+    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool), s3BackupService: new S3BackupService(new BackupService(pool)) }));
     accountId = (
       await tenant.pool.query<{ id: number }>(
         `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Lock timeout checking', 'checking', 'cash', 'Asset') RETURNING id`

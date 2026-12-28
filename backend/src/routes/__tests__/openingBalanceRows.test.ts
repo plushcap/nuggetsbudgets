@@ -6,6 +6,7 @@ import { createDataManagementRoutes } from '../data-management.js';
 import { createBudgetPeriodRoutes } from '../budget-periods.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { BackupService } from '../../services/BackupService.js';
+import { S3BackupService } from '../../services/backup/s3Backup.js';
 
 
 /**
@@ -40,7 +41,7 @@ describe('Opening balance transactions', () => {
     app = express();
     app.use(express.json());
     app.use(tenant.context());
-    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(globalPool) }));
+    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(globalPool), s3BackupService: new S3BackupService(new BackupService(globalPool)) }));
     app.use('/api/budget-periods', createBudgetPeriodRoutes());
   });
 

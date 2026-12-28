@@ -91,16 +91,18 @@ const BackupHealthBand: React.FC<BackupHealthBandProps> = ({ newestFileCreated }
   const cloud = ((): Figure => {
     const oneDrive = oneDriveQuery.data;
     const s3 = s3Query.data;
-    const oneDriveOn = Boolean(oneDrive?.configured && oneDrive.connected);
-    const s3On = Boolean(s3?.connection);
     if ((!oneDrive && oneDriveQuery.isLoading) || (!s3 && s3Query.isLoading)) return UNKNOWN;
-    const places = [oneDriveOn ? 'OneDrive' : null, s3On ? 'S3' : null].filter((place) => place !== null);
+    const places = [
+      ...(oneDrive?.configured && oneDrive.connected ? [{ name: 'OneDrive', automatic: oneDrive.autoSyncEnabled ?? false, failed: false }] : []),
+      ...(s3?.connection ? [{ name: 'S3', automatic: s3.autoCopy, failed: Boolean(s3.lastCopy?.problem) }] : []),
+    ];
     if (places.length > 0) {
-      const value = places.join(' · ');
-      if (s3?.lastCopy?.problem) return { value, tone: 'amber', note: 'The last copy to S3 failed', noteTone: 'red' };
-      const automatic = [oneDriveOn && oneDrive?.configured && oneDrive.autoSyncEnabled, s3On && s3?.autoCopy].filter(Boolean).length;
-      if (automatic === places.length) return { value, tone: 'green', note: 'New backups are copied automatically' };
-      return { value, tone: 'green', note: automatic === 0 ? 'Automatic copies are off' : 'Automatic copies are off for one' };
+      const value = places.map((place) => place.name).join(' · ');
+      const failed = places.find((place) => place.failed);
+      if (failed) return { value, tone: 'amber', note: `The last copy to ${failed.name} failed`, noteTone: 'red' };
+      const byHand = places.filter((place) => !place.automatic).map((place) => place.name);
+      if (byHand.length === 0) return { value, tone: 'green', note: 'New backups are copied automatically' };
+      return { value, tone: 'green', note: byHand.length === places.length ? 'Automatic copies are off' : `Automatic copies to ${byHand.join(' and ')} are off` };
     }
     if (!oneDrive || !s3) return { value: 'Unknown', note: `${oneDrive ? 'S3' : 'OneDrive'}’s status didn’t load` };
     if (oneDrive.configured) return { value: 'Not connected', tone: 'amber', note: 'OneDrive is set up, not connected' };

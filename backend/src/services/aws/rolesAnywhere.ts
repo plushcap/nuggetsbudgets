@@ -1,6 +1,4 @@
-import 'reflect-metadata'; // @peculiar/x509's dependency injection needs it, loaded first.
 import { X509Certificate, createHash, createPrivateKey, randomBytes, sign, webcrypto } from 'crypto';
-import * as x509 from '@peculiar/x509';
 import { z } from 'zod';
 
 /**
@@ -37,9 +35,10 @@ export interface NewClientIdentity extends ClientIdentity {
   authority: string;
 }
 
-function pem(label: string, der: ArrayBuffer): string {
-  const lines = Buffer.from(der).toString('base64').match(/.{1,64}/g) ?? [];
-  return `-----BEGIN ${label}-----\n${lines.join('\n')}\n-----END ${label}-----\n`;
+/** The certificate maker, loaded when one is made: that is once in years, so not at every start. */
+async function loadX509() {
+  await import('reflect-metadata'); // Its dependency injection needs it, loaded first.
+  return import('@peculiar/x509');
 }
 
 /**
@@ -48,6 +47,7 @@ function pem(label: string, der: ArrayBuffer): string {
  * this one certificate.
  */
 export async function createClientIdentity(commonName: string): Promise<NewClientIdentity> {
+  const x509 = await loadX509();
   const [authorityKeys, keys] = await Promise.all([
     webcrypto.subtle.generateKey(EC_KEY, true, ['sign', 'verify']),
     webcrypto.subtle.generateKey(EC_KEY, true, ['sign', 'verify']),
@@ -97,9 +97,9 @@ export async function createClientIdentity(commonName: string): Promise<NewClien
     webcrypto as Crypto
   );
   return {
-    authority: pem('CERTIFICATE', authority.rawData),
-    certificate: pem('CERTIFICATE', certificate.rawData),
-    privateKey: pem('PRIVATE KEY', await webcrypto.subtle.exportKey('pkcs8', keys.privateKey)),
+    authority: authority.toString('pem'),
+    certificate: certificate.toString('pem'),
+    privateKey: x509.PemConverter.encode(await webcrypto.subtle.exportKey('pkcs8', keys.privateKey), x509.PemConverter.PrivateKeyTag),
   };
 }
 

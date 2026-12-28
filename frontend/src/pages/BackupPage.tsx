@@ -103,7 +103,7 @@ const BackupPage: React.FC = () => {
   }, [oneDriveAnswered, tab, setTab]);
 
   // What S3 has. The list has no error of its own for it: the Cloud tab says how the last copy went.
-  const s3Files = useS3FilesQuery({ meta: { suppressErrorToast: true } }).data;
+  const s3Files = useS3FilesQuery({ enabled: tab === 'backups', meta: { suppressErrorToast: true } }).data;
   const inS3 = useMemo(() => new Set(s3Files), [s3Files]);
 
   // OneDrive state

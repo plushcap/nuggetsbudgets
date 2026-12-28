@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Box, Button, Code, Flex, Link, Text, TextField } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
-import { s3ConfigRequestSchema, type S3ConfigRequest, type S3LastCopy } from '@nuggets/shared';
+import { plural, s3ConfigRequestSchema, type S3ConfigRequest, type S3LastCopy } from '@nuggets/shared';
 import {
   createS3Certificate,
   disconnectS3,
@@ -54,7 +54,7 @@ const Outside: React.FC<{ href: string; children: React.ReactNode }> = ({ href, 
   </Link>
 );
 
-const backupsText = (count: number) => `${count} ${count === 1 ? 'backup' : 'backups'}`;
+const backupsText = (count: number) => plural(count, 'backup', 'backups');
 
 /** How the last copy went, in a few words. */
 function lastCopyText(lastCopy: S3LastCopy | null): string {

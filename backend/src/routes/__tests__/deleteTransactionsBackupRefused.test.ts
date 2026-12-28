@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest
 import request from 'supertest';
 import express, { type Express } from 'express';
 import pool from '../../db.js';
+import { S3BackupService } from '../../services/backup/s3Backup.js';
 import { createDataManagementRoutes } from '../data-management.js';
 import { BackupInProgressError, BackupService } from '../../services/BackupService.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
@@ -29,18 +30,21 @@ describe('delete-transactions when its backup cannot start', () => {
       (req as TenantRequest).isDeploymentAdmin = true;
       next();
     });
-    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool) }));
+    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool), s3BackupService: new S3BackupService(new BackupService(pool)) }));
     accountId = (
       await tenant.pool.query(
         `INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Refused backup', 'checking', 'cash', 'Asset') RETURNING id`
       )
     ).rows[0].id;
-    await tenant.pool.query(
+    await addTransaction();
+  });
+
+  const addTransaction = () =>
+    tenant.pool.query(
       `INSERT INTO transactions (account_id, amount, transaction_date, type, description, status)
        VALUES ($1, -12.50, '2020-03-15', 'expense', 'Kept', 'cleared')`,
       [accountId]
     );
-  });
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -66,6 +70,16 @@ describe('delete-transactions when its backup cannot start', () => {
     expect(res.status).toBe(409);
     expect(res.body).toMatchObject({ code: 'BACKUP_IN_PROGRESS', error: 'A backup is already in progress. Deletion has been blocked for safety.' });
     expect(await remaining()).toBe(1);
+  });
+
+  it('copies the backup it made to S3', async () => {
+    vi.spyOn(BackupService.prototype, 'createBackup').mockResolvedValueOnce({ fileName: 'before.tar.age', filePath: '/none/before.tar.age', fileSize: 1, sha256: null, recipients: [] });
+    const copied = vi.spyOn(S3BackupService.prototype, 'copyNewBackup').mockResolvedValue();
+    const res = await request(app).post('/api/data-management/delete-transactions').send(await previewed());
+    expect(res.status).toBe(200);
+    expect(copied).toHaveBeenCalledTimes(1);
+    expect(await remaining()).toBe(0);
+    await addTransaction();
   });
 
   // Last: a shutdown refuses backups for good in this process.
