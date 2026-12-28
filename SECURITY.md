@@ -41,9 +41,9 @@ and compose files in this repository, and the database migrations. Of particular
   row-level security);
 - ways around authentication, CSRF protection or the role checks;
 - ways to read the secrets Nuggets stores (encrypted bank and OneDrive credentials, the
-  backup key).
+  private key of the certificate it signs in to AWS with, the backup key).
 
 Out of scope: deployments that run Nuggets in a way it refuses or warns against (for
 example, without HTTPS, or serving as a database role that bypasses row-level security), denial of service
-by exhausting the host's resources, and findings in third-party services such as SimpleFin
-or Microsoft OneDrive.
+by exhausting the host's resources, and findings in third-party services such as SimpleFin,
+Microsoft OneDrive or AWS.

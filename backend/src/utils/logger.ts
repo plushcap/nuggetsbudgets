@@ -45,6 +45,8 @@ const SECRET_KEYS = [
   'secret', 'clientSecret', 'client_secret', 'smtpPassword', 'apiKey', 'api_key',
   // A backup's file key (it opens that backup), the old backup key, and age private keys.
   'fileKey', 'encryptionKey', 'identity', 'identities',
+  // The S3 certificate's private key, and the role credentials it gets from AWS.
+  'privateKey', 'secretAccessKey', 'sessionToken',
   'authorization', 'cookie',
 ];
 /** Headers that carry a credential, in any `headers` object (a request's, a response's, an HTTP client's). */

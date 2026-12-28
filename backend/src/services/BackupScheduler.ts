@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely';
 import type { DB } from '../db/schema.generated.js';
 import { BackupService, BackupInProgressError, ShuttingDownError } from './BackupService.js';
 import { OneDriveService } from './OneDriveService.js';
+import type { S3BackupService } from './backup/s3Backup.js';
 import { lastScheduledRun } from './backup/backupRuns.js';
 import { createLogger } from '../utils/logger.js';
 import { globalDb, runDetached } from '../db/withTenant.js';
@@ -102,6 +103,7 @@ export class BackupScheduler implements Scheduler {
   private db: Kysely<DB>;
   private backupService: BackupService;
   private oneDriveService: OneDriveService;
+  private s3BackupService: Pick<S3BackupService, 'copyNewBackup'>;
   private timer: NodeJS.Timeout | null = null;
   private nextRunAt: Date | null = null;
   private isShuttingDown: boolean = false;
@@ -124,10 +126,16 @@ export class BackupScheduler implements Scheduler {
    * @param options.db where it reads its settings (system_settings, control plane): globalDb,
    *   or a test's stand-in. It needs no connection of its own: BackupService holds the backup lock.
    */
-  constructor(backupService: BackupService, oneDriveService: OneDriveService, options: { db?: Kysely<DB> | undefined } = {}) {
+  constructor(
+    backupService: BackupService,
+    oneDriveService: OneDriveService,
+    s3BackupService: Pick<S3BackupService, 'copyNewBackup'>,
+    options: { db?: Kysely<DB> | undefined } = {}
+  ) {
     this.db = options.db ?? globalDb;
     this.backupService = backupService;
     this.oneDriveService = oneDriveService;
+    this.s3BackupService = s3BackupService;
   }
 
   async startScheduler(): Promise<void> {
@@ -493,6 +501,9 @@ export class BackupScheduler implements Scheduler {
     } catch (error) {
       logger.warn({ err: error }, 'OneDrive auto-upload check failed during scheduled backup');
     }
+
+    // Not waited for: the first copy sends every backup, which can take hours (never rejects).
+    void this.s3BackupService.copyNewBackup();
   }
 
   private async cleanupOldBackups(settings: BackupSettings): Promise<void> {

@@ -6,6 +6,7 @@ vi.hoisted(() => {
 
 import request from 'supertest';
 import express from 'express';
+import type { S3BackupService } from '../services/backup/s3Backup.js';
 import { createDataManagementRoutes } from '../routes/data-management.js';
 import { answerError } from '../utils/apiError.js';
 import type { BackupService } from '../services/BackupService.js';
@@ -26,7 +27,7 @@ describe('delete-transactions: a deployment-admin check that fails', () => {
       Object.defineProperty(req, 'isDeploymentAdmin', { get: () => { throw failure; } });
       next();
     });
-    app.use('/api/data-management', createDataManagementRoutes({ backupService: {} as BackupService }));
+    app.use('/api/data-management', createDataManagementRoutes({ backupService: {} as BackupService, s3BackupService: {} as S3BackupService }));
     const handled: unknown[] = [];
     app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
       handled.push(err);

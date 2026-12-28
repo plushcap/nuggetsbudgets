@@ -39,7 +39,7 @@ const carryOver = (overrides: Partial<RestoreCarryOver> = {}): RestoreCarryOver 
   ended: { sessions: 3, challenges: 0, tokens: 1, invitations: 0, notifications: 2 },
   taken: { locks: 1, passwords: 0, passkeysRemoved: 0, passkeyCounters: 0, deploymentRoles: 0, loginThrottles: 0, deliveries: 0 },
   lockedDeletedSince: 1,
-  kept: { backupKeys: true, oneDriveRegistration: false, oneDriveConnections: 1, backupRuns: true, automaticBackupsKeptOn: false },
+  kept: { backupKeys: true, oneDriveRegistration: false, oneDriveConnections: 1, s3Connection: false, backupRuns: true, automaticBackupsKeptOn: false },
   removedSince: [],
   ...overrides,
 });

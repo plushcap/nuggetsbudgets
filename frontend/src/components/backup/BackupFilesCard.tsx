@@ -32,6 +32,10 @@ interface BackupFilesCardProps {
   oneDrive: { configured: boolean; connected: boolean } | null;
   /** OneDrive is being asked which of these files it has. */
   oneDriveChecking: boolean;
+  /** The size in bytes of each file S3 has a copy of, once it has answered. */
+  s3Sizes: ReadonlyMap<string, number> | undefined;
+  /** S3 is connected, but couldn't be asked what it has. */
+  s3Unchecked: boolean;
   /** The files being uploaded to OneDrive now. */
   uploading: ReadonlySet<string>;
   /** A verify or a restore is running: neither can start. */
@@ -45,7 +49,7 @@ interface BackupFilesCardProps {
 
 /**
  * The backup files on this server, newest first, five at a time: when each was made, its size,
- * what made it, whether it has been verified, and whether OneDrive has a copy. A row verifies
+ * what made it, whether it has been verified, and whether OneDrive or S3 has a copy. A row verifies
  * or downloads its file from its buttons; uploading it to OneDrive, restoring it and deleting it
  * are in its menu, the two that replace or remove data in red.
  */
@@ -57,6 +61,8 @@ const BackupFilesCard: React.FC<BackupFilesCardProps> = ({
   runByFile,
   oneDrive,
   oneDriveChecking,
+  s3Sizes,
+  s3Unchecked,
   uploading,
   busy,
   onVerify,
@@ -112,7 +118,27 @@ const BackupFilesCard: React.FC<BackupFilesCardProps> = ({
     );
   };
 
-  /** The file's last verify, and its OneDrive copy. */
+  /** Whether S3 has the whole file, by its name and size there: nothing until S3 answers. */
+  const s3StatusOf = (backup: ListedBackup) => {
+    const size = s3Sizes?.get(backup.fileName);
+    const [tone, text] =
+      s3Sizes === undefined
+        ? (['amber', s3Unchecked ? 'S3 couldn’t be checked' : null] as const)
+        : size === undefined
+          ? (['gray', 'Not in S3 yet'] as const)
+          : size === backup.size
+            ? (['green', 'Copied to S3'] as const)
+            : (['red', 'The copy in S3 is a different size'] as const);
+    return (
+      text && (
+        <StatusDot tone={tone} variant="plain">
+          {text}
+        </StatusDot>
+      )
+    );
+  };
+
+  /** The file's last verify, and its cloud copies. */
   const statusOf = (backup: ListedBackup) => (
     <Flex direction="column" gap="1" align="start">
       <VerifiedStatus run={runByFile.get(backup.fileName)} />
@@ -135,6 +161,7 @@ const BackupFilesCard: React.FC<BackupFilesCardProps> = ({
           Synced to OneDrive
         </StatusDot>
       ) : null}
+      {s3StatusOf(backup)}
     </Flex>
   );
 

@@ -21,6 +21,28 @@ export const noBackupKey = (): BackupError => new BackupError(404, 'NOT_FOUND', 
 export const oneDriveNotConfigured = (): BackupError =>
   new BackupError(503, 'ONEDRIVE_NOT_CONFIGURED', 'OneDrive integration not configured');
 
+/** Something about S3 copies asked for before this server is connected to a bucket. */
+export const s3NotConnected = (): BackupError => new BackupError(409, 'S3_NOT_CONNECTED', "Backups aren't connected to an S3 bucket yet.");
+
+/** The template or a connection asked for before this server has a certificate for AWS. */
+export const s3NoCertificate = (): BackupError =>
+  new BackupError(409, 'S3_NO_CERTIFICATE', 'This server has no certificate for AWS yet: download the template first.');
+
+/** The certificate's private key doesn't open with this server's data encryption key (it was sealed with another). */
+export const s3KeyUnreadable = (): BackupError =>
+  new BackupError(409, 'S3_KEY_UNREADABLE', "This server can't open its AWS certificate's private key: make a new certificate, and update the stack with its template.");
+
+/** The certificate's five years are over: AWS lets it in no more. */
+export const s3CertificateEnded = (): BackupError =>
+  new BackupError(409, 'S3_CERTIFICATE_ENDED', "This server's certificate for AWS has ended: make a new one, and update the stack with its template.");
+
+/** The certificate was replaced, or S3 disconnected, while a connection was being checked. */
+export const s3Changed = (): BackupError =>
+  new BackupError(409, 'S3_CHANGED', "This server's certificate for AWS was changed meanwhile, so nothing was saved. Reload the page and try again.");
+
+/** AWS didn't let this server in, or couldn't be reached; the message is written for people, never AWS's own text. */
+export const s3Refused = (message: string): BackupError => new BackupError(422, 'S3_REFUSED', message);
+
 /** A public key the server can't encrypt backups to: the message never repeats the key. */
 export const invalidBackupKey = (message: string): BackupError => new BackupError(400, 'INVALID_BACKUP_KEY', message);
 

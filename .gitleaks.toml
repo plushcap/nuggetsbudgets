@@ -23,6 +23,13 @@ regexes = ['''^\s*\('\d{14}', '[^']*', '[0-9a-f]{64}'\)[,;]?\s*$''']
 description = "Encoding names in the docs"
 stopwords = ["aes128gcm"]
 
+# The name of the system_settings row that holds the sealed key for AWS. The generic rule takes
+# the name for a key where it follows "key" or "secret". Only the whole name is allowed.
+[[allowlists]]
+description = "The name of a setting"
+regexTarget = "secret"
+regexes = ['''^s3_private_key$''']
+
 # The default rules don't read a password in a connection URL (postgresql://user:pass@host),
 # or in a basic-auth one (https://user:pass@host: a SimpleFin access URL is one). The password
 # runs to the URL's last @ before its host, as connection-string parsers read it, and has no

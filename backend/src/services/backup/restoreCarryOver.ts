@@ -4,6 +4,7 @@ import type { RestoreCarryOver } from '@nuggets/shared';
 import type { DB } from '../../db/schema.generated.js';
 import { ControlPlaneError } from '../controlPlaneErrors.js';
 import { readSystemSettings, writeSystemSetting } from '../systemSettings.js';
+import { S3_SETTINGS } from './s3Settings.js';
 
 /**
  * What a restore takes from the running server, and ends, before the restored data is
@@ -26,8 +27,8 @@ import { readSystemSettings, writeSystemSetting } from '../systemSettings.js';
  *   applyUserAccountFlags, in data not yet served.
  * - **Kept from the running server, on any server:** its backup keys (when it has any), its
  *   OneDrive app registration (when set) and connections (by person: on this deployment
- *   always, on another server when it has some), and its record of backups (when it has any);
- *   automatic backups stay on when they are on here.
+ *   always, on another server when it has some), its S3 connection (the same way), and its record
+ *   of backups (when it has any); automatic backups stay on when they are on here.
  * - **Reported, not changed:** organization and tenant memberships, and admin flags, the
  *   running server removed since: the organization's own data, for an admin to remove again.
  * - **Then refused** when no one could manage the deployment afterwards: a web restore unless
@@ -63,6 +64,8 @@ export type CarryOverReport = RestoreCarryOver;
 
 /** The OneDrive app registration: taken from the running server, all three, when it has a client id. */
 const ONEDRIVE_REGISTRATION = ['onedrive_client_id', 'onedrive_client_secret', 'onedrive_redirect_uri'] as const;
+/** The S3 connection, with this server's certificate for it: taken from the running server together. */
+const S3_CONNECTION = Object.values(S3_SETTINGS);
 /** What a queued notification the restore stopped says. */
 const NOT_SENT = 'Not sent: the data was restored from a backup';
 
@@ -91,6 +94,8 @@ export interface RunningState {
   backupRecipients: Array<Record<string, unknown>>;
   oneDriveRegistration: Record<string, string | null> | null;
   oneDriveTokens: Array<Record<string, unknown>>;
+  /** The S3 settings, when it has a certificate for S3. */
+  s3Connection: Record<string, string | null> | null;
   backupRuns: Array<Record<string, unknown>>;
   automaticBackupsOn: boolean;
 }
@@ -130,11 +135,12 @@ export async function readRunningState(client: ClientBase, options: Pick<CarryOv
         'SELECT uuid, is_locked, login_disabled, password_hash, password_changed_at, must_change_password FROM users'
       )
     ).map((u) => ({ ...u, password_changed_at: iso(u.password_changed_at) }));
-    const settings: Partial<Record<string, string | null>> = await readSystemSettings([...ONEDRIVE_REGISTRATION, 'backup_enabled'], onClient(client));
+    const settings: Partial<Record<string, string | null>> = await readSystemSettings([...ONEDRIVE_REGISTRATION, ...S3_CONNECTION, 'backup_enabled'], onClient(client));
     const setting = (key: string) => settings[key] ?? null;
     const registration = setting('onedrive_client_id')?.trim()
       ? Object.fromEntries(ONEDRIVE_REGISTRATION.map((key) => [key, setting(key)]))
       : null;
+    const s3Connection = setting(S3_SETTINGS.certificate) ? Object.fromEntries(S3_CONNECTION.map((key) => [key, setting(key)])) : null;
     const state: RunningState = {
       deploymentUuid: deployment[0]?.uuid ?? null,
       restorerUuid: restorer[0]?.uuid ?? null,
@@ -174,6 +180,7 @@ export async function readRunningState(client: ClientBase, options: Pick<CarryOv
                 t.auto_sync_enabled, t.created_at, t.updated_at
            FROM onedrive_tokens t JOIN users u ON u.id = t.user_id`
       ),
+      s3Connection,
       backupRuns: !(await has('backup_runs'))
         ? []
         : await rows(
@@ -230,7 +237,7 @@ async function carryOver(client: ClientBase, running: RunningState | null, backu
     },
     taken: { locks: 0, passwords: 0, passkeysRemoved: 0, passkeyCounters: 0, deploymentRoles: 0, loginThrottles: 0, deliveries: 0 },
     lockedDeletedSince: 0,
-    kept: { backupKeys: false, oneDriveRegistration: false, oneDriveConnections: 0, backupRuns: false, automaticBackupsKeptOn: false },
+    kept: { backupKeys: false, oneDriveRegistration: false, oneDriveConnections: 0, s3Connection: false, backupRuns: false, automaticBackupsKeptOn: false },
     removedSince: [],
   };
   if (!running) return report;
@@ -342,6 +349,14 @@ async function carryOver(client: ClientBase, running: RunningState | null, backu
        JOIN users u ON u.uuid = l.user_uuid`,
       [json(running.oneDriveTokens)]
     );
+  }
+  // Its S3 connection, by the same rule: this server's when it has one, else the backup's only on
+  // another server whose key opens it (one disconnected since the backup stays disconnected).
+  if (running.s3Connection || report.sameDeployment || !backupSignedHere) {
+    for (const key of S3_CONNECTION) {
+      await writeSystemSetting(key, running.s3Connection?.[key] ?? '', { category: 'backup' }, settings);
+    }
+    report.kept.s3Connection = Boolean(running.s3Connection?.[S3_SETTINGS.connection]);
   }
   if (running.backupRuns.length > 0) {
     await client.query('DELETE FROM backup_runs');

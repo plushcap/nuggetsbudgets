@@ -22,6 +22,9 @@ import {
   oneDriveConfigResponseSchema,
   oneDriveStatusResponseSchema,
   restoreStatusResponseSchema,
+  s3FilesResponseSchema,
+  s3StatusResponseSchema,
+  s3TemplateResponseSchema,
   settingsActionResponseSchema,
   verifyStatusResponseSchema,
   type BackupCreateStatus,
@@ -36,6 +39,10 @@ import {
   type OneDriveConfig,
   type OneDriveStatus,
   type RestoreStatus,
+  type S3ConfigRequest,
+  type S3File,
+  type S3Status,
+  type S3Template,
   type SettingsActionResponse,
   type VerifyStatus,
 } from '@nuggets/shared';
@@ -273,3 +280,39 @@ export const disconnectOneDrive = async (): Promise<SettingsActionResponse> =>
  */
 export const testOneDriveConnection = async (): Promise<SettingsActionResponse> =>
   parseAnswer(settingsActionResponseSchema, await apiPost<unknown>('/onedrive/test-upload'), 'OneDrive');
+
+// ============================================================================
+// S3 BACKUP COPIES
+// ============================================================================
+
+/** This server's certificate for AWS, the bucket backups are copied to, and the last copy. */
+export const getS3Status = async (): Promise<S3Status> =>
+  parseAnswer(s3StatusResponseSchema, await apiGet<unknown>('/s3/status'), 'S3 status');
+
+/** The backups in the bucket, with their sizes there. */
+export const getS3Files = async (): Promise<S3File[]> =>
+  parseAnswer(s3FilesResponseSchema, await apiGet<unknown>('/s3/files'), 'backups in S3').files;
+
+/** Make this server a certificate for AWS, if it has none or to replace it: AWS trusts a new one once the stack has its template. */
+export const createS3Certificate = async (replace: boolean): Promise<SettingsActionResponse> =>
+  parseAnswer(settingsActionResponseSchema, await apiPost<unknown>('/s3/certificate', { replace }), 'S3');
+
+/** The CloudFormation template that sets AWS up for this server's certificate. */
+export const getS3Template = async (): Promise<S3Template> =>
+  parseAnswer(s3TemplateResponseSchema, await apiGet<unknown>('/s3/template'), 'S3 template');
+
+/** Connect to the bucket: saved only once AWS lets this server in, and the backups there are then start copying. */
+export const saveS3Config = async (config: S3ConfigRequest): Promise<SettingsActionResponse> =>
+  parseAnswer(settingsActionResponseSchema, await apiPut<unknown>('/s3/config', config), 'S3');
+
+/** Whether each new backup is copied to S3. */
+export const updateS3Settings = async (autoCopy: boolean): Promise<SettingsActionResponse> =>
+  parseAnswer(settingsActionResponseSchema, await apiPost<unknown>('/s3/settings', { autoCopy }), 'S3');
+
+/** Start copying the backups the bucket doesn't have; the status says how it went. */
+export const startS3Copy = async (): Promise<SettingsActionResponse> =>
+  parseAnswer(settingsActionResponseSchema, await apiPost<unknown>('/s3/copy'), 'S3');
+
+/** Forget the bucket and this server's certificate. The copies in the bucket stay. */
+export const disconnectS3 = async (): Promise<SettingsActionResponse> =>
+  parseAnswer(settingsActionResponseSchema, await apiDelete<unknown>('/s3/config'), 'S3');

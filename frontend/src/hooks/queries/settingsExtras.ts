@@ -2,7 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   getBackupSettings, getBackupSchedulerStatus, getBackupKeys, getBackupRuns, getRestoreStatus,
   getDeploymentSettings, updateDeploymentSettings,
-  getOneDriveStatus,
+  getOneDriveStatus, getS3Files, getS3Status,
   getUserPasskeys, getAdminUserPasskeys, getSimpleFinAccounts, getSimpleFinAccountTransactions,
   getNotificationStatus, getNotificationSettings, getNotificationHistory,
   updateNotificationSettings, notificationSchedulerAction,
@@ -159,6 +159,28 @@ export function useUpdateDeploymentSettingsMutation() {
 export const oneDriveStatusQueryKey = ['onedrive', 'status'] as const;
 export function useOneDriveStatusQuery(options?: QueryOverrides) {
   return useQuery({ queryKey: oneDriveStatusQueryKey, queryFn: getOneDriveStatus, ...options });
+}
+
+// ---------------------------------------------------------------------- s3
+/** S3's status: this server's certificate, the bucket, and the last copy. Read again every few seconds while backups are being copied. */
+export const s3StatusQueryKey = ['s3', 'status'] as const;
+export function useS3StatusQuery(options?: QueryOverrides) {
+  return useQuery({
+    queryKey: s3StatusQueryKey,
+    queryFn: getS3Status,
+    refetchInterval: (query) => (query.state.data?.copying ? 3000 : false),
+    ...options,
+  });
+}
+/** The backups in the bucket and their sizes there, once it is connected; read again after each copy. */
+export function useS3FilesQuery({ enabled = true, ...options }: QueryOverrides = {}) {
+  const { data: status } = useS3StatusQuery(options);
+  return useQuery({
+    queryKey: ['s3', 'files', status?.connection?.bucket, status?.lastCopy?.finishedAt],
+    queryFn: getS3Files,
+    ...options,
+    enabled: enabled && Boolean(status?.connection),
+  });
 }
 
 // ---------------------------------------------------------------- passkeys

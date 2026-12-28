@@ -485,6 +485,14 @@ member          DELETE /api/retirement/plans/:uuid/spending/:budgetItemUuid
 member          PUT    /api/retirement/plans/:uuid/spending/:budgetItemUuid
 member          POST   /api/retirement/plans/:uuid/spending/reset
 member          DELETE /api/retirement/scenarios/:uuid
+deploymentAdmin POST   /api/s3/certificate
+deploymentAdmin DELETE /api/s3/config
+deploymentAdmin PUT    /api/s3/config
+deploymentAdmin POST   /api/s3/copy
+deploymentAdmin GET    /api/s3/files
+deploymentAdmin POST   /api/s3/settings
+deploymentAdmin GET    /api/s3/status
+deploymentAdmin GET    /api/s3/template
 member          GET    /api/settings/general
 tenantAdmin     POST   /api/settings/general
 member          GET    /api/settings/timezones

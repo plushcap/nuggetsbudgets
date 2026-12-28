@@ -40,7 +40,7 @@ const SettingsSection: React.FC<SettingsSectionProps> = ({ title, description, d
   }, [id]);
   return (
     <Card asChild className={cx(CARD_PAD, danger && 'after:[box-shadow:0_0_0_1px_var(--red-7)]')}>
-      <section ref={ref} aria-labelledby={titleId} {...(id ? { id, className: 'scroll-mt-4' } : {})}>
+      <section ref={ref} aria-labelledby={titleId} {...(id ? { id, className: 'scroll-mt-20 outline-none' } : {})}>
         <Flex direction="column" gap="4">
           <Flex justify="between" align="start" gap="3">
             <Flex direction="column" gap="1" minWidth="0">

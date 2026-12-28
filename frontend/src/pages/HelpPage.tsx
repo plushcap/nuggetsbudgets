@@ -5,6 +5,7 @@ import { ACTIVITY_GROUPS, ACTIVITY_GROUP_LABELS, ACTIVITY_KINDS, ACTIVITY_KIND_I
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import SettingsSection from '../components/SettingsSection';
+import S3BackupsHelp from '../components/backup/S3BackupsHelp';
 
 /** A field's choices, each with what it means. */
 const Choices: React.FC<{ choices: readonly { label: string; help: string }[] }> = ({ choices }) => (
@@ -35,12 +36,12 @@ const GROUP_HELP = {
 } as const;
 
 /**
- * Help: what the fields on a transaction mean, and each of their choices. The words are the app's
+ * Help: what the fields on a transaction mean, and each of their choices; then how to copy backups to S3. The fields' words are the app's
  * own (@nuggets/shared), the same ones the fields show beside them. It needs no ledger.
  */
 const HelpPage: React.FC = () => (
   <PageContainer>
-    <PageHeader eyebrow="Help" title="What the fields mean" subtitle="The fields that sort a transaction for the investment reports and your taxes, and what each choice does." />
+    <PageHeader eyebrow="Help" title="Guides and what the fields mean" subtitle="How to set up copies of your backups, and the fields that sort a transaction for the investment reports and your taxes." />
     <PageStack>
       <SettingsSection
         id="activity-types"
@@ -85,6 +86,7 @@ const HelpPage: React.FC = () => (
           Nuggets keeps the bank’s amount, so your balance still agrees with the bank. Edit the transaction and choose to count it the other way: only the activity report and the fees use the corrected amount. In the transaction list, the Activity type filter has a choice for signs that look wrong.
         </Text>
       </SettingsSection>
+      <S3BackupsHelp />
     </PageStack>
   </PageContainer>
 );

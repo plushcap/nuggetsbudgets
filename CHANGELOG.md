@@ -121,6 +121,18 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   sending anything. It signs in with an MCP token of access level 2, which it asks for once and
   keeps encrypted for that Windows sign-in. It can also run by itself every 15 minutes; that is off
   until you turn it on. The README in its Script folder has the steps.
+- **Backups can be copied to Amazon S3**, beside OneDrive (Settings → Database Backup → Cloud).
+  The server signs in to AWS as an IAM role with a certificate it makes itself (IAM Roles
+  Anywhere), so no AWS access key is made or stored. You run one CloudFormation template,
+  downloaded from the page, and paste the stack's four outputs; Help has a guide to every step.
+  It makes a private bucket and a
+  role that can add backups and list them, but not read, replace or delete them. Each new backup is
+  then copied, with any the bucket is missing. The backup list says which backups the bucket has
+  whole, by name and size, and the page says how the last copy went, when the
+  certificate ends, and how to shut a stolen server out of AWS. Only encrypted backups are copied.
+  To restore one, download it from the AWS console and choose it on the Restore tab. The S3
+  connection stays with the running server through a restore. A migration lets a deployment setting
+  be longer than 500 characters, for the certificate.
 - **Agent Chat takes the place of Agent Activity.** Your agents and the people in a ledger write
   to each other in conversations with replies and emoji reactions, on one page: the list beside
   the conversation that is open. An agent says what it did or asks what it needs with the
@@ -649,6 +661,8 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Fixed
 
+- A link to a section of another page (Help's tax types, say) opens at that section. It opened at
+  the top of the page.
 - A document attached to several things at once (a transaction and a merchant, budget item or
   goal, say) stays on the others when one of them is deleted. Deleting the transaction, or the
   account whose opening balance or trade it was on, deleted it for all of them. One attached

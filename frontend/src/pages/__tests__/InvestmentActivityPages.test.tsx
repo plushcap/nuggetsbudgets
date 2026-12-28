@@ -215,6 +215,6 @@ describe('HelpPage', () => {
   it('explains every activity type, source and tax type', () => {
     renderWithProviders(<Theme><HelpPage /></Theme>, { route: '/help' });
     for (const kind of ACTIVITY_KINDS) expect(screen.getByText(ACTIVITY_KIND_INFO[kind].help)).toBeInTheDocument();
-    expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['Activity type', 'Source', 'Tax type', 'When the bank has the sign wrong']);
+    expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['Activity type', 'Source', 'Tax type', 'When the bank has the sign wrong', 'Copying backups to Amazon S3']);
   });
 });

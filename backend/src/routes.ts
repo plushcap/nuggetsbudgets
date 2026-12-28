@@ -62,6 +62,7 @@ import { createActivityTypeRoutes } from './routes/activityTypes.js';
 import { createDividendRoutes } from './routes/dividends.js';
 import { createPayYearRoutes } from './routes/payYears.js';
 import { largeJsonParser } from './middleware/largeJsonBody.js';
+import { createS3Routes } from './routes/s3.js';
 import { createOneDriveCallbackRoutes, createOneDriveRoutes } from './routes/onedrive.js';
 import { createNotificationAdminRoutes, createNotificationRoutes } from './routes/notifications.js';
 import { createPushRoutes } from './routes/push.js';
@@ -245,6 +246,7 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   // the admin's browser to the OAuth callback, which is public, so it is mounted first.
   app.use('/api/onedrive', createOneDriveCallbackRoutes(deps));
   app.use('/api/onedrive', authenticateToken, requireDeploymentAdmin, createOneDriveRoutes(deps));
+  app.use('/api/s3', authenticateToken, requireDeploymentAdmin, createS3Routes(deps)); // where backups go, too
   // A ledger's notification rules, each person's choices, and its history.
   app.use('/api/notifications', authenticateToken, resolveTenant, requireTenantMember, ids(createNotificationRoutes(deps)));
   app.use('/api/push', authenticateToken, ids(createPushRoutes(deps))); // a person's own devices; not tenant-scoped

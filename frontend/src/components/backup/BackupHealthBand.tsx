@@ -6,9 +6,11 @@ import {
   useBackupSchedulerStatusQuery,
   useBackupSettingsQuery,
   useOneDriveStatusQuery,
+  useS3StatusQuery,
 } from '../../hooks/queries';
 import StatBand, { Stat, type StatProps } from '../StatBand';
 import { shortInstant } from '../../utils/dateUtils';
+import { certificateState } from './s3Certificate';
 import { SCHEDULE_DEFAULTS } from './BackupScheduleSection';
 
 type Figure = Pick<StatProps, 'value' | 'note' | 'tone' | 'noteTone'>;
@@ -33,7 +35,7 @@ interface BackupHealthBandProps {
 /**
  * The Backups page's summary: when the last backup was made and whether it was verified, the
  * automatic schedule, and the cloud copy. Every figure is one the page's tabs show in full
- * (the record of runs, the scheduler's status, the saved schedule, OneDrive's status); the
+ * (the record of runs, the scheduler's status, the saved schedule, OneDrive's and S3's status); the
  * Schedule and Cloud figures lead to their tabs.
  */
 const BackupHealthBand: React.FC<BackupHealthBandProps> = ({ newestFileCreated }) => {
@@ -42,6 +44,7 @@ const BackupHealthBand: React.FC<BackupHealthBandProps> = ({ newestFileCreated }
   const schedulerQuery = useBackupSchedulerStatusQuery();
   const settingsQuery = useBackupSettingsQuery();
   const oneDriveQuery = useOneDriveStatusQuery();
+  const s3Query = useS3StatusQuery();
 
   const lastBackup = ((): Figure => {
     const runs = runsQuery.data?.runs ?? [];
@@ -87,15 +90,29 @@ const BackupHealthBand: React.FC<BackupHealthBandProps> = ({ newestFileCreated }
   })();
 
   const cloud = ((): Figure => {
-    const status = oneDriveQuery.data;
-    if (!status) return oneDriveQuery.isError ? { value: 'Unknown', note: 'OneDrive’s status didn’t load' } : UNKNOWN;
-    if (!status.configured) return { value: 'Not set up', note: 'Backups stay on this server' };
-    if (!status.connected) return { value: 'Not connected', tone: 'amber', note: 'OneDrive is set up, not connected' };
-    return {
-      value: 'OneDrive',
-      tone: 'green',
-      note: status.autoSyncEnabled ? 'New backups are copied automatically' : 'Automatic copies are off',
-    };
+    const oneDrive = oneDriveQuery.data;
+    const s3 = s3Query.data;
+    if ((!oneDrive && oneDriveQuery.isLoading) || (!s3 && s3Query.isLoading)) return UNKNOWN;
+    const places = [
+      ...(oneDrive?.configured && oneDrive.connected ? [{ name: 'OneDrive', automatic: oneDrive.autoSyncEnabled ?? false, failed: false }] : []),
+      ...(s3?.connection ? [{ name: 'S3', automatic: s3.autoCopy, failed: Boolean(s3.lastCopy?.problem) }] : []),
+    ];
+    const unread = !oneDrive || !s3 ? `${oneDrive ? 'S3' : 'OneDrive'}’s status didn’t load` : null;
+    if (places.length > 0) {
+      const value = places.map((place) => place.name).join(' · ');
+      const failed = places.find((place) => place.failed);
+      if (failed) return { value, tone: 'amber', note: `The last copy to ${failed.name} failed`, noteTone: 'red' };
+      const { ended, endsSoon } = certificateState(s3?.connection ? s3.certificate : null, s3Query.dataUpdatedAt);
+      if (ended) return { value, tone: 'amber', note: 'The certificate for S3 has ended', noteTone: 'red' };
+      if (unread) return { value, note: unread };
+      if (endsSoon) return { value, tone: 'amber', note: 'The certificate for S3 ends soon' };
+      const byHand = places.filter((place) => !place.automatic).map((place) => place.name);
+      if (byHand.length === 0) return { value, tone: 'green', note: 'New backups are copied automatically' };
+      return { value, tone: 'green', note: byHand.length === places.length ? 'Automatic copies are off' : `Automatic copies to ${byHand.join(' and ')} are off` };
+    }
+    if (unread) return { value: 'Unknown', note: unread };
+    if (oneDrive?.configured) return { value: 'Not connected', tone: 'amber', note: 'OneDrive is set up, not connected' };
+    return { value: 'Not set up', note: 'Backups stay on this server' };
   })();
 
   return (

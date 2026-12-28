@@ -9,6 +9,7 @@ import { createApp } from './app.js';
 import { mountRoutes } from './routes.js';
 import { ImportService } from './services/ImportService.js';
 import { BackupService } from './services/BackupService.js';
+import { S3BackupService } from './services/backup/s3Backup.js';
 import { OneDriveService } from './services/OneDriveService.js';
 import { ApplicationLifecycleService, shutdownSettings } from './services/ApplicationLifecycleService.js';
 import { assertServingRoleEnforcesRls, RlsBypassRoleError } from './db/servingRole.js';
@@ -109,14 +110,15 @@ try {
 const importService = new ImportService(pool);
 const backupService = new BackupService(pool);
 const oneDriveService = new OneDriveService();
-const lifecycleService = new ApplicationLifecycleService(pool, importService, backupService, { oneDriveService });
+const s3BackupService = new S3BackupService(backupService);
+const lifecycleService = new ApplicationLifecycleService(pool, importService, backupService, { oneDriveService, s3BackupService });
 
-logger.info('Application services initialized: ImportService, BackupService, OneDriveService, LifecycleService');
+logger.info('Application services initialized: ImportService, BackupService, OneDriveService, S3BackupService, LifecycleService');
 
 // Build the app: middleware stack (createApp), then routes (mountRoutes). The routes use
-// the schedulers' import, backup and OneDrive services; mountRoutes builds the rest.
+// the schedulers' import, backup, OneDrive and S3 services; mountRoutes builds the rest.
 const app = createApp();
-mountRoutes(app, { lifecycleService, importService, backupService, oneDriveService });
+mountRoutes(app, { lifecycleService, importService, backupService, oneDriveService, s3BackupService });
 
 // Start server. /api/health answers from now on; /api/ready once the services below
 // have started.

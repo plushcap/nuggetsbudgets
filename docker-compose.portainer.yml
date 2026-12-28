@@ -318,8 +318,8 @@ services:
       # ---- Integrations ----
       SIMPLEFIN_ALLOWED_HOSTS: ${SIMPLEFIN_ALLOWED_HOSTS:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}  # default: the origin of an https CLIENT_URL
-      # OneDrive (Settings → Database Backup), SMTP and SimpleFin are set up in the app, which also
-      # makes its own Web Push keys, and all are stored encrypted. Never put a secret here.
+      # OneDrive and S3 (Settings → Database Backup), SMTP and SimpleFin are set up in the app, which
+      # also makes its own Web Push keys, and all are stored encrypted. Never put a secret here.
       # ---- Data retention (days) ----
       RETENTION_SESSION_DAYS: ${RETENTION_SESSION_DAYS:-30}
       RETENTION_NOTIFICATION_DAYS: ${RETENTION_NOTIFICATION_DAYS:-90}
@@ -558,7 +558,7 @@ networks:
     name: admin
   # App ↔ database. Internal: no route off the host, so Postgres, on this network alone,
   # can neither reach out nor be reached from outside. The backend's outbound calls
-  # (SimpleFin, security prices, SMTP, Web Push, OneDrive) leave through `frontend`.
+  # (SimpleFin, security prices, SMTP, Web Push, OneDrive, AWS) leave through `frontend`.
   nuggets:
     name: nuggets
     internal: true

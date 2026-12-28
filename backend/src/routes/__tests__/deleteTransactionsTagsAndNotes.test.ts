@@ -10,6 +10,7 @@ import { createTagRulesRoutes } from '../tagRules.js';
 import { createConversationRoutes } from '../conversations.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { BackupService } from '../../services/BackupService.js';
+import { S3BackupService } from '../../services/backup/s3Backup.js';
 
 /**
  * Delete Transactions against a tag or a note written on one of its transactions at the
@@ -41,7 +42,7 @@ describe('delete-transactions against tags and notes written at the same time', 
     app = express();
     app.use(express.json());
     app.use(tenant.context());
-    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool) }));
+    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool), s3BackupService: new S3BackupService(new BackupService(pool)) }));
     app.use('/api/transactions', createTransactionsRoutes());
     app.use('/api/tags', createTagsRoutes());
     app.use('/api/tag-rules', createTagRulesRoutes());

@@ -26,7 +26,7 @@ import {
   deleteBackup as apiDeleteBackup,
 } from '../services/api';
 import type { BackupKeyAnswer } from '../services/api/backup';
-import { backupRunsQueryKey, oneDriveStatusQueryKey, useBackupKeysQuery, useBackupRunsQuery } from '../hooks/queries';
+import { backupRunsQueryKey, oneDriveStatusQueryKey, s3StatusQueryKey, useBackupKeysQuery, useBackupRunsQuery, useS3FilesQuery } from '../hooks/queries';
 import BackupTabs, { BackupTabPanel, useBackupTab } from '../components/BackupTabs';
 import BackupFilesCard, { BACKUPS_PAGE_SIZE, type ListedBackup } from '../components/backup/BackupFilesCard';
 import BackupHealthBand from '../components/backup/BackupHealthBand';
@@ -34,6 +34,7 @@ import BackupKeysCard from '../components/backup/BackupKeysCard';
 import BackupKeyWarning from '../components/backup/BackupKeyWarning';
 import BackupRestoreSection from '../components/backup/BackupRestoreSection';
 import BackupRunsCard from '../components/backup/BackupRunsCard';
+import S3Backups from '../components/backup/S3Backups';
 import BackupScheduleSection from '../components/backup/BackupScheduleSection';
 import LastRestoreCallout from '../components/backup/LastRestoreCallout';
 import MakeBackupSection from '../components/backup/MakeBackupSection';
@@ -100,6 +101,10 @@ const BackupPage: React.FC = () => {
   useEffect(() => {
     if (oneDriveAnswered && tab !== 'cloud') setTab('cloud');
   }, [oneDriveAnswered, tab, setTab]);
+
+  // What S3 has. The list has no error of its own for it: the Cloud tab says how the last copy went.
+  const { data: s3Files, isError: s3Unchecked } = useS3FilesQuery({ enabled: tab === 'backups', meta: { suppressErrorToast: true } });
+  const s3Sizes = useMemo(() => s3Files && new Map(s3Files.map(({ fileName, size }) => [fileName, size])), [s3Files]);
 
   // OneDrive state
   const [onedriveStatus, setOnedriveStatus] = useState<{ configured: boolean; connected: boolean } | null>(null);
@@ -192,6 +197,8 @@ const BackupPage: React.FC = () => {
   const reloadBackups = () => {
     setLoading(true);
     refreshRuns();
+    // A new backup is being copied to S3.
+    void queryClient.invalidateQueries({ queryKey: s3StatusQueryKey });
     return fetchBackups();
   };
 
@@ -501,6 +508,8 @@ const BackupPage: React.FC = () => {
                 runByFile={runByFile}
                 oneDrive={onedriveStatus}
                 oneDriveChecking={onedriveStatusLoading}
+                s3Sizes={s3Sizes}
+                s3Unchecked={s3Unchecked}
                 uploading={uploadingFiles}
                 busy={busy}
                 onVerify={(backup) => void verifyFromServer(backup)}
@@ -534,6 +543,8 @@ const BackupPage: React.FC = () => {
             <PageStack>
               {/* OneDrive Cloud Storage Sync */}
               <OneDriveSync onUploadComplete={reloadBackups} />
+              {/* Copies in an S3 bucket of the owner's */}
+              <S3Backups />
             </PageStack>
           </BackupTabPanel>
 

@@ -5,7 +5,7 @@ import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import BackupPage from '../BackupPage';
 import { SessionExpiredError } from '../../services/api/base';
-import { backupKeys, backupRecipient } from '../../test/fixtures';
+import { backupKeys, backupRecipient, s3Status } from '../../test/fixtures';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock('react-hot-toast', () => ({ toast, default: toast }));
@@ -18,6 +18,8 @@ const api = vi.hoisted(() => ({
   createStatus: vi.fn(),
   backups: vi.fn(),
   onedriveStatus: vi.fn(),
+  s3Status: vi.fn(),
+  s3Files: vi.fn(),
   uploadStatus: vi.fn(),
   restoreFromServer: vi.fn(),
   restoreUpload: vi.fn(),
@@ -35,6 +37,8 @@ vi.mock('../../services/api', async (importOriginal) => {
     getAvailableTimezones: async () => [{ value: 'UTC', label: 'UTC', offset: 'UTC+0' }],
     getBackups: () => api.backups(),
     getOneDriveStatus: () => api.onedriveStatus(),
+    getS3Status: () => api.s3Status(),
+    getS3Files: () => api.s3Files(),
     checkBackupOneDriveStatus: (fileNames: string[]) => api.uploadStatus(fileNames),
     getBackupKeys: async () => backupKeys({ recipients: [backupRecipient()] }),
     createBackup: async () => ({ success: true, started: true }),
@@ -71,6 +75,8 @@ describe('BackupPage', () => {
     api.backups.mockResolvedValue({ backups: [] });
     api.onedriveStatus.mockResolvedValue({ configured: false, connected: false });
     api.uploadStatus.mockResolvedValue({ status: {} });
+    api.s3Status.mockResolvedValue(s3Status());
+    api.s3Files.mockResolvedValue([]);
     api.reauthStatus.mockResolvedValue({ reauthenticated: true });
     api.reauthWithPassword.mockResolvedValue({ reauthenticated: true, validForSeconds: 300 });
   });
@@ -346,6 +352,57 @@ describe('BackupPage', () => {
       // OneDrive isn't set up, and no backup has been made.
       expect(await within(band).findByText('Not set up')).toBeInTheDocument();
       expect(await within(band).findByText('None yet')).toBeInTheDocument();
+    });
+
+    const inS3 = {
+      certificate: { expiresAt: '2031-12-27T00:00:00.000Z' },
+      connection: { bucket: 'backups-test', folder: 'nuggets/' },
+    };
+
+    it('says which backups S3 has, and that new ones are copied', async () => {
+      api.s3Status.mockResolvedValue(s3Status(inS3));
+      api.s3Files.mockResolvedValue([{ fileName: 'a.tar.age', size: 1 }, { fileName: 'c.tar.age', size: 0 }]);
+      api.backups.mockResolvedValue({
+        backups: ['a.tar.age', 'b.tar.age', 'c.tar.age'].map((fileName) => ({ fileName, size: 1, sizeFormatted: '1 B', created: '2026-01-01T00:00:00.000Z', format: 'age' })),
+      });
+      renderPage();
+      expect(await screen.findAllByText('Copied to S3')).toHaveLength(1);
+      expect(screen.getAllByText('Not in S3 yet')).toHaveLength(1);
+      expect(screen.getAllByText('The copy in S3 is a different size')).toHaveLength(1);
+      const band = screen.getByRole('group', { name: 'Backups at a glance' });
+      expect(within(band).getByText('S3')).toBeInTheDocument();
+      expect(within(band).getByText('New backups are copied automatically')).toBeInTheDocument();
+    });
+
+    it('says when S3 couldn’t be asked, rather than that the copy is missing', async () => {
+      api.s3Status.mockResolvedValue(s3Status(inS3));
+      api.s3Files.mockRejectedValue(new Error('down'));
+      api.backups.mockResolvedValue({
+        backups: [{ fileName: 'a.tar.age', size: 1, sizeFormatted: '1 B', created: '2026-01-01T00:00:00.000Z', format: 'age' }],
+      });
+      renderPage();
+      expect(await screen.findByText('S3 couldn’t be checked', undefined, { timeout: 5000 })).toBeInTheDocument();
+      expect(screen.queryByText('Not in S3 yet')).not.toBeInTheDocument();
+    });
+
+    it('says when the last copy to S3 failed', async () => {
+      api.s3Status.mockResolvedValue(s3Status({ ...inS3, lastCopy: { finishedAt: '2026-01-10T12:00:00.000Z', copied: 0, failed: 1, problem: 'No.' } }));
+      renderPage();
+      expect(await screen.findByText('The last copy to S3 failed')).toBeInTheDocument();
+    });
+
+    it('says when the certificate for S3 has ended', async () => {
+      api.s3Status.mockResolvedValue(s3Status({ ...inS3, certificate: { expiresAt: '2026-01-02T00:00:00.000Z' } }));
+      renderPage();
+      expect(await screen.findByText('The certificate for S3 has ended')).toBeInTheDocument();
+    });
+
+    it('doesn’t call the copies fine while one place’s status didn’t load', async () => {
+      api.s3Status.mockResolvedValue(s3Status(inS3));
+      api.onedriveStatus.mockRejectedValue(new Error('down'));
+      renderPage();
+      expect(await screen.findByText('OneDrive’s status didn’t load', undefined, { timeout: 5000 })).toBeInTheDocument();
+      expect(screen.queryByText('New backups are copied automatically')).not.toBeInTheDocument();
     });
 
     it("opens the cloud tab for OneDrive's answer to its sign-in", async () => {

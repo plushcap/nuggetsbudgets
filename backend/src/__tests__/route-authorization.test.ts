@@ -144,6 +144,7 @@ const ACCESS: Array<[pattern: string, level: Level]> = [
   ['DELETE /api/net-worth/clear', 'deploymentAdmin'], // requireDeploymentAdmin on the route
   ['POST /api/net-worth/rebuild', 'deploymentAdmin'], // requireDeploymentAdmin on the route
   ['* /api/onedrive/*', 'deploymentAdmin'], // where whole-deployment backups go
+  ['* /api/s3/*', 'deploymentAdmin'], // so do S3 copies
   ['POST /api/organizations/:uuid/members', 'deploymentAdmin'], // adds an existing user directly; org admins invite
 
   // Admin of the organization: the active ledger's, or the one named in the URL.

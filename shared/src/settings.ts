@@ -330,6 +330,55 @@ export const oneDriveUploadRequestSchema = z.object({
   fileName: z.string({ error: 'fileName is required' }).min(1, 'fileName is required').max(255),
 });
 
+/**
+ * An ARN IAM Roles Anywhere signs in with, as the CloudFormation stack's outputs give it. Not in the China regions, whose AWS is another one.
+ */
+const awsArn = (what: string, pattern: RegExp) =>
+  z.string({ error: `The ${what} is required` }).trim().max(2048).regex(pattern, `Paste the ${what} from the stack's outputs`);
+
+/** The parts of an ARN used here: `arn:partition:service:region:account:resource`. */
+const arnParts = (arn: string) => {
+  const [, , , region, account] = arn.split(':');
+  return { region, account };
+};
+
+/**
+ * PUT /api/s3/config: the bucket backups are copied to, and what this server signs in to AWS
+ * with (IAM Roles Anywhere): the four outputs of the CloudFormation stack. None is a secret.
+ */
+export const s3ConfigRequestSchema = z
+  .object({
+    bucket: z
+      .string({ error: 'The bucket name is required' })
+      .trim()
+      .regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, 'Paste the bucket name from the stack\'s outputs'),
+    trustAnchorArn: awsArn('trust anchor ARN', /^arn:aws(-us-gov)?:rolesanywhere:[a-z0-9-]+:\d{12}:trust-anchor\/[A-Za-z0-9-]+$/),
+    profileArn: awsArn('profile ARN', /^arn:aws(-us-gov)?:rolesanywhere:[a-z0-9-]+:\d{12}:profile\/[A-Za-z0-9-]+$/),
+    roleArn: awsArn('role ARN', /^arn:aws(-us-gov)?:iam::\d{12}:role\/[\w+=,.@/-]+$/),
+  })
+  .superRefine((value, ctx) => {
+    const anchor = arnParts(value.trustAnchorArn);
+    const profile = arnParts(value.profileArn);
+    const role = arnParts(value.roleArn);
+    if (profile.region !== anchor.region || profile.account !== anchor.account) {
+      ctx.addIssue({ code: 'custom', path: ['profileArn'], message: 'The profile is in another account or region than the trust anchor' });
+    }
+    if (role.account !== anchor.account) {
+      ctx.addIssue({ code: 'custom', path: ['roleArn'], message: 'The role is in another account than the trust anchor' });
+    }
+  });
+export type S3ConfigRequest = z.infer<typeof s3ConfigRequestSchema>;
+
+/** POST /api/s3/certificate: make a certificate if there is none, or a new one in place of it. */
+export const s3CertificateRequestSchema = z.object({ replace: z.boolean({ error: 'replace must be a boolean' }) });
+export type S3CertificateRequest = z.infer<typeof s3CertificateRequestSchema>;
+
+/** POST /api/s3/settings: whether each new backup is copied to S3. */
+export const s3SettingsRequestSchema = z.object({
+  autoCopy: z.boolean({ error: 'autoCopy must be a boolean' }),
+});
+export type S3SettingsRequest = z.infer<typeof s3SettingsRequestSchema>;
+
 // ---- Answers the settings pages share ---------------------------------------
 
 /**
@@ -530,6 +579,8 @@ export const restoreCarryOverSchema = z.object({
     backupKeys: z.boolean(),
     oneDriveRegistration: z.boolean(),
     oneDriveConnections: z.number().int(),
+    /** Where backups are copied in S3, with this server's certificate for it. */
+    s3Connection: z.boolean(),
     backupRuns: z.boolean(),
     automaticBackupsKeptOn: z.boolean(),
   }),
@@ -659,6 +710,46 @@ export type OneDriveStatus = z.infer<typeof oneDriveStatusResponseSchema>;
 
 /** GET /api/onedrive/auth: the Microsoft sign-in page to open. */
 export const oneDriveAuthResponseSchema = z.object({ success: z.literal(true), authUrl: z.string() });
+
+// ---- S3 answers ---------------------------------------------------------------------
+
+/** How the last copy to S3 went: each copies every backup the bucket doesn't have yet. */
+export const s3LastCopySchema = z.object({
+  finishedAt: z.iso.datetime({ offset: true }),
+  /** How many backups it copied, and how many it couldn't. */
+  copied: z.number().int(),
+  failed: z.number().int(),
+  /** Why it failed, written for people; null when it didn't. */
+  problem: z.string().nullable(),
+});
+export type S3LastCopy = z.infer<typeof s3LastCopySchema>;
+
+/** GET /api/s3/status: this server's certificate, the bucket it copies backups to, and the last copy. */
+export const s3StatusResponseSchema = z.object({
+  success: z.literal(true),
+  /** This server's certificate for AWS, once made. */
+  certificate: z.object({ expiresAt: z.iso.datetime({ offset: true }) }).nullable(),
+  /** Where backups go, once it has connected. */
+  connection: z
+    .object({ bucket: z.string(), folder: z.string() })
+    .nullable(),
+  autoCopy: z.boolean(),
+  /** Backups are being copied now. */
+  copying: z.boolean(),
+  lastCopy: s3LastCopySchema.nullable(),
+});
+export type S3Status = z.infer<typeof s3StatusResponseSchema>;
+
+/** GET /api/s3/files: the backups in the bucket, each with its size in bytes there. */
+export const s3FilesResponseSchema = z.object({
+  success: z.literal(true),
+  files: z.array(z.object({ fileName: z.string(), size: z.number().int() })),
+});
+export type S3File = z.infer<typeof s3FilesResponseSchema>['files'][number];
+
+/** GET /api/s3/template: the CloudFormation template that sets AWS up for this server. */
+export const s3TemplateResponseSchema = z.object({ success: z.literal(true), fileName: z.string(), template: z.string() });
+export type S3Template = z.infer<typeof s3TemplateResponseSchema>;
 
 // ---- Settings bodies (checked before the handler runs) ----------------------
 

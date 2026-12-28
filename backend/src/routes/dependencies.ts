@@ -3,6 +3,7 @@ import { config, type AppConfig } from '../config.js';
 import type { ApplicationLifecycleService } from '../services/ApplicationLifecycleService.js';
 import { BackupService } from '../services/BackupService.js';
 import { ImportService } from '../services/ImportService.js';
+import { S3BackupService } from '../services/backup/s3Backup.js';
 import { OneDriveService } from '../services/OneDriveService.js';
 import { PushNotificationService } from '../services/PushNotificationService.js';
 import { NotificationRuleService } from '../services/notifications/NotificationRuleService.js';
@@ -27,6 +28,8 @@ export interface RouteDependencies {
   importService: ImportService;
   /** OneDrive, where backups are copied: its app registration and the admin's tokens. */
   oneDriveService: OneDriveService;
+  /** The S3 bucket backups are copied to: this server's certificate for AWS, and the copying. */
+  s3BackupService: S3BackupService;
   /** Web push to a person's own devices. */
   pushService: PushNotificationService;
   /** Notification rules, and the unsubscribe links in their emails. */
@@ -41,15 +44,17 @@ export type MountDependencies = Pick<RouteDependencies, 'lifecycleService'> & Pa
 /**
  * `given`, with a new service (on the app's pool, for the two that hold one) for each one
  * it leaves out, and the current settings unless it names others. index.ts passes the
- * services the schedulers use too (bank sync, backups, OneDrive), so a sync or backup
+ * services the schedulers use too (bank sync, backups, OneDrive, S3), so a sync or backup
  * started from a route and one the scheduler starts share them.
  */
 export function routeDependencies(given: MountDependencies): RouteDependencies {
+  const backupService = given.backupService ?? new BackupService(pool);
   return {
     lifecycleService: given.lifecycleService,
-    backupService: given.backupService ?? new BackupService(pool),
+    backupService,
     importService: given.importService ?? new ImportService(pool),
     oneDriveService: given.oneDriveService ?? new OneDriveService(),
+    s3BackupService: given.s3BackupService ?? new S3BackupService(backupService),
     pushService: given.pushService ?? new PushNotificationService(),
     notificationRuleService: given.notificationRuleService ?? new NotificationRuleService(),
     config: given.config ?? config(),

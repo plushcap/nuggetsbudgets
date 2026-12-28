@@ -657,6 +657,11 @@ These are the patterns most likely to be violated. Treat them as hard rules.
   encrypted to the owner's public keys (`backup_recipients`), whose private keys never reach the
   server; the restore gets only a backup's file key, which `REDACT_PATHS` keeps out of the logs. An
   age library's error message is never shown, logged or kept as a cause: it can repeat a private key.
+- **AWS is reached as an IAM role, never with an access key:** the server signs in with a
+  certificate it made (`services/aws/rolesAnywhere.ts`, IAM Roles Anywhere), whose private key is
+  sealed in `system_settings`. S3 copies of backups (`services/backup/s3Backup.ts`) go through one
+  method, `copyMissing`, which sends encrypted backups only. The role (`s3Template.ts`) can't
+  read, replace or delete a backup, so don't write code that needs it to.
 - **Cookies and CSRF:** read a cookie's name from `sessionCookieName()` /
   `csrfCookieName()` (`__Host-` prefixed whenever cookies are Secure: in production, or with
   `COOKIE_SECURE=true` or an https `DOMAIN_URL`), never a literal. A cookie-authenticated

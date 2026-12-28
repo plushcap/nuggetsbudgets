@@ -236,7 +236,7 @@ hundred tools. They cover:
   reminders and a weekly digest, with rules you set.
 - **Sign-in and safety.**
   - Passkeys or passwords.
-  - Encrypted backups, with optional upload to OneDrive.
+  - Encrypted backups, with optional copies in OneDrive or your own S3 bucket.
   - CSV exports of transactions, accounts, budget items, goals, loans and budget
     periods.
 

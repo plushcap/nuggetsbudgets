@@ -12,6 +12,7 @@ import { MerchantMatcher } from '../../services/import/MerchantMatcher.js';
 import { TransactionImporter } from '../../services/import/TransactionImporter.js';
 import type { SimplefinTransaction } from '../../services/import/types.js';
 import { createAccountsRoutes } from '../accounts.js';
+import { S3BackupService } from '../../services/backup/s3Backup.js';
 import { createDataManagementRoutes } from '../data-management.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { BackupService } from '../../services/BackupService.js';
@@ -42,7 +43,7 @@ describe("a bank sync against its account's type changing", () => {
     app.use(express.json());
     app.use(tenant.context());
     app.use('/api/accounts', createAccountsRoutes());
-    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool) }));
+    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool), s3BackupService: new S3BackupService(new BackupService(pool)) }));
   });
 
   afterAll(async () => {

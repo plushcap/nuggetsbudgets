@@ -23,6 +23,8 @@ export const pageTitle = (heading: string | null | undefined): string => {
  * and `main` is focused instead.
  *
  * It waits while a modal dialog (the menu drawer, closing) hides the page, and it
+ * A link that names a section (`/help#tax-types`) takes the focus to that section instead, which
+ * has scrolled itself into view: focusing the heading would scroll back to the top. It
  * leaves the focus alone on the first page shown and when someone has already moved it
  * into the new page. Only the path counts: a changed query string (a filter) moves
  * nothing.
@@ -58,9 +60,11 @@ export function useRouteFocus(mainRef: RefObject<HTMLElement | null>, fallbackHe
       if ((heading || timedOut) && !hiddenByModal()) {
         document.title = pageTitle(headingName(heading) ?? fallbackHeading);
         if (moveFocus && !focusIsInPage()) {
-          const target: HTMLElement = heading ?? main;
+          const section = window.location.hash ? document.getElementById(window.location.hash.slice(1)) : null;
+          const linked = section && main.contains(section) ? section : null;
+          const target: HTMLElement = linked ?? heading ?? main;
           if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
-          target.focus();
+          target.focus({ preventScroll: linked !== null });
         }
         return;
       }

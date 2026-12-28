@@ -105,6 +105,7 @@ describe('Tenant context in background work', () => {
     const scheduler = new BackupScheduler(
       backupService as unknown as BackupService,
       { isConfigured: async () => false } as unknown as OneDriveService,
+      { copyNewBackup: async () => {} },
       { db: new Kysely<DB>({ dialect: new PostgresDialect({ pool: settings }) }) }
     );
 

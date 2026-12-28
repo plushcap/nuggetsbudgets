@@ -45,6 +45,7 @@ export const ENCRYPTED_SETTINGS = [
   'notification_smtp_password',
   'onedrive_client_id',
   'onedrive_client_secret',
+  's3_private_key',
   'push_vapid_private_key',
   'backup_data_key',
 ] as const;
@@ -52,7 +53,7 @@ export const ENCRYPTED_SETTINGS = [
 /** Every column that holds a data-key envelope. */
 export const REWRAP_TARGETS: readonly Target[] = [
   {
-    label: 'system_settings (SMTP password, OneDrive app, Web Push key, backup key)',
+    label: 'system_settings (SMTP password, OneDrive app, S3 certificate key, Web Push key, backup key)',
     table: 'system_settings',
     column: 'setting_value',
     domain: DOMAIN.credential,

@@ -14,6 +14,7 @@ import { createTransferRoutes } from '../transfer.js';
 import { createW2Routes } from '../w2s.js';
 import type { TenantRequest } from '../../middleware/tenant.js';
 import { BackupService } from '../../services/BackupService.js';
+import { S3BackupService } from '../../services/backup/s3Backup.js';
 import { KIND_FIELDS, UPLOAD_DIR } from '../../services/attachments/AttachmentService.js';
 import { answerError } from '../../utils/apiError.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
@@ -51,7 +52,7 @@ describe('documents and the records they are on', () => {
       next();
     });
     app.use('/api/accounts', createAccountsRoutes());
-    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool) }));
+    app.use('/api/data-management', createDataManagementRoutes({ backupService: new BackupService(pool), s3BackupService: new S3BackupService(new BackupService(pool)) }));
     app.use('/api/loans', createLoanRoutes());
     app.use('/api/paychecks', createPaychecksRoutes());
     app.use('/api/transactions', createTransactionsRoutes());

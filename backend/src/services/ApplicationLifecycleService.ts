@@ -12,6 +12,7 @@ import { OrgPriceSyncScheduler } from './investments/OrgPriceSyncScheduler.js';
 import { MaintenanceScheduler, type MaintenanceStatus } from './maintenance/MaintenanceScheduler.js';
 import { UPLOAD_DIR } from './attachments/AttachmentService.js';
 import { SchedulerRegistry } from './schedulers/SchedulerRegistry.js';
+import { S3BackupService } from './backup/s3Backup.js';
 import { OneDriveService } from './OneDriveService.js';
 import { createLogger } from '../utils/logger.js';
 import { terminatePgTools } from '../utils/pgTools.js';
@@ -91,6 +92,8 @@ export interface LifecycleOptions {
    * (index.ts passes it to both), else a new one.
    */
   oneDriveService?: OneDriveService | undefined;
+  /** The S3 bucket the backup scheduler copies each backup to, shared with the routes the same way. */
+  s3BackupService?: S3BackupService | undefined;
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -141,6 +144,7 @@ export class ApplicationLifecycleService {
   private dbProbe: { result: Promise<number>; settledAt: number | null } | null = null;
   private readonly readinessCacheMs: number;
   private readonly oneDriveService: OneDriveService;
+  private readonly s3BackupService: S3BackupService;
   // Typed query builder for this service's own reads (its settings, the readiness probe);
   // the pool itself it ends at shutdown.
   private db: Kysely<DB>;
@@ -157,6 +161,7 @@ export class ApplicationLifecycleService {
     this.migrationsDir = options.migrationsDir;
     this.readinessCacheMs = options.readinessCacheMs ?? 1000;
     this.oneDriveService = options.oneDriveService ?? new OneDriveService();
+    this.s3BackupService = options.s3BackupService ?? new S3BackupService(backupService);
     this.schedulers = new SchedulerRegistry(
       {
         // It arms one tick for every ledger; each run reads each ledger's own
@@ -177,7 +182,7 @@ export class ApplicationLifecycleService {
         backup: {
           name: 'backup scheduler',
           lifetime: 'kept',
-          create: () => new BackupScheduler(this.backupService, this.oneDriveService),
+          create: () => new BackupScheduler(this.backupService, this.oneDriveService, this.s3BackupService),
           describe: async (scheduler) => ({
             armed: scheduler.isTimerArmed(),
             nextBackup: (await scheduler.getNextScheduledBackupTime())?.toISOString() ?? null,
@@ -284,6 +289,9 @@ export class ApplicationLifecycleService {
     if (this.isShuttingDown) return;
     this.startupState = 'ready';
     logger.info('All services initialized successfully');
+
+    // A copy to S3 the last shutdown cut short goes on (never rejects).
+    void this.s3BackupService.copyNewBackup();
   }
 
   /** Whether the background services have started (initializeServices). */
