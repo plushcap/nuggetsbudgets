@@ -198,12 +198,27 @@ describe('One tax year', () => {
 
     await user.click(screen.getByRole('button', { name: 'Record the state return' }));
     dialog = within(await screen.findByRole('dialog'));
-    // Text the date box can't read doesn't hold up an extension, which has no day.
+    // What its boxes can't read doesn't hold up an extension, which has neither, and is gone when they are back.
     await user.type(dialog.getByRole('textbox', { name: 'Filed on' }), 'abc');
+    await user.type(dialog.getByRole('textbox', { name: 'Total tax' }), '15o');
+    await user.type(dialog.getByRole('textbox', { name: 'Refund or amount owed' }), '99999999999');
     await user.tab();
+    await user.click(dialog.getByRole('radio', { name: 'Extension only' }));
+    await user.click(dialog.getByRole('radio', { name: 'Return filed' }));
+    for (const name of ['Filed on', 'Total tax', 'Refund or amount owed']) expect(dialog.getByRole('textbox', { name })).toHaveValue('');
     await user.click(dialog.getByRole('radio', { name: 'Extension only' }));
     await user.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/returns/:jurisdiction')[2]).toMatchObject({ body: { status: 'extension', filed_on: null } }));
+  });
+
+  it('clears a recorded filing day', async () => {
+    const user = userEvent.setup();
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ returns: [filedReturn()] }), 'PUT /tax-filings/:uuid/returns/:jurisdiction': filingDetail() });
+    await user.click(await screen.findByRole('button', { name: 'Edit the federal return' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.clear(dialog.getByRole('textbox', { name: 'Filed on' }));
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/returns/:jurisdiction')[0]?.body).toMatchObject({ status: 'filed', filed_on: null, total_tax: 13_950 }));
   });
 
   it('shows each filed return’s figures, for a year with no estimate and no day filed too', async () => {

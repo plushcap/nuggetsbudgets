@@ -33,7 +33,6 @@ const schema = z
     effective_tax_rate_percent: z.string(),
   })
   .superRefine((form, ctx) => {
-    // An extension shows neither the day nor the figures, so what is left in them doesn't matter.
     if (form.status !== 'filed') return;
     const rate = form.effective_tax_rate_percent.trim();
     const empty = form.filed_on === '' && rate === '' && form.refund === null && RETURN_FIGURES.every(([name]) => form[name] === null);
@@ -63,13 +62,23 @@ const TaxReturnDialog: React.FC<TaxReturnDialogProps> = ({ filingUuid, year, jur
   const {
     control,
     register,
+    getValues,
     handleSubmit,
     reset,
+    setValue,
     formState: { errors },
   } = useForm<TaxReturnFormData>({ defaultValues: defaults, resolver: zodResolver(schema) });
   useFormReset(reset, defaults, [open, jurisdiction]);
   const status = useWatch({ control, name: 'status' });
   const which = JURISDICTION_NAMES[jurisdiction];
+
+  /** The boxes an extension hides lose what they can't save: nothing would show why it stops the save, nor what was typed once they are back. */
+  const dropUnreadable = () => {
+    if (dayProblem(getValues('filed_on'))) setValue('filed_on', '');
+    for (const name of [...RETURN_FIGURES.map(([figure]) => figure), 'refund'] as const) {
+      if (!amount.safeParse(getValues(name)).success) setValue(name, null);
+    }
+  };
 
   const submit = async (values: TaxReturnFormData) => {
     try {
@@ -113,7 +122,14 @@ const TaxReturnDialog: React.FC<TaxReturnDialogProps> = ({ filingUuid, year, jur
               control={control}
               name="status"
               render={({ field }) => (
-                <SegmentedControl.Root value={field.value} onValueChange={field.onChange} aria-label="What was filed">
+                <SegmentedControl.Root
+                  value={field.value}
+                  onValueChange={(value) => {
+                    if (value === 'extension') dropUnreadable();
+                    field.onChange(value);
+                  }}
+                  aria-label="What was filed"
+                >
                   <SegmentedControl.Item value="filed">Return filed</SegmentedControl.Item>
                   <SegmentedControl.Item value="extension">Extension only</SegmentedControl.Item>
                 </SegmentedControl.Root>
@@ -126,7 +142,7 @@ const TaxReturnDialog: React.FC<TaxReturnDialogProps> = ({ filingUuid, year, jur
                     control={control}
                     name="filed_on"
                     render={({ field }) => (
-                      <RadixDatePicker id={id('filed')} aria-labelledby={id('filed-label')} aria-describedby={fieldErrorDescribedBy(id('filed'), errors.filed_on, fieldHintId(id('filed')))} value={field.value} onChange={field.onChange} size="3" />
+                      <RadixDatePicker clearable id={id('filed')} aria-labelledby={id('filed-label')} aria-describedby={fieldErrorDescribedBy(id('filed'), errors.filed_on, fieldHintId(id('filed')))} value={field.value} onChange={field.onChange} size="3" />
                     )}
                   />
                 </FormField>
