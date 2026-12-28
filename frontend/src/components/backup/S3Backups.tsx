@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -8,6 +9,7 @@ import { plural, s3ConfigRequestSchema, type S3ConfigRequest, type S3LastCopy } 
 import {
   createS3Certificate,
   disconnectS3,
+  getS3Files,
   getS3Template,
   saveS3Config,
   startS3Copy,
@@ -21,10 +23,12 @@ import { logger } from '../../utils/logger';
 import { saveBlob } from '../../utils/saveBlob';
 import ConfirmationDialog from '../ConfirmationDialog';
 import { certificateState } from './s3Certificate';
+import { AWS_CONSOLE, S3_HELP_ID } from './s3Links';
 import FormActions from '../FormActions';
 import FormSection, { FormField, ToggleField } from '../FormSection';
 import KeyValueList from '../KeyValueList';
 import Notice from '../Notice';
+import { Outside } from '../Outside';
 import NuggetSpinner from '../NuggetSpinner';
 import SettingsSection from '../SettingsSection';
 import StatusDot from '../StatusDot';
@@ -33,24 +37,22 @@ import { SMALL_TEXT } from '../templateStyles';
 
 const ABOUT = 'Copies of your backups in an S3 bucket in your own AWS account. This server signs in as an IAM role, so no AWS access key is stored.';
 
-const CLOUDFORMATION_URL = 'https://console.aws.amazon.com/cloudformation/home';
-const TRUST_ANCHORS_URL = 'https://console.aws.amazon.com/rolesanywhere/home';
-
-/** The stack's four outputs, by the names CloudFormation shows. */
-const OUTPUTS = [
-  { name: 'bucket', label: 'BucketName' },
-  { name: 'trustAnchorArn', label: 'TrustAnchorArn' },
-  { name: 'profileArn', label: 'ProfileArn' },
-  { name: 'roleArn', label: 'RoleArn' },
-] as const satisfies readonly { name: keyof S3ConfigRequest; label: string }[];
-
-const NO_OUTPUTS: S3ConfigRequest = { bucket: '', trustAnchorArn: '', profileArn: '', roleArn: '' };
-
-const Outside: React.FC<{ href: string; children: React.ReactNode }> = ({ href, children }) => (
-  <Link href={href} target="_blank" rel="noopener noreferrer">
-    {children}
+/** What each step says, in brief; Help has every click. */
+const GuideLink = () => (
+  <Link asChild underline="always">
+    <RouterLink to={`/help#${S3_HELP_ID}`}>Step-by-step guide</RouterLink>
   </Link>
 );
+
+/** The stack's four outputs, by the names CloudFormation shows, and what each looks like. */
+const OUTPUTS = [
+  { name: 'bucket', label: 'BucketName', example: 'nuggets-backups-backupbucket-1a2b3c4d5e6f' },
+  { name: 'trustAnchorArn', label: 'TrustAnchorArn', example: 'arn:aws:rolesanywhere:us-east-1:123456789012:trust-anchor/…' },
+  { name: 'profileArn', label: 'ProfileArn', example: 'arn:aws:rolesanywhere:us-east-1:123456789012:profile/…' },
+  { name: 'roleArn', label: 'RoleArn', example: 'arn:aws:iam::123456789012:role/…' },
+] as const satisfies readonly { name: keyof S3ConfigRequest; label: string; example: string }[];
+
+const NO_OUTPUTS: S3ConfigRequest = { bucket: '', trustAnchorArn: '', profileArn: '', roleArn: '' };
 
 const backupsText = (count: number) => plural(count, 'backup', 'backups');
 
@@ -84,17 +86,21 @@ const S3OutputsForm: React.FC<{ onConnected: () => Promise<unknown> }> = ({ onCo
   return (
     <form noValidate onSubmit={(event) => void handleSubmit(connect)(event)}>
       <Flex direction="column" gap="4">
-        <FormSection title="2. Connect" description="When the stack is complete, copy these four values from its Outputs tab." columns={1}>
-          {OUTPUTS.map(({ name, label }) => {
+        <FormSection title="2. Connect" description="When the stack says CREATE_COMPLETE, open its Outputs tab and copy each value into the field of the same name." columns={1}>
+          {OUTPUTS.map(({ name, label, example }) => {
             const id = `s3-${name}`;
             const error = errors[name]?.message;
             return (
               <FormField key={name} label={label} htmlFor={id} error={error}>
-                <TextField.Root id={id} size="3" autoComplete="off" spellCheck={false} disabled={isSubmitting} {...fieldErrorProps(id, error)} {...register(name)} />
+                <TextField.Root id={id} size="3" autoComplete="off" spellCheck={false} placeholder={example} disabled={isSubmitting} {...fieldErrorProps(id, error)} {...register(name)} />
               </FormField>
             );
           })}
         </FormSection>
+        <Notice tone="info" title="What happens when you connect">
+          Nuggets checks that AWS lets it in, then copies all existing backups to the bucket. New backups are copied automatically, into the nuggets/
+          folder.
+        </Notice>
         <FormActions>
           <Button type="submit" size="3" loading={isSubmitting}>
             Connect to S3
@@ -161,6 +167,12 @@ const S3Backups: React.FC = () => {
     }, "The new certificate was made, but its template didn't download. Choose Download the template.");
   };
 
+  const testConnection = () =>
+    act(async () => {
+      const there = await getS3Files();
+      toast.success(`S3 connection works: ${backupsText(there.length)} in the bucket`);
+    }, "S3 didn't answer");
+
   const disconnect = async () => {
     const confirmed = await confirmAsync({
       title: 'Disconnect S3',
@@ -197,10 +209,15 @@ const S3Backups: React.FC = () => {
 
   if (!connection) {
     return (
-      <SettingsSection title="Amazon S3" description={ABOUT} headerAction={<StatusDot tone="gray" className="whitespace-nowrap">Not set up</StatusDot>}>
+      <SettingsSection title="Amazon S3" description={ABOUT} headerAction={<StatusDot tone={certificate ? 'amber' : 'gray'} className="whitespace-nowrap">{certificate ? 'Not connected' : 'Not set up'}</StatusDot>}>
         <FormSection
           title="1. Set up AWS"
-          description="The template makes a private bucket and a role that can add backups to it and list them, but not read, replace or delete them."
+          description={
+            <>
+              Nuggets gives you a template that makes a private bucket, and a role that can add backups to it and list them, but not read, replace or
+              delete them. New to AWS? The <GuideLink /> shows every click.
+            </>
+          }
           columns={1}
         >
           <Box asChild m="0" pl="5">
@@ -210,12 +227,12 @@ const S3Backups: React.FC = () => {
               </li>
               <li>
                 <Text size="2">
-                  In <Outside href={CLOUDFORMATION_URL}>AWS CloudFormation</Outside>, choose the region you want the bucket in, then Create
-                  stack, and upload the template.
+                  In <Outside href={AWS_CONSOLE.cloudFormation}>AWS CloudFormation</Outside>, choose the region you want the bucket in, then Create
+                  stack, Choose an existing template and Upload a template file.
                 </Text>
               </li>
               <li>
-                <Text size="2">Name the stack (nuggets-backups, say), keep the defaults, and tick the box that lets it create IAM resources.</Text>
+                <Text size="2">Name the stack (nuggets-backups, say), keep the defaults, tick the box that lets it create IAM resources, and Submit.</Text>
               </li>
             </ol>
           </Box>
@@ -252,11 +269,8 @@ const S3Backups: React.FC = () => {
         }
         actions={
           <>
-            <Button size="3" variant="soft" color="gray" onClick={() => void downloadTemplate()} disabled={busy}>
-              Download the template
-            </Button>
-            <Button size="3" variant="soft" color="gray" onClick={() => void newCertificate()} disabled={busy}>
-              New certificate…
+            <Button size="3" variant="soft" color="gray" onClick={() => void testConnection()} disabled={busy}>
+              Test connection
             </Button>
             <Button size="3" onClick={() => void act(startS3Copy, "The copy didn't start")} disabled={busy || status.copying}>
               {status.copying ? 'Copying…' : 'Copy now'}
@@ -297,12 +311,26 @@ const S3Backups: React.FC = () => {
           onCheckedChange={(on) => void act(() => updateS3Settings(on), "The setting wasn't saved")}
           disabled={busy}
         />
+        <FormSection
+          title="Certificate"
+          description="What this server signs in to AWS with. A new one works once you update the stack with its template."
+          columns={1}
+        >
+          <Flex gap="3" wrap="wrap">
+            <Button size="2" variant="soft" color="gray" onClick={() => void downloadTemplate()} disabled={busy}>
+              Download the template
+            </Button>
+            <Button size="2" variant="soft" color="gray" onClick={() => void newCertificate()} disabled={busy}>
+              New certificate…
+            </Button>
+          </Flex>
+        </FormSection>
         <Notice tone="neutral" title="If this server is stolen">
-          Turn off the <Code>nuggets-backups</Code> trust anchor in <Outside href={TRUST_ANCHORS_URL}>IAM Roles Anywhere</Outside>, in the bucket’s
+          Turn off the <Code>nuggets-backups</Code> trust anchor in <Outside href={AWS_CONSOLE.rolesAnywhere}>IAM Roles Anywhere</Outside>, in the bucket’s
           region. This server can’t sign in to AWS after that; a sign-in it already has ends within an hour. It could never read, replace or delete the copies.
         </Notice>
         <Text as="p" color="gray" className={SMALL_TEXT}>
-          To restore a copy, download it from the bucket in the AWS console and choose it on the Restore tab. You need your backup key.
+          To restore a copy, download it from the bucket in the AWS console and choose it on the Restore tab. You need your backup key. The <GuideLink /> has the details.
         </Text>
       </SettingsSection>
       <ConfirmationDialog {...dialogProps} />

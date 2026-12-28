@@ -13,6 +13,7 @@ vi.mock('../../utils/saveBlob', () => ({ saveBlob }));
 const api = vi.hoisted(() => ({
   getS3Status: vi.fn(),
   createS3Certificate: vi.fn(),
+  getS3Files: vi.fn(),
   getS3Template: vi.fn(),
   saveS3Config: vi.fn(),
   startS3Copy: vi.fn(),
@@ -83,6 +84,23 @@ describe('S3Backups', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Copy now' }));
     expect(api.startS3Copy).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole('button', { name: 'Copying…' })).toBeDisabled();
+  });
+
+  it('leads to the guide in Help, and says what connecting does', async () => {
+    show({ certificate });
+    expect(await screen.findByRole('link', { name: 'Step-by-step guide' })).toHaveAttribute('href', '/help#s3-backups');
+    expect(screen.getByText('Not connected')).toBeInTheDocument();
+    expect(screen.getByText('What happens when you connect')).toBeInTheDocument();
+  });
+
+  it('tests the connection', async () => {
+    show(connected);
+    api.getS3Files.mockResolvedValue(['a.tar.age', 'b.tar.age']);
+    await userEvent.click(await screen.findByRole('button', { name: 'Test connection' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('S3 connection works: 2 backups in the bucket'));
+    api.getS3Files.mockRejectedValue(Object.assign(new Error('There is no S3 bucket with that name.'), { status: 422 }));
+    await userEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('There is no S3 bucket with that name.'));
   });
 
   it('warns before the certificate ends', async () => {

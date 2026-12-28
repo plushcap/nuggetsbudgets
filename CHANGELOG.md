@@ -124,7 +124,8 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 - **Backups can be copied to Amazon S3**, beside OneDrive (Settings → Database Backup → Cloud).
   The server signs in to AWS as an IAM role with a certificate it makes itself (IAM Roles
   Anywhere), so no AWS access key is made or stored. You run one CloudFormation template,
-  downloaded from the page, and paste the stack's four outputs. It makes a private bucket and a
+  downloaded from the page, and paste the stack's four outputs; Help has a guide to every step.
+  It makes a private bucket and a
   role that can add backups and list them, but not read, replace or delete them. Each new backup is
   then copied, with any the bucket is missing, and the page says how the last copy went, when the
   certificate ends, and how to shut a stolen server out of AWS. Only encrypted backups are copied.
@@ -659,6 +660,8 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Fixed
 
+- A link to a section of another page (Help's tax types, say) opens at that section. It opened at
+  the top of the page.
 - A document attached to several things at once (a transaction and a merchant, budget item or
   goal, say) stays on the others when one of them is deleted. Deleting the transaction, or the
   account whose opening balance or trade it was on, deleted it for all of them. One attached
