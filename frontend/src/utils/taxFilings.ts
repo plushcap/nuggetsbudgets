@@ -6,7 +6,9 @@ import {
   type TaxFilingCreateInput,
   type TaxFilingDetail,
   type TaxFilingList,
+  type TaxFilingSummary,
   type TaxFilingUpdateInput,
+  type TaxForm,
   type TaxFormStatus,
   type TaxJurisdiction,
   type TaxLine,
@@ -25,6 +27,7 @@ import {
   type TaxPaymentFormData,
   type TaxReturnFormData,
 } from '../types/forms';
+import { centsToAmount, sumCents } from './currency';
 
 export const FILING_STATUS_NAMES = { married: 'Married filing jointly', single: 'Single' } as const;
 export const JURISDICTION_NAMES: Readonly<Record<TaxJurisdiction, string>> = { federal: 'Federal', state: 'State' };
@@ -35,6 +38,8 @@ export const PAYMENT_KIND_NAMES: Readonly<Record<TaxPaymentKind, string>> = {
   refund: 'Refund received',
 };
 export const FORM_STATUS_NAMES: Readonly<Record<TaxFormStatus, string>> = { expected: 'Missing', received: 'Received', not_needed: 'Not needed' };
+/** A form's name in a list or a picker: "1099-INT", "Other form". */
+export const formKindName = (form: TaxForm): string => (form === 'other' ? 'Other form' : form);
 export const LINE_SOURCE_NAMES: Readonly<Record<TaxLineSource, string>> = {
   entered: 'You entered it',
   records: 'From your records',
@@ -57,6 +62,26 @@ export const stateNeedsRate = (state: string): boolean => {
 
 /** The federal or the state return, when one is recorded. */
 export const returnOf = (returns: readonly TaxReturnAnswer[], jurisdiction: TaxJurisdiction): TaxReturnAnswer | undefined => returns.find((r) => r.jurisdiction === jurisdiction);
+
+/**
+ * The federal and the state refund added, below 0 owed; null while either isn't known. A year with
+ * no state, or a state with no income tax, is the federal one alone.
+ */
+export function netRefund(state: string | null, federal: number | null, stateRefund: number | null): number | null {
+  const stateCounts = state !== null && stateMethod(state, null) !== 'no_tax';
+  if (federal === null || (stateRefund === null && stateCounts)) return null;
+  return centsToAmount(sumCents([federal, stateRefund]));
+}
+
+/** A filed year's net refund, by its returns; null until both are recorded. */
+export const filedNet = ({ state, returns }: Pick<TaxFilingSummary, 'state' | 'returns'>): number | null =>
+  netRefund(state, returnOf(returns, 'federal')?.refund ?? null, returnOf(returns, 'state')?.refund ?? null);
+
+/** The effective tax rate the federal return prints. Never worked out here: tax software counts it its own way. */
+export const federalRate = ({ returns }: Pick<TaxFilingSummary, 'returns'>): number | null => returnOf(returns, 'federal')?.effective_tax_rate_percent ?? null;
+
+/** "19.65%", or a dash for none. */
+export const ratePercent = (rate: number | null): string => (rate === null ? '—' : `${rate}%`);
 
 /** Form 1040 has had the line numbers below since this year. */
 export const FORM_1040_LINES_SINCE = 2020;

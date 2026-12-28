@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import toast from 'react-hot-toast';
@@ -7,7 +7,7 @@ import { Route, Routes } from 'react-router-dom';
 import { ledgerMoney } from '../../components/LedgerMoneyFormat';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { apiError, mockApi, type ApiRoute } from '../../test/apiServer';
-import { UPLOADS_TO_TOP, uuidFor } from '../../test/fixtures';
+import { uuidFor } from '../../test/fixtures';
 import { FILING_2026, alex, estimate, estimateInput, filedReturn, filingDetail, filingList, filingSummary, taxPayment } from '../../test/taxFilingFixtures';
 import { estimateTax } from '@nuggets/shared';
 import EditTaxFilingPage from '../EditTaxFilingPage';
@@ -31,7 +31,6 @@ const show = (route: string, routes: Record<string, ApiRoute> = {}) => {
     'GET /settings/general': [],
     'GET /household-people': { people: [] },
     'GET /documents/folders': { folders: [], unfiled: 0, total: 0 },
-    'GET /tax-filings/:uuid/attachments': { attachments: [], upload_folder: UPLOADS_TO_TOP },
     'GET /tax-filings/:uuid/payment-candidates': { transactions: [] },
     'GET /tax-filings': filingList([filingSummary()]),
     'GET /tax-filings/:uuid': filingDetail(),
@@ -71,8 +70,51 @@ describe('Tax filings', () => {
     const every = await table('Every year');
     expect(within(every.getByRole('row', { name: /2025/ })).getByText('Filed')).toBeInTheDocument();
     expect(within(every.getByRole('row', { name: /2025/ })).getByText('($320.00)')).toBeInTheDocument();
-    // The next year back, for the past.
-    expect(screen.getByRole('link', { name: 'Add 2024' })).toBeInTheDocument();
+  });
+
+  it('gives each filed year its net and the rate its federal return prints, and charts them', async () => {
+    const user = userEvent.setup();
+    const state = (refund: number) => filedReturn({ jurisdiction: 'state', refund, effective_tax_rate_percent: null });
+    show('/paychecks/tax-filings', {
+      'GET /tax-filings': filingList([
+        filingSummary(),
+        filingSummary({ uuid: uuidFor(130, 25), tax_year: 2025, returns: [filedReturn({ refund: -500.1 }), state(200.05)], estimate: null }),
+        // The state's return isn't recorded: no net, rather than the federal one alone.
+        filingSummary({ uuid: uuidFor(130, 24), tax_year: 2024, returns: [filedReturn({ refund: 700, effective_tax_rate_percent: null })], estimate: null }),
+        // No income tax there: the federal one is the net.
+        filingSummary({ uuid: uuidFor(130, 22), tax_year: 2022, state: 'TX', returns: [filedReturn({ refund: 900, effective_tax_rate_percent: 8.5 })], estimate: null }),
+      ]),
+    });
+    const every = await table('Every year');
+    const cells = (year: string) => within(every.getByRole('row', { name: new RegExp(`^${year}`) })).getAllByRole('cell').map((cell) => cell.textContent);
+    expect(every.getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['Year', 'Status', 'Effective tax rate', 'Federal refund', 'State refund', 'Net refund']);
+    expect(cells('2025')).toEqual(['Filed', '9.12%', '($500.10)', '$200.05', '($300.05)']);
+    expect(cells('2024')).toEqual(['Filed', '—', '$700.00', '—', '—']);
+    expect(cells('2022')).toEqual(['Filed', '8.5%', '$900.00', '—', '$900.00']);
+    const chart = await table('Refunds and tax rate by year');
+    expect(chart.getByText('2025: owed $300.05, a 9.12% federal rate. Most back $900.00 in 2022, most owed $300.05 in 2025.')).toBeInTheDocument();
+    await user.click(chart.getByRole('button', { name: 'Show data' }));
+    // 2024 has neither figure, and 2023 isn't kept: gaps.
+    expect(chart.getAllByRole('row').slice(1).map((row) => row.textContent)).toEqual(['2022$900.008.5%', '2023——', '2024——', '2025($300.05)9.12%']);
+  });
+
+  it('draws no chart until two years are filed', async () => {
+    show('/paychecks/tax-filings', { 'GET /tax-filings': filingList([filingSummary(), filingSummary({ uuid: uuidFor(130, 25), tax_year: 2025, returns: [filedReturn()], estimate: null })]) });
+    await table('Every year');
+    expect(screen.queryByRole('region', { name: 'Refunds and tax rate by year' })).not.toBeInTheDocument();
+  });
+
+  it('adds the tax year asked for', async () => {
+    const user = userEvent.setup();
+    show('/paychecks/tax-filings');
+    await user.click(await screen.findByRole('button', { name: 'Add tax year' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.type(dialog.getByRole('textbox', { name: /Tax year/ }), '202');
+    await user.click(dialog.getByRole('button', { name: 'Continue' }));
+    expect(await dialog.findByText('Enter a year from 1970 to 2100.')).toBeInTheDocument();
+    await user.type(dialog.getByRole('textbox', { name: /Tax year/ }), '1');
+    await user.click(dialog.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Start 2021 taxes' })).toBeInTheDocument();
   });
 
   it('says so when they don’t load', async () => {
@@ -88,7 +130,10 @@ describe('One tax year', () => {
     const band = within(await screen.findByRole('group', { name: '2026 at a glance' }));
     expect(band.getByText('Federal refund')).toBeInTheDocument();
     expect(band.getByText(ledgerMoney(without.refund / 100))).toBeInTheDocument();
-    expect(band.getAllByText(/^If your stock vests: /)).toHaveLength(2);
+    // The two together lead.
+    expect(band.getByText('Net refund')).toBeInTheDocument();
+    expect(band.getByText(ledgerMoney((without.refund + without.state.refund) / 100))).toBeInTheDocument();
+    expect(band.getAllByText(/^If your stock vests: /)).toHaveLength(3);
     const federal = await table('Federal tax');
     const total = within(federal.getByRole('row', { name: /^Total tax/ }));
     expect(total.getByText(ledgerMoney(without.total_tax / 100))).toBeInTheDocument();
@@ -99,6 +144,33 @@ describe('One tax year', () => {
     const based = await table('What it’s based on');
     expect(based.getByText(/From the paychecks, and 2 still to come/)).toBeInTheDocument();
     expect(based.getByText('You entered it. Your records come to $420.00')).toBeInTheDocument();
+  });
+
+  it('leads with what the two filed returns net to, and says which one it still needs', async () => {
+    const federal = filedReturn({ refund: -500 });
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ estimate: null, returns: [federal, filedReturn({ jurisdiction: 'state', refund: 220 })] }) });
+    const band = within(await screen.findByRole('group', { name: '2026 at a glance' }));
+    expect(band.getByText('Net owed').parentElement).toHaveTextContent('Net owed$280.00As filed');
+    expect(band.getByText('Federal owed').parentElement).toHaveTextContent('Federal owed$500.00As filed');
+    expect(band.getByText('SC refund').parentElement).toHaveTextContent('SC refund$220.00As filed');
+    cleanup();
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ estimate: null, returns: [federal] }) });
+    expect((await screen.findByText('Net refund')).parentElement).toHaveTextContent('Net refundNot known yetNeeds the SC amount');
+  });
+
+  it('opens on the notes, with the forms and the documents on tabs of their own', async () => {
+    const user = userEvent.setup();
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ filing: { notes: 'Filed by hand.' } }), 'GET /documents': { documents: [], total: 0, page: 1, limit: 50 } });
+    const notes = await screen.findByRole('region', { name: 'Notes' });
+    expect(notes.closest('aside')).toBeNull();
+    expect(notes.parentElement?.firstElementChild).toBe(notes);
+    expect(screen.queryByRole('region', { name: 'Forms' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Forms still to come' }));
+    expect(await screen.findByRole('region', { name: 'Forms' })).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: /^Documents/ }));
+    expect(await screen.findByText('No documents here yet')).toBeInTheDocument();
+    const { query } = api.calls('GET /documents')[0]!;
+    expect([query.get('kind'), query.get('record')]).toEqual(['tax_filing', FILING_2026]);
   });
 
   it('puts the filed return beside the estimate, and drops the warnings', async () => {
@@ -131,16 +203,20 @@ describe('One tax year', () => {
     expect(screen.getByRole('region', { name: 'Payments and refunds' })).toBeInTheDocument();
   });
 
-  it('marks a form, adds one, and takes off only one added by hand', async () => {
+  it('marks a form, adds one, changes and removes one added by hand', async () => {
     const user = userEvent.setup();
-    show(PATH, { 'PUT /tax-filings/:uuid/forms': filingDetail(), 'DELETE /tax-filings/:uuid/forms/:formUuid': filingDetail() });
+    show(`${PATH}?tab=forms`, { 'PUT /tax-filings/:uuid/forms': filingDetail(), 'DELETE /tax-filings/:uuid/forms/:formUuid': filingDetail() });
     const forms = await table('Forms');
     expect(forms.getByText('2 missing')).toBeInTheDocument();
     expect(forms.getByRole('link', { name: 'Add the W-2 from Initech' })).toHaveAttribute('href', '/paychecks/w2s/new');
     await choose(user, forms.getByRole('combobox', { name: '1099-INT from Rainy Day: status' }), 'Received');
     await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/forms')[0]?.body).toEqual({ form: '1099-INT', account_uuid: uuidFor(130, 10), status: 'received' }));
-    expect(forms.queryByRole('button', { name: 'Remove 1099-INT from Rainy Day' })).not.toBeInTheDocument();
+    // A job's W-2 is the W-2s page's; one the records expect is only marked.
+    expect(forms.queryByRole('button', { name: /W-2 from Initech/ })).not.toBeInTheDocument();
+    expect(forms.queryByRole('button', { name: 'Edit 1099-INT from Rainy Day' })).not.toBeInTheDocument();
     await user.click(forms.getByRole('button', { name: 'Remove 1098 from Hometown Bank' }));
+    expect(api.calls('DELETE /tax-filings/:uuid/forms/:formUuid')).toHaveLength(0);
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(api.calls('DELETE /tax-filings/:uuid/forms/:formUuid')).toHaveLength(1));
 
     await user.click(forms.getByRole('button', { name: 'Add form' }));
@@ -150,6 +226,36 @@ describe('One tax year', () => {
     await user.type(dialog.getByRole('textbox', { name: /Who sends it/ }), 'City Credit Union');
     await user.click(dialog.getByRole('button', { name: 'Add form' }));
     await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/forms')[1]?.body).toEqual({ form: '1099-MISC', issuer: 'City Credit Union', status: 'expected' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await user.click(forms.getByRole('button', { name: 'Edit 1098 from Hometown Bank' }));
+    const edit = within(await screen.findByRole('dialog', { name: 'Edit form' }));
+    const issuer = edit.getByRole('textbox', { name: /Who sends it/ });
+    expect(issuer).toHaveValue('Hometown Bank');
+    await user.clear(issuer);
+    await user.type(issuer, 'Lakeside Bank');
+    await choose(user, edit.getByRole('combobox', { name: 'Status' }), 'Missing');
+    await user.click(edit.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/forms')[2]?.body).toEqual({ uuid: uuidFor(130, 11), form: '1098', issuer: 'Lakeside Bank', status: 'expected' }));
+  });
+
+  it('removes a form the records expect by marking it not needed, out of the list until asked for', async () => {
+    const user = userEvent.setup();
+    const [w2, interest, mortgage] = filingDetail().forms;
+    show(`${PATH}?tab=forms`, {
+      'GET /tax-filings/:uuid': filingDetail({ forms: [w2!, interest!, { ...mortgage!, status: 'not_needed' }] }),
+      'PUT /tax-filings/:uuid/forms': filingDetail({ forms: [w2!, { ...interest!, uuid: uuidFor(130, 12), status: 'not_needed' }, { ...mortgage!, status: 'not_needed' }] }),
+    });
+    const forms = await table('Forms');
+    expect(forms.queryByText('Hometown Bank')).not.toBeInTheDocument();
+    expect(screen.getByText('2 expected')).toBeInTheDocument();
+    await user.click(forms.getByRole('button', { name: 'Remove 1099-INT from Rainy Day' }));
+    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/forms')[0]?.body).toEqual({ form: '1099-INT', account_uuid: uuidFor(130, 10), status: 'not_needed' }));
+    await waitFor(() => expect(forms.queryByText('Rainy Day')).not.toBeInTheDocument());
+    await user.click(forms.getByRole('button', { name: 'Show 2 not needed' }));
+    expect(forms.getByRole('combobox', { name: '1099-INT from Rainy Day: status' })).toHaveTextContent('Not needed');
+    expect(forms.queryByRole('button', { name: 'Remove 1099-INT from Rainy Day' })).not.toBeInTheDocument();
+    expect(forms.getByRole('button', { name: 'Remove 1098 from Hometown Bank' })).toBeInTheDocument();
   });
 
   it('records a payment from its transaction, and a refund as one', async () => {
@@ -232,7 +338,7 @@ describe('One tax year', () => {
   it('puts a document it suggests on the year', async () => {
     const user = userEvent.setup();
     const link = { uuid: uuidFor(130, 40), name: '2026 1099-INT.pdf', file_extension: '.pdf', folder_name: '1099s' };
-    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ suggested_documents: [link] }), 'POST /documents/:uuid/links': apiError(409, 'It is on it already.', 'ALREADY_LINKED') });
+    show(`${PATH}?tab=documents`, { 'GET /documents': { documents: [], total: 0, page: 1, limit: 50 }, 'GET /tax-filings/:uuid': filingDetail({ suggested_documents: [link] }), 'POST /documents/:uuid/links': apiError(409, 'It is on it already.', 'ALREADY_LINKED') });
     await user.click(await screen.findByRole('button', { name: 'Add 2026 1099-INT.pdf to this year' }));
     await waitFor(() => expect(api.calls('POST /documents/:uuid/links')[0]?.body).toEqual({ kind: 'tax_filing', record_uuid: FILING_2026 }));
     expect(toast.error).toHaveBeenCalled();

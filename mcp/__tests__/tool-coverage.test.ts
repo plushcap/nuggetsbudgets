@@ -2189,6 +2189,7 @@ const CASES: Record<string, ToolCase[]> = {
       calls: [send('PUT', `/api/tax-filings/${FILING}/forms`, { uuid: TAX_FORM, form: '1098', issuer: 'Hometown Bank', status: 'not_needed' })],
     },
   ],
+  remove_tax_form: [{ args: { uuid: FILING, form_uuid: TAX_FORM }, calls: [send('DELETE', `/api/tax-filings/${FILING}/forms/${TAX_FORM}`)] }],
   attach_tax_filing_document: [
     {
       args: { uuid: FILING, file_name: 'return.pdf', content_base64: 'JVBERi0xLjQK' },
@@ -2198,7 +2199,6 @@ const CASES: Record<string, ToolCase[]> = {
   delete_tax_filing: [
     { args: { uuid: FILING }, calls: [send('DELETE', `/api/tax-filings/${FILING}`)] },
     { label: 'one payment', args: { uuid: FILING, payment_uuid: TAX_PAYMENT }, calls: [send('DELETE', `/api/tax-filings/${FILING}/payments/${TAX_PAYMENT}`)] },
-    { label: 'one form', args: { uuid: FILING, form_uuid: TAX_FORM }, calls: [send('DELETE', `/api/tax-filings/${FILING}/forms/${TAX_FORM}`)] },
   ],
   delete_stock_grant: [{ args: { uuid: GRANT }, calls: [send('DELETE', `/api/stock-grants/${GRANT}`)] }],
   list_w2s: [

@@ -52,6 +52,7 @@ import type {
   SpendingFate,
   TaxFilingDetail,
   TaxForm,
+  TaxFormStatus,
   TaxJurisdiction,
   TaxLine,
   TaxPaymentKind,
@@ -1469,6 +1470,14 @@ export const createDefaultTaxPaymentForm = (today = ''): TaxPaymentFormData => (
 export interface TaxFormFormData {
   form: TaxForm;
   issuer: string;
+  status: TaxFormStatus;
 }
 
-export const createDefaultTaxFormForm = (): TaxFormFormData => ({ form: '1099-MISC', issuer: '' });
+export const createDefaultTaxFormForm = (): TaxFormFormData => ({ form: '1099-MISC', issuer: '', status: 'expected' });
+
+/** The tax year to add, as typed. */
+export interface TaxYearFormData {
+  tax_year: string;
+}
+
+export const createDefaultTaxYearForm = (): TaxYearFormData => ({ tax_year: '' });

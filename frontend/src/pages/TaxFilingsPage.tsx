@@ -1,9 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Badge, Button, Flex, Grid, Table, Text } from '@radix-ui/themes';
 import type { TaxFilingSummary, TaxJurisdiction } from '@nuggets/shared';
 import { useTaxFilingsQuery } from '../hooks/queries';
-import { FILING_STATUS_NAMES, filingPath, refundWord, returnOf } from '../utils/taxFilings';
+import { FILING_STATUS_NAMES, federalRate, filedNet, filingPath, ratePercent, refundWord, returnOf } from '../utils/taxFilings';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -12,6 +12,8 @@ import SectionCard from '../components/SectionCard';
 import KeyValueList from '../components/KeyValueList';
 import TableCard, { MoneyCell, MoneyHeaderCell, RowLink, TableRow } from '../components/TableCard';
 import PaycheckTabs from '../components/paychecks/PaycheckTabs';
+import AddTaxYearDialog from '../components/taxFilings/AddTaxYearDialog';
+import TaxYearsChart from '../components/taxFilings/TaxYearsChart';
 import { eyebrowText } from '../components/Eyebrow';
 import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
 import { rowClick } from '../components/StretchedLink';
@@ -59,16 +61,15 @@ const EstimateYear: React.FC<{ year: number; filing: TaxFilingSummary | undefine
   </SectionCard>
 );
 
-/** Tax filings: the year not filed yet and the one after it with their estimates, then every year kept. */
+/** Tax filings: a chart of the filed years, the year not filed yet and the one after it with their estimates, then every year kept. */
 const TaxFilingsPage: React.FC = () => {
   const navigate = useNavigate();
+  const [adding, setAdding] = useState(false);
   const query = useTaxFilingsQuery({ meta: { suppressErrorToast: true } });
   if (query.isError && !query.data) {
     return <LoadError title="Couldn't load your tax filings" message="Your tax filings didn’t load. Try again in a moment." error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />;
   }
   const list = query.data;
-  // The year before the two: the next one to add for a household that starts by filling in its past.
-  const earlier = list ? Math.min(list.estimate_years[0], ...list.filings.map((filing) => filing.tax_year)) - 1 : null;
   return (
     <PageContainer>
       <PageHeader
@@ -76,11 +77,9 @@ const TaxFilingsPage: React.FC = () => {
         title="Tax filings"
         subtitle="Each year’s forms, returns, payments and refunds, with an estimate until you file. Nuggets doesn’t prepare or send a return."
         actions={
-          earlier !== null && (
-            <Button size="3" variant="soft" asChild>
-              <Link to={`/paychecks/tax-filings/new/${earlier}`}>{`Add ${earlier}`}</Link>
-            </Button>
-          )
+          <Button size="3" variant="soft" onClick={() => setAdding(true)}>
+            Add tax year
+          </Button>
         }
       />
       <PageStack>
@@ -89,19 +88,24 @@ const TaxFilingsPage: React.FC = () => {
           <PageLoader label="Loading tax filings…" />
         ) : (
           <>
+            <TaxYearsChart filings={list.filings} />
             <Grid columns={{ initial: '1', md: '2' }} gap="4">
               {list.estimate_years.map((year, at) => (
                 <EstimateYear key={year} year={year} next={at === 1} filing={list.filings.find((filing) => filing.tax_year === year)} />
               ))}
             </Grid>
             {list.filings.length > 0 && (
-              <TableCard title="Every year" minWidth="0">
+              <TableCard title="Every year" minWidth="0" note="Tax rate: as the federal return prints it">
                 <Table.Header>
                   <Table.Row>
                     <Table.ColumnHeaderCell>Year</Table.ColumnHeaderCell>
                     <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
-                    <MoneyHeaderCell>Federal refund</MoneyHeaderCell>
+                    <Table.ColumnHeaderCell justify="end" className="max-sm:hidden">
+                      Effective tax rate
+                    </Table.ColumnHeaderCell>
+                    <MoneyHeaderCell className="max-sm:hidden">Federal refund</MoneyHeaderCell>
                     <MoneyHeaderCell className="max-sm:hidden">State refund</MoneyHeaderCell>
+                    <MoneyHeaderCell>Net refund</MoneyHeaderCell>
                   </Table.Row>
                 </Table.Header>
                 <Table.Body>
@@ -118,11 +122,17 @@ const TaxFilingsPage: React.FC = () => {
                       <Table.Cell>
                         <YearBadge filing={filing} />
                       </Table.Cell>
-                      <MoneyCell>
+                      <Table.Cell justify="end" className="tabular-nums max-sm:hidden">
+                        {ratePercent(federalRate(filing))}
+                      </Table.Cell>
+                      <MoneyCell className="max-sm:hidden">
                         <Money amount={outcome(filing, 'federal')} fallback="—" tone="negative" />
                       </MoneyCell>
                       <MoneyCell className="max-sm:hidden">
                         <Money amount={outcome(filing, 'state')} fallback="—" tone="negative" />
+                      </MoneyCell>
+                      <MoneyCell>
+                        <Money amount={filedNet(filing)} fallback="—" tone="negative" />
                       </MoneyCell>
                     </TableRow>
                   ))}
@@ -132,6 +142,7 @@ const TaxFilingsPage: React.FC = () => {
           </>
         )}
       </PageStack>
+      <AddTaxYearDialog open={adding} onOpenChange={setAdding} />
     </PageContainer>
   );
 };

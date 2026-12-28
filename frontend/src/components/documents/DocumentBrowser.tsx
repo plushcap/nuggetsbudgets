@@ -72,14 +72,13 @@ const NotLoaded: React.FC<{ query: { refetch: () => unknown; isFetching: boolean
 );
 
 /**
- * A kind of record whose documents are those linked to it, all in one default folder. A budget item's
- * are its transactions' too, and a tax year's go by the form each file's name says.
+ * A kind of record whose documents are those linked to it. A budget item's are its transactions' too.
  */
-type BrowsableKind = Exclude<RecordDocumentKind, 'budget_item' | 'tax_filing'>;
+type BrowsableKind = Exclude<RecordDocumentKind, 'budget_item'>;
 type BrowserParam = 'folder' | 'linked' | 'search' | 'page';
 
 interface DocumentBrowserProps {
-  /** A record (an account): only the documents on it, whichever folder each is in. Left out, the whole library. */
+  /** A record (an account, a tax year): only the documents on it, whichever folder each is in. Left out, the whole library. */
   record?: { kind: BrowsableKind; uuid: string };
   /** The page's header, given its actions and the folder shown; left out, the actions stand above the browser. */
   header?: (parts: { actions: React.ReactNode; shownName: string }) => React.ReactNode;

@@ -190,13 +190,15 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   amount owed, worked out from your paychecks, W-2s, investments and mortgage, with the figures
   you type taking their place. It warns when vests will leave you short or an underpayment penalty
   is likely. State tax is estimated for South Carolina, or at a rate you enter for another state.
-  Nuggets doesn't prepare or send a return.
+  Nuggets doesn't prepare or send a return. A graph of the past years shows each one's net refund
+  or amount owed beside its effective tax rate, and a year's page leads with the federal and state
+  returns together, with tabs for its forms and its documents.
 - **Agent tools** for stock grants (`list_stock_grants`, `get_stock_grant`, `create_stock_grant`,
   `update_stock_grant`, `record_stock_vest`, `set_stock_grant_last_day`,
   `attach_stock_grant_document`, `delete_stock_grant`) and tax filings (`list_tax_filings`,
   `get_tax_filing`, `create_tax_filing`, `update_tax_filing`, `record_tax_return`,
   `list_tax_payment_candidates`, `record_tax_payment`, `mark_tax_form`,
-  `attach_tax_filing_document`, `delete_tax_filing`).
+  `remove_tax_form`, `attach_tax_filing_document`, `delete_tax_filing`).
 - **Activity types for investment transactions.** Every transaction in an investment account now
   says what it is: a contribution, a rollover, a dividend, a fee, an exchange, and so on, each in
   one group (Money in, Money out, Earnings, Costs or Internal moves). Nuggets works it out from
