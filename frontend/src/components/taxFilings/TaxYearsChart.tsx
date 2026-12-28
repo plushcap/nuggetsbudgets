@@ -1,12 +1,12 @@
 import React from 'react';
 import { Box, Text } from '@radix-ui/themes';
 import { ResponsiveBar, type BarCustomLayerProps } from '@nivo/bar';
-import type { TaxFilingSummary } from '@nuggets/shared';
+import { capitalize, type TaxFilingSummary } from '@nuggets/shared';
 import { useChartTheme } from '../../hooks/useChartTheme';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { axisTicks, everyYear } from '../../utils/chartAxis';
 import { moneyAxis } from '../../utils/moneyAxis';
-import { federalRate, filedNet, ratePercent, refundWord } from '../../utils/taxFilings';
+import { federalRate, filedNet, ratePercent, refundInWords } from '../../utils/taxFilings';
 import ChartFigure from '../ChartFigure';
 import ChartLegend from '../ChartLegend';
 import { ChartTooltipBox } from '../reports/TrendChart';
@@ -27,8 +27,6 @@ const RATE_STEPS = [1, 2, 2.5, 5, 10, 20, 25, 50, 100];
 /** The top of the rate's axis: a round step for each of the money axis' `intervals`, so one set of grid lines serves both. */
 const rateTop = (highest: number, intervals: number): number => (RATE_STEPS.find((step) => step * intervals >= highest) ?? 100) * intervals;
 
-const netWords = (net: number) => `${refundWord(net).toLowerCase()} ${ledgerMoney(Math.abs(net))}`;
-
 /** The rate over the bars, on its own axis (0 at the plot's foot to `top`): a point at each year's middle, joined where the years are next to each other. */
 const rateLayer = (years: readonly TaxYear[], top: number, color: string, fill: string) =>
   function RateLine({ xScale, innerHeight }: BarCustomLayerProps<TaxYearBar>) {
@@ -47,7 +45,7 @@ const rateLayer = (years: readonly TaxYear[], top: number, color: string, fill: 
 function yearsSummary(years: readonly TaxYear[]): string {
   const latest = years[years.length - 1];
   if (!latest) return 'No filed years yet.';
-  const figures = [latest.net === null ? null : netWords(latest.net), latest.rate === null ? null : `a ${ratePercent(latest.rate)} federal rate`].filter(Boolean).join(', ');
+  const figures = [latest.net === null ? null : refundInWords(latest.net).toLowerCase(), latest.rate === null ? null : `a ${ratePercent(latest.rate)} federal rate`].filter(Boolean).join(', ');
   const nets = years.flatMap(({ year, net }) => (net === null ? [] : [{ year, net }])).sort((a, b) => a.net - b.net);
   const least = nets[0];
   const most = nets[nets.length - 1];
@@ -55,7 +53,7 @@ function yearsSummary(years: readonly TaxYear[]): string {
     most && most.net > 0 ? `most back ${ledgerMoney(most.net)} in ${most.year}` : null,
     least && least.net < 0 ? `most owed ${ledgerMoney(-least.net)} in ${least.year}` : null,
   ].filter(Boolean).join(', ');
-  return `${latest.year}: ${figures}.${extremes ? ` ${extremes.charAt(0).toUpperCase()}${extremes.slice(1)}.` : ''}`;
+  return `${latest.year}: ${figures}.${extremes ? ` ${capitalize(extremes)}.` : ''}`;
 }
 
 /**
@@ -106,14 +104,14 @@ const TaxYearsChart: React.FC<{ filings: readonly TaxFilingSummary[] }> = ({ fil
           layers={['grid', 'axes', 'bars', 'markers', rateLayer(years, top, rateColor, chart.panel)]}
           theme={chart.nivo}
           tooltip={({ indexValue, value }) => {
-            const rate = recorded.get(Number(indexValue))?.rate ?? null;
+            const rate = years.find(({ year }) => year === indexValue)?.rate ?? null;
             return (
               <ChartTooltipBox>
                 <Text as="div" color="gray" className="note-text">
                   {indexValue}
                 </Text>
                 <Text as="div" size="2">
-                  Net {netWords(Number(value))}
+                  Net {refundInWords(Number(value)).toLowerCase()}
                 </Text>
                 {rate !== null && (
                   <Text as="div" size="2">

@@ -9,6 +9,8 @@ import {
   type TaxFilingSummary,
   type TaxFilingUpdateInput,
   type TaxForm,
+  type TaxFormAnswer,
+  type TaxFormInput,
   type TaxFormStatus,
   type TaxJurisdiction,
   type TaxLine,
@@ -24,9 +26,11 @@ import {
   createDefaultTaxPaymentForm,
   createDefaultTaxReturnForm,
   type TaxFilingFormData,
+  type TaxFormFormData,
   type TaxPaymentFormData,
   type TaxReturnFormData,
 } from '../types/forms';
+import { ledgerMoney } from '../components/LedgerMoneyFormat';
 import { centsToAmount, sumCents } from './currency';
 
 export const FILING_STATUS_NAMES = { married: 'Married filing jointly', single: 'Single' } as const;
@@ -59,6 +63,9 @@ export const stateNeedsRate = (state: string): boolean => {
   const code = state.trim().toUpperCase();
   return /^[A-Z]{2}$/.test(code) && stateMethod(code, null) === 'none';
 };
+
+/** "Refund $1,234.00", or "Owed $1,234.00" for an amount below 0. */
+export const refundInWords = (amount: number): string => `${refundWord(amount)} ${ledgerMoney(Math.abs(amount))}`;
 
 /** The federal or the state return, when one is recorded. */
 export const returnOf = (returns: readonly TaxReturnAnswer[], jurisdiction: TaxJurisdiction): TaxReturnAnswer | undefined => returns.find((r) => r.jurisdiction === jurisdiction);
@@ -221,6 +228,14 @@ export const returnBody = (form: TaxReturnFormData): TaxReturnInput =>
         refund: form.refund === null || form.outcome === 'refund' ? form.refund : -form.refund,
         effective_tax_rate_percent: form.effective_tax_rate_percent.trim() || null,
       };
+
+/** A form's request: one of an account stays the account's until another sender is typed. */
+export const taxFormBody = (existing: TaxFormAnswer | null, { form, issuer, status }: TaxFormFormData): TaxFormInput => ({
+  ...(existing?.uuid ? { uuid: existing.uuid } : {}),
+  form,
+  status,
+  ...(existing?.account_uuid && issuer === existing.issuer ? { account_uuid: existing.account_uuid } : { issuer }),
+});
 
 export const NO_TRANSACTION = 'none';
 export const paymentFormFrom = (payment: TaxPaymentAnswer | null, today: string): TaxPaymentFormData =>

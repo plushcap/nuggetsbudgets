@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Badge, Button, Flex, Grid, Table, Text } from '@radix-ui/themes';
 import type { TaxFilingSummary, TaxJurisdiction } from '@nuggets/shared';
 import { useTaxFilingsQuery } from '../hooks/queries';
-import { FILING_STATUS_NAMES, federalRate, filedNet, filingPath, ratePercent, refundWord, returnOf } from '../utils/taxFilings';
+import { FILING_STATUS_NAMES, federalRate, filedNet, filingPath, ratePercent, refundInWords, returnOf } from '../utils/taxFilings';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -15,7 +15,7 @@ import PaycheckTabs from '../components/paychecks/PaycheckTabs';
 import AddTaxYearDialog from '../components/taxFilings/AddTaxYearDialog';
 import TaxYearsChart from '../components/taxFilings/TaxYearsChart';
 import { eyebrowText } from '../components/Eyebrow';
-import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
+import { Money } from '../components/LedgerMoneyFormat';
 import { rowClick } from '../components/StretchedLink';
 
 const filingStatus = (filing: TaxFilingSummary) => [FILING_STATUS_NAMES[filing.filing_status], filing.state].filter(Boolean).join(' · ');
@@ -31,16 +31,14 @@ const YearBadge: React.FC<{ filing: TaxFilingSummary }> = ({ filing }) => {
   return <Badge color="gray">Not filed</Badge>;
 };
 
-const guess = (cents: number) => `${refundWord(cents)} ${ledgerMoney(Math.abs(cents) / 100)}`;
-
 /** One of the two years with an estimate: what it comes to, or the button that begins it. */
 const EstimateYear: React.FC<{ year: number; filing: TaxFilingSummary | undefined; next: boolean }> = ({ year, filing, next }) => (
   <SectionCard title={`${year}`} description={next ? 'Next year' : 'Not filed yet'} {...(filing ? { viewTo: filingPath(filing.uuid), viewLabel: `Open ${year}` } : {})} padded>
     {filing?.estimate ? (
       <KeyValueList
         items={[
-          { label: 'Federal', value: guess(filing.estimate.federal), note: 'Estimate' },
-          ...(filing.estimate.state === null ? [] : [{ label: `State${filing.state ? ` (${filing.state})` : ''}`, value: guess(filing.estimate.state), note: 'Estimate' }]),
+          { label: 'Federal', value: refundInWords(filing.estimate.federal / 100), note: 'Estimate' },
+          ...(filing.estimate.state === null ? [] : [{ label: `State${filing.state ? ` (${filing.state})` : ''}`, value: refundInWords(filing.estimate.state / 100), note: 'Estimate' }]),
           { label: 'Forms still to come', value: String(filing.forms_missing) },
         ]}
       />

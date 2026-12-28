@@ -7,7 +7,7 @@ import { TAX_FORM_STATUSES, type TaxFormAnswer, type TaxFormStatus } from '@nugg
 import { useDeleteTaxFormMutation, useSetTaxFormMutation } from '../../hooks/queries';
 import type { UseConfirmationReturn } from '../../hooks/useConfirmation';
 import { apiErrorMessage } from '../../utils/errors';
-import { FORM_STATUS_NAMES, formKindName } from '../../utils/taxFilings';
+import { FORM_STATUS_NAMES, formKindName, taxFormBody } from '../../utils/taxFilings';
 import EmptyState from '../EmptyState';
 import TableCard, { ActionsCell, ActionsHeaderCell, TableRow } from '../TableCard';
 import TaxFormDialog from './TaxFormDialog';
@@ -41,18 +41,13 @@ const TaxFormsCard: React.FC<TaxFormsCardProps> = ({ filingUuid, forms, confirmA
 
   const setStatus = async (form: TaxFormAnswer, status: TaxFormStatus) => {
     try {
-      await mark.mutateAsync({
-        uuid: filingUuid,
-        body: { ...(form.uuid ? { uuid: form.uuid } : {}), form: form.form, status, ...(form.account_uuid ? { account_uuid: form.account_uuid } : { issuer: form.issuer }) },
-      });
+      await mark.mutateAsync({ uuid: filingUuid, body: taxFormBody(form, { ...form, status }) });
       if (status === 'not_needed') toast.success('Form marked not needed');
     } catch (error) {
       toast.error(apiErrorMessage(error, 'Couldn’t mark the form'));
     }
   };
-  const takeOff = async (form: TaxFormAnswer) => {
-    if (form.from_records || !form.uuid) return setStatus(form, 'not_needed');
-    const formUuid = form.uuid;
+  const requestDelete = async (form: TaxFormAnswer, formUuid: string) => {
     const confirmed = await confirmAsync({
       title: 'Remove form',
       message: `Remove the ${nameOf(form)} from this year? Its document stays in Documents.`,
@@ -66,6 +61,24 @@ const TaxFormsCard: React.FC<TaxFormsCardProps> = ({ filingUuid, forms, confirmA
     } catch (error) {
       toast.error(apiErrorMessage(error, 'Couldn’t remove the form'));
     }
+  };
+
+  const removeButton = (form: TaxFormAnswer, onClick: () => void) => (
+    <IconButton size="1" variant="ghost" color="gray" aria-label={`Remove ${nameOf(form)}`} onClick={onClick} disabled={remove.isPending || mark.isPending}>
+      <Trash2 size={14} />
+    </IconButton>
+  );
+  const actionsOf = (form: TaxFormAnswer) => {
+    if (form.from_records) return isJobsW2(form) || form.status === 'not_needed' ? null : removeButton(form, () => void setStatus(form, 'not_needed'));
+    const { uuid } = form;
+    return (
+      <>
+        <IconButton size="1" variant="ghost" color="gray" aria-label={`Edit ${nameOf(form)}`} onClick={() => setDialog({ open: true, form })}>
+          <Pencil size={14} />
+        </IconButton>
+        {uuid && removeButton(form, () => void requestDelete(form, uuid))}
+      </>
+    );
   };
 
   return (
@@ -142,18 +155,7 @@ const TaxFormsCard: React.FC<TaxFormsCardProps> = ({ filingUuid, forms, confirmA
                   </Select.Root>
                 )}
               </Table.Cell>
-              <ActionsCell>
-                {!form.from_records && (
-                  <IconButton size="1" variant="ghost" color="gray" aria-label={`Edit ${nameOf(form)}`} onClick={() => setDialog({ open: true, form })}>
-                    <Pencil size={14} />
-                  </IconButton>
-                )}
-                {!isJobsW2(form) && !(form.from_records && form.status === 'not_needed') && (
-                  <IconButton size="1" variant="ghost" color="gray" aria-label={`Remove ${nameOf(form)}`} onClick={() => void takeOff(form)} disabled={remove.isPending || mark.isPending}>
-                    <Trash2 size={14} />
-                  </IconButton>
-                )}
-              </ActionsCell>
+              <ActionsCell>{actionsOf(form)}</ActionsCell>
             </TableRow>
           ))}
         </Table.Body>

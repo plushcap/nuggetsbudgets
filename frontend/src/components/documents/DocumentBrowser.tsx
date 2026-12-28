@@ -19,7 +19,7 @@ import { useConfirmation } from '../../hooks/useConfirmation';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { pageParam, useUrlParams } from '../../hooks/useUrlParams';
 import type { RecordDocumentKind, UploadFolder } from '../../services/api';
-import { TOP_FOLDER, documentsWords, folderTree, foldersInUse, uploadFolderPath, uploadedMessage, type FolderPlace } from '../../utils/documentFolders';
+import { TOP_FOLDER, documentsWords, folderTree, foldersInUse, uploadFolderWords, uploadedMessage, type FolderPlace } from '../../utils/documentFolders';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage, errorRequestId, errorStatus } from '../../utils/errors';
 import { logger } from '../../utils/logger';
@@ -161,7 +161,7 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
   const uploadFolder = picked ? picked.folder : chosen === ALL ? defaultFolder : shownFolder;
   const recordFolder = foldersQuery.data?.upload_folder;
   const folderLabel = (uuid: UploadFolder) => {
-    if (uuid === undefined) return recordFolder ? uploadFolderPath(recordFolder, tree) : 'the record’s folder';
+    if (uuid === undefined) return recordFolder ? uploadFolderWords(recordFolder, tree) : 'the record’s folder';
     return uuid === null ? 'Documents' : (pathOf.get(uuid) ?? 'the folder');
   };
 

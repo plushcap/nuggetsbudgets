@@ -9,7 +9,7 @@ import { useSetTaxFormMutation } from '../../hooks/queries';
 import { useFormReset } from '../../hooks/useFormReset';
 import { createDefaultTaxFormForm, type TaxFormFormData } from '../../types/forms';
 import { apiErrorMessage } from '../../utils/errors';
-import { FORM_STATUS_NAMES, formKindName } from '../../utils/taxFilings';
+import { FORM_STATUS_NAMES, formKindName, taxFormBody } from '../../utils/taxFilings';
 import FormActions from '../FormActions';
 import { FormField, fieldHintId } from '../FormSection';
 import { fieldErrorProps } from '../forms/FieldError';
@@ -42,11 +42,9 @@ const TaxFormDialog: React.FC<TaxFormDialogProps> = ({ filingUuid, form: changed
   } = useForm<TaxFormFormData>({ defaultValues: defaults, resolver: zodResolver(schema) });
   useFormReset(reset, defaults, [open, changed?.uuid]);
 
-  const submit = async ({ form, issuer, status }: TaxFormFormData) => {
-    // One of an account stays the account's until another sender is typed.
-    const sender = changed?.account_uuid && issuer === changed.issuer ? { account_uuid: changed.account_uuid } : { issuer };
+  const submit = async (values: TaxFormFormData) => {
     try {
-      await save.mutateAsync({ uuid: filingUuid, body: { ...(changed?.uuid ? { uuid: changed.uuid } : {}), form, status, ...sender } });
+      await save.mutateAsync({ uuid: filingUuid, body: taxFormBody(changed, values) });
       toast.success(changed ? 'Form saved' : 'Form added');
       onOpenChange(false);
     } catch (error) {

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Button, Flex, Text } from '@radix-ui/themes';
 import { TAX_JURISDICTIONS, type TaxFilingDetail, type TaxJurisdiction, type TaxReturnAnswer } from '@nuggets/shared';
 import { mediumDate } from '../../utils/dateUtils';
-import { JURISDICTION_NAMES, RETURN_FIGURES, refundWord, returnOf } from '../../utils/taxFilings';
+import { JURISDICTION_NAMES, RETURN_FIGURES, ratePercent, refundWord, returnOf } from '../../utils/taxFilings';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import KeyValueList, { type KeyValueItem } from '../KeyValueList';
 import SectionCard from '../SectionCard';
@@ -20,7 +20,7 @@ const figuresOf = (filed: TaxReturnAnswer): KeyValueItem[] => {
   return [
     ...RETURN_FIGURES.flatMap(([name, label]) => money(label, filed[name])),
     ...(filed.refund === null ? [] : money(refundWord(filed.refund), Math.abs(filed.refund))),
-    ...(filed.effective_tax_rate_percent === null ? [] : [{ label: 'Effective tax rate', value: `${filed.effective_tax_rate_percent}%` }]),
+    ...(filed.effective_tax_rate_percent === null ? [] : [{ label: 'Effective tax rate', value: ratePercent(filed.effective_tax_rate_percent) }]),
   ];
 };
 

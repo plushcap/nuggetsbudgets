@@ -8,7 +8,7 @@ import { useDeleteTaxFilingMutation, useTaxFilingQuery } from '../hooks/queries'
 import { useConfirmation } from '../hooks/useConfirmation';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
 import { logger } from '../utils/logger';
-import { FILING_STATUS_NAMES, filingName, filingPath, netRefund, refundWord, returnOf } from '../utils/taxFilings';
+import { FILING_STATUS_NAMES, filingName, filingPath, netRefund, refundInWords, refundWord, returnOf } from '../utils/taxFilings';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -29,7 +29,7 @@ import TaxFormsCard from '../components/taxFilings/TaxFormsCard';
 import TaxPaymentsCard from '../components/taxFilings/TaxPaymentsCard';
 import TaxReturnsCard from '../components/taxFilings/TaxReturnsCard';
 import { eyebrowText } from '../components/Eyebrow';
-import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
+import { Money } from '../components/LedgerMoneyFormat';
 import { useBreadcrumb } from '../components/shell/pageChrome';
 
 type Outcome = ReturnType<typeof outcomeOf>;
@@ -39,48 +39,54 @@ function outcomeOf({ returns, estimate }: Pick<TaxFilingDetail, 'returns' | 'est
   const recorded = returnOf(returns, jurisdiction);
   const read = (which: 'without_vests' | 'with_vests') => {
     const found = estimate?.[which];
-    return found ? (jurisdiction === 'federal' ? found.refund : found.state.refund) / 100 : null;
+    if (!found) return null;
+    if (jurisdiction === 'federal') return found.refund / 100;
+    // A state Nuggets can't estimate has a refund of 0 there, which isn't one.
+    return found.state.method === 'none' ? null : found.state.refund / 100;
   };
   const filed = recorded?.status === 'filed' ? recorded.refund : null;
   const estimated = read('without_vests');
   return { filed, estimated, shown: filed ?? estimated, vested: read('with_vests') };
 }
 
-/** "refund $1,234.00", or "owed $1,234.00". */
-const inWords = (amount: number) => `${refundWord(amount).toLowerCase()} ${ledgerMoney(Math.abs(amount))}`;
+const inWords = (amount: number) => refundInWords(amount).toLowerCase();
+/** An amount not filed yet: what the vests to come would make it, when there are any. */
+const estimateNote = (vested: number | null, otherwise = 'Estimate') => (vested === null ? otherwise : `If your stock vests: ${inWords(vested)}`);
 
-/** One return's refund or amount owed. */
-const OutcomeStat: React.FC<{ outcome: Outcome; name: string }> = ({ outcome: { filed, estimated, shown, vested }, name }) => {
-  const note = filed !== null ? (estimated === null ? 'As filed' : `As filed. Estimated: ${inWords(estimated)}`) : vested !== null ? `If your stock vests: ${inWords(vested)}` : 'Estimate';
-  return (
-    <Stat
-      label={`${name} ${shown === null ? 'refund' : refundWord(shown).toLowerCase()}`}
-      value={<Money amount={shown === null ? null : Math.abs(shown)} fallback="Not entered" />}
-      note={shown === null ? 'Record the return to see it' : note}
-    />
-  );
-};
+interface AmountStatProps {
+  name: string;
+  /** Below 0, owed; null while it isn't known. */
+  amount: number | null;
+  unknown: string;
+  note: string;
+  lead?: boolean;
+}
 
-/** The band's lead: the federal and state amounts together, or which of them it still needs. */
-const NetStat: React.FC<{ state: string | null; federal: Outcome; stateOutcome: Outcome | null }> = ({ state, federal, stateOutcome }) => {
-  const net = netRefund(state, federal.shown, stateOutcome?.shown ?? null);
-  const parts = [federal, stateOutcome].filter((part): part is Outcome => part !== null && part.shown !== null);
-  const filed = parts.filter((part) => part.filed !== null).length;
+/** A refund or an amount owed, named by which it is. */
+const AmountStat: React.FC<AmountStatProps> = ({ name, amount, unknown, note, lead }) => (
+  <Stat
+    {...(lead ? { lead, labelTone: 'gold' as const } : {})}
+    label={`${name} ${amount === null ? 'refund' : refundWord(amount).toLowerCase()}`}
+    value={<Money amount={amount === null ? null : Math.abs(amount)} fallback={unknown} />}
+    note={note}
+  />
+);
+
+/** Where one return's amount is from. */
+function outcomeNote({ filed, estimated, shown, vested }: Outcome): string {
+  if (shown === null) return 'Record the return to see it';
+  if (filed === null) return estimateNote(vested);
+  return estimated === null ? 'As filed' : `As filed. Estimated: ${inWords(estimated)}`;
+}
+
+/** Where the net amount is from, or which return it still needs. */
+function netNote(state: string | null, net: number | null, federal: Outcome, stateOutcome: Outcome | null): string {
+  if (net === null) return `Needs the ${federal.shown === null ? 'federal' : (state ?? 'state')} amount`;
+  const parts = [federal, stateOutcome].filter((part) => part !== null && part.shown !== null);
+  if (parts.every((part) => part?.filed !== null)) return 'As filed';
   const vested = netRefund(state, federal.filed ?? federal.vested, stateOutcome && (stateOutcome.filed ?? stateOutcome.vested));
-  const note =
-    net === null
-      ? `Needs the ${federal.shown === null ? 'federal' : (state ?? 'state')} amount`
-      : filed === parts.length
-        ? 'As filed'
-        : vested !== null
-          ? `If your stock vests: ${inWords(vested)}`
-          : filed > 0
-            ? 'Part filed, part estimated'
-            : 'Estimate';
-  return (
-    <Stat lead labelTone="gold" label={`Net ${net === null ? 'refund' : refundWord(net).toLowerCase()}`} value={<Money amount={net === null ? null : Math.abs(net)} fallback="Not known yet" />} note={note} />
-  );
-};
+  return estimateNote(vested, parts.some((part) => part?.filed !== null) ? 'Part filed, part estimated' : 'Estimate');
+}
 
 type FilingTab = 'overview' | 'forms' | 'documents';
 const TABS: readonly ParamTab<FilingTab>[] = [
@@ -120,7 +126,8 @@ const TaxFilingPage: React.FC = () => {
   const state = returnOf(returns, 'state');
   const stateEstimated = estimate !== null && filing.state !== null && estimate.without_vests.state.method !== 'none';
   const federalOutcome = outcomeOf(detail, 'federal');
-  const stateOutcome = filing.state !== null || state ? outcomeOf(stateEstimated ? detail : { returns, estimate: null }, 'state') : null;
+  const stateOutcome = filing.state !== null || state ? outcomeOf(detail, 'state') : null;
+  const net = netRefund(filing.state, federalOutcome.shown, stateOutcome?.shown ?? null);
 
   const requestDelete = async () => {
     const confirmed = await confirmAsync({
@@ -162,9 +169,9 @@ const TaxFilingPage: React.FC = () => {
       />
       <PageStack>
         <StatBand label={`${filing.tax_year} at a glance`} leadAlone="narrow">
-          <NetStat state={filing.state} federal={federalOutcome} stateOutcome={stateOutcome} />
-          <OutcomeStat outcome={federalOutcome} name="Federal" />
-          {stateOutcome && <OutcomeStat outcome={stateOutcome} name={filing.state ?? 'State'} />}
+          <AmountStat lead name="Net" amount={net} unknown="Not known yet" note={netNote(filing.state, net, federalOutcome, stateOutcome)} />
+          <AmountStat name="Federal" amount={federalOutcome.shown} unknown="Not entered" note={outcomeNote(federalOutcome)} />
+          {stateOutcome && <AmountStat name={filing.state ?? 'State'} amount={stateOutcome.shown} unknown="Not entered" note={outcomeNote(stateOutcome)} />}
           <Stat label="Forms still to come" value={String(missing)} note={forms.length === 0 ? 'None expected yet' : needed === 0 ? 'None needed' : `${needed} expected`} to={`${filingPath(filing.uuid)}?tab=forms`} />
         </StatBand>
         <ParamTabs label={filingName(filing)} tabs={TABS}>
