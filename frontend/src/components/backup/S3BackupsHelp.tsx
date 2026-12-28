@@ -115,6 +115,11 @@ const S3BackupsHelp: React.FC = () => (
         Nuggets can’t read the bucket, so you fetch the copy yourself. In <Outside href={AWS_CONSOLE.s3}>Amazon S3</Outside>, open the bucket and its
         nuggets folder, and download the backup. Then choose that file on the Restore tab. You need your backup key, as for any backup.
       </Paragraph>
+      <Paragraph>
+        On a new server, because the old one broke or was stolen, the Restore tab refuses the file: it takes only backups this server signed.
+        Use the restore command on the new server instead, which the refusal spells out. It still needs your backup key, so keep a copy of the key
+        away from the server.
+      </Paragraph>
     </Topic>
     <Topic title="When the certificate ends">
       <Paragraph>The certificate lasts five years. Nuggets warns you on the Backups page in the last three months.</Paragraph>
@@ -130,7 +135,7 @@ const S3BackupsHelp: React.FC = () => (
           bucket and its backups stay.
         </Step>
         <Step>
-          Back in Nuggets, choose <Strong>Test connection</Strong>.
+          Back in Nuggets, choose <Strong>Copy now</Strong>, which copies any backup the bucket missed.
         </Step>
       </Steps>
     </Topic>
