@@ -35,7 +35,7 @@ const periods = [october, november] as unknown as BudgetPeriod[];
 /** The account's full row, which the transfer needs (its id, its type, its pay-from account). */
 const full = accountResponseSchema.parse({ ...account({ id: 61, name: zero.name }), uuid: zero.uuid }) as unknown as Account;
 
-const renderRow = (row: ZeroBalanceAccount, props: { fullAccounts?: Account[]; budgetPeriods?: BudgetPeriod[]; periodId?: string } = {}) =>
+const renderRow = (row: ZeroBalanceAccount, props: { fullAccounts?: Account[]; budgetPeriods?: BudgetPeriod[]; periodId?: string; atClose?: boolean } = {}) =>
   renderWithProviders(
     <Theme>
       <ul>
@@ -65,6 +65,51 @@ describe('ZeroBalanceAccountCard', () => {
   it("says the last four of the account's number beside its type", () => {
     renderRow({ ...zero, current_balance: 12.34 }, { fullAccounts: [{ ...full, account_number: '00-1234-5678' } as Account] });
     expect(screen.getByRole('listitem')).toHaveTextContent('Checking Account · ••5678 · current balance $12.34');
+  });
+
+  describe("the bank's balance", () => {
+    const thisYear = new Date().getFullYear();
+    const synced = (balance: number | null, at: string | null) =>
+      ({ ...full, import_account_id: 'ACT-1', import_balance: balance, import_balance_date: at }) as Account;
+
+    it("shows under the name with its day, in place of the ledger's", () => {
+      renderRow({ ...zero, current_balance: 12.34 }, { fullAccounts: [synced(-245.6, `${thisYear}-06-15T12:00:00.000Z`)] });
+      const row = screen.getByRole('listitem');
+      expect(row).toHaveTextContent('Checking Account · bank balance ($245.60) as of Jun 15');
+      expect(row).not.toHaveTextContent('current balance');
+    });
+
+    it('of zero is shown as one', () => {
+      renderRow({ ...zero, current_balance: 12.34 }, { fullAccounts: [synced(0, `${thisYear}-06-15T12:00:00.000Z`)] });
+      expect(screen.getByRole('listitem')).toHaveTextContent('bank balance $0.00 as of Jun 15');
+    });
+
+    it.each([
+      ['no balance', null, `${thisYear}-06-15T12:00:00.000Z`],
+      ['no date', 0, null],
+    ])("gives way to the ledger's when a sync has given %s", (_what, balance, at) => {
+      renderRow({ ...zero, current_balance: 12.34 }, { fullAccounts: [synced(balance, at)] });
+      const row = screen.getByRole('listitem');
+      expect(row).toHaveTextContent('current balance $12.34');
+      expect(row).not.toHaveTextContent('bank balance');
+    });
+
+    // Disconnecting leaves the last figure on the account, and no sync will replace it.
+    it("gives way to the ledger's once the account is disconnected", () => {
+      const disconnected = { ...synced(-500, `${thisYear}-03-03T12:00:00.000Z`), import_account_id: null } as Account;
+      renderRow({ ...zero, current_balance: 12.34 }, { fullAccounts: [disconnected] });
+      const row = screen.getByRole('listitem');
+      expect(row).toHaveTextContent('current balance $12.34');
+      expect(row).not.toHaveTextContent('bank balance');
+    });
+
+    // A closed month shows its close; the bank's balance is today's.
+    it("is left out of a closed month's row", () => {
+      renderRow({ ...zero, current_balance: 12.34 }, { fullAccounts: [synced(-245.6, `${thisYear}-06-15T12:00:00.000Z`)], atClose: true });
+      const row = screen.getByRole('listitem');
+      expect(row).toHaveTextContent('balance at close $12.34');
+      expect(row).not.toHaveTextContent('bank balance');
+    });
   });
 
   it('goes by its own name alone when it has no institution, or its full row is not known', () => {
