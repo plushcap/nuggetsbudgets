@@ -72,6 +72,7 @@ const returnAnswer = (row: ReturnRow): TaxReturnAnswer => ({
   total_tax: dollars(row.total_tax),
   total_payments: dollars(row.total_payments),
   refund: dollars(row.refund),
+  effective_tax_rate_percent: row.effective_tax_rate_percent,
 });
 
 const yearsToEstimate = (today: string, filings: readonly FilingRow[]): [number, number] =>
@@ -286,6 +287,7 @@ export async function setTaxReturn(uuid: string, jurisdiction: TaxJurisdiction, 
     total_tax: nullableAmountText(body.total_tax, 'total_tax'),
     total_payments: nullableAmountText(body.total_payments, 'total_payments'),
     refund: nullableAmountText(body.refund, 'refund'),
+    effective_tax_rate_percent: body.effective_tax_rate_percent,
   };
   await getDb()
     .insertInto('tax_returns')

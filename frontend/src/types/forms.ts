@@ -1425,6 +1425,8 @@ export interface TaxReturnFormData {
   total_payments: number | null;
   outcome: 'refund' | 'owed';
   refund: number | null;
+  /** Text, as typed. */
+  effective_tax_rate_percent: string;
 }
 
 export const createDefaultTaxReturnForm = (): TaxReturnFormData => ({
@@ -1436,6 +1438,7 @@ export const createDefaultTaxReturnForm = (): TaxReturnFormData => ({
   total_payments: null,
   outcome: 'refund',
   refund: null,
+  effective_tax_rate_percent: '',
 });
 
 /** An account's 1099-DIV: boxes 1a, 1b and 2a. */

@@ -108,7 +108,7 @@ describe('One tax year', () => {
     expect(within(federal.getByRole('row', { name: /^Total tax/ })).getByText('$13,950.00')).toBeInTheDocument();
     expect(within(screen.getByRole('group', { name: '2026 at a glance' })).getByText(/^As filed\. Estimated: refund/)).toBeInTheDocument();
     expect(screen.queryByText(/may leave you/)).not.toBeInTheDocument();
-    expect((await table('Returns')).getByText('Filed Mar 2, 2027 · Refund $4,050.00')).toBeInTheDocument();
+    expect((await table('Returns')).getByText('Filed Mar 2, 2027')).toBeInTheDocument();
   });
 
   it('warns of an underpayment penalty, and of a state with no rate', async () => {
@@ -172,23 +172,61 @@ describe('One tax year', () => {
     expect(await payments.findByText('Sep 15, 2026')).toBeInTheDocument();
   });
 
-  it('records a return with tax owed below zero, asks for its day, and an extension without figures', async () => {
+  it('records a return with tax owed below zero, one whose day isn’t known, and an extension without figures', async () => {
     const user = userEvent.setup();
     show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ returns: [filedReturn({ refund: -90 })] }), 'PUT /tax-filings/:uuid/returns/:jurisdiction': filingDetail() });
     await user.click(await screen.findByRole('button', { name: 'Edit the federal return' }));
     let dialog = within(await screen.findByRole('dialog'));
     expect(dialog.getByRole('textbox', { name: 'Refund or amount owed' })).toHaveValue('90.00');
     await user.click(dialog.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/returns/:jurisdiction')[0]?.body).toMatchObject({ status: 'filed', filed_on: '2027-03-02', total_tax: 13_950, refund: -90 }));
+    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/returns/:jurisdiction')[0]?.body).toMatchObject({ status: 'filed', filed_on: '2027-03-02', total_tax: 13_950, refund: -90, effective_tax_rate_percent: '9.12' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
     await user.click(screen.getByRole('button', { name: 'Record the state return' }));
     dialog = within(await screen.findByRole('dialog'));
+    // Saved empty, it would mark the year filed.
     await user.click(dialog.getByRole('button', { name: 'Save' }));
-    expect(await dialog.findByText('Pick the day it was filed.')).toBeInTheDocument();
+    expect(await dialog.findByText('Enter the day it was filed, or a figure from the return.')).toBeInTheDocument();
+    await user.type(dialog.getByRole('textbox', { name: 'Taxable income' }), '80000');
+    await user.type(dialog.getByRole('textbox', { name: 'Effective tax rate' }), '101');
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(await dialog.findByText('A rate is from 0 to 100%.')).toBeInTheDocument();
+    await user.clear(dialog.getByRole('textbox', { name: 'Effective tax rate' }));
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/returns/:jurisdiction')[1]).toMatchObject({ body: { status: 'filed', filed_on: null, taxable_income: 80_000, effective_tax_rate_percent: null } }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: 'Record the state return' }));
+    dialog = within(await screen.findByRole('dialog'));
+    // What its boxes can't read doesn't hold up an extension, which has neither, and is gone when they are back.
+    await user.type(dialog.getByRole('textbox', { name: 'Filed on' }), 'abc');
+    await user.type(dialog.getByRole('textbox', { name: 'Total tax' }), '15o');
+    await user.type(dialog.getByRole('textbox', { name: 'Refund or amount owed' }), '99999999999');
+    await user.tab();
+    await user.click(dialog.getByRole('radio', { name: 'Extension only' }));
+    await user.click(dialog.getByRole('radio', { name: 'Return filed' }));
+    for (const name of ['Filed on', 'Total tax', 'Refund or amount owed']) expect(dialog.getByRole('textbox', { name })).toHaveValue('');
     await user.click(dialog.getByRole('radio', { name: 'Extension only' }));
     await user.click(dialog.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/returns/:jurisdiction')[1]).toMatchObject({ body: { status: 'extension', filed_on: null } }));
+    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/returns/:jurisdiction')[2]).toMatchObject({ body: { status: 'extension', filed_on: null } }));
+  });
+
+  it('clears a recorded filing day', async () => {
+    const user = userEvent.setup();
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ returns: [filedReturn()] }), 'PUT /tax-filings/:uuid/returns/:jurisdiction': filingDetail() });
+    await user.click(await screen.findByRole('button', { name: 'Edit the federal return' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.clear(dialog.getByRole('textbox', { name: 'Filed on' }));
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/returns/:jurisdiction')[0]?.body).toMatchObject({ status: 'filed', filed_on: null, total_tax: 13_950 }));
+  });
+
+  it('shows each filed return’s figures, for a year with no estimate and no day filed too', async () => {
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ filing: { tax_year: 2019 }, estimate: null, returns: [filedReturn({ filed_on: null, refund: -870, effective_tax_rate_percent: 18.68 })] }) });
+    expect(await screen.findByText('Filed')).toBeInTheDocument();
+    for (const [label, value] of [['Adjusted gross income', '$150,600.00'], ['Taxable income', '$118,400.00'], ['Total tax', '$13,950.00'], ['Total payments and credits', '$18,000.00'], ['Owed', '$870.00'], ['Effective tax rate', '18.68%']] as const) {
+      expect(screen.getByText(label).closest('dt')?.nextElementSibling).toHaveTextContent(value);
+    }
   });
 
   it('puts a document it suggests on the year', async () => {

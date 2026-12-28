@@ -58,6 +58,16 @@ export const stateNeedsRate = (state: string): boolean => {
 /** The federal or the state return, when one is recorded. */
 export const returnOf = (returns: readonly TaxReturnAnswer[], jurisdiction: TaxJurisdiction): TaxReturnAnswer | undefined => returns.find((r) => r.jurisdiction === jurisdiction);
 
+/** Form 1040 has had the line numbers below since this year. */
+export const FORM_1040_LINES_SINCE = 2020;
+/** A return's figures beside its refund and rate, in its summary's order: each one's name, and where a federal return prints it. */
+export const RETURN_FIGURES = [
+  ['adjusted_gross_income', 'Adjusted gross income', 'Form 1040 line 11'],
+  ['taxable_income', 'Taxable income', 'Form 1040 line 15'],
+  ['total_tax', 'Total tax', 'Form 1040 line 24'],
+  ['total_payments', 'Total payments and credits', 'Form 1040 line 33'],
+] as const;
+
 export type EstimateFigure = number | null;
 /** A line of the estimate's table: the figure without the vests to come, with them, and the filed return's; dollars, null for none. */
 export interface EstimateRow {
@@ -168,6 +178,7 @@ export const returnFormFrom = (filed: TaxReturnAnswer | undefined): TaxReturnFor
         total_payments: filed.total_payments,
         outcome: (filed.refund ?? 0) < 0 ? 'owed' : 'refund',
         refund: filed.refund === null ? null : Math.abs(filed.refund),
+        effective_tax_rate_percent: filed.effective_tax_rate_percent === null ? '' : String(filed.effective_tax_rate_percent),
       }
     : createDefaultTaxReturnForm();
 
@@ -177,12 +188,13 @@ export const returnBody = (form: TaxReturnFormData): TaxReturnInput =>
     ? { status: 'extension', filed_on: null }
     : {
         status: 'filed',
-        filed_on: form.filed_on,
+        filed_on: form.filed_on || null,
         adjusted_gross_income: form.adjusted_gross_income,
         taxable_income: form.taxable_income,
         total_tax: form.total_tax,
         total_payments: form.total_payments,
         refund: form.refund === null || form.outcome === 'refund' ? form.refund : -form.refund,
+        effective_tax_rate_percent: form.effective_tax_rate_percent.trim() || null,
       };
 
 export const NO_TRANSACTION = 'none';

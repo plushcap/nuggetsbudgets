@@ -28,6 +28,7 @@ export interface ReturnRow {
   total_tax: number | null;
   total_payments: number | null;
   refund: number | null;
+  effective_tax_rate_percent: number | null;
 }
 
 export interface PaymentRow {
@@ -120,6 +121,7 @@ export async function readFilings(): Promise<FilingRow[]> {
       total_tax: nullableCents(row.total_tax),
       total_payments: nullableCents(row.total_payments),
       refund: nullableCents(row.refund),
+      effective_tax_rate_percent: row.effective_tax_rate_percent === null ? null : Number(row.effective_tax_rate_percent),
     })),
     payments: of(payments, filing.id).map((row) => ({
       uuid: row.uuid,

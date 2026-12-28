@@ -78,6 +78,7 @@ export const filedReturn = (over: Partial<TaxReturnAnswer> = {}): TaxReturnAnswe
   total_tax: 13_950,
   total_payments: 18_000,
   refund: 4_050,
+  effective_tax_rate_percent: 9.12,
   ...over,
 });
 

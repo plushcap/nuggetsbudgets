@@ -108,11 +108,16 @@ describe('tax filing routes', () => {
 
   it('records a return as filed or extended, and takes it off', async () => {
     const { filing } = await create();
-    const filed = await send('put', `${filing.uuid}/returns/federal`, { status: 'filed', filed_on: '2002-04-10', adjusted_gross_income: '90000.00', total_tax: 9000, refund: -120.5 });
-    expect(filed.returns).toEqual([{ jurisdiction: 'federal', status: 'filed', filed_on: '2002-04-10', adjusted_gross_income: 90000, taxable_income: null, total_tax: 9000, total_payments: null, refund: -120.5 }]);
+    const filed = await send('put', `${filing.uuid}/returns/federal`, { status: 'filed', filed_on: '2002-04-10', adjusted_gross_income: '90000.00', total_tax: 9000, refund: -120.5, effective_tax_rate_percent: '18.68' });
+    expect(filed.returns).toEqual([{ jurisdiction: 'federal', status: 'filed', filed_on: '2002-04-10', adjusted_gross_income: 90000, taxable_income: null, total_tax: 9000, total_payments: null, refund: -120.5, effective_tax_rate_percent: 18.68 }]);
+    // An old return's day may not be known; its figures are kept all the same.
+    expect((await send('put', `${filing.uuid}/returns/state`, { status: 'filed', taxable_income: 80000 })).returns).toContainEqual(expect.objectContaining({ jurisdiction: 'state', status: 'filed', filed_on: null, taxable_income: 80000, effective_tax_rate_percent: null }));
+    await send('delete', `${filing.uuid}/returns/state`);
     expect((await send('put', `${filing.uuid}/returns/federal`, { status: 'extension' })).returns).toMatchObject([{ status: 'extension', filed_on: null, total_tax: null }]);
     expect((await send('delete', `${filing.uuid}/returns/federal`)).returns).toEqual([]);
-    expect(refusal(await request(app).put(`/api/tax-filings/${filing.uuid}/returns/federal`).send({ status: 'filed' }))).toEqual([400, 'VALIDATION_ERROR']);
+    for (const refused of [{ status: 'filed' }, { status: 'extension', filed_on: '2002-04-10' }, { status: 'filed', effective_tax_rate_percent: 101 }, { status: 'filed', effective_tax_rate_percent: 18.685 }]) {
+      expect(refusal(await request(app).put(`/api/tax-filings/${filing.uuid}/returns/federal`).send(refused))).toEqual([400, 'VALIDATION_ERROR']);
+    }
     expect((await request(app).put(`/api/tax-filings/${filing.uuid}/returns/city`).send({ status: 'extension' })).status).toBe(404);
   });
 

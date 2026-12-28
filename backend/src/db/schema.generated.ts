@@ -2482,6 +2482,13 @@ export interface TaxPayments {
 export interface TaxReturns {
   adjusted_gross_income: Numeric | null;
   created_at: Generated<Timestamp>;
+  /**
+   * As the return's summary prints it, in percent. Not worked out from the other figures.
+   */
+  effective_tax_rate_percent: Numeric | null;
+  /**
+   * The day it was filed; null for an extension, and for a filed return whose day isn't known.
+   */
   filed_on: string | null;
   id: Generated<number>;
   jurisdiction: string;
