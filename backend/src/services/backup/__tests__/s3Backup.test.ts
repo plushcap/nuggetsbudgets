@@ -171,6 +171,9 @@ describe('S3BackupService', () => {
     expect((await service.template()).template).toBe(template);
     expect(await service.createCertificate({ replace: true })).toBe(true);
     expect((await service.template()).template).not.toBe(template);
+    // One it can't sign in with isn't kept.
+    settings.set('s3_private_key', Buffer.from('not ours').toString('base64'));
+    expect(await service.createCertificate({ replace: false })).toBe(true);
   });
 
   it.each(['disconnect', 'connect'] as const)('stops the copy running on %s, and sends nothing more', async (end) => {
@@ -211,6 +214,19 @@ describe('S3BackupService', () => {
     expect(await run).toBeNull();
     await new Promise((later) => setTimeout(later, 500));
     expect(puts).toBe(1);
+    expect(aws.objects.size).toBe(0);
+  });
+
+  it('cuts off a request being sent on disconnect', async () => {
+    await addBackup('mid.tar.age', { bytes: randomBytes(10 * 1024 * 1024) });
+    await connected();
+    aws.slowBody = 20;
+    const run = service.copyMissing();
+    await new Promise((later) => setTimeout(later, 300));
+    await service.disconnect();
+    expect(await run).toBeNull();
+    await vi.waitFor(() => expect(aws.cutShort).toBe(1), { timeout: 8000 });
+    aws.slowBody = 0;
     expect(aws.objects.size).toBe(0);
   });
 

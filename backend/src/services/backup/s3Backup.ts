@@ -21,7 +21,7 @@ import { errorCode } from '../../utils/errors.js';
 import type { BackupService, ListedBackup } from '../BackupService.js';
 import { EncryptionKeyUnavailableError, EncryptionService } from '../EncryptionService.js';
 import { readSystemSetting, readSystemSettings, writeSystemSetting } from '../systemSettings.js';
-import { s3CertificateEnded, s3Changed, s3KeyUnreadable, s3NoCertificate, s3NotConnected, s3Refused } from './errors.js';
+import { BackupError, s3CertificateEnded, s3Changed, s3KeyUnreadable, s3NoCertificate, s3NotConnected, s3Refused } from './errors.js';
 import { S3_SETTINGS as KEYS } from './s3Settings.js';
 import { S3_FOLDER, S3_TEMPLATE_FILE_NAME, s3Template } from './s3Template.js';
 
@@ -131,12 +131,13 @@ export class S3BackupService {
   }
 
   /**
-   * Make this server a certificate: AWS trusts it once the stack has it. One it has already stays,
-   * unless asked to `replace` it, which ends the stack's trust until it is updated. Says if it made one.
+   * Make this server a certificate: AWS trusts it once the stack has it. One it can sign in with
+   * stays, unless asked to `replace` it, which ends the stack's trust until it is updated. Says if
+   * it made one.
    */
   async createCertificate({ replace }: { replace: boolean }): Promise<boolean> {
     return this.exclusive(async () => {
-      if (!replace && (await this.readCertificates())) return false;
+      if (!replace && (await this.hasUsableCertificate())) return false;
       const { privateKey, ...certificates } = await createClientIdentity(CERTIFICATE_NAME);
       const sealed = await new EncryptionService().encryptString(privateKey);
       await this.db.transaction().execute(async (trx) => {
@@ -270,7 +271,7 @@ export class S3BackupService {
       }
     } catch (err) {
       problem = copyProblem(err);
-      logger.error({ err }, 'Failed to copy backups to S3');
+      if (!stop.signal.aborted) logger.error({ err }, 'Failed to copy backups to S3');
     } finally {
       client?.destroy();
     }
@@ -337,6 +338,17 @@ export class S3BackupService {
     return parseSetting(s3ConfigRequestSchema, await readSystemSetting(KEYS.connection, this.db));
   }
 
+  /** Whether there is a certificate, not ended, whose key opens. */
+  private async hasUsableCertificate(): Promise<boolean> {
+    try {
+      await this.identity();
+      return true;
+    } catch (err) {
+      if (err instanceof BackupError) return false;
+      throw err;
+    }
+  }
+
   /** What this server signs in to AWS with: its certificate, and the private key unsealed. */
   private async identity(): Promise<ClientIdentity> {
     const stored = await readSystemSettings([KEYS.certificate, KEYS.privateKey], this.db);
@@ -364,6 +376,8 @@ export class S3BackupService {
       // A bucket named by hand may be in another region than the trust anchor.
       followRegionRedirects: true,
       credentials: () => createRoleSession(connection, identity, { endpoint: this.endpoints?.rolesAnywhere, signal: stop }),
+      // Otherwise a request of 2 MB or more gets an agent of its own, which destroy() doesn't end.
+      expectContinueHeader: false,
       requestHandler: { connectionTimeout: CONNECT_TIMEOUT_MS, socketTimeout: IDLE_TIMEOUT_MS },
       ...(this.endpoints ? { endpoint: this.endpoints.s3, forcePathStyle: true } : {}),
     });

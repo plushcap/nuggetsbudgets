@@ -23,6 +23,10 @@ export interface FakeAws {
   onList: (() => Promise<void> | void) | null;
   bucket: string;
   multipartUploads: number;
+  /** Requests that ended before all of their body came. */
+  cutShort: number;
+  /** Read bodies slowly: this many ms after each chunk. */
+  slowBody: number;
   /** Uploads in parts given up on. */
   abortedUploads: number;
   close(): Promise<void>;
@@ -96,6 +100,8 @@ export async function startFakeAws(): Promise<FakeAws> {
     bucket: 'backups-test',
     multipartUploads: 0,
     abortedUploads: 0,
+    cutShort: 0,
+    slowBody: 0,
     close: () =>
       new Promise((resolve) => {
         server.close(() => resolve());
@@ -104,7 +110,16 @@ export async function startFakeAws(): Promise<FakeAws> {
   };
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('data', (chunk: Buffer) => {
+      chunks.push(chunk);
+      if (aws.slowBody) {
+        req.pause();
+        setTimeout(() => req.resume(), aws.slowBody);
+      }
+    });
+    req.on('close', () => {
+      if (!req.complete) aws.cutShort++;
+    });
     req.on('end', () => void answer(req, res, Buffer.concat(chunks)));
   });
 

@@ -281,6 +281,7 @@ const S3Backups: React.FC = () => {
         )}
         <Box>
           <KeyValueList
+            labels="whole"
             items={[
               { label: 'Bucket', value: connection.bucket },
               { label: 'Folder', value: connection.folder },
