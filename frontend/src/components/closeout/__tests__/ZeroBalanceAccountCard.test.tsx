@@ -70,7 +70,7 @@ describe('ZeroBalanceAccountCard', () => {
   describe("the bank's balance", () => {
     const thisYear = new Date().getFullYear();
     const synced = (balance: number | null, at: string | null) =>
-      ({ ...full, import_balance: balance, import_balance_date: at }) as Account;
+      ({ ...full, import_account_id: 'ACT-1', import_balance: balance, import_balance_date: at }) as Account;
 
     it("shows under the name with its day, in place of the ledger's", () => {
       renderRow({ ...zero, current_balance: 12.34 }, { fullAccounts: [synced(-113.83, `${thisYear}-06-15T12:00:00.000Z`)] });
@@ -89,6 +89,15 @@ describe('ZeroBalanceAccountCard', () => {
       ['no date', 0, null],
     ])("gives way to the ledger's when a sync has given %s", (_what, balance, at) => {
       renderRow({ ...zero, current_balance: 12.34 }, { fullAccounts: [synced(balance, at)] });
+      const row = screen.getByRole('listitem');
+      expect(row).toHaveTextContent('current balance $12.34');
+      expect(row).not.toHaveTextContent('bank balance');
+    });
+
+    // Disconnecting leaves the last figure on the account, and no sync will replace it.
+    it("gives way to the ledger's once the account is disconnected", () => {
+      const disconnected = { ...synced(-500, `${thisYear}-03-03T12:00:00.000Z`), import_account_id: null } as Account;
+      renderRow({ ...zero, current_balance: 12.34 }, { fullAccounts: [disconnected] });
       const row = screen.getByRole('listitem');
       expect(row).toHaveTextContent('current balance $12.34');
       expect(row).not.toHaveTextContent('bank balance');

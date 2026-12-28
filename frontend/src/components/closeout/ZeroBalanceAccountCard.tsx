@@ -128,10 +128,10 @@ const ZeroBalanceAccountCard: React.FC<ZeroBalanceAccountCardProps> = ({
   const institution = full?.institution_name || null;
 
   // The bank's own balance and the moment it is from, to check the period's figure against. None for
-  // an account no sync has reported on, nor for a closed month's row, which shows its close: those
-  // show the ledger's balance.
+  // an account no sync has reported on, one disconnected since (its last figure stays, and no sync
+  // will replace it), nor a closed month's row, which shows its close: those show the ledger's balance.
   const bank =
-    !atClose && full?.import_balance_date && full.import_balance !== null
+    !atClose && full?.import_account_id && full.import_balance_date && full.import_balance !== null
       ? { balance: full.import_balance, day: full.import_balance_date }
       : null;
 
