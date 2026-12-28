@@ -10,7 +10,7 @@ import { useFormReset } from '../../hooks/useFormReset';
 import type { TaxReturnFormData } from '../../types/forms';
 import { decimalTextProblem } from '../../utils/decimalText';
 import { apiErrorMessage } from '../../utils/errors';
-import { JURISDICTION_NAMES, returnBody, returnFormFrom } from '../../utils/taxFilings';
+import { FORM_1040_LINES_SINCE, JURISDICTION_NAMES, RETURN_FIGURES, returnBody, returnFormFrom } from '../../utils/taxFilings';
 import CurrencyInput from '../CurrencyInput';
 import FormActions from '../FormActions';
 import { FormField, fieldHintId } from '../FormSection';
@@ -39,16 +39,6 @@ const schema = z
     const problem = decimalTextProblem(rate, 2, { allowZero: true }) ?? (Number(rate) > 100 ? 'A rate is from 0 to 100%.' : null);
     if (problem) ctx.addIssue({ code: 'custom', path: ['effective_tax_rate_percent'], message: problem });
   });
-
-/** Form 1040 has had these line numbers since this year. */
-const LINES_SINCE = 2020;
-/** Each figure's name, and where a federal return prints it. */
-const FIGURES = [
-  ['adjusted_gross_income', 'Adjusted gross income', 'Form 1040 line 11'],
-  ['taxable_income', 'Taxable income', 'Form 1040 line 15'],
-  ['total_tax', 'Total tax', 'Form 1040 line 24'],
-  ['total_payments', 'Total payments and credits', 'Form 1040 line 33'],
-] as const;
 
 interface TaxReturnDialogProps {
   filingUuid: string;
@@ -137,8 +127,8 @@ const TaxReturnDialog: React.FC<TaxReturnDialogProps> = ({ filingUuid, year, jur
                   />
                 </FormField>
                 <Grid columns={{ initial: '1', sm: '2' }} gap="3">
-                  {FIGURES.map(([name, label, line]) => (
-                    <FormField key={name} label={label} htmlFor={id(name)} error={errors[name]?.message} {...(jurisdiction === 'federal' && year >= LINES_SINCE ? { hint: line } : {})}>
+                  {RETURN_FIGURES.map(([name, label, line]) => (
+                    <FormField key={name} label={label} htmlFor={id(name)} error={errors[name]?.message} {...(jurisdiction === 'federal' && year >= FORM_1040_LINES_SINCE ? { hint: line } : {})}>
                       {money(name, name === 'adjusted_gross_income')}
                     </FormField>
                   ))}

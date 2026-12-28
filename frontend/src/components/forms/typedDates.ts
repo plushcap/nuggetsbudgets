@@ -23,7 +23,7 @@ export function withTypedDates<T extends FieldValues, C, R>(resolver: Resolver<T
 }
 
 /** What is wrong with a day a form needs: `missing` when it is empty, the picker's message for text it couldn't read; null for a day. */
-export const requiredDayProblem = (value: string, missing: string): string | null => (value === '' ? missing : isCalendarDay(value) ? null : INVALID_TYPED_DATE_MESSAGE);
+const requiredDayProblem = (value: string, missing: string): string | null => (value === '' ? missing : isCalendarDay(value) ? null : INVALID_TYPED_DATE_MESSAGE);
 
 /** A day a form needs, in its schema. */
 export const requiredDay = (missing: string) =>

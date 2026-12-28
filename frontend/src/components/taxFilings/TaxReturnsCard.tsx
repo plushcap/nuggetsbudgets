@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Button, Flex, Text } from '@radix-ui/themes';
 import { TAX_JURISDICTIONS, type TaxFilingDetail, type TaxJurisdiction, type TaxReturnAnswer } from '@nuggets/shared';
 import { mediumDate } from '../../utils/dateUtils';
-import { JURISDICTION_NAMES, refundWord, returnOf } from '../../utils/taxFilings';
+import { JURISDICTION_NAMES, RETURN_FIGURES, refundWord, returnOf } from '../../utils/taxFilings';
 import { ledgerMoney } from '../LedgerMoneyFormat';
 import KeyValueList, { type KeyValueItem } from '../KeyValueList';
 import SectionCard from '../SectionCard';
@@ -18,10 +18,7 @@ const statusOf = (filed: TaxReturnAnswer | undefined): string => {
 const figuresOf = (filed: TaxReturnAnswer): KeyValueItem[] => {
   const money = (label: string, amount: number | null): KeyValueItem[] => (amount === null ? [] : [{ label, value: ledgerMoney(amount) }]);
   return [
-    ...money('Adjusted gross income', filed.adjusted_gross_income),
-    ...money('Taxable income', filed.taxable_income),
-    ...money('Total tax', filed.total_tax),
-    ...money('Total payments and credits', filed.total_payments),
+    ...RETURN_FIGURES.flatMap(([name, label]) => money(label, filed[name])),
     ...(filed.refund === null ? [] : money(refundWord(filed.refund), Math.abs(filed.refund))),
     ...(filed.effective_tax_rate_percent === null ? [] : [{ label: 'Effective tax rate', value: `${filed.effective_tax_rate_percent}%` }]),
   ];
