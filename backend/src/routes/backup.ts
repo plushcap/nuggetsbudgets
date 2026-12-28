@@ -43,7 +43,7 @@ const DEFAULT_MAX_UPLOAD_MB = 4096;
 /**
  * The deployment's backups (/api/backup), mounted behind authenticateToken and
  * requireDeploymentAdmin: making, listing, downloading, deleting, verifying and restoring
- * them, their schedule and keys, and copying them to OneDrive. A refusal (no such backup, one already
+ * them, their schedule and keys, and copying them to OneDrive and S3. A refusal (no such backup, one already
  * running, a shutdown begun) is a DomainError the route wrapper answers; any other failure
  * is its 500.
  */
@@ -51,8 +51,9 @@ export function createBackupRoutes({
   lifecycleService,
   backupService,
   oneDriveService,
+  s3BackupService,
   config,
-}: Pick<RouteDependencies, 'lifecycleService' | 'backupService' | 'oneDriveService' | 'config'>): Router {
+}: Pick<RouteDependencies, 'lifecycleService' | 'backupService' | 'oneDriveService' | 's3BackupService' | 'config'>): Router {
   const router = Router();
 
   // Tracks the most recent manual backup so POST /create can return immediately
@@ -142,6 +143,9 @@ export function createBackupRoutes({
           finishedAt: new Date().toISOString(),
         };
         logger.info({ userId, fileName: result.fileName, fileSize: result.fileSize }, 'Manual backup created successfully');
+
+        // Copied to S3 meanwhile, if connected: it says how it went on the Backup page (never rejects).
+        void s3BackupService.copyNewBackup();
 
         // Auto-upload to OneDrive if enabled (best-effort; does not affect status).
         if (await oneDriveService.isConfigured()) {

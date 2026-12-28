@@ -29,6 +29,7 @@ export function carryOverSentences(carryOver: RestoreCarryOver): string[] {
   }
   if (carryOver.kept.backupKeys) sentences.push('This server’s backup keys were kept.');
   if (carryOver.kept.oneDriveConnections > 0 || carryOver.kept.oneDriveRegistration) sentences.push('This server’s OneDrive connection was kept.');
+  if (carryOver.kept.s3Connection) sentences.push('This server’s S3 connection was kept.');
   return sentences;
 }
 

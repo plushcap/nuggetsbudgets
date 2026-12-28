@@ -66,10 +66,11 @@ function setup(
     getUserIdsWithAutoSync: vi.fn(async () => options.autoSyncUsers ?? []),
     uploadFile: vi.fn(async (_userId: number, _filePath: string, _fileName: string) => undefined),
   };
-  const scheduler = new BackupScheduler(backupService as unknown as BackupService, oneDrive as unknown as OneDriveService, {
+  const s3 = { copyNewBackup: vi.fn(async () => {}) };
+  const scheduler = new BackupScheduler(backupService as unknown as BackupService, oneDrive as unknown as OneDriveService, s3, {
     db: new Kysely<DB>({ dialect: new PostgresDialect({ pool: settingsPool(settings) }) }),
   });
-  return { scheduler, backupService, oneDrive, backups, settings, key };
+  return { scheduler, backupService, oneDrive, s3, backups, settings, key };
 }
 
 const enabled = (overrides: Record<string, string> = {}) => ({
@@ -353,6 +354,21 @@ describe('BackupScheduler', () => {
       expect(t.oneDrive.uploadFile).not.toHaveBeenCalled();
       expect(t.warned).toEqual([]);
     });
+  });
+
+  it('copies to S3 before old backups are deleted, whatever OneDrive does', async () => {
+    vi.setSystemTime(new Date('2026-01-10T12:00:00Z'));
+    const old = [backupAt('2025-01-01T03:00:00Z'), backupAt('2025-01-02T03:00:00Z'), backupAt('2025-01-03T03:00:00Z')];
+    const t = setup(enabled(), old, { oneDriveConfigured: true, autoSyncUsers: [4] });
+    t.oneDrive.uploadFile.mockRejectedValue(new Error('OneDrive is down'));
+    scheduler = t.scheduler;
+    await scheduler.startScheduler();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(t.s3.copyNewBackup).toHaveBeenCalledTimes(1);
+    const [copied] = t.s3.copyNewBackup.mock.invocationCallOrder;
+    expect(copied).toBeGreaterThan(t.backupService.createBackup.mock.invocationCallOrder[0]);
+    for (const deleted of t.backupService.deleteBackup.mock.invocationCallOrder) expect(copied).toBeLessThan(deleted);
+    expect(t.backupService.deleteBackup).toHaveBeenCalled();
   });
 
   describe('missed backups', () => {

@@ -39,6 +39,7 @@ import {
   loginResponseSchema,
   membershipSummarySchema,
   oneDriveStatusResponseSchema,
+  s3StatusResponseSchema,
   ownAccountResponseSchema,
   settingsActionResponseSchema,
   budgetItemResponseSchema,
@@ -570,6 +571,18 @@ export function backupKeys(overrides: Partial<z.input<typeof backupKeysResponseS
     ...overrides,
   });
 }
+
+/** GET /s3/status: nothing set up, unless given. */
+export const s3Status = (overrides: Partial<z.input<typeof s3StatusResponseSchema>> = {}) =>
+  checked(s3StatusResponseSchema, 'S3 status', {
+    success: true,
+    certificate: null,
+    connection: null,
+    autoCopy: true,
+    copying: false,
+    lastCopy: null,
+    ...overrides,
+  });
 
 /** GET /onedrive/status while OneDrive isn't set up for the deployment. */
 export const oneDriveNotConfigured = () =>

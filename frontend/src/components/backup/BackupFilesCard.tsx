@@ -32,6 +32,8 @@ interface BackupFilesCardProps {
   oneDrive: { configured: boolean; connected: boolean } | null;
   /** OneDrive is being asked which of these files it has. */
   oneDriveChecking: boolean;
+  /** The files S3 has a copy of, once it has answered. */
+  inS3: ReadonlySet<string>;
   /** The files being uploaded to OneDrive now. */
   uploading: ReadonlySet<string>;
   /** A verify or a restore is running: neither can start. */
@@ -45,7 +47,7 @@ interface BackupFilesCardProps {
 
 /**
  * The backup files on this server, newest first, five at a time: when each was made, its size,
- * what made it, whether it has been verified, and whether OneDrive has a copy. A row verifies
+ * what made it, whether it has been verified, and whether OneDrive or S3 has a copy. A row verifies
  * or downloads its file from its buttons; uploading it to OneDrive, restoring it and deleting it
  * are in its menu, the two that replace or remove data in red.
  */
@@ -57,6 +59,7 @@ const BackupFilesCard: React.FC<BackupFilesCardProps> = ({
   runByFile,
   oneDrive,
   oneDriveChecking,
+  inS3,
   uploading,
   busy,
   onVerify,
@@ -112,7 +115,7 @@ const BackupFilesCard: React.FC<BackupFilesCardProps> = ({
     );
   };
 
-  /** The file's last verify, and its OneDrive copy. */
+  /** The file's last verify, and its cloud copies. */
   const statusOf = (backup: ListedBackup) => (
     <Flex direction="column" gap="1" align="start">
       <VerifiedStatus run={runByFile.get(backup.fileName)} />
@@ -135,6 +138,11 @@ const BackupFilesCard: React.FC<BackupFilesCardProps> = ({
           Synced to OneDrive
         </StatusDot>
       ) : null}
+      {inS3.has(backup.fileName) && (
+        <StatusDot tone="green" variant="plain">
+          Copied to S3
+        </StatusDot>
+      )}
     </Flex>
   );
 
