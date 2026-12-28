@@ -513,6 +513,10 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Changed
 
+- **Close-out shows the bank's balance.** Each zero-balance account's line has the balance its
+  bank last sent and the day it is from ("bank balance $245.60 as of Dec 27"), in place of its
+  balance in Nuggets, which mostly repeated the period's figure beside it. An account that isn't
+  connected to a bank still shows its current balance, and a closed month its balance at the close.
 - **A large holding of one stock now swings by itself in the retirement simulation.** When one
   company's stock is 5% or more of a plan's savings, its price moves on top of the market's, by as
   much as its own past prices did. A plan that leans on one stock will usually hold in fewer

@@ -73,9 +73,9 @@ describe('ZeroBalanceAccountCard', () => {
       ({ ...full, import_account_id: 'ACT-1', import_balance: balance, import_balance_date: at }) as Account;
 
     it("shows under the name with its day, in place of the ledger's", () => {
-      renderRow({ ...zero, current_balance: 12.34 }, { fullAccounts: [synced(-113.83, `${thisYear}-06-15T12:00:00.000Z`)] });
+      renderRow({ ...zero, current_balance: 12.34 }, { fullAccounts: [synced(-245.6, `${thisYear}-06-15T12:00:00.000Z`)] });
       const row = screen.getByRole('listitem');
-      expect(row).toHaveTextContent('Checking Account · bank balance ($113.83) as of Jun 15');
+      expect(row).toHaveTextContent('Checking Account · bank balance ($245.60) as of Jun 15');
       expect(row).not.toHaveTextContent('current balance');
     });
 
@@ -105,7 +105,7 @@ describe('ZeroBalanceAccountCard', () => {
 
     // A closed month shows its close; the bank's balance is today's.
     it("is left out of a closed month's row", () => {
-      renderRow({ ...zero, current_balance: 12.34 }, { fullAccounts: [synced(-113.83, `${thisYear}-06-15T12:00:00.000Z`)], atClose: true });
+      renderRow({ ...zero, current_balance: 12.34 }, { fullAccounts: [synced(-245.6, `${thisYear}-06-15T12:00:00.000Z`)], atClose: true });
       const row = screen.getByRole('listitem');
       expect(row).toHaveTextContent('balance at close $12.34');
       expect(row).not.toHaveTextContent('bank balance');
