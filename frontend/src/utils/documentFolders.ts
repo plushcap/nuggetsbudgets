@@ -71,6 +71,10 @@ export function foldersInUse(nodes: readonly FolderNode[], chosen: string): Fold
 export const uploadFolderPath = ({ folder_uuid, new_folder_name }: UploadFolderResponse, nodes: readonly FolderNode[]): string =>
   [nodes.find((node) => node.folder.uuid === folder_uuid)?.path, new_folder_name].filter(Boolean).join(' › ') || 'Documents';
 
+/** The same in words, for one each file's name chooses: "Taxes › 2025, by the form in the file’s name". */
+export const uploadFolderWords = (upload: UploadFolderResponse, nodes: readonly FolderNode[]): string =>
+  `${uploadFolderPath(upload, nodes)}${upload.by_file_name ? ', by the form in the file’s name' : ''}`;
+
 /** The value the pickers use for the library's top. */
 export const TOP_FOLDER = 'none';
 

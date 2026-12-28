@@ -2,7 +2,7 @@ import React, { useId } from 'react';
 import { Flex, Select, Text } from '@radix-ui/themes';
 import type { UploadFolderResponse } from '@nuggets/shared';
 import type { UploadFolder } from '../../services/api';
-import { TOP_FOLDER, uploadFolderPath, type FolderNode } from '../../utils/documentFolders';
+import { TOP_FOLDER, uploadFolderWords, type FolderNode } from '../../utils/documentFolders';
 
 /** The picker's value for a default that is no one folder there: one the upload makes, or one each file's name chooses. */
 const SERVER_CHOICE = 'default';
@@ -35,8 +35,8 @@ const UploadFolderPicker: React.FC<UploadFolderPickerProps> = ({ value, onChange
         <Select.Content>
           {serverChooses && (
             <Select.Item value={SERVER_CHOICE}>
-              {uploadFolderPath(byDefault, tree)}
-              {byDefault.by_file_name ? ', by the form in the file’s name' : ' (new folder)'}
+              {uploadFolderWords(byDefault, tree)}
+              {byDefault.by_file_name ? '' : ' (new folder)'}
             </Select.Item>
           )}
           <Select.Item value={TOP_FOLDER}>Documents (no folder)</Select.Item>

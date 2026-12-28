@@ -21,7 +21,7 @@ Goal: the year in Nuggets has every form, payment and return it should, and the 
 
 1. Go through `suggested_documents`. Read each with `read_document`, check the **tax year printed on it** and whose it is, and put it on the year with `link_document` and `kind: "tax_filing"`. A 2026 form arrives in 2027, so the day it was uploaded says little.
 2. `list_documents` with `linked: false` finds others not on any record yet.
-3. Mark each form you have with `mark_tax_form`. A W-2 is marked by recording it: see the `check-w2-against-paystubs` skill.
+3. Mark each form you have with `mark_tax_form`. A W-2 is marked by recording it: see the `check-w2-against-paystubs` skill. A form listed twice, or added for the wrong year, is taken off with `remove_tax_form` when it was added by hand.
 4. Ask about what the records can't show: a job, account or loan that isn't in Nuggets, health insurance forms, childcare, tuition, and forms from a partnership or trust, which come latest.
 
 When the forms arrive:

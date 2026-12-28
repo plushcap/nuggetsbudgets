@@ -6,7 +6,11 @@ import {
   type TaxFilingCreateInput,
   type TaxFilingDetail,
   type TaxFilingList,
+  type TaxFilingSummary,
   type TaxFilingUpdateInput,
+  type TaxForm,
+  type TaxFormAnswer,
+  type TaxFormInput,
   type TaxFormStatus,
   type TaxJurisdiction,
   type TaxLine,
@@ -22,9 +26,12 @@ import {
   createDefaultTaxPaymentForm,
   createDefaultTaxReturnForm,
   type TaxFilingFormData,
+  type TaxFormFormData,
   type TaxPaymentFormData,
   type TaxReturnFormData,
 } from '../types/forms';
+import { ledgerMoney } from '../components/LedgerMoneyFormat';
+import { centsToAmount, sumCents } from './currency';
 
 export const FILING_STATUS_NAMES = { married: 'Married filing jointly', single: 'Single' } as const;
 export const JURISDICTION_NAMES: Readonly<Record<TaxJurisdiction, string>> = { federal: 'Federal', state: 'State' };
@@ -35,6 +42,8 @@ export const PAYMENT_KIND_NAMES: Readonly<Record<TaxPaymentKind, string>> = {
   refund: 'Refund received',
 };
 export const FORM_STATUS_NAMES: Readonly<Record<TaxFormStatus, string>> = { expected: 'Missing', received: 'Received', not_needed: 'Not needed' };
+/** A form's name in a list or a picker: "1099-INT", "Other form". */
+export const formKindName = (form: TaxForm): string => (form === 'other' ? 'Other form' : form);
 export const LINE_SOURCE_NAMES: Readonly<Record<TaxLineSource, string>> = {
   entered: 'You entered it',
   records: 'From your records',
@@ -55,8 +64,41 @@ export const stateNeedsRate = (state: string): boolean => {
   return /^[A-Z]{2}$/.test(code) && stateMethod(code, null) === 'none';
 };
 
+/** "Refund $1,234.00", or "Owed $1,234.00" for an amount below 0. */
+export const refundInWords = (amount: number): string => `${refundWord(amount)} ${ledgerMoney(Math.abs(amount))}`;
+/** The same inside a sentence: "refund $1,234.00". Only the word is lowercased, never a currency ("CHF 5.00"). */
+export const refundInSentence = (amount: number): string => `${refundWord(amount).toLowerCase()} ${ledgerMoney(Math.abs(amount))}`;
+
 /** The federal or the state return, when one is recorded. */
 export const returnOf = (returns: readonly TaxReturnAnswer[], jurisdiction: TaxJurisdiction): TaxReturnAnswer | undefined => returns.find((r) => r.jurisdiction === jurisdiction);
+
+/** Whether a state's return is part of the net: not with no state, or one with no income tax. */
+export const stateCounts = (state: string | null): boolean => state !== null && stateMethod(state, null) !== 'no_tax';
+
+/**
+ * The federal and the state refund added, below 0 owed; null while either isn't known. A year with
+ * no state, or a state with no income tax, is the federal one alone.
+ */
+export function netRefund(state: string | null, federal: number | null, stateRefund: number | null): number | null {
+  if (federal === null || (stateRefund === null && stateCounts(state))) return null;
+  return centsToAmount(sumCents([federal, stateRefund]));
+}
+
+/** A return once filed: an extension's figures, if it was given any, aren't a return's. */
+export const filedReturn = (returns: readonly TaxReturnAnswer[], jurisdiction: TaxJurisdiction): TaxReturnAnswer | undefined => {
+  const recorded = returnOf(returns, jurisdiction);
+  return recorded?.status === 'filed' ? recorded : undefined;
+};
+
+/** A filed year's net refund, by its returns; null until both are filed. */
+export const filedNet = ({ state, returns }: Pick<TaxFilingSummary, 'state' | 'returns'>): number | null =>
+  netRefund(state, filedReturn(returns, 'federal')?.refund ?? null, filedReturn(returns, 'state')?.refund ?? null);
+
+/** The effective tax rate the filed federal return prints. Never worked out here: tax software counts it its own way. */
+export const federalRate = ({ returns }: Pick<TaxFilingSummary, 'returns'>): number | null => filedReturn(returns, 'federal')?.effective_tax_rate_percent ?? null;
+
+/** "19.65%", or a dash for none. */
+export const ratePercent = (rate: number | null): string => (rate === null ? '—' : `${rate}%`);
 
 /** Form 1040 has had the line numbers below since this year. */
 export const FORM_1040_LINES_SINCE = 2020;
@@ -196,6 +238,14 @@ export const returnBody = (form: TaxReturnFormData): TaxReturnInput =>
         refund: form.refund === null || form.outcome === 'refund' ? form.refund : -form.refund,
         effective_tax_rate_percent: form.effective_tax_rate_percent.trim() || null,
       };
+
+/** A form's request: one of an account stays the account's until another sender is typed. */
+export const taxFormBody = (existing: TaxFormAnswer | null, { form, issuer, status }: TaxFormFormData): TaxFormInput => ({
+  ...(existing?.uuid ? { uuid: existing.uuid } : {}),
+  form,
+  status,
+  ...(existing?.account_uuid && issuer.trim() === existing.issuer.trim() ? { account_uuid: existing.account_uuid } : { issuer }),
+});
 
 export const NO_TRANSACTION = 'none';
 export const paymentFormFrom = (payment: TaxPaymentAnswer | null, today: string): TaxPaymentFormData =>

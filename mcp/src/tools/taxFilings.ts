@@ -163,7 +163,7 @@ export const TAX_FILING_TOOLS = defineTools({ untrustedFields: TAX_FILING_UNTRUS
     name: 'mark_tax_form',
     title: 'Mark a tax form',
     description:
-      'Mark one of a year’s forms expected, received or not_needed, or add one its records don’t show. For one get_tax_filing lists, send its form and its account_uuid, or, when it has none, its uuid and issuer; a new one takes a form and an issuer. A W-2 from the records is marked by adding it (create_w2), never here. Mark one received only when its document is in the library or the user says it came. ' + DETAIL,
+      'Mark one of a year’s forms expected, received or not_needed, or add one its records don’t show. For one get_tax_filing lists, send its form and its account_uuid, or, when it has none, its uuid and issuer; a new one takes a form and an issuer. One the records expect that isn’t coming is marked not_needed; one added by mistake is taken off with remove_tax_form. A W-2 from the records is marked by adding it (create_w2), never here. Mark one received only when its document is in the library or the user says it came. ' + DETAIL,
     inputSchema: {
       uuid,
       form_uuid: uuid.optional().describe('A form’s own uuid, from get_tax_filing.'),
@@ -176,6 +176,18 @@ export const TAX_FILING_TOOLS = defineTools({ untrustedFields: TAX_FILING_UNTRUS
     level: 2,
     routes: ['PUT /api/tax-filings/:uuid/forms'],
     handler: async ({ uuid: id, form_uuid: form, ...body }, { client }) => client.put(apiPath`/api/tax-filings/${id}/forms`, { ...(form === undefined ? {} : { uuid: form }), ...body }),
+  });
+
+  tool({
+    name: 'remove_tax_form',
+    title: 'Remove a tax form',
+    description:
+      'Take a form off a tax year, by the uuid get_tax_filing gives it in forms. One added by hand (from_records false) is gone from the year. One the records expect (from_records true) only loses its mark and is expected again, so mark it not_needed with mark_tax_form instead; one with no uuid has no mark to remove. Documents stay in the library. ' + DETAIL,
+    inputSchema: { uuid, form_uuid: uuid.describe('The form’s own uuid, from get_tax_filing’s forms.') },
+    destructive: true,
+    level: 4,
+    routes: ['DELETE /api/tax-filings/:uuid/forms/:formUuid'],
+    handler: async ({ uuid: id, form_uuid: form }, { client }) => client.request('DELETE', apiPath`/api/tax-filings/${id}/forms/${form}`),
   });
 
   tool({
@@ -194,16 +206,15 @@ export const TAX_FILING_TOOLS = defineTools({ untrustedFields: TAX_FILING_UNTRUS
     name: 'delete_tax_filing',
     title: 'Delete a tax filing',
     description:
-      'Delete from a tax year by its uuid: with payment_uuid, that payment only; with form_uuid, that form only (one marked goes back to what the records say); with neither, the whole year, with its figures, returns, payments and forms. Transactions stay, and documents stay in the library. Only when the user asked for it.',
-    inputSchema: { uuid, payment_uuid: uuid.optional(), form_uuid: uuid.optional() },
+      'Delete from a tax year by its uuid: with payment_uuid, that payment only; without it, the whole year, with its figures, returns, payments and forms. Transactions stay, and documents stay in the library. One form is taken off with remove_tax_form. Only when the user asked for it.',
+    inputSchema: { uuid, payment_uuid: uuid.optional(), form_uuid: z.unknown().optional().describe('Refused: a form is taken off with remove_tax_form.') },
     destructive: true,
     level: 4,
-    routes: ['DELETE /api/tax-filings/:uuid', 'DELETE /api/tax-filings/:uuid/payments/:paymentUuid', 'DELETE /api/tax-filings/:uuid/forms/:formUuid'],
+    routes: ['DELETE /api/tax-filings/:uuid', 'DELETE /api/tax-filings/:uuid/payments/:paymentUuid'],
     handler: async ({ uuid: id, payment_uuid: payment, form_uuid: form }, { client }) => {
-      if (payment !== undefined && form !== undefined) throw new Error('Name a payment or a form, not both.');
-      if (payment !== undefined) return client.request('DELETE', apiPath`/api/tax-filings/${id}/payments/${payment}`);
-      if (form !== undefined) return client.request('DELETE', apiPath`/api/tax-filings/${id}/forms/${form}`);
-      return client.request('DELETE', apiPath`/api/tax-filings/${id}`);
+      // An argument the schema doesn't name is dropped, so one meant for a form would delete the year.
+      if (form !== undefined) throw new Error('To take a form off the year, use remove_tax_form. Nothing was deleted.');
+      return payment === undefined ? client.request('DELETE', apiPath`/api/tax-filings/${id}`) : client.request('DELETE', apiPath`/api/tax-filings/${id}/payments/${payment}`);
     },
   });
 });

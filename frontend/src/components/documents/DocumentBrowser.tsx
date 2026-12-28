@@ -19,7 +19,7 @@ import { useConfirmation } from '../../hooks/useConfirmation';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { pageParam, useUrlParams } from '../../hooks/useUrlParams';
 import type { RecordDocumentKind, UploadFolder } from '../../services/api';
-import { TOP_FOLDER, documentsWords, folderTree, foldersInUse, uploadFolderPath, uploadedMessage, type FolderPlace } from '../../utils/documentFolders';
+import { TOP_FOLDER, documentsWords, folderTree, foldersInUse, uploadFolderWords, uploadedMessage, type FolderPlace } from '../../utils/documentFolders';
 import { EMPTY_LIST } from '../../utils/emptyList';
 import { apiErrorMessage, errorRequestId, errorStatus } from '../../utils/errors';
 import { logger } from '../../utils/logger';
@@ -72,14 +72,13 @@ const NotLoaded: React.FC<{ query: { refetch: () => unknown; isFetching: boolean
 );
 
 /**
- * A kind of record whose documents are those linked to it, all in one default folder. A budget item's
- * are its transactions' too, and a tax year's go by the form each file's name says.
+ * A kind of record whose documents are those linked to it. A budget item's are its transactions' too.
  */
-type BrowsableKind = Exclude<RecordDocumentKind, 'budget_item' | 'tax_filing'>;
+type BrowsableKind = Exclude<RecordDocumentKind, 'budget_item'>;
 type BrowserParam = 'folder' | 'linked' | 'search' | 'page';
 
 interface DocumentBrowserProps {
-  /** A record (an account): only the documents on it, whichever folder each is in. Left out, the whole library. */
+  /** A record (an account, a tax year): only the documents on it, whichever folder each is in. Left out, the whole library. */
   record?: { kind: BrowsableKind; uuid: string };
   /** The page's header, given its actions and the folder shown; left out, the actions stand above the browser. */
   header?: (parts: { actions: React.ReactNode; shownName: string }) => React.ReactNode;
@@ -162,7 +161,7 @@ const Browser: React.FC<DocumentBrowserProps> = ({ record, header }) => {
   const uploadFolder = picked ? picked.folder : chosen === ALL ? defaultFolder : shownFolder;
   const recordFolder = foldersQuery.data?.upload_folder;
   const folderLabel = (uuid: UploadFolder) => {
-    if (uuid === undefined) return recordFolder ? uploadFolderPath(recordFolder, tree) : 'the record’s folder';
+    if (uuid === undefined) return recordFolder ? uploadFolderWords(recordFolder, tree) : 'the record’s folder';
     return uuid === null ? 'Documents' : (pathOf.get(uuid) ?? 'the folder');
   };
 

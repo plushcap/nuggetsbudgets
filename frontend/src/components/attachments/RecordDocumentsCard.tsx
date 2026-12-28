@@ -24,8 +24,8 @@ const PDF_OR_PICTURE = ['.pdf', '.jpg', '.jpeg', '.png'];
 /** Receipts and statements are often spreadsheets or Word files too. */
 const ANY_DOCUMENT = [...PDF_OR_PICTURE, '.xls', '.xlsx', '.doc', '.docx'];
 
-/** The kinds whose page has the card; an account's has a Documents tab instead (DocumentBrowser). */
-type CardKind = Exclude<RecordDocumentKind, 'account'>;
+/** The kinds whose page has the card; an account's and a tax year's have a Documents tab instead (DocumentBrowser). */
+type CardKind = Exclude<RecordDocumentKind, 'account' | 'tax_filing'>;
 
 /** Each kind's card: its title, what to drop on it, and the extensions it takes (with their dot). */
 const CARDS: Record<CardKind, { title: string; description: string; extensions: readonly string[] }> = {
@@ -40,7 +40,6 @@ const CARDS: Record<CardKind, { title: string; description: string; extensions: 
   w2: { title: 'Documents', description: 'Drop the W-2 here: its PDF, or a photo of it.', extensions: PDF_OR_PICTURE },
   stock_grant: { title: 'Documents', description: 'Drop the grant’s statement or agreement here.', extensions: ANY_DOCUMENT },
   stock_vest: { title: 'Documents', description: 'Drop the vest’s confirmation here.', extensions: ANY_DOCUMENT },
-  tax_filing: { title: 'Documents', description: 'Drop the return, a 1099 or another tax form here.', extensions: ANY_DOCUMENT },
 };
 
 interface RecordDocumentsCardProps {
