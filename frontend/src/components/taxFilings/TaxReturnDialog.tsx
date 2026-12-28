@@ -16,14 +16,14 @@ import FormActions from '../FormActions';
 import { FormField, fieldHintId } from '../FormSection';
 import RadixDatePicker from '../RadixDatePicker';
 import { fieldErrorDescribedBy, fieldErrorProps } from '../forms/FieldError';
-import { optionalDay } from '../forms/typedDates';
+import { dayProblem } from '../forms/typedDates';
 import { UNREADABLE_AMOUNT_MESSAGE, nullableAmountInput, refuseAmountPastColumn } from '../forms/optionalAmount';
 
 const amount = z.number({ error: UNREADABLE_AMOUNT_MESSAGE }).nullable().superRefine(refuseAmountPastColumn);
 const schema = z
   .object({
     status: z.enum(['filed', 'extension']),
-    filed_on: optionalDay,
+    filed_on: z.string(),
     adjusted_gross_income: amount,
     taxable_income: amount,
     total_tax: amount,
@@ -33,9 +33,13 @@ const schema = z
     effective_tax_rate_percent: z.string(),
   })
   .superRefine((form, ctx) => {
+    // An extension shows neither the day nor the figures, so what is left in them doesn't matter.
     if (form.status !== 'filed') return;
-    const rate = form.effective_tax_rate_percent;
-    if (rate.trim() === '') return;
+    const rate = form.effective_tax_rate_percent.trim();
+    const empty = form.filed_on === '' && rate === '' && form.refund === null && RETURN_FIGURES.every(([name]) => form[name] === null);
+    const day = empty ? 'Enter the day it was filed, or a figure from the return.' : dayProblem(form.filed_on);
+    if (day) ctx.addIssue({ code: 'custom', path: ['filed_on'], message: day });
+    if (rate === '') return;
     const problem = decimalTextProblem(rate, 2, { allowZero: true }) ?? (Number(rate) > 100 ? 'A rate is from 0 to 100%.' : null);
     if (problem) ctx.addIssue({ code: 'custom', path: ['effective_tax_rate_percent'], message: problem });
   });

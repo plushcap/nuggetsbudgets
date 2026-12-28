@@ -2104,8 +2104,9 @@ const CASES: Record<string, ToolCase[]> = {
   ],
   record_tax_return: [
     {
-      args: { uuid: FILING, jurisdiction: 'federal', status: 'filed', filed_on: '2027-03-02', adjusted_gross_income: '150600', taxable_income: '118400', total_tax: '13950', total_payments: '18000', refund: '-90', effective_tax_rate_percent: 9.12 },
-      calls: [send('PUT', `/api/tax-filings/${FILING}/returns/federal`, { status: 'filed', filed_on: '2027-03-02', adjusted_gross_income: '150600', taxable_income: '118400', total_tax: '13950', total_payments: '18000', refund: '-90', effective_tax_rate_percent: 9.12 })],
+      args: { uuid: FILING, jurisdiction: 'federal', status: 'filed', filed_on: '2027-03-02', adjusted_gross_income: '150600', taxable_income: '118400', total_tax: '13950', total_payments: '18000', refund: '-90', effective_tax_rate_percent: '9.12' },
+      calls: [send('PUT', `/api/tax-filings/${FILING}/returns/federal`, { status: 'filed', filed_on: '2027-03-02', adjusted_gross_income: '150600', taxable_income: '118400', total_tax: '13950', total_payments: '18000', refund: '-90', effective_tax_rate_percent: '9.12' })],
+      rejects: [{ uuid: FILING, jurisdiction: 'federal', status: 'filed', effective_tax_rate_percent: '' }],
     },
     { label: 'a state’s extension', args: { uuid: FILING, jurisdiction: 'state', status: 'extension' }, calls: [send('PUT', `/api/tax-filings/${FILING}/returns/state`, { status: 'extension' })] },
     { label: 'not filed after all', args: { uuid: FILING, jurisdiction: 'federal', status: null }, calls: [send('DELETE', `/api/tax-filings/${FILING}/returns/federal`)] },

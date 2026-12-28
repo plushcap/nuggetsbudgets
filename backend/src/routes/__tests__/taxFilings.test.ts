@@ -115,7 +115,7 @@ describe('tax filing routes', () => {
     await send('delete', `${filing.uuid}/returns/state`);
     expect((await send('put', `${filing.uuid}/returns/federal`, { status: 'extension' })).returns).toMatchObject([{ status: 'extension', filed_on: null, total_tax: null }]);
     expect((await send('delete', `${filing.uuid}/returns/federal`)).returns).toEqual([]);
-    for (const refused of [{ status: 'extension', filed_on: '2002-04-10' }, { status: 'filed', effective_tax_rate_percent: 101 }, { status: 'filed', effective_tax_rate_percent: 18.685 }]) {
+    for (const refused of [{ status: 'filed' }, { status: 'extension', filed_on: '2002-04-10' }, { status: 'filed', effective_tax_rate_percent: 101 }, { status: 'filed', effective_tax_rate_percent: 18.685 }]) {
       expect(refusal(await request(app).put(`/api/tax-filings/${filing.uuid}/returns/federal`).send(refused))).toEqual([400, 'VALIDATION_ERROR']);
     }
     expect((await request(app).put(`/api/tax-filings/${filing.uuid}/returns/city`).send({ status: 'extension' })).status).toBe(404);

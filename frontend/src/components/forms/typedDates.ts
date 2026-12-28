@@ -22,8 +22,11 @@ export function withTypedDates<T extends FieldValues, C, R>(resolver: Resolver<T
   };
 }
 
+/** What is wrong with a day that may be left empty: the picker's message for text it couldn't read, else null. */
+export const dayProblem = (value: string): string | null => (value === '' || isCalendarDay(value) ? null : INVALID_TYPED_DATE_MESSAGE);
+
 /** What is wrong with a day a form needs: `missing` when it is empty, the picker's message for text it couldn't read; null for a day. */
-const requiredDayProblem = (value: string, missing: string): string | null => (value === '' ? missing : isCalendarDay(value) ? null : INVALID_TYPED_DATE_MESSAGE);
+const requiredDayProblem = (value: string, missing: string): string | null => (value === '' ? missing : dayProblem(value));
 
 /** A day a form needs, in its schema. */
 export const requiredDay = (missing: string) =>
@@ -33,4 +36,4 @@ export const requiredDay = (missing: string) =>
   });
 
 /** A day that may be left empty, in a form's schema. */
-export const optionalDay = z.string().refine((value) => value === '' || isCalendarDay(value), INVALID_TYPED_DATE_MESSAGE);
+export const optionalDay = z.string().refine((value) => dayProblem(value) === null, INVALID_TYPED_DATE_MESSAGE);

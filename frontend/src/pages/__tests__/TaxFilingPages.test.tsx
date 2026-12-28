@@ -184,6 +184,9 @@ describe('One tax year', () => {
 
     await user.click(screen.getByRole('button', { name: 'Record the state return' }));
     dialog = within(await screen.findByRole('dialog'));
+    // Saved empty, it would mark the year filed.
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(await dialog.findByText('Enter the day it was filed, or a figure from the return.')).toBeInTheDocument();
     await user.type(dialog.getByRole('textbox', { name: 'Taxable income' }), '80000');
     await user.type(dialog.getByRole('textbox', { name: 'Effective tax rate' }), '101');
     await user.click(dialog.getByRole('button', { name: 'Save' }));
@@ -195,6 +198,9 @@ describe('One tax year', () => {
 
     await user.click(screen.getByRole('button', { name: 'Record the state return' }));
     dialog = within(await screen.findByRole('dialog'));
+    // Text the date box can't read doesn't hold up an extension, which has no day.
+    await user.type(dialog.getByRole('textbox', { name: 'Filed on' }), 'abc');
+    await user.tab();
     await user.click(dialog.getByRole('radio', { name: 'Extension only' }));
     await user.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.calls('PUT /tax-filings/:uuid/returns/:jurisdiction')[2]).toMatchObject({ body: { status: 'extension', filed_on: null } }));

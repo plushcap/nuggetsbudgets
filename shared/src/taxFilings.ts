@@ -166,7 +166,11 @@ export const taxReturnSchema = z
     /** As the return's summary prints it: tax software may leave some taxes out, so it is never worked out here. */
     effective_tax_rate_percent: percentInput('effective_tax_rate_percent', 2, 5, 0, 100).nullable().default(null),
   })
-  .refine((body) => body.status === 'filed' || body.filed_on === null, { message: 'Only a filed return has a day it was filed.', path: ['filed_on'] });
+  .refine((body) => body.status === 'filed' || body.filed_on === null, { message: 'Only a filed return has a day it was filed.', path: ['filed_on'] })
+  .refine(
+    ({ status, ...recorded }) => status !== 'filed' || Object.values(recorded).some((value) => value !== null),
+    { message: 'A filed return has the day it was filed or one of its figures.', path: ['filed_on'] },
+  );
 export type TaxReturnBody = z.infer<typeof taxReturnSchema>;
 export type TaxReturnInput = z.input<typeof taxReturnSchema>;
 
