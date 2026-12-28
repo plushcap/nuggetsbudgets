@@ -4,7 +4,7 @@ import { ACCOUNT_TYPE_LABELS, assetType, vocabularyLabel } from '@nuggets/shared
 import { Link } from 'react-router-dom';
 import { MoreHorizontal } from 'lucide-react';
 import type { Account, BudgetPeriod, ZeroBalanceAccount } from '../../services/api';
-import { todayLocal } from '../../utils/dateUtils';
+import { shortDay, todayLocal } from '../../utils/dateUtils';
 import { centsOf, centsToAmount } from '../../utils/currency';
 import { Button, DropdownMenu, Flex, IconButton, Text } from '@radix-ui/themes';
 import TransferModal from '../transfer/TransferModal';
@@ -33,7 +33,8 @@ interface ZeroBalanceAccountCardProps {
 
 /**
  * One zero-balance account of the period, a row of the Close-Out list: its monogram and name,
- * what the period left in it and what would bring that to zero, and its actions. An account
+ * the bank's balance with its day (the ledger's where there is none), what the period left in it
+ * and what would bring that to zero, and its actions. An account
  * the period left unbalanced shows them as buttons (its transactions, move the balance to the
  * next period, post a transfer); a balanced one shows its transactions and keeps the other two
  * in a menu, since both still work there.
@@ -126,6 +127,14 @@ const ZeroBalanceAccountCard: React.FC<ZeroBalanceAccountCardProps> = ({
   // own row has no institution; an account with none (or whose full row isn't known) goes by its name.
   const institution = full?.institution_name || null;
 
+  // The bank's own balance and the moment it is from, to check the period's figure against. None for
+  // an account no sync has reported on, nor for a closed month's row, which shows its close: those
+  // show the ledger's balance.
+  const bank =
+    !atClose && full?.import_balance_date && full.import_balance !== null && full.import_balance !== undefined
+      ? { balance: full.import_balance, day: full.import_balance_date }
+      : null;
+
   // The row's figure in whole cents, so its sign and zero aren't a float's.
   const periodCents = centsOf(account.period_balance);
   // The next period by its month ("December"), as the button names it.
@@ -151,8 +160,9 @@ const ZeroBalanceAccountCard: React.FC<ZeroBalanceAccountCardProps> = ({
           </Text>
           <Text color="gray" className="note-text">
             {eyebrowText(vocabularyLabel(ACCOUNT_TYPE_LABELS, account.account_type), accountNumberTail(full?.account_number))}
-            {atClose ? ' · balance at close ' : ' · current balance '}
-            <Money amount={account.current_balance} />
+            {bank ? ' · bank balance ' : atClose ? ' · balance at close ' : ' · current balance '}
+            <Money amount={bank ? bank.balance : account.current_balance} />
+            {bank && ` as of ${shortDay(bank.day)}`}
           </Text>
         </Flex>
 
