@@ -8,7 +8,7 @@ import { useDeleteTaxFilingMutation, useTaxFilingQuery } from '../hooks/queries'
 import { useConfirmation } from '../hooks/useConfirmation';
 import { apiErrorMessage, errorStatus } from '../utils/errors';
 import { logger } from '../utils/logger';
-import { FILING_STATUS_NAMES, filingName, filingPath, netRefund, refundInWords, refundWord, returnOf } from '../utils/taxFilings';
+import { FILING_STATUS_NAMES, filedReturn, filingName, filingPath, netRefund, refundInSentence, refundWord, returnOf, stateCounts } from '../utils/taxFilings';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -36,7 +36,6 @@ type Outcome = ReturnType<typeof outcomeOf>;
 
 /** One return's refund, below 0 owed: the filed one's (`filed`), else the estimate's (`shown` is either), and what the vests to come would make it. */
 function outcomeOf({ returns, estimate }: Pick<TaxFilingDetail, 'returns' | 'estimate'>, jurisdiction: TaxJurisdiction) {
-  const recorded = returnOf(returns, jurisdiction);
   const read = (which: 'without_vests' | 'with_vests') => {
     const found = estimate?.[which];
     if (!found) return null;
@@ -44,14 +43,13 @@ function outcomeOf({ returns, estimate }: Pick<TaxFilingDetail, 'returns' | 'est
     // A state Nuggets can't estimate has a refund of 0 there, which isn't one.
     return found.state.method === 'none' ? null : found.state.refund / 100;
   };
-  const filed = recorded?.status === 'filed' ? recorded.refund : null;
+  const filed = filedReturn(returns, jurisdiction)?.refund ?? null;
   const estimated = read('without_vests');
   return { filed, estimated, shown: filed ?? estimated, vested: read('with_vests') };
 }
 
-const inWords = (amount: number) => refundInWords(amount).toLowerCase();
 /** An amount not filed yet: what the vests to come would make it, when there are any. */
-const estimateNote = (vested: number | null, otherwise = 'Estimate') => (vested === null ? otherwise : `If your stock vests: ${inWords(vested)}`);
+const estimateNote = (vested: number | null, otherwise = 'Estimate') => (vested === null ? otherwise : `If your stock vests: ${refundInSentence(vested)}`);
 
 interface AmountStatProps {
   name: string;
@@ -76,16 +74,18 @@ const AmountStat: React.FC<AmountStatProps> = ({ name, amount, unknown, note, le
 function outcomeNote({ filed, estimated, shown, vested }: Outcome): string {
   if (shown === null) return 'Record the return to see it';
   if (filed === null) return estimateNote(vested);
-  return estimated === null ? 'As filed' : `As filed. Estimated: ${inWords(estimated)}`;
+  return estimated === null ? 'As filed' : `As filed. Estimated: ${refundInSentence(estimated)}`;
 }
 
 /** Where the net amount is from, or which return it still needs. */
 function netNote(state: string | null, net: number | null, federal: Outcome, stateOutcome: Outcome | null): string {
   if (net === null) return `Needs the ${federal.shown === null ? 'federal' : (state ?? 'state')} amount`;
-  const parts = [federal, stateOutcome].filter((part) => part !== null && part.shown !== null);
-  if (parts.every((part) => part?.filed !== null)) return 'As filed';
-  const vested = netRefund(state, federal.filed ?? federal.vested, stateOutcome && (stateOutcome.filed ?? stateOutcome.vested));
-  return estimateNote(vested, parts.some((part) => part?.filed !== null) ? 'Part filed, part estimated' : 'Estimate');
+  // A state with no income tax has nothing to file, unless pay had tax withheld for it.
+  const parts = [federal, ...(stateOutcome && (stateCounts(state) || stateOutcome.shown) ? [stateOutcome] : [])];
+  const waiting = parts.filter((part) => part.filed === null);
+  if (waiting.length === 0) return 'As filed';
+  const vested = waiting.some((part) => part.vested !== null) ? netRefund(state, federal.filed ?? federal.vested, stateOutcome && (stateOutcome.filed ?? stateOutcome.vested)) : null;
+  return estimateNote(vested, waiting.length < parts.length ? 'Part filed, part estimated' : 'Estimate');
 }
 
 type FilingTab = 'overview' | 'forms' | 'documents';

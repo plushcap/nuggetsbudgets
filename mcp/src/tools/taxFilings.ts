@@ -185,7 +185,7 @@ export const TAX_FILING_TOOLS = defineTools({ untrustedFields: TAX_FILING_UNTRUS
       'Take a form off a tax year, by the uuid get_tax_filing gives it in forms. One added by hand (from_records false) is gone from the year. One the records expect (from_records true) only loses its mark and is expected again, so mark it not_needed with mark_tax_form instead; one with no uuid has no mark to remove. Documents stay in the library. ' + DETAIL,
     inputSchema: { uuid, form_uuid: uuid.describe('The form’s own uuid, from get_tax_filing’s forms.') },
     destructive: true,
-    level: 2,
+    level: 4,
     routes: ['DELETE /api/tax-filings/:uuid/forms/:formUuid'],
     handler: async ({ uuid: id, form_uuid: form }, { client }) => client.request('DELETE', apiPath`/api/tax-filings/${id}/forms/${form}`),
   });

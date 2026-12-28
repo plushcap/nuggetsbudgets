@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Badge, Button, Flex, Grid, Table, Text } from '@radix-ui/themes';
 import type { TaxFilingSummary, TaxJurisdiction } from '@nuggets/shared';
 import { useTaxFilingsQuery } from '../hooks/queries';
-import { FILING_STATUS_NAMES, federalRate, filedNet, filingPath, ratePercent, refundInWords, returnOf } from '../utils/taxFilings';
+import { FILING_STATUS_NAMES, federalRate, filedNet, filedReturn, filingPath, ratePercent, refundInWords, returnOf } from '../utils/taxFilings';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import PageLoader from '../components/PageLoader';
@@ -21,7 +21,7 @@ import { rowClick } from '../components/StretchedLink';
 const filingStatus = (filing: TaxFilingSummary) => [FILING_STATUS_NAMES[filing.filing_status], filing.state].filter(Boolean).join(' · ');
 
 /** A return's refund (below 0, owed), when it is filed. */
-const outcome = (filing: TaxFilingSummary, jurisdiction: TaxJurisdiction): number | null => returnOf(filing.returns, jurisdiction)?.refund ?? null;
+const outcome = (filing: TaxFilingSummary, jurisdiction: TaxJurisdiction): number | null => filedReturn(filing.returns, jurisdiction)?.refund ?? null;
 
 /** Whether the year is filed, by the federal return. */
 const YearBadge: React.FC<{ filing: TaxFilingSummary }> = ({ filing }) => {

@@ -6,7 +6,7 @@ import { useChartTheme } from '../../hooks/useChartTheme';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { axisTicks, everyYear } from '../../utils/chartAxis';
 import { moneyAxis } from '../../utils/moneyAxis';
-import { federalRate, filedNet, ratePercent, refundInWords } from '../../utils/taxFilings';
+import { federalRate, filedNet, ratePercent, refundInSentence } from '../../utils/taxFilings';
 import ChartFigure from '../ChartFigure';
 import ChartLegend from '../ChartLegend';
 import { ChartTooltipBox } from '../reports/TrendChart';
@@ -45,7 +45,7 @@ const rateLayer = (years: readonly TaxYear[], top: number, color: string, fill: 
 function yearsSummary(years: readonly TaxYear[]): string {
   const latest = years[years.length - 1];
   if (!latest) return 'No filed years yet.';
-  const figures = [latest.net === null ? null : refundInWords(latest.net).toLowerCase(), latest.rate === null ? null : `a ${ratePercent(latest.rate)} federal rate`].filter(Boolean).join(', ');
+  const figures = [latest.net === null ? null : refundInSentence(latest.net), latest.rate === null ? null : `a ${ratePercent(latest.rate)} federal rate`].filter(Boolean).join(', ');
   const nets = years.flatMap(({ year, net }) => (net === null ? [] : [{ year, net }])).sort((a, b) => a.net - b.net);
   const least = nets[0];
   const most = nets[nets.length - 1];
@@ -111,7 +111,7 @@ const TaxYearsChart: React.FC<{ filings: readonly TaxFilingSummary[] }> = ({ fil
                   {indexValue}
                 </Text>
                 <Text as="div" size="2">
-                  Net {refundInWords(Number(value)).toLowerCase()}
+                  Net {refundInSentence(Number(value))}
                 </Text>
                 {rate !== null && (
                   <Text as="div" size="2">

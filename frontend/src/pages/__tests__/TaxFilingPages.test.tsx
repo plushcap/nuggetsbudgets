@@ -83,6 +83,8 @@ describe('Tax filings', () => {
         filingSummary({ uuid: uuidFor(130, 24), tax_year: 2024, returns: [filedReturn({ refund: 700, effective_tax_rate_percent: null })], estimate: null }),
         // No income tax there: the federal one is the net.
         filingSummary({ uuid: uuidFor(130, 22), tax_year: 2022, state: 'TX', returns: [filedReturn({ refund: 900, effective_tax_rate_percent: 8.5 })], estimate: null }),
+        // An extension's figures aren't a filed return's.
+        filingSummary({ uuid: uuidFor(130, 21), tax_year: 2021, state: null, returns: [filedReturn({ status: 'extension', refund: -2000 })], estimate: null }),
       ]),
     });
     const every = await table('Every year');
@@ -91,6 +93,7 @@ describe('Tax filings', () => {
     expect(cells('2025')).toEqual(['Filed', '9.12%', '($500.10)', '$200.05', '($300.05)']);
     expect(cells('2024')).toEqual(['Filed', '—', '$700.00', '—', '—']);
     expect(cells('2022')).toEqual(['Filed', '8.5%', '$900.00', '—', '$900.00']);
+    expect(cells('2021')).toEqual(['Extension', '—', '—', '—', '—']);
     const chart = await table('Refunds and tax rate by year');
     expect(chart.getByText('2025: owed $300.05, a 9.12% federal rate. Most back $900.00 in 2022, most owed $300.05 in 2025.')).toBeInTheDocument();
     await user.click(chart.getByRole('button', { name: 'Show data' }));
@@ -156,6 +159,16 @@ describe('One tax year', () => {
     cleanup();
     show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ estimate: null, returns: [federal] }) });
     expect((await screen.findByText('Net refund')).parentElement).toHaveTextContent('Net refundNot known yetNeeds the SC amount');
+  });
+
+  it('calls the net filed where the state has no income tax, and says when only part of it is', async () => {
+    const notVesting = estimate({ with_vests: null, vests: null });
+    const returns = [filedReturn({ refund: 500 })];
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ filing: { state: 'TX' }, estimate: { ...notVesting, without_vests: estimateTax(estimateInput({ state: 'TX', state_withheld: 0 })) }, returns }) });
+    expect((await screen.findByText('Net refund')).parentElement).toHaveTextContent('Net refund$500.00As filed');
+    cleanup();
+    show(PATH, { 'GET /tax-filings/:uuid': filingDetail({ estimate: notVesting, returns }) });
+    expect((await screen.findByText(/^Net (refund|owed)$/)).parentElement).toHaveTextContent('Part filed, part estimated');
   });
 
   it('opens on the notes, with the forms and the documents on tabs of their own', async () => {

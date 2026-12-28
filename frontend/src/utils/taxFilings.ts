@@ -66,26 +66,36 @@ export const stateNeedsRate = (state: string): boolean => {
 
 /** "Refund $1,234.00", or "Owed $1,234.00" for an amount below 0. */
 export const refundInWords = (amount: number): string => `${refundWord(amount)} ${ledgerMoney(Math.abs(amount))}`;
+/** The same inside a sentence: "refund $1,234.00". Only the word is lowercased, never a currency ("CHF 5.00"). */
+export const refundInSentence = (amount: number): string => `${refundWord(amount).toLowerCase()} ${ledgerMoney(Math.abs(amount))}`;
 
 /** The federal or the state return, when one is recorded. */
 export const returnOf = (returns: readonly TaxReturnAnswer[], jurisdiction: TaxJurisdiction): TaxReturnAnswer | undefined => returns.find((r) => r.jurisdiction === jurisdiction);
+
+/** Whether a state's return is part of the net: not with no state, or one with no income tax. */
+export const stateCounts = (state: string | null): boolean => state !== null && stateMethod(state, null) !== 'no_tax';
 
 /**
  * The federal and the state refund added, below 0 owed; null while either isn't known. A year with
  * no state, or a state with no income tax, is the federal one alone.
  */
 export function netRefund(state: string | null, federal: number | null, stateRefund: number | null): number | null {
-  const stateCounts = state !== null && stateMethod(state, null) !== 'no_tax';
-  if (federal === null || (stateRefund === null && stateCounts)) return null;
+  if (federal === null || (stateRefund === null && stateCounts(state))) return null;
   return centsToAmount(sumCents([federal, stateRefund]));
 }
 
-/** A filed year's net refund, by its returns; null until both are recorded. */
-export const filedNet = ({ state, returns }: Pick<TaxFilingSummary, 'state' | 'returns'>): number | null =>
-  netRefund(state, returnOf(returns, 'federal')?.refund ?? null, returnOf(returns, 'state')?.refund ?? null);
+/** A return once filed: an extension's figures, if it was given any, aren't a return's. */
+export const filedReturn = (returns: readonly TaxReturnAnswer[], jurisdiction: TaxJurisdiction): TaxReturnAnswer | undefined => {
+  const recorded = returnOf(returns, jurisdiction);
+  return recorded?.status === 'filed' ? recorded : undefined;
+};
 
-/** The effective tax rate the federal return prints. Never worked out here: tax software counts it its own way. */
-export const federalRate = ({ returns }: Pick<TaxFilingSummary, 'returns'>): number | null => returnOf(returns, 'federal')?.effective_tax_rate_percent ?? null;
+/** A filed year's net refund, by its returns; null until both are filed. */
+export const filedNet = ({ state, returns }: Pick<TaxFilingSummary, 'state' | 'returns'>): number | null =>
+  netRefund(state, filedReturn(returns, 'federal')?.refund ?? null, filedReturn(returns, 'state')?.refund ?? null);
+
+/** The effective tax rate the filed federal return prints. Never worked out here: tax software counts it its own way. */
+export const federalRate = ({ returns }: Pick<TaxFilingSummary, 'returns'>): number | null => filedReturn(returns, 'federal')?.effective_tax_rate_percent ?? null;
 
 /** "19.65%", or a dash for none. */
 export const ratePercent = (rate: number | null): string => (rate === null ? '—' : `${rate}%`);

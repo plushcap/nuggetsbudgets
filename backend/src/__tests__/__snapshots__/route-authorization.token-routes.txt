@@ -225,7 +225,7 @@ mcp  POST   /api/mcp
 3    PUT    /api/tax-filings/:uuid
 2    POST   /api/tax-filings/:uuid/attachments/base64
 2    PUT    /api/tax-filings/:uuid/forms
-2    DELETE /api/tax-filings/:uuid/forms/:formUuid
+4    DELETE /api/tax-filings/:uuid/forms/:formUuid
 1    GET    /api/tax-filings/:uuid/payment-candidates
 3    POST   /api/tax-filings/:uuid/payments
 4    DELETE /api/tax-filings/:uuid/payments/:paymentUuid
