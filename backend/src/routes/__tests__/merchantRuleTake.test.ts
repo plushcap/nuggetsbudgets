@@ -101,7 +101,8 @@ describe('a merchant rule taking transactions from auto-created merchants', () =
 
   afterAll(async () => {
     await Promise.all([tenant?.cleanup(), other?.cleanup(), large?.cleanup()]);
-  });
+    // Each of the large ledger's 20,000 transactions is checked against every table that refers to one.
+  }, 60_000);
 
   beforeEach(async () => {
     for (const pool of [tenant.pool, other.pool]) {

@@ -4,15 +4,16 @@
 
 The bank line rarely says what was bought. Find the items before you choose:
 
-1. Look at `notes`, `external_transaction_id` (often the order number) and `external_link` on the transaction. Another process may have matched the order already. If so, trust that link and don't redo it.
-2. Look at the attached documents: `list_documents` with `kind: "transaction"` and `recordUuid`.
-3. If you have another source of order history, match on the exact amount and a date within a few days. The bank date is often a day or two after the order's charge date, and sometimes more.
+1. `get_transaction_order`. If an order is linked, its products are the answer: file by them. Each product's `suggested_budget_item` is where it went last time; check it against the budget items' `instructions`. When the products belong under several budget items, `split_transaction_by_order` works out the shares.
+2. Look at `notes`, `external_transaction_id` (often the order number) and `external_link` on the transaction. Another process may have matched the order already. If so, trust that link and don't redo it.
+3. Look at the attached documents: `list_documents` with `kind: "transaction"` and `recordUuid`.
+4. If you have another source of order history, save the order with `import_orders` (the save-store-orders skill) rather than copy it into notes. Without a store to save it to, match on the exact amount and a date within a few days. The bank date is often a day or two after the order's charge date, and sometimes more.
 
 One order can be charged in several parts, so the order total often differs from the bank amount. Look for the items that add up to this charge, allowing for tax and shipping. If two orders fit equally well, flag it.
 
 A very recent charge with no order details may just be early. In a recurring run, leave it for the next run rather than opening a question.
 
-When you add details yourself with `update_transaction`, put the item summary in `notes`, the order number in `externalTransactionId`, and the link in `externalLink`. Leave the bank's `description` as it is.
+When no order can be saved and you add details yourself with `update_transaction`, put the item summary in `notes`, the order number in `externalTransactionId`, and the link in `externalLink`. Leave the bank's `description` as it is.
 
 ## Splits
 

@@ -17,6 +17,7 @@ import {
   netWorthKeys,
   reportKeys,
   retirementKeys,
+  storeOrderKeys,
   tagKeys,
   tagRuleKeys,
   tenantKeys,
@@ -44,6 +45,8 @@ const TRANSACTION_DERIVED = [
   goalKeys.all,
   // A loan owes its account's balance, and its payments are its bill's transactions.
   loanKeys.all,
+  // An order shows the transactions that paid for it, and which still have none.
+  storeOrderKeys.all,
   reportKeys.all,
   investmentKeys.all,
   retirementKeys.models(),

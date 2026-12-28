@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import express from 'express';
+import { CompiledQuery } from 'kysely';
 import globalPool from '../db.js';
-import { inTenantTransaction, withTenant } from '../db/withTenant.js';
+import { getDb, inTenantTransaction, withTenant } from '../db/withTenant.js';
 import { ImportService } from '../services/ImportService.js';
 import { isRetryableSyncFailure } from '../services/SyncScheduler.js';
 import { circuitBreakerService } from '../services/CircuitBreakerService.js';
@@ -36,6 +37,19 @@ const zone = vi.hoisted(() => ({ override: null as string | null }));
 vi.mock('../utils/appDate.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../utils/appDate.js')>();
   return { ...actual, appTimezone: async () => zone.override ?? actual.appTimezone() };
+});
+
+// The rule that links store orders' charges, failing for one test as a database error does.
+const orders = vi.hoisted(() => ({ fail: false }));
+vi.mock('../services/storeOrders/matching.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/storeOrders/matching.js')>();
+  return {
+    ...actual,
+    linkChargesByRule: async () => {
+      if (orders.fail) await getDb().executeQuery(CompiledQuery.raw('SELECT * FROM no_such_table'));
+      return actual.linkChargesByRule();
+    },
+  };
 });
 
 interface FeedTx {
@@ -170,6 +184,7 @@ describe('SimpleFin sync', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', fetchStub);
     beforeAnswer = null;
+    orders.fail = false;
     requested.length = 0;
   });
 
@@ -258,6 +273,34 @@ describe('SimpleFin sync', () => {
 
     expect(await rows(account.id)).toEqual(first);
     expect(await lastSyncLog()).toMatchObject({ sync_status: 'completed', transactions_imported: 0, transactions_updated: 3 });
+  });
+
+  it('links a store order’s charge to the transaction it brings in, and a failure to look costs the sync nothing', async () => {
+    const card = await linkedAccount('orders-card', { liability: true });
+    const shop = (await tenant.pool.query(`WITH s AS (INSERT INTO stores (name) VALUES ('Made-up shop') RETURNING id) INSERT INTO merchants (name, store_id) SELECT 'MADE-UP SHOP', id FROM s RETURNING id, store_id`)).rows[0];
+    await tenant.pool.query(`INSERT INTO payment_cards (ending, account_id) VALUES ('4321', $1)`, [card.id]);
+    const order = (await tenant.pool.query(`INSERT INTO store_orders (store_id, order_number) VALUES ($1, 'SYNC-1') RETURNING id`, [shop.store_id])).rows[0].id as number;
+    const charge = async (amount: string) =>
+      (await tenant.pool.query(`INSERT INTO store_order_charges (order_id, charge_date, amount, card_ending) VALUES ($1, $2, $3, '4321') RETURNING id`, [order, appDay(daysAgo(3)), amount])).rows[0].id as number;
+    const paidBy = async (id: number) =>
+      (await tenant.pool.query(`SELECT t.import_transaction_id AS paid, c.link_method FROM store_order_charges c LEFT JOIN transactions t ON t.id = c.transaction_id WHERE c.id = $1`, [id])).rows[0];
+    const bought = (id: string, amount: string) => ({ id: `${id}-${stamp}`, amount, description: 'MADE-UP SHOP', payee: 'MADE-UP SHOP', posted: daysAgo(1) });
+
+    const first = await charge('-83.21');
+    feed = accountSet([{ id: card.importId, transactions: [bought('SO1', '-83.21')] }]);
+    await fullSync();
+    expect(await paidBy(first)).toEqual({ paid: `SO1-${stamp}`, link_method: 'rule' });
+
+    // One account's sync looks too.
+    const second = await charge('-83.22');
+    feed = accountSet([{ id: card.importId, transactions: [bought('SO1', '-83.21'), bought('SO2', '-83.22')] }]);
+    await service.runSingleAccountSync(tenant.tenantId, card.uuid, { syncType: 'manual', syncTrigger: 'user', userId: tenant.userId });
+    expect(await paidBy(second)).toEqual({ paid: `SO2-${stamp}`, link_method: 'rule' });
+
+    orders.fail = true;
+    feed = accountSet([{ id: card.importId, transactions: [bought('SO3', '-83.23')] }]);
+    await fullSync();
+    expect(await lastSyncLog()).toMatchObject({ sync_status: 'completed', transactions_imported: 1 });
   });
 
   it('gives a pending transaction its posted amount when it posts under the same id', async () => {

@@ -19,6 +19,7 @@ import { SETTINGS_TOOLS } from './settings.js';
 import { RETIREMENT_TOOLS } from './retirement.js';
 import { PAYCHECK_TOOLS } from './paychecks.js';
 import { W2_TOOLS } from './w2s.js';
+import { STORE_ORDER_TOOLS } from './storeOrders.js';
 import { STOCK_GRANT_TOOLS } from './stockGrants.js';
 import { INVESTMENT_ACTIVITY_TOOLS } from './investmentActivity.js';
 import { DIVIDEND_TOOLS } from './dividends.js';
@@ -32,6 +33,7 @@ import { TOKEN_ACCESS_TOOLS } from './tokenAccess.js';
 export const TOOL_AREAS: readonly { readonly area: string; readonly tools: readonly Tool[] }[] = Object.freeze([
   { area: 'Tasks', tools: TASK_TOOLS },
   { area: 'Transactions', tools: TRANSACTION_TOOLS },
+  { area: 'Store orders', tools: STORE_ORDER_TOOLS },
   { area: 'Merchants', tools: MERCHANT_TOOLS },
   { area: 'Budget items and categories', tools: BUDGET_ITEM_TOOLS },
   { area: 'Budget periods', tools: BUDGET_PERIOD_TOOLS },

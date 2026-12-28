@@ -118,6 +118,17 @@ export const loanKeys = {
   payoffOrder: (extraMonthly: number) => [...loanKeys.all, 'payoffOrder', extraMonthly] as const,
 };
 
+export const storeOrderKeys = {
+  all: ['storeOrders'] as const,
+  stores: () => [...storeOrderKeys.all, 'stores'] as const,
+  cards: () => [...storeOrderKeys.all, 'cards'] as const,
+  list: (filters: Record<string, unknown>) => [...storeOrderKeys.all, 'list', filters] as const,
+  missing: (filters: Record<string, unknown>) => [...storeOrderKeys.all, 'missing', filters] as const,
+  detail: (uuid: string) => [...storeOrderKeys.all, 'detail', uuid] as const,
+  ofTransaction: (uuid: string) => [...storeOrderKeys.all, 'transaction', uuid] as const,
+  candidates: (chargeUuid: string) => [...storeOrderKeys.all, 'candidates', chargeUuid] as const,
+};
+
 export const netWorthKeys = {
   all: ['netWorth'] as const,
 };

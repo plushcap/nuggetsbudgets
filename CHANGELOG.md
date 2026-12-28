@@ -112,6 +112,18 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **Store orders: what was bought behind a transaction** (Ledger → Orders). For any online store,
+  Nuggets keeps each order with its products, prices, and the charges and refunds the store made
+  for it, and links each charge to the bank's transaction: when a store's merchant charged that
+  amount to the same card (or the store shows no card) within five days and only one transaction
+  fits, by itself (after every bank sync and import); otherwise you pick it from the ones that fit. You say once which account
+  each card is, under Stores and cards. A linked transaction's page shows the order, and
+  **Split by items** splits it: choose each product's budget item, and tax, shipping and discounts
+  are shared in proportion to the prices. It offers the budget item the same product went under
+  last time. **Without an order** lists the stores' transactions that no order explains.
+  Orders come from an agent (14 new tools and the `save-store-orders` skill) or from a file
+  (Import a file); one sent again is saved once. Orders change no balance, budget or report:
+  only a split does. Nuggets doesn't sign in to any store.
 - **Upload files from a Windows computer's folder.** Copy `scripts/desktop-upload/` to a Windows
   computer, put files in it, in the folder or the account they belong to, and double-click
   "Upload to Nuggets" in its Script folder. Each file is copied into that folder of the Documents

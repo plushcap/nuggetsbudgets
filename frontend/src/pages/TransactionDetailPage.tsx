@@ -145,6 +145,7 @@ const TransactionRecord: React.FC<TransactionRecordProps> = ({
               saving={editor.saving}
               confirmAsync={confirmAsync}
               locked={locked}
+              editing={editor.isEditing}
             />
           }
         >

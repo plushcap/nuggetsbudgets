@@ -7,6 +7,7 @@ import { containsPattern } from '../../utils/likePattern.js';
 import { isUuid } from '../../middleware/routeParams.js';
 import { storeImage, imageUrl, deleteImageByUrl, isTenantImageUrl } from '../ImageService.js';
 import { isMerchantNameConflict, merchantNameConflictTarget } from '../merchantNames.js';
+import { moveMerchantStore } from '../storeOrders/merges.js';
 import { lockTagRulesIfNamed, repointTagRules } from '../tagRules/TagRuleService.js';
 import { lockRowsForDelete, lockTransactions } from '../transactions/locks.js';
 import {
@@ -231,7 +232,7 @@ export async function lockMerchants(locks: ReadonlyArray<{ id: number; forDelete
 /**
  * Moves to merchant `toId` what deleting merchant `fromId` would otherwise take with it
  * (ON DELETE CASCADE / SET NULL), other than its rules: its attachments, what Agent Chat links to it, its budget-item
- * usage counts, and the ledger's balance-adjustment setting. Merging and deleting with a
+ * usage counts, its store, and the ledger's balance-adjustment setting. Merging and deleting with a
  * replacement both call it; before v3.0.0, a migration merged duplicate names the same way.
  */
 async function moveMerchantRecords(fromId: number, toId: number): Promise<void> {
@@ -257,6 +258,8 @@ async function moveMerchantRecords(fromId: number, toId: number): Promise<void> 
        AND t.budget_item_id = s.budget_item_id
   `.execute(getDb());
   await getDb().updateTable('budget_item_usage_history').set({ merchant_id: toId }).where('merchant_id', '=', fromId).execute();
+
+  await moveMerchantStore(fromId, toId);
 
   // tenants has no RLS: name the active ledger's row.
   await getDb()
@@ -618,11 +621,13 @@ export class MerchantService {
  * On `merchants as m`: a merchant nothing refers to. No transaction or attachment, nor
  * anything else its delete would change: it would empty a budget item's merchant, delete
  * its recurring items, budget-item rules and usage history (ON DELETE CASCADE: the counts
- * budget-item suggestions learn from), or clear the ledger's balance-adjustment
+ * budget-item suggestions learn from), take it from the store whose charges come in under
+ * it, or clear the ledger's balance-adjustment
  * merchant (tenants has no RLS, so the active ledger's row is named).
  */
 const UNUSED_MERCHANT = sql<SqlBool>`
-  NOT EXISTS (SELECT 1 FROM transactions t WHERE t.merchant_id = m.id)
+  m.store_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.merchant_id = m.id)
   AND NOT EXISTS (SELECT 1 FROM attachment_links at WHERE at.merchant_id = m.id)
   AND NOT EXISTS (SELECT 1 FROM budget_items bi WHERE bi.merchant_id = m.id)
   AND NOT EXISTS (SELECT 1 FROM recurring r WHERE r.merchant_id = m.id)

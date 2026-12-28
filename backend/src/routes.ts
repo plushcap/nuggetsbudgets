@@ -56,6 +56,7 @@ import {
   createPaychecksRoutes,
 } from './routes/paychecks.js';
 import { createW2Routes } from './routes/w2s.js';
+import { createStoreOrderRoutes, createStoreRoutes } from './routes/storeOrders.js';
 import { createStockGrantRoutes, createStockVestRoutes } from './routes/stockGrants.js';
 import { createTaxFilingRoutes } from './routes/taxFilings.js';
 import { createActivityTypeRoutes } from './routes/activityTypes.js';
@@ -235,6 +236,9 @@ export function mountRoutes(app: express.Application, given: MountDependencies):
   app.use('/api/w2s', authenticateToken, resolveTenant, requireTenantMember, ids(createW2Routes()));
   app.use('/api/stock-grants', authenticateToken, resolveTenant, requireTenantMember, ids(createStockGrantRoutes()));
   app.use('/api/stock-vests', authenticateToken, resolveTenant, requireTenantMember, ids(createStockVestRoutes()));
+  // Store orders: what was bought behind a transaction, for any store. The MCP tools reach most (TOKEN_ROUTES).
+  app.use('/api/stores', authenticateToken, resolveTenant, requireTenantMember, ids(createStoreRoutes()));
+  app.use('/api/store-orders', authenticateToken, resolveTenant, requireTenantMember, ids(createStoreOrderRoutes()));
   app.use('/api/tax-filings', authenticateToken, resolveTenant, requireTenantMember, ids(createTaxFilingRoutes()));
   app.use('/api/activity-types', authenticateToken, resolveTenant, requireTenantMember, ids(createActivityTypeRoutes()));
   app.use('/api/dividends', authenticateToken, resolveTenant, requireTenantMember, ids(createDividendRoutes()));

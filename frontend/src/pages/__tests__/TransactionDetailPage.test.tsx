@@ -65,6 +65,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useTagsQuery: () => ({ data: emptyArr }),
     useTransactionTagsQuery: () => ({ data: txTagsData }),
     useRecordDocumentsQuery: () => ({ data: { attachments: attachmentsData } }),
+    useTransactionOrderQuery: () => ({ data: undefined }),
     useAccountTransactionsQuery: (accountUuid: string | undefined, params: unknown) => {
       registerAsked(accountUuid, params);
       return accountUuid ? registerAnswer : { data: undefined, isLoading: false };
