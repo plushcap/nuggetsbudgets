@@ -70,7 +70,7 @@ If the amount or the memo doesn't settle it, ask. Then `record_tax_payment` with
 
 ## Record the return
 
-When the user gives you the filed return, copy its main figures with `record_tax_return`, federal and state separately, and attach it with `attach_tax_filing_document`. A draft isn't a filed return: ask for the day it was sent. With only an extension, record that. It gives more time to file, not to pay.
+When the user gives you the filed return, copy its main figures with `record_tax_return`, federal and state separately, and attach it with `attach_tax_filing_document`. The summary page tax software prints has them all. Copy its effective tax rate as printed and don't work one out: it may leave some taxes out. A draft isn't a filed return: ask whether it was sent, and which day. For an old return nobody knows the day of, leave `filed_on` out. With only an extension, record that. It gives more time to file, not to pay.
 
 Then compare the return with the last estimate. A large difference means a form or a figure is missing in Nuggets, and next year's estimate starts from it.
 

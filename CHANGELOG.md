@@ -174,7 +174,9 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   today's if that is lower, and stop when their owner retires or is laid off. Try a layoff, with
   severance and months without pay, or a fall in a stock's price, in the plan or in a scenario.
 - **Tax filings.** Keep each year's return and extension, the forms to expect and which have come,
-  the payments and refunds, and its documents. The year you haven't filed yet and the one after it
+  the payments and refunds, and its documents. A return keeps the figures its summary page prints
+  (adjusted gross income, taxable income, total tax, payments, refund or amount owed and the
+  effective tax rate), for any past year, with or without the day it was filed. The year you haven't filed yet and the one after it
   get an estimate of the federal tax and the refund or amount owed, worked out from your paychecks,
   W-2s, investments and mortgage, with the figures you type taking their place. It warns when
   vests will leave you short or an underpayment penalty is likely. State tax is estimated for

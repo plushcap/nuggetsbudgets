@@ -168,6 +168,7 @@ export const returnFormFrom = (filed: TaxReturnAnswer | undefined): TaxReturnFor
         total_payments: filed.total_payments,
         outcome: (filed.refund ?? 0) < 0 ? 'owed' : 'refund',
         refund: filed.refund === null ? null : Math.abs(filed.refund),
+        effective_tax_rate_percent: filed.effective_tax_rate_percent === null ? '' : String(filed.effective_tax_rate_percent),
       }
     : createDefaultTaxReturnForm();
 
@@ -177,12 +178,13 @@ export const returnBody = (form: TaxReturnFormData): TaxReturnInput =>
     ? { status: 'extension', filed_on: null }
     : {
         status: 'filed',
-        filed_on: form.filed_on,
+        filed_on: form.filed_on || null,
         adjusted_gross_income: form.adjusted_gross_income,
         taxable_income: form.taxable_income,
         total_tax: form.total_tax,
         total_payments: form.total_payments,
         refund: form.refund === null || form.outcome === 'refund' ? form.refund : -form.refund,
+        effective_tax_rate_percent: form.effective_tax_rate_percent.trim() || null,
       };
 
 export const NO_TRANSACTION = 'none';

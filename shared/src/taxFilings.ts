@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { attachmentResponseSchema } from './attachments.js';
-import { calendarDay, centsInput, isPositiveDecimal, optionalText } from './primitives.js';
+import { calendarDay, centsInput, isPositiveDecimal, optionalText, percentInput } from './primitives.js';
 import { STATE_METHODS } from './taxEstimate.js';
 import { dayText, instant, nullableDayText, nullableResponseAmount, nullableResponseDecimal, responseAmount } from './responses.js';
 
@@ -155,6 +155,7 @@ const figure = (what: string) => money(what).nullable().default(null);
 export const taxReturnSchema = z
   .object({
     status: taxReturnStatus,
+    /** Null for an extension, and for a filed return whose day isn't known. */
     filed_on: calendarDay.nullable().default(null),
     adjusted_gross_income: figure('Adjusted gross income'),
     taxable_income: figure('Taxable income'),
@@ -162,8 +163,10 @@ export const taxReturnSchema = z
     total_payments: figure('Total payments'),
     /** What came back; below 0, what was owed. */
     refund: figure('The refund or amount owed'),
+    /** As the return's summary prints it: tax software may leave some taxes out, so it is never worked out here. */
+    effective_tax_rate_percent: percentInput('effective_tax_rate_percent', 2, 5, 0, 100).nullable().default(null),
   })
-  .refine((body) => (body.status === 'filed') === (body.filed_on !== null), { message: 'A filed return has the day it was filed; an extension has none.', path: ['filed_on'] });
+  .refine((body) => body.status === 'filed' || body.filed_on === null, { message: 'Only a filed return has a day it was filed.', path: ['filed_on'] });
 export type TaxReturnBody = z.infer<typeof taxReturnSchema>;
 export type TaxReturnInput = z.input<typeof taxReturnSchema>;
 
@@ -313,6 +316,7 @@ export const taxReturnAnswerSchema = z.object({
   total_tax: nullableResponseAmount,
   total_payments: nullableResponseAmount,
   refund: nullableResponseAmount,
+  effective_tax_rate_percent: nullableResponseDecimal,
 });
 export type TaxReturnAnswer = z.infer<typeof taxReturnAnswerSchema>;
 
