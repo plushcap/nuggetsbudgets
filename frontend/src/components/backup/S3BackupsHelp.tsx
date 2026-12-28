@@ -60,7 +60,8 @@ const S3BackupsHelp: React.FC = () => (
     <Topic title="How it works">
       <Paragraph>
         Nuggets signs in to AWS as an IAM role, so you never make or paste an AWS access key. It proves who it is with a certificate it makes
-        itself, which AWS calls IAM Roles Anywhere. The role can add backups to one bucket and list them. It can’t read, replace or delete them.
+        itself, which AWS calls IAM Roles Anywhere. The role can add backups to one bucket and see each one’s name and size, which is how the backup list knows a copy is there. It can’t read,
+        replace or delete them.
       </Paragraph>
       <Paragraph>
         Only encrypted backups are copied, so you need a backup key first. AWS charges for the storage the copies use; IAM Roles Anywhere

@@ -127,7 +127,8 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
   downloaded from the page, and paste the stack's four outputs; Help has a guide to every step.
   It makes a private bucket and a
   role that can add backups and list them, but not read, replace or delete them. Each new backup is
-  then copied, with any the bucket is missing, and the page says how the last copy went, when the
+  then copied, with any the bucket is missing. The backup list says which backups the bucket has
+  whole, by name and size, and the page says how the last copy went, when the
   certificate ends, and how to shut a stolen server out of AWS. Only encrypted backups are copied.
   To restore one, download it from the AWS console and choose it on the Restore tab. The S3
   connection stays with the running server through a restore. A migration lets a deployment setting

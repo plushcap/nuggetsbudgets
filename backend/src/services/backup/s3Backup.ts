@@ -2,7 +2,7 @@ import { createReadStream, existsSync } from 'fs';
 import type { Kysely } from 'kysely';
 import { S3Client, S3ServiceException, paginateListObjectsV2 } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
-import { s3ConfigRequestSchema, s3LastCopySchema, type S3ConfigRequest, type S3LastCopy, type S3Status } from '@nuggets/shared';
+import { s3ConfigRequestSchema, s3LastCopySchema, type S3ConfigRequest, type S3File, type S3LastCopy, type S3Status } from '@nuggets/shared';
 import { z } from 'zod';
 import type { DB } from '../../db/schema.generated.js';
 import { globalDb } from '../../db/withTenant.js';
@@ -184,11 +184,11 @@ export class S3BackupService {
     await this.write(KEYS.autoCopy, String(autoCopy));
   }
 
-  /** The names of the backups in the bucket. */
-  async listFileNames(): Promise<string[]> {
+  /** The backups in the bucket, with their sizes there: listing gives both, without reading a file. */
+  async listFiles(): Promise<S3File[]> {
     const connection = await this.readConnection();
     if (!connection) throw s3NotConnected();
-    return [...(await this.listBucket(connection, await this.identity()))];
+    return Array.from(await this.listBucket(connection, await this.identity()), ([fileName, size]) => ({ fileName, size }));
   }
 
   /**
@@ -247,7 +247,7 @@ export class S3BackupService {
     let client: S3Client | null = null;
     try {
       client = this.client(connection, await this.identity(), stop.signal);
-      const there = await this.fileNames(connection, client);
+      const there = await this.filesThere(connection, client);
       for (const backup of await this.backups.readBackups()) {
         if (stop.signal.aborted) break;
         if (there.has(backup.fileName)) continue;
@@ -307,10 +307,10 @@ export class S3BackupService {
   }
 
   /** The backups in the bucket, for a person who asked: a failure is a refusal that says why. */
-  private async listBucket(connection: S3ConfigRequest, identity: ClientIdentity): Promise<Set<string>> {
+  private async listBucket(connection: S3ConfigRequest, identity: ClientIdentity): Promise<Map<string, number>> {
     const client = this.client(connection, identity);
     try {
-      return await this.fileNames(connection, client);
+      return await this.filesThere(connection, client);
     } catch (err) {
       logger.warn({ err }, 'Could not list the backups in S3');
       throw s3Refused(copyProblem(err));
@@ -319,15 +319,15 @@ export class S3BackupService {
     }
   }
 
-  /** The backups in the bucket, by file name. */
-  private async fileNames(connection: S3ConfigRequest, client: S3Client): Promise<Set<string>> {
-    const names = new Set<string>();
+  /** The size in bytes of each backup in the bucket, by file name. */
+  private async filesThere(connection: S3ConfigRequest, client: S3Client): Promise<Map<string, number>> {
+    const sizes = new Map<string, number>();
     for await (const page of paginateListObjectsV2({ client }, { Bucket: connection.bucket, Prefix: S3_FOLDER })) {
       for (const object of page.Contents ?? []) {
-        if (object.Key) names.add(object.Key.slice(S3_FOLDER.length));
+        if (object.Key) sizes.set(object.Key.slice(S3_FOLDER.length), object.Size ?? 0);
       }
     }
-    return names;
+    return sizes;
   }
 
   private async readCertificates(): Promise<z.infer<typeof certificatesSchema> | null> {

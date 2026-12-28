@@ -85,7 +85,7 @@ describe('S3BackupService', () => {
     await expect(service.template()).rejects.toMatchObject({ code: 'S3_NO_CERTIFICATE' });
     await expect(service.connect(connection())).rejects.toMatchObject({ code: 'S3_NO_CERTIFICATE' });
     await expect(service.startCopy()).rejects.toMatchObject({ code: 'S3_NOT_CONNECTED' });
-    await expect(service.listFileNames()).rejects.toMatchObject({ code: 'S3_NOT_CONNECTED' });
+    await expect(service.listFiles()).rejects.toMatchObject({ code: 'S3_NOT_CONNECTED' });
   });
 
   it('saves nothing when AWS doesn’t let it in, and says why without AWS’s own text', async () => {
@@ -116,7 +116,14 @@ describe('S3BackupService', () => {
     expect(aws.objects.get('nuggets/a.tar.age')?.equals(first)).toBe(true);
     expect(aws.objects.get('nuggets/b.enc')?.equals(old)).toBe(true);
     expect(aws.objects.get('nuggets/g.tar.age')?.toString()).toBe('there already');
-    expect((await service.listFileNames()).sort()).toEqual(['a.tar.age', 'b.enc', 'e.tar.age', 'f.tar.age', 'g.tar.age']);
+    const kept = Buffer.from('there already').length;
+    expect((await service.listFiles()).sort((a, b) => a.fileName.localeCompare(b.fileName))).toEqual([
+      { fileName: 'a.tar.age', size: first.length },
+      { fileName: 'b.enc', size: old.length },
+      { fileName: 'e.tar.age', size: kept },
+      { fileName: 'f.tar.age', size: kept },
+      { fileName: 'g.tar.age', size: kept },
+    ]);
     // The same credentials for all of a run's requests.
     const before = aws.sessions.length;
     expect(await service.copyMissing()).toMatchObject({ copied: 0, failed: 0 });
@@ -311,7 +318,7 @@ describe('S3BackupService', () => {
   it('says to make a new certificate when its key was sealed by another server', async () => {
     await connected();
     settings.set('s3_private_key', Buffer.from('not ours').toString('base64'));
-    await expect(service.listFileNames()).rejects.toMatchObject({ code: 'S3_KEY_UNREADABLE' });
+    await expect(service.listFiles()).rejects.toMatchObject({ code: 'S3_KEY_UNREADABLE' });
     expect(await service.copyMissing()).toMatchObject({ problem: expect.stringMatching(/make a new certificate/) });
   });
 });

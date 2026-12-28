@@ -21,9 +21,9 @@ export function createS3Routes({ s3BackupService }: Pick<RouteDependencies, 's3B
     res.json({ success: true, ...(await s3BackupService.status()) });
   }));
 
-  /** GET /api/s3/files: the names of the backups in the bucket. */
+  /** GET /api/s3/files: the backups in the bucket, with their sizes there. */
   router.get('/files', authHandler(async (_req: AuthenticatedRequest, res: Response) => {
-    res.json({ success: true, fileNames: await s3BackupService.listFileNames() });
+    res.json({ success: true, files: await s3BackupService.listFiles() });
   }));
 
   /**

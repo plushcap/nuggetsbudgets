@@ -40,6 +40,7 @@ import {
   type OneDriveStatus,
   type RestoreStatus,
   type S3ConfigRequest,
+  type S3File,
   type S3Status,
   type S3Template,
   type SettingsActionResponse,
@@ -288,9 +289,9 @@ export const testOneDriveConnection = async (): Promise<SettingsActionResponse> 
 export const getS3Status = async (): Promise<S3Status> =>
   parseAnswer(s3StatusResponseSchema, await apiGet<unknown>('/s3/status'), 'S3 status');
 
-/** The names of the backups in the bucket. */
-export const getS3Files = async (): Promise<string[]> =>
-  parseAnswer(s3FilesResponseSchema, await apiGet<unknown>('/s3/files'), 'backups in S3').fileNames;
+/** The backups in the bucket, with their sizes there. */
+export const getS3Files = async (): Promise<S3File[]> =>
+  parseAnswer(s3FilesResponseSchema, await apiGet<unknown>('/s3/files'), 'backups in S3').files;
 
 /** Make this server a certificate for AWS, if it has none or to replace it: AWS trusts a new one once the stack has its template. */
 export const createS3Certificate = async (replace: boolean): Promise<SettingsActionResponse> =>

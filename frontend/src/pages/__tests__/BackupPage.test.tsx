@@ -361,15 +361,28 @@ describe('BackupPage', () => {
 
     it('says which backups S3 has, and that new ones are copied', async () => {
       api.s3Status.mockResolvedValue(s3Status(inS3));
-      api.s3Files.mockResolvedValue(['a.tar.age']);
+      api.s3Files.mockResolvedValue([{ fileName: 'a.tar.age', size: 1 }, { fileName: 'c.tar.age', size: 0 }]);
       api.backups.mockResolvedValue({
-        backups: ['a.tar.age', 'b.tar.age'].map((fileName) => ({ fileName, size: 1, sizeFormatted: '1 B', created: '2026-01-01T00:00:00.000Z', format: 'age' })),
+        backups: ['a.tar.age', 'b.tar.age', 'c.tar.age'].map((fileName) => ({ fileName, size: 1, sizeFormatted: '1 B', created: '2026-01-01T00:00:00.000Z', format: 'age' })),
       });
       renderPage();
       expect(await screen.findAllByText('Copied to S3')).toHaveLength(1);
+      expect(screen.getAllByText('Not in S3 yet')).toHaveLength(1);
+      expect(screen.getAllByText('The copy in S3 is a different size')).toHaveLength(1);
       const band = screen.getByRole('group', { name: 'Backups at a glance' });
       expect(within(band).getByText('S3')).toBeInTheDocument();
       expect(within(band).getByText('New backups are copied automatically')).toBeInTheDocument();
+    });
+
+    it('says when S3 couldn’t be asked, rather than that the copy is missing', async () => {
+      api.s3Status.mockResolvedValue(s3Status(inS3));
+      api.s3Files.mockRejectedValue(new Error('down'));
+      api.backups.mockResolvedValue({
+        backups: [{ fileName: 'a.tar.age', size: 1, sizeFormatted: '1 B', created: '2026-01-01T00:00:00.000Z', format: 'age' }],
+      });
+      renderPage();
+      expect(await screen.findByText('S3 couldn’t be checked', undefined, { timeout: 5000 })).toBeInTheDocument();
+      expect(screen.queryByText('Not in S3 yet')).not.toBeInTheDocument();
     });
 
     it('says when the last copy to S3 failed', async () => {

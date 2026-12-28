@@ -740,8 +740,12 @@ export const s3StatusResponseSchema = z.object({
 });
 export type S3Status = z.infer<typeof s3StatusResponseSchema>;
 
-/** GET /api/s3/files: the backups in the bucket, by file name. */
-export const s3FilesResponseSchema = z.object({ success: z.literal(true), fileNames: z.array(z.string()) });
+/** GET /api/s3/files: the backups in the bucket, each with its size in bytes there. */
+export const s3FilesResponseSchema = z.object({
+  success: z.literal(true),
+  files: z.array(z.object({ fileName: z.string(), size: z.number().int() })),
+});
+export type S3File = z.infer<typeof s3FilesResponseSchema>['files'][number];
 
 /** GET /api/s3/template: the CloudFormation template that sets AWS up for this server. */
 export const s3TemplateResponseSchema = z.object({ success: z.literal(true), fileName: z.string(), template: z.string() });

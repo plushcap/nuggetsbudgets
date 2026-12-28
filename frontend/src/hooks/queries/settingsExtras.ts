@@ -172,7 +172,7 @@ export function useS3StatusQuery(options?: QueryOverrides) {
     ...options,
   });
 }
-/** The names of the backups in the bucket, once it is connected; read again after each copy. */
+/** The backups in the bucket and their sizes there, once it is connected; read again after each copy. */
 export function useS3FilesQuery({ enabled = true, ...options }: QueryOverrides = {}) {
   const { data: status } = useS3StatusQuery(options);
   return useQuery({

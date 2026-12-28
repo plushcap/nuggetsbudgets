@@ -95,7 +95,7 @@ describe('S3Backups', () => {
 
   it('tests the connection', async () => {
     show(connected);
-    api.getS3Files.mockResolvedValue(['a.tar.age', 'b.tar.age']);
+    api.getS3Files.mockResolvedValue([{ fileName: 'a.tar.age', size: 1 }, { fileName: 'b.tar.age', size: 1 }]);
     await userEvent.click(await screen.findByRole('button', { name: 'Test connection' }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('S3 connection works: 2 backups in the bucket'));
     api.getS3Files.mockRejectedValue(Object.assign(new Error('There is no S3 bucket with that name.'), { status: 422 }));
