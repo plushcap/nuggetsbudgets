@@ -131,7 +131,7 @@ const ZeroBalanceAccountCard: React.FC<ZeroBalanceAccountCardProps> = ({
   // an account no sync has reported on, nor for a closed month's row, which shows its close: those
   // show the ledger's balance.
   const bank =
-    !atClose && full?.import_balance_date && full.import_balance !== null && full.import_balance !== undefined
+    !atClose && full?.import_balance_date && full.import_balance !== null
       ? { balance: full.import_balance, day: full.import_balance_date }
       : null;
 
@@ -160,9 +160,17 @@ const ZeroBalanceAccountCard: React.FC<ZeroBalanceAccountCardProps> = ({
           </Text>
           <Text color="gray" className="note-text">
             {eyebrowText(vocabularyLabel(ACCOUNT_TYPE_LABELS, account.account_type), accountNumberTail(full?.account_number))}
-            {bank ? ' · bank balance ' : atClose ? ' · balance at close ' : ' · current balance '}
-            <Money amount={bank ? bank.balance : account.current_balance} />
-            {bank && ` as of ${shortDay(bank.day)}`}
+            {bank ? (
+              <>
+                {' · bank balance '}
+                <Money amount={bank.balance} /> <span className="whitespace-nowrap">as of {shortDay(bank.day)}</span>
+              </>
+            ) : (
+              <>
+                {atClose ? ' · balance at close ' : ' · current balance '}
+                <Money amount={account.current_balance} />
+              </>
+            )}
           </Text>
         </Flex>
 
