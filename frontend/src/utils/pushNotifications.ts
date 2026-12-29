@@ -79,17 +79,21 @@ export async function getPushState(): Promise<PushState> {
  * Returns the resulting state, e.g. `denied` if the person said no.
  */
 export async function enablePush(userUuid: string): Promise<PushState> {
+  const droppedBefore = timesDropped;
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') return permission === 'denied' ? 'denied' : 'disabled';
 
-  await subscribeThisBrowser();
+  await subscribeThisBrowser(droppedBefore);
   setWanted(userUuid, true);
   return 'enabled';
 }
 
-/** Subscribe this browser with the server's key, unless it is already, and save that on the server. */
-async function subscribeThisBrowser(): Promise<void> {
-  const droppedBefore = timesDropped;
+/**
+ * Subscribe this browser with the server's key, unless it is already, and save that on the
+ * server. `droppedBefore` is `timesDropped` as the caller started, before it waited on
+ * anything: push turned off since then stays off.
+ */
+async function subscribeThisBrowser(droppedBefore: number): Promise<void> {
   const registration = await navigator.serviceWorker.getRegistration();
   if (!registration) throw new Error('The Nuggets service worker is not registered');
   const { publicKey } = await getPushPublicKey();
@@ -115,14 +119,13 @@ async function subscribeThisBrowser(): Promise<void> {
   }
 }
 
-/** Unsubscribe this browser and forget it on the server. Returns whether it was subscribed. */
-async function dropSubscription(): Promise<boolean> {
+/** Unsubscribe this browser and forget it on the server. */
+async function dropSubscription(): Promise<void> {
   timesDropped++;
   const subscription = await currentSubscription();
-  if (!subscription) return false;
+  if (!subscription) return;
   await removePushSubscription(subscription.endpoint);
   await subscription.unsubscribe();
-  return true;
 }
 
 /** Turn push off in this browser for `userUuid`, until they turn it on again. */
@@ -139,8 +142,10 @@ export async function disablePush(userUuid: string): Promise<void> {
  * ended, not handed over.
  */
 export async function syncPushSubscription(userUuid: string): Promise<void> {
+  const droppedBefore = timesDropped;
   try {
     const state = await getPushState();
+    if (timesDropped !== droppedBefore) return;
     const people = wantedBy();
     const wanted = people.includes(userUuid);
     if (state === 'enabled' && !wanted && people.length > 0) {
@@ -151,7 +156,7 @@ export async function syncPushSubscription(userUuid: string): Promise<void> {
     // First: a failure below leaves push off, and the next sign-in tries again. Also records
     // someone who turned push on before this list was kept.
     setWanted(userUuid, true);
-    await subscribeThisBrowser();
+    await subscribeThisBrowser(droppedBefore);
   } catch (err) {
     logger.warn({ err }, 'Could not sync the push subscription');
   }
@@ -159,12 +164,11 @@ export async function syncPushSubscription(userUuid: string): Promise<void> {
 
 /**
  * Best-effort unsubscribe for sign-out, so the next person on this device doesn't get these
- * alerts. `userUuid` still wants push here: {@link syncPushSubscription} turns it back on.
+ * alerts. Whoever wanted push here still does: {@link syncPushSubscription} turns it back on.
  */
-export async function disablePushOnSignOut(userUuid: string | undefined): Promise<void> {
+export async function disablePushOnSignOut(): Promise<void> {
   try {
-    if (!('serviceWorker' in navigator && 'PushManager' in window)) return;
-    if ((await dropSubscription()) && userUuid) setWanted(userUuid, true);
+    if ('serviceWorker' in navigator && 'PushManager' in window) await dropSubscription();
   } catch (err) {
     logger.warn({ err }, 'Could not remove the push subscription on sign-out');
   }

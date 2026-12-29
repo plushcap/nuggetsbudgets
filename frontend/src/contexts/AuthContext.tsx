@@ -252,7 +252,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // into an expired session that returns the next person to this page.
         signedOutRef.current = true;
         // Needs the session, so before it's revoked.
-        await disablePushOnSignOut(userUuid);
+        await disablePushOnSignOut();
         await logoutRequest();
       }
 
@@ -268,7 +268,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         toast.success('Logged out successfully');
       }
     },
-    [setUser, queryClient, tellOtherTabs, userUuid],
+    [setUser, queryClient, tellOtherTabs],
   );
 
   const forgetSession = useCallback(() => {

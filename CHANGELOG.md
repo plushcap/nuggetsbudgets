@@ -681,7 +681,6 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 - **Notifications work in Chrome Beta, Dev and Canary.** Nuggets refused their push address, and
   the profile then showed notifications as on for a device it had no record of. A device it
   can't save when you turn them on now stays off.
-
 - A link to a section of another page (Help's tax types, say) opens at that section. It opened at
   the top of the page.
 - A document attached to several things at once (a transaction and a merchant, budget item or

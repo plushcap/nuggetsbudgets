@@ -108,14 +108,14 @@ describe('pushNotifications', () => {
 
   it('signs out without waiting on a service worker that never registered', async () => {
     installBrowser({ registration: false });
-    await expect(disablePushOnSignOut('u-alice')).resolves.toBeUndefined();
+    await expect(disablePushOnSignOut()).resolves.toBeUndefined();
     expect(api.removePushSubscription).not.toHaveBeenCalled();
   });
 
   it('forgets this device on sign-out', async () => {
     const existing = fakeSubscription(SERVER_KEY_BYTES);
     installBrowser({ permission: 'granted', existing });
-    await disablePushOnSignOut('u-alice');
+    await disablePushOnSignOut();
     expect(api.removePushSubscription).toHaveBeenCalledWith(existing.endpoint);
     expect(existing.unsubscribe).toHaveBeenCalled();
   });
@@ -157,7 +157,9 @@ describe('pushNotifications', () => {
   describe('signing in again after signing out', () => {
     const signOut = async () => {
       installBrowser({ permission: 'granted', existing: fakeSubscription(SERVER_KEY_BYTES) });
-      await disablePushOnSignOut('u-alice');
+      await syncPushSubscription('u-alice');
+      await disablePushOnSignOut();
+      api.savePushSubscription.mockClear();
     };
 
     it('turns push back on for the same person', async () => {
@@ -186,7 +188,7 @@ describe('pushNotifications', () => {
       installBrowser({ permission: 'granted', existing: fakeSubscription(SERVER_KEY_BYTES) });
       await disablePush('u-alice');
       const { pushManager } = installBrowser({ permission: 'granted' });
-      await disablePushOnSignOut('u-alice');
+      await disablePushOnSignOut();
       await syncPushSubscription('u-alice');
       expect(pushManager.subscribe).not.toHaveBeenCalled();
     });
@@ -243,10 +245,37 @@ describe('pushNotifications', () => {
     pushManager.subscribe.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     const syncing = syncPushSubscription('u-alice');
     await vi.waitFor(() => expect(pushManager.subscribe).toHaveBeenCalled());
-    await disablePushOnSignOut('u-alice');
+    await disablePushOnSignOut();
     finish(made);
     await syncing;
     expect(made.unsubscribe).toHaveBeenCalled();
     expect(api.savePushSubscription).not.toHaveBeenCalled();
+  });
+
+  it('stays off when signing out or turning it off comes as the sync starts', async () => {
+    for (const turnOff of [() => disablePushOnSignOut(), () => disablePush('u-alice')]) {
+      installBrowser();
+      await enablePush('u-alice');
+      api.savePushSubscription.mockClear();
+
+      const { pushManager } = installBrowser({ permission: 'granted' });
+      const syncing = syncPushSubscription('u-alice');
+      await turnOff();
+      await syncing;
+      expect(pushManager.subscribe).not.toHaveBeenCalled();
+      expect(api.savePushSubscription).not.toHaveBeenCalled();
+    }
+  });
+
+  it('does not take signing out over a subscription someone else left as wanting push', async () => {
+    installBrowser({ permission: 'granted', existing: fakeSubscription(SERVER_KEY_BYTES) });
+    await syncPushSubscription('u-alice');
+    const syncing = syncPushSubscription('u-bob');
+    await disablePushOnSignOut();
+    await syncing;
+
+    const { pushManager } = installBrowser({ permission: 'granted' });
+    await syncPushSubscription('u-bob');
+    expect(pushManager.subscribe).not.toHaveBeenCalled();
   });
 });
