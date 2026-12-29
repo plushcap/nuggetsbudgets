@@ -16,6 +16,7 @@ import { currentTenant, getDb, withSavepoint } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { lockTransactionsForReference } from '../transactions/locks.js';
 import { addDays, addMonths, daysBetween, dueDateIn, monthsBetween, paidTolerance } from './schedule.js';
+import { dropDueDatesOffSchedule, dropDueDatesPaidOnAnotherDay, dueOnAnotherDay, paidOnAnotherDay } from './offSchedule.js';
 import { createLogger } from '../../utils/logger.js';
 import { type LoanEnd, loanEndsOf } from '../loans/loanBills.js';
 import { containsPattern } from '../../utils/likePattern.js';
@@ -182,6 +183,26 @@ export function billsPaidBy(ids: readonly number[]): Promise<{ name: string; due
 /** A bill that isn't there, or has no schedule: 404. */
 const billNotFound = () => new BillError('That bill wasn’t found, or has no due date and frequency set.', 404);
 
+/**
+ * Which of a bill's `occurrences` its month's payment is about, where its schedule has it due on
+ * `due`: a bill is due at most once a month, but one whose day changed may have a due date on its
+ * old day too. The paid one, else one paid in part (its own day first), else the one on `due`,
+ * else, when `due` has gone by, the old one still open ({@link BillService.ensureMonth} makes none
+ * beside it).
+ */
+function occurrenceOfMonth(occurrences: readonly Occurrence[], due: string, today: string): Occurrence | undefined {
+  const onDay = occurrences.find((occurrence) => occurrence.due_date === due);
+  const inMonth = occurrences.filter((occurrence) => occurrence.due_date.startsWith(due.slice(0, 7)) && occurrence.status !== 'skipped');
+  return inMonth.find((occurrence) => occurrence.status === 'paid')
+    ?? inMonth.find((occurrence) => occurrence === onDay && occurrence.paid > 0)
+    ?? inMonth.find((occurrence) => occurrence.paid > 0)
+    ?? onDay
+    ?? (due < today ? inMonth[0] : undefined);
+}
+
+/** pg_advisory_xact_lock's class for a tenant's matching of payments to bills ('BILL'). */
+const BILL_PAYMENTS_LOCK_CLASS = 0x42494c4c;
+
 export class BillService {
   /** Active bills with a schedule: an amount, a frequency and an anchor date. */
   async loadBills(today: string): Promise<Bill[]> {
@@ -255,7 +276,10 @@ export class BillService {
   /**
    * Make the occurrences due in `month` (a month before today's makes none: no
    * back-fill). An occurrence nobody has paid, skipped or linked yet, due today
-   * or later, takes the bill's current expected amount.
+   * or later, takes the bill's current expected amount. A bill is due at most once a
+   * month, so one paid (or paid in part) this month on a day its schedule had before a
+   * change gets no second due date; nor does one still open that month, when the new day
+   * has gone by already: it would be overdue twice.
    */
   async ensureMonth(month: string, today: string, bills?: Bill[], amounts?: Map<number, number>): Promise<void> {
     if (monthsBetween(today.slice(0, 7), month) < 0) return;
@@ -274,7 +298,8 @@ export class BillService {
       try {
         await withSavepoint(() => sql`
         INSERT INTO bill_occurrences (budget_item_id, due_date, expected_amount)
-        VALUES (${bill.id}, ${due}::date, ${expected})
+        SELECT ${bill.id}::int, ${due}::date, ${expected}::numeric
+         WHERE NOT ${(due < today ? dueOnAnotherDay : paidOnAnotherDay)(sql`${bill.id}::int`, sql`${due}::date`)}
         ON CONFLICT ON CONSTRAINT bill_occurrences_bill_due_key DO UPDATE
            SET expected_amount = EXCLUDED.expected_amount
          WHERE bill_occurrences.resolution IS NULL
@@ -294,22 +319,15 @@ export class BillService {
    * Bring occurrences and automatic links up to date: make this month's and
    * next month's occurrences, drop automatic links that no longer fit (the
    * transaction moved to another budget item, was split, or its date moved
-   * out of the window), link new payments, and keep each bill's last paid
-   * date. Safe to run as often as wanted.
+   * out of the window), drop due dates ahead that a changed schedule left
+   * behind, link new payments, and keep each bill's last paid date. Safe to run as often as wanted.
    */
   async sync(today: string): Promise<void> {
-    await sql`
-      DELETE FROM bill_occurrence_transactions l
-       USING bill_occurrences o, transactions t
-       WHERE l.bill_occurrence_id = o.id
-         AND t.id = l.transaction_id
-         AND l.tenant_id = ${currentTenant}
-         AND l.matched_by = 'auto'
-         AND (t.budget_item_id IS DISTINCT FROM o.budget_item_id
-              OR COALESCE(t.is_split_parent, false)
-              OR abs(t.transaction_date - o.due_date) > ${paymentWindowDays})
-    `.execute(getDb());
+    await this.lockMatching();
+    await this.dropMisfiledLinks();
 
+    // Before payments are linked, so none is put on a due date its bill no longer has.
+    await dropDueDatesOffSchedule(today);
     let bills = await this.loadBills(today);
     // Payments come before a loan's payoff is read: its last one, made before its due date, leaves
     // nothing owed, and the due date it pays must still be there to take it.
@@ -324,6 +342,8 @@ export class BillService {
       await this.dropDueAfterPayoff(bills, today);
     }
     await this.linkNewPayments(today);
+    // A payment that came since the bill's day changed pays the old day: the month's new one goes.
+    await dropDueDatesPaidOnAnotherDay(today);
 
     // The items of the ledger's bills in id order first, as a zone change and
     // every other write of several items lock them: the UPDATE alone took them in the order it
@@ -359,6 +379,37 @@ export class BillService {
     `.execute(getDb());
   }
 
+  /**
+   * One matching of payments to due dates at a time in the ledger, to the end of the transaction. An
+   * edit of a bill matches its payments and then locks the bill, and a sync writes due dates of the
+   * bill and then matches: at once, each could wait for the other. Taken before either's writes.
+   */
+  private async lockMatching(): Promise<void> {
+    await sql`SELECT pg_advisory_xact_lock(${BILL_PAYMENTS_LOCK_CLASS}::int, ${currentTenant})`.execute(getDb());
+  }
+
+  /** Drop the automatic links that no longer fit: the transaction is another item's now, was split, or its date moved out of the window. */
+  private async dropMisfiledLinks(): Promise<void> {
+    await sql`
+      DELETE FROM bill_occurrence_transactions l
+       USING bill_occurrences o, transactions t
+       WHERE l.bill_occurrence_id = o.id
+         AND t.id = l.transaction_id
+         AND l.tenant_id = ${currentTenant}
+         AND l.matched_by = 'auto'
+         AND (t.budget_item_id IS DISTINCT FROM o.budget_item_id
+              OR COALESCE(t.is_split_parent, false)
+              OR abs(t.transaction_date - o.due_date) > ${paymentWindowDays})
+    `.execute(getDb());
+  }
+
+  /** Match the payments that came since the last {@link sync} to the due dates bill `billId` has now. */
+  async matchPayments(billId: number, today: string): Promise<void> {
+    await this.lockMatching();
+    await this.dropMisfiledLinks();
+    await this.linkNewPayments(today, billId);
+  }
+
   /** Drop the due dates ahead that a loan's payoff leaves behind (paid off sooner than when they were made), unless someone paid or decided them. */
   private async dropDueAfterPayoff(bills: readonly Bill[], today: string): Promise<void> {
     for (const { id: billId, end } of bills) {
@@ -375,12 +426,13 @@ export class BillService {
     }
   }
 
-  /** Link each unlinked payment in a bill's budget item to its earliest open due date within the window. */
-  private async linkNewPayments(today: string): Promise<void> {
+  /** Link each unlinked payment in a bill's budget item (the bill `billId`'s, or every bill's) to its earliest open due date within the window. */
+  private async linkNewPayments(today: string, billId?: number): Promise<void> {
     const payments = await getDb()
       .selectFrom('transactions as t')
       .select(['t.id', 't.budget_item_id', 't.transaction_date as date', 't.amount'])
       .where('t.tenant_id', '=', currentTenant)
+      .$if(billId !== undefined, (query) => query.where('t.budget_item_id', '=', billId ?? null))
       .where('t.amount', '<', '0')
       .where('t.type', 'in', [transactionType.enum.expense, transactionType.enum.payment])
       .where((eb) => eb.not(eb.fn.coalesce('t.is_split_parent', sql.lit(false))))
@@ -410,11 +462,19 @@ export class BillService {
         && occurrence.status !== 'paid'
         && Math.abs(daysBetween(occurrence.due_date, payment.date)) <= paymentWindowDays);
       if (!target) continue;
-      await getDb()
-        .insertInto('bill_occurrence_transactions')
-        .values({ bill_occurrence_id: target.id, transaction_id: payment.id, matched_by: 'auto' })
-        .onConflict((oc) => oc.constraint('bill_occurrence_transactions_transaction_key').doNothing())
-        .execute();
+      // In a savepoint: a due date dropped since it was read (an edit of its bill's schedule, saved
+      // meanwhile) takes no payment, which the next sync looks at again, and a transaction deleted
+      // since is none.
+      try {
+        await withSavepoint(() => getDb()
+          .insertInto('bill_occurrence_transactions')
+          .values({ bill_occurrence_id: target.id, transaction_id: payment.id, matched_by: 'auto' })
+          .onConflict((oc) => oc.constraint('bill_occurrence_transactions_transaction_key').doNothing())
+          .execute());
+      } catch (err) {
+        if (!violates(err, 'foreignKey', ['bill_occurrence_transactions_bill_occurrence_id_fkey', 'bill_occurrence_transactions_transaction_id_fkey'])) throw err;
+        continue;
+      }
       target.paid = cents(target.paid - money(payment.amount));
       target.status = billStatus(target, target.expected, target.paid, today);
       linked++;
@@ -614,19 +674,19 @@ export class BillService {
     const start = today.slice(0, 7);
     const end = addMonths(start, months);
     const existing = await this.loadOccurrences({ dueFrom: `${start}-01`, dueBefore: `${end}-01` }, today);
-    const byKey = new Map(existing.map((occurrence) => [`${occurrence.billId}:${occurrence.due_date}`, occurrence]));
+    const byBill = new Map(bills.map((bill) => [bill.id, existing.filter((occurrence) => occurrence.billId === bill.id)]));
 
     return Array.from({ length: months }, (_, index) => {
       const month = addMonths(start, index);
       const items = bills.flatMap((bill): BillForecastItem[] => {
         const due = dueDateIn(bill.anchor, bill.frequency, month);
         if (!due) return [];
-        const occurrence = byKey.get(`${bill.id}:${due}`);
+        const occurrence = occurrenceOfMonth(byBill.get(bill.id) ?? [], due, today);
         const ref = { uuid: bill.uuid, name: bill.name, varies: bill.varies, loan: bill.loan };
         if (occurrence?.status === 'skipped') return [{ bill: ref, due_date: due, amount: 0, basis: 'skipped' }];
-        if (occurrence?.status === 'paid') return [{ bill: ref, due_date: due, amount: occurrence.paid, basis: 'paid' }];
+        if (occurrence?.status === 'paid') return [{ bill: ref, due_date: occurrence.due_date, amount: occurrence.paid, basis: 'paid' }];
         const amount = amountDue(bill, due, occurrence?.expected ?? amounts.get(bill.id) ?? bill.amount, today);
-        return amount === null ? [] : [{ bill: ref, due_date: due, amount, basis: 'expected' }];
+        return amount === null ? [] : [{ bill: ref, due_date: occurrence?.due_date ?? due, amount, basis: 'expected' }];
       }).sort((a, b) => a.due_date.localeCompare(b.due_date));
       return { month, total: cents(items.reduce((sum, item) => sum + item.amount, 0)), items };
     });
@@ -725,8 +785,8 @@ export class BillService {
   }
 
   /**
-   * The due dates a payment of `billUuid` could go on: earlier ones still open,
-   * and the next 12 months of its schedule.
+   * The due dates a payment of `billUuid` could go on: earlier ones still open, any its
+   * schedule no longer has, and the next 12 months of its schedule.
    */
   async dueDates(billUuid: string, today: string): Promise<BillDueDate[]> {
     const bill = await this.billByUuid(billUuid, today);
@@ -735,23 +795,27 @@ export class BillService {
     const existing = await this.loadOccurrences({ billIds: [bill.id] }, today);
     const byDate = new Map(existing.map((occurrence) => [occurrence.due_date, occurrence]));
 
-    const earlier = existing
-      .filter((occurrence) => occurrence.due_date < `${start}-01` && occurrence.status !== 'paid' && occurrence.status !== 'skipped')
-      .map((occurrence) => ({ due_date: occurrence.due_date, status: occurrence.status, expected: occurrence.expected }));
     const scheduled = Array.from({ length: 12 }, (_, index) => dueDateIn(bill.anchor, bill.frequency, addMonths(start, index)))
       .filter((due): due is string => due !== null);
+    const onSchedule = (due: string) => dueDateIn(bill.anchor, bill.frequency, due.slice(0, 7)) === due;
+    const earlier = existing
+      .filter(({ due_date: due, status }) => !scheduled.includes(due) && (due < today || !onSchedule(due)) && status !== 'paid' && status !== 'skipped')
+      .map((occurrence) => ({ due_date: occurrence.due_date, status: occurrence.status, expected: occurrence.expected }));
     // A loan paid off already: its last payment may have been for the next date.
     const nextDue = scheduled.find((due) => due >= today);
     const ahead = scheduled
       .flatMap((due): BillDueDate[] => {
         const occurrence = byDate.get(due);
+        // That month's payment is about another day, the one it was due on before its schedule changed.
+        const ofMonth = occurrenceOfMonth(existing, due, today);
+        if (ofMonth && ofMonth.due_date !== due && !((occurrence?.paid ?? 0) > 0)) return [];
         const amount = amounts.get(bill.id) ?? bill.amount;
         const lastOfPaidOff = bill.end?.lastDue === null && due === nextDue;
         const expected = occurrence?.expected ?? amountDue(bill, due, amount, today) ?? (lastOfPaidOff ? amount : null);
         if (expected === null) return [];
         return [{ due_date: due, status: occurrence?.status ?? billStatus({ due_date: due, resolution: null }, expected, 0, today), expected }];
       });
-    return [...earlier, ...ahead];
+    return [...earlier, ...ahead].sort((a, b) => a.due_date.localeCompare(b.due_date));
   }
 
   /** What a transaction paid, in dollars. */

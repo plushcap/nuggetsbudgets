@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { withUnreadableAmounts } from '../components/forms/optionalAmount';
-import { budgetItemCreateSchema, billStatuses, budgetPriority } from '@nuggets/shared';
+import { budgetItemCreateSchema, billStatuses, budgetPriority, type UnpaidDueDate } from '@nuggets/shared';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { currentPeriodFigures, type BudgetItem } from '../services/api';
@@ -13,6 +13,7 @@ import {
   useBudgetItemTransactionsPage,
   useBudgetEventHistoryQuery,
   useUpdateBudgetItemMutation,
+  useSkipBillOccurrencesMutation,
   useBillMonthQuery,
   useBillDueDatesQuery,
 } from '../hooks/queries';
@@ -39,7 +40,9 @@ import KeyValueList, { KeyValueRow } from '../components/KeyValueList';
 import LinkCard from '../components/LinkCard';
 import Notice from '../components/Notice';
 import SectionCard from '../components/SectionCard';
-import { Money } from '../components/LedgerMoneyFormat';
+import { Money, ledgerMoney } from '../components/LedgerMoneyFormat';
+import ConfirmationDialog from '../components/ConfirmationDialog';
+import { useConfirmation, type UseConfirmationOptions } from '../hooks/useConfirmation';
 import { useBreadcrumb } from '../components/shell/pageChrome';
 import ProgressTowardGoalCard from '../components/ProgressTowardGoalCard';
 import BudgetItemTransactionHistory from '../components/budget/BudgetItemTransactionHistory';
@@ -99,6 +102,26 @@ export function billScheduleWords(bill: Pick<BudgetItem, 'recurring_payment_freq
   return `due ${FREQUENCY_WORDS[months] ?? `every ${months} months`}, next ${DateUtils.formatForDisplay(next)}`;
 }
 
+/** What the page asks when a saved schedule leaves unpaid due dates behind, gone by and no longer on it. */
+const skipQuestion = (name: string, unpaid: readonly UnpaidDueDate[]): UseConfirmationOptions => {
+  const buttons = { confirmText: 'Skip', cancelText: 'Keep', variant: 'warning' } as const;
+  const day = (due: UnpaidDueDate) => DateUtils.formatForDisplay(due.due_date);
+  const [first] = unpaid;
+  if (first && unpaid.length === 1) {
+    return {
+      ...buttons,
+      title: 'Skip the old due date?',
+      message: `${name} still has an unpaid bill due ${day(first)} for ${ledgerMoney(first.expected)}, from before you changed when it’s due. Skip it if it was never really due, or keep it to pay. You can undo a skip on the Bills page.`,
+    };
+  }
+  return {
+    ...buttons,
+    title: 'Skip the old due dates?',
+    message: `${name} still has ${unpaid.length} unpaid bills from before you changed when it’s due. Skip them if they were never really due, or keep them to pay. You can undo a skip on the Bills page.`,
+    details: unpaid.map((due) => `${day(due)}: ${ledgerMoney(due.expected)}`),
+  };
+};
+
 /** The statuses of a due date nothing is owed on any more. */
 const SETTLED: readonly (typeof billStatuses)[number][] = ['paid', 'skipped'];
 
@@ -141,7 +164,9 @@ const EditBillsPage: React.FC = () => {
   const { data: eventHistory, isLoading: eventHistoryLoading } = useBudgetEventHistoryQuery(billItem?.uuid as string);
 
   const updateBudgetItemMutation = useUpdateBudgetItemMutation();
-  const saving = updateBudgetItemMutation.isPending;
+  const skipDueDates = useSkipBillOccurrencesMutation();
+  const saving = updateBudgetItemMutation.isPending || skipDueDates.isPending;
+  const { confirmAsync, dialogProps } = useConfirmation();
   const [retiring, setRetiring] = useState(false);
   const [converting, setConverting] = useState(false);
 
@@ -149,7 +174,9 @@ const EditBillsPage: React.FC = () => {
   // figures); a bill not due this month shows its next open due date instead.
   const billMonth = useBillMonthQuery(todayLocal().slice(0, 7));
   const dueDates = useBillDueDatesQuery(billItem?.uuid ?? null);
-  const dueThisMonth = billMonth.data?.occurrences.find((occurrence) => occurrence.bill.uuid === billItem?.uuid) ?? null;
+  // One skipped, as a wrong date is, gives way to another this month.
+  const monthsDueDates = billMonth.data?.occurrences.filter((occurrence) => occurrence.bill.uuid === billItem?.uuid) ?? EMPTY_LIST;
+  const dueThisMonth = monthsDueDates.find((occurrence) => occurrence.status !== 'skipped') ?? monthsDueDates[0] ?? null;
   const nextOpenDue = dueDates.data?.find((due) => !SETTLED.includes(due.status)) ?? null;
 
   // The header's breadcrumb: Budgets / the bill / Edit.
@@ -246,6 +273,18 @@ const EditBillsPage: React.FC = () => {
     return { amount: expectedTotal, status };
   };
 
+  /** Offer to skip the unpaid due dates the saved schedule left behind; one that can't be skipped stays, and is said. */
+  const offerSkip = async (name: string, unpaid: readonly UnpaidDueDate[]) => {
+    if (!(await confirmAsync(skipQuestion(name, unpaid)))) return;
+    try {
+      await skipDueDates.mutateAsync(unpaid.map((due) => due.uuid));
+      toast.success(unpaid.length === 1 ? 'Old due date skipped' : 'Old due dates skipped');
+    } catch (err) {
+      logger.error({ err, uuid }, 'Failed to skip an old due date');
+      toast.error(apiErrorMessage(err, 'The bill was saved, but an old due date couldn’t be skipped. Skip it on the Bills page.'));
+    }
+  };
+
   // The values the resolver passes on, not getValues(): an envelope amount hidden by a monthly
   // frequency that can't be read is left out there (withUnreadableAmounts).
   const onSubmit = async (formData: BillFormData) => {
@@ -281,6 +320,7 @@ const EditBillsPage: React.FC = () => {
       // A starting balance changed while its month is closed: say where the correction went.
       const correction = startingBalanceCorrectionText(saved.starting_balance_correction);
       toast.success(correction ? `Bill updated. ${correction}` : 'Bill updated successfully', correction ? { duration: 8000 } : undefined);
+      if (saved.unpaid_due_dates?.length) await offerSkip(saved.name, saved.unpaid_due_dates);
       navigate(returnUrl);
     } catch (err) {
       // The server's refusal (its kind is fixed, its month is closed) in its own words.
@@ -432,6 +472,7 @@ const EditBillsPage: React.FC = () => {
         </FormCard>
       </DetailLayout>
 
+      <ConfirmationDialog {...dialogProps} />
       <RetireBudgetItemDialog
         item={retiring ? { uuid: billItem.uuid, name: billItem.name, income: false } : null}
         onClose={() => setRetiring(false)}

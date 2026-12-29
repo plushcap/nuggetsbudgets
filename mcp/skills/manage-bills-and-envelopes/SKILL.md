@@ -23,11 +23,13 @@ What is in an envelope now is `calculated_remaining` in `list_budget_period_item
 
 `recurring_next_payment_date` is where the bill's schedule starts, not its next due date. Nuggets never moves it after a payment. The bill is due on that date and every `recurring_payment_frequency` months after it, on the same day of the month (or the month's last day, if it is shorter). So a date in the past is normal: **don't call a bill overdue because of it, and don't "correct" it.**
 
-1. List the items with `isbill` true.
-2. Work out each one's due dates from its start date and frequency. For each one that looks due, `list_transactions` with its `budgetItemUuid` over the last two cycles.
-3. A payment within about 10 days of a due date pays it. If payments keep landing further away than that, the schedule itself may be wrong: tell the user what you see.
-4. If there is no payment, look for one filed elsewhere: search by `merchantUuid`, or by the amount and dates. It may also be one part of a split, which `list_transactions` leaves out: check `split_children` in `get_transaction` for rows near the due date with `is_split_parent`. Also check that the account's import is current.
-5. Only then report it as unpaid, and say what you checked. Some bills are paid from accounts that Nuggets doesn't track, and a person can mark one paid or skipped on the Bills page, which no tool shows.
+1. `list_bill_due_dates` gives a month's due dates, each with its status, what is expected and what was paid. Look at last month and this one, and next month if the user asks what is coming.
+2. `overdue` means no payment was matched to it. `unplaced` lists payments in a bill that no due date took: one of them may be the payment. Months before the ledger tracked bills have no due dates.
+3. A payment within 10 days of a due date pays it. If payments keep landing further away than that, the schedule itself may be wrong: tell the user what you see.
+4. If a due date is overdue, look for a payment filed elsewhere: search by `merchantUuid`, or by the amount and dates. It may also be one part of a split, which `list_transactions` leaves out: check `split_children` in `get_transaction` for rows near the due date with `is_split_parent`. Also check that the account's import is current.
+5. Only then report it as unpaid, and say what you checked. Some bills are paid from accounts that Nuggets doesn't track.
+
+`resolve_bill_due_date` skips a due date, marks it paid by hand, or undoes either. Use it only on what the user tells you: a bill you can't find a payment for is not one to skip.
 
 If `recurring_amount_varies` is true, use recent payments as the estimate and give a range.
 
@@ -51,6 +53,8 @@ Be clear which one the user wants:
 - **From now on**: `update_budget_item` with `default_budget_amount`. It applies only to periods created later. Periods that already exist keep their amounts, so change those too if the user wants them to match.
 
 If the bill pays a loan (`list_loans` names each loan's bill), its default amount is the loan's payment, so changing it moves the payoff date. `try_loan_payments` shows by how much without saving anything.
+
+If the bill's **date or frequency** is wrong, `update_budget_item` changes the schedule: set `recurring_next_payment_date` to the day the money is taken. Unpaid due dates ahead that are off the new schedule go. Ones gone by stay and come back in `unpaid_due_dates`. Ask the user whether each was missed or was never due, and skip only those never due.
 
 Budget amounts are positive for income and for spending. Closed periods can't change.
 
