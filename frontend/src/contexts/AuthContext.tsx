@@ -125,10 +125,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [refetchMe]);
 
   // Keep the server's record of this browser's push subscription current.
-  const userId = user?.id;
+  const userUuid = user?.uuid;
   useEffect(() => {
-    if (userId != null) void syncPushSubscription();
-  }, [userId]);
+    if (userUuid) void syncPushSubscription(userUuid);
+  }, [userUuid]);
 
   /**
    * Membership picture (budgets/orgs/roles). Only fetched once authenticated, so

@@ -14,8 +14,13 @@ const push = vi.hoisted(() => ({
 }));
 vi.mock('../../utils/pushNotifications', () => ({
   getPushState: () => push.getPushState(),
-  enablePush: () => push.enablePush(),
-  disablePush: () => push.disablePush(),
+  enablePush: (uuid: string) => push.enablePush(uuid),
+  disablePush: (uuid: string) => push.disablePush(uuid),
+}));
+
+vi.mock('../../contexts/AuthContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../contexts/AuthContext')>()),
+  useAuth: () => ({ user: { uuid: 'u-alice' } }),
 }));
 
 const api = vi.hoisted(() => ({ count: 0, sendTestPush: vi.fn() }));
@@ -64,7 +69,7 @@ describe('PushNotificationsCard', () => {
     await userEvent.click(toggle);
 
     await waitFor(() => expect(screen.getByRole('switch')).toBeChecked());
-    expect(push.enablePush).toHaveBeenCalledTimes(1);
+    expect(push.enablePush).toHaveBeenCalledExactlyOnceWith('u-alice');
     expect(toast.success).toHaveBeenCalledWith('Notifications are on for this device');
   });
 
@@ -77,7 +82,7 @@ describe('PushNotificationsCard', () => {
     await userEvent.click(toggle);
 
     await waitFor(() => expect(screen.getByRole('switch')).not.toBeChecked());
-    expect(push.disablePush).toHaveBeenCalledTimes(1);
+    expect(push.disablePush).toHaveBeenCalledExactlyOnceWith('u-alice');
   });
 
   it('sends a test to the devices that have notifications on', async () => {

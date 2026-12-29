@@ -38,6 +38,7 @@ const VAPID_PRIVATE_KEY = 'push_vapid_private_key';
 // a plain-http URL) would turn subscribe into a request forger.
 const PUSH_SERVICE_HOSTS = [
   /^fcm\.googleapis\.com$/,                 // Chrome, Edge on Android, Samsung Internet
+  /^jmt17\.google\.com$/,                  // Chrome Beta, Dev and Canary
   /^android\.googleapis\.com$/,             // legacy Chrome endpoints
   /^updates\.push\.services\.mozilla\.com$/, // Firefox
   /^web\.push\.apple\.com$/,                // Safari / iOS home-screen apps

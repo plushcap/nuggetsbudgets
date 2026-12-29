@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Flex, Text } from '@radix-ui/themes';
 import { toast } from 'react-hot-toast';
+import { useAuth } from '../contexts/AuthContext';
 import { usePushDeviceCountQuery, useSendTestPushMutation } from '../hooks/queries/push';
 import { disablePush, enablePush, getPushState, type PushState } from '../utils/pushNotifications';
 import { logger } from '../utils/logger';
@@ -25,6 +26,7 @@ const UNAVAILABLE: Partial<Record<PushState, string>> = {
 export const PushNotificationsCard: React.FC = () => {
   const [state, setState] = useState<PushState | null>(null);
   const [busy, setBusy] = useState(false);
+  const { user } = useAuth();
   const deviceCount = usePushDeviceCountQuery();
   const testMutation = useSendTestPushMutation();
 
@@ -38,14 +40,15 @@ export const PushNotificationsCard: React.FC = () => {
   }, []);
 
   const handleToggle = async (on: boolean) => {
+    if (!user) return;
     setBusy(true);
     try {
       if (on) {
-        const next = await enablePush();
+        const next = await enablePush(user.uuid);
         setState(next);
         if (next === 'enabled') toast.success('Notifications are on for this device');
       } else {
-        await disablePush();
+        await disablePush(user.uuid);
         setState('disabled');
         toast.success('Notifications are off for this device');
       }

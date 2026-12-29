@@ -678,6 +678,12 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Fixed
 
+- **Phone and browser notifications stay on after signing out and in again.** Signing out turned
+  them off for the device, and signing in left them off without saying so. They come back when
+  the same person signs in there again; someone else on the device still gets none.
+- **Notifications work in Chrome Beta, Dev and Canary.** Nuggets refused their push address, and
+  the profile then showed notifications as on for a device it had no record of. A device it
+  can't save when you turn them on now stays off.
 - Changing a bill's first due date or how often it is due no longer leaves its old due dates
   behind, where the Bills page showed the bill twice and the old date turned overdue. An unpaid
   due date still ahead that isn't on the new schedule goes, those left by an earlier change

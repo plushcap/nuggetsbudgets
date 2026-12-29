@@ -43,6 +43,11 @@ describe('Push API', () => {
     expect(service.subscribe).toHaveBeenCalledWith(42, expect.objectContaining({ endpoint, keys }), 'Pixel');
   });
 
+  it("saves a Chrome Beta, Dev or Canary browser's subscription", async () => {
+    const endpoint = 'https://jmt17.google.com/fcm/send/abc';
+    await request(app).post('/api/push/subscriptions').send({ endpoint, keys }).expect(201);
+  });
+
   it.each([
     ['an internal host', 'https://backend:5000/api/users'],
     ['plain http', 'http://fcm.googleapis.com/fcm/send/abc'],
