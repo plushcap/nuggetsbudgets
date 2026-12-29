@@ -15,9 +15,8 @@ import type {
 import { currentTenant, getDb, withSavepoint } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { lockTransactionsForReference } from '../transactions/locks.js';
-import { lastOfMonth } from '../../utils/calendarDate.js';
 import { addDays, addMonths, daysBetween, dueDateIn, monthsBetween, paidTolerance } from './schedule.js';
-import { dropDueDatesOffSchedule } from './offSchedule.js';
+import { dropDueDatesOffSchedule, dropDueDatesPaidOnAnotherDay, paidOnAnotherDay } from './offSchedule.js';
 import { createLogger } from '../../utils/logger.js';
 import { type LoanEnd, loanEndsOf } from '../loans/loanBills.js';
 import { containsPattern } from '../../utils/likePattern.js';
@@ -279,15 +278,7 @@ export class BillService {
         await withSavepoint(() => sql`
         INSERT INTO bill_occurrences (budget_item_id, due_date, expected_amount)
         SELECT ${bill.id}::int, ${due}::date, ${expected}::numeric
-         WHERE NOT EXISTS (
-                 SELECT 1 FROM bill_occurrences p
-                  WHERE p.budget_item_id = ${bill.id}
-                    AND p.due_date <> ${due}::date
-                    AND p.due_date BETWEEN ${`${month}-01`}::date AND ${lastOfMonth(`${month}-01`)}::date
-                    AND (p.resolution = 'paid_manually'
-                         OR (p.resolution IS NULL AND EXISTS (
-                               SELECT 1 FROM bill_occurrence_transactions l
-                                WHERE l.bill_occurrence_id = p.id AND l.matched_by <> 'excluded'))))
+         WHERE NOT ${paidOnAnotherDay(sql`${bill.id}::int`, sql`${due}::date`)}
         ON CONFLICT ON CONSTRAINT bill_occurrences_bill_due_key DO UPDATE
            SET expected_amount = EXCLUDED.expected_amount
          WHERE bill_occurrences.resolution IS NULL
@@ -339,6 +330,8 @@ export class BillService {
       await this.dropDueAfterPayoff(bills, today);
     }
     await this.linkNewPayments(today);
+    // A payment that came since the bill's day changed pays the old day: the month's new one goes.
+    await dropDueDatesPaidOnAnotherDay(today);
 
     // The items of the ledger's bills in id order first, as a zone change and
     // every other write of several items lock them: the UPDATE alone took them in the order it
@@ -390,12 +383,13 @@ export class BillService {
     }
   }
 
-  /** Link each unlinked payment in a bill's budget item to its earliest open due date within the window. */
-  private async linkNewPayments(today: string): Promise<void> {
+  /** Link each unlinked payment in a bill's budget item (the bill `billId`'s, or every bill's) to its earliest open due date within the window. */
+  async linkNewPayments(today: string, billId?: number): Promise<void> {
     const payments = await getDb()
       .selectFrom('transactions as t')
       .select(['t.id', 't.budget_item_id', 't.transaction_date as date', 't.amount'])
       .where('t.tenant_id', '=', currentTenant)
+      .$if(billId !== undefined, (query) => query.where('t.budget_item_id', '=', billId ?? null))
       .where('t.amount', '<', '0')
       .where('t.type', 'in', [transactionType.enum.expense, transactionType.enum.payment])
       .where((eb) => eb.not(eb.fn.coalesce('t.is_split_parent', sql.lit(false))))
@@ -762,6 +756,8 @@ export class BillService {
     const ahead = scheduled
       .flatMap((due): BillDueDate[] => {
         const occurrence = byDate.get(due);
+        // Paid that month already, on the day it was due before its schedule changed.
+        if (!occurrence && existing.some((other) => other.due_date.startsWith(due.slice(0, 7)) && other.paid > 0)) return [];
         const amount = amounts.get(bill.id) ?? bill.amount;
         const lastOfPaidOff = bill.end?.lastDue === null && due === nextDue;
         const expected = occurrence?.expected ?? amountDue(bill, due, amount, today) ?? (lastOfPaidOff ? amount : null);

@@ -174,7 +174,9 @@ const EditBillsPage: React.FC = () => {
   // figures); a bill not due this month shows its next open due date instead.
   const billMonth = useBillMonthQuery(todayLocal().slice(0, 7));
   const dueDates = useBillDueDatesQuery(billItem?.uuid ?? null);
-  const dueThisMonth = billMonth.data?.occurrences.find((occurrence) => occurrence.bill.uuid === billItem?.uuid) ?? null;
+  // One skipped, as a wrong date is, gives way to another this month.
+  const monthsDueDates = billMonth.data?.occurrences.filter((occurrence) => occurrence.bill.uuid === billItem?.uuid) ?? EMPTY_LIST;
+  const dueThisMonth = monthsDueDates.find((occurrence) => occurrence.status !== 'skipped') ?? monthsDueDates[0] ?? null;
   const nextOpenDue = dueDates.data?.find((due) => !SETTLED.includes(due.status)) ?? null;
 
   // The header's breadcrumb: Budgets / the bill / Edit.

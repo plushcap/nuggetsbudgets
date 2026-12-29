@@ -11,6 +11,7 @@ import { definitionLocked, definitionLockedSql, refuseLockedDefinitionChange } f
 import { asId, firstMissingReference, missingReferenceError, type TenantReferenceField } from '../tenantReferences.js';
 import { appToday } from '../../utils/appDate.js';
 import { refuseIfBusy } from '../../utils/apiError.js';
+import { BillService } from '../bills/BillService.js';
 import { dropDueDatesOffSchedule, unpaidDueDatesOffSchedule } from '../bills/offSchedule.js';
 import { syncLoanBill } from '../loans/loanBills.js';
 import { addPeriodRows, lockedOpenPeriodIds } from '../budgetPeriods/periodRows.js';
@@ -292,12 +293,33 @@ async function followSchedule(before: Selectable<DB['budget_items']>, after: Sel
   return unpaidDueDatesOffSchedule(today, after.id);
 }
 
+/**
+ * Before an edit that changes when a bill is due: the payments that came since the bills were last
+ * looked at are matched to the due dates of the schedule they were made under, so none of those is
+ * dropped or answered as unpaid. Ahead of the item's lock, the order a sync of the bills locks in.
+ */
+async function matchPaymentsFirst(uuid: string, updates: BudgetItemFields): Promise<void> {
+  const { recurring_next_payment_date: date, recurring_payment_frequency: frequency } = updates;
+  if (date === undefined && frequency === undefined) return;
+  const bill = await getDb()
+    .selectFrom('budget_items')
+    .select(['id', 'recurring_next_payment_date', 'recurring_payment_frequency'])
+    .where('uuid', '=', uuid)
+    .where('isbill', '=', true)
+    .executeTakeFirst();
+  if (!bill) return;
+  const same = (date === undefined || (date || null) === bill.recurring_next_payment_date)
+    && (frequency === undefined || frequency === bill.recurring_payment_frequency);
+  if (!same) await new BillService().linkNewPayments(await appToday(), bill.id);
+}
+
 /** {@link updateBudgetItem}'s work, under the item's lock. */
 async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, userId: number): Promise<SavedBudgetItem> {
   // Refused here, before anything is read, when it isn't an amount.
   requiredStartingCents(updates.rollover_starting_balance);
   const budgetService = new BudgetService();
   const trx = getDb();
+  await matchPaymentsFirst(uuid, updates);
 
   const currentItem = await trx
     .selectFrom('budget_items')

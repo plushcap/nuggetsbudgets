@@ -4,9 +4,10 @@ vi.hoisted(() => {
   process.env.LOG_LEVEL ??= 'silent';
 });
 
-import { answerProblem, budgetItemResponseSchema, type BillForecastMonth, type BillMonthView } from '@nuggets/shared';
+import { answerProblem, budgetItemResponseSchema, type BillDueDate, type BillForecastMonth, type BillMonthView } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { BillService } from '../../services/bills/BillService.js';
+import { nextUnsettledDue, settledDueDates } from '../../services/bills/settledDueDates.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
 import { addDays, addMonths, firstOfMonth, lastOfMonth } from '../../utils/calendarDate.js';
 import { startRouteHarness, type RouteHarness } from './routeHarness.js';
@@ -153,6 +154,43 @@ describeDb("A bill's schedule changed", () => {
     const forecast = await h.call(member, 'get', '/api/bills/forecast?months=2');
     const mine = (forecast.body as BillForecastMonth[]).flatMap((entry) => entry.items.filter((item) => item.bill.uuid === bill.uuid));
     expect(mine).toMatchObject([{ due_date: first, basis: 'paid', amount: 100 }, { due_date: addDays(addMonths(first, 1), 9), basis: 'expected' }]);
+  });
+
+  it('drops the new due date of a month once the old one is paid, and offers no other for a payment', async () => {
+    const bill = await addBill(ahead);
+    const old = await addDue(bill, ahead);
+    await pay(old, 40, 'excluded');
+    const moved = addDays(ahead, 9);
+    await edit(bill, { recurring_next_payment_date: moved });
+    expect(await month(ahead, bill)).toHaveLength(2);
+    const { id } = await one<Ref>(`INSERT INTO transactions (account_id, amount, transaction_date, type, description) VALUES ($1, -60, $2, 'expense', 'Paid') RETURNING id, uuid`, [account, today]);
+    await t.pool.query(`INSERT INTO bill_occurrence_transactions (bill_occurrence_id, transaction_id, matched_by) VALUES ($1, $2, 'manual')`, [old.id, id]);
+    expect(await month(ahead, bill)).toMatchObject([{ due_date: ahead, status: 'partly_paid' }]);
+    const offered = await h.call(member, 'get', `/api/bills/${bill.uuid}/due-dates`);
+    expect((offered.body as BillDueDate[])[0]!.due_date).toBe(addMonths(moved, 1));
+  });
+
+  it('matches a payment that is in already to the old due date before the schedule changes', async () => {
+    const bill = await addBill(addDays(today, -3));
+    const old = await addDue(bill, addDays(today, -3));
+    await t.pool.query(`INSERT INTO transactions (account_id, budget_item_id, amount, transaction_date, type, description) VALUES ($1, $2, -100, $3, 'expense', 'Paid')`, [account, bill.id, addDays(today, -1)]);
+    const saved = await edit(bill, { recurring_next_payment_date: addDays(today, 20) });
+    expect(saved.unpaid_due_dates).toBeUndefined();
+    expect(await one('SELECT bill_occurrence_id AS id FROM bill_occurrence_transactions WHERE bill_occurrence_id = $1', [old.id])).toEqual({ id: old.id });
+  });
+
+  it("says a loan's next payment is next month's once this month's was paid on the old day", async () => {
+    const first = firstOfMonth(today);
+    const bill = await addBill(first);
+    await pay(await addDue(bill, first), 100, 'manual');
+    const dayInMonth = lastOfMonth(today);
+    const settled = await withTenant(t.tenantId, () => settledDueDates([bill.id], today));
+    expect(nextUnsettledDue(dayInMonth, today, settled.get(bill.id))).toBe(lastOfMonth(addMonths(first, 1)));
+    // A date skipped as wrong settles only itself.
+    const wrong = await addBill(first);
+    await addDue(wrong, dayInMonth, 'skipped');
+    const skipped = await withTenant(t.tenantId, () => settledDueDates([wrong.id], first));
+    expect(nextUnsettledDue(addDays(first, 3), first, skipped.get(wrong.id))).toBe(addDays(first, 3));
   });
 
   it('makes the new due date in a month whose old one was skipped as wrong', async () => {
