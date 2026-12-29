@@ -1,0 +1,226 @@
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+
+vi.hoisted(() => {
+  process.env.LOG_LEVEL ??= 'silent';
+});
+
+import { answerProblem, budgetItemResponseSchema, type BillMonthView } from '@nuggets/shared';
+import { getDb, withTenant } from '../../db/withTenant.js';
+import { BillService } from '../../services/bills/BillService.js';
+import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
+import { addDays, addMonths, firstOfMonth, lastOfMonth } from '../../utils/calendarDate.js';
+import { startRouteHarness, type RouteHarness } from './routeHarness.js';
+
+/**
+ * A bill's schedule changed through PUT /api/budgets/items/:uuid: the open due dates ahead that the
+ * new schedule doesn't have go, in the edit itself and in the next sync, and the ones gone by stay
+ * and are answered. Each test makes its own bill. Its due dates are written directly where they
+ * must not depend on the day of the month the test runs on.
+ */
+
+const describeDb = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL ? describe : describe.skip;
+
+type Ref = { id: number; uuid: string };
+
+describeDb("A bill's schedule changed", () => {
+  let h: RouteHarness;
+  let t: TestTenant;
+  let member: string;
+  let account: number;
+  let today: string;
+  /** The first of the month after next, and of the one after that: no test's clock has passed them. */
+  let ahead: string;
+  let later: string;
+  let seq = 0;
+  const one = async <T>(text: string, params: unknown[] = []) => (await t.pool.query(text, params)).rows[0] as T;
+
+  const addBill = (anchor: string | null, frequency = 1, amount = 100) =>
+    one<Ref>(
+      `INSERT INTO budget_items (name, expense_type, type, subtype, isbill, recurring_payment, recurring_payment_amount,
+                                 default_budget_amount, recurring_payment_frequency, recurring_next_payment_date)
+       VALUES ($1, 'Expense', 'Monthly', 'Fixed', true, true, $2, $2, $3, $4) RETURNING id, uuid`,
+      [`Bill ${++seq}`, amount, frequency, anchor],
+    );
+  const addDue = (bill: Ref, due: string, resolution: string | null = null) =>
+    one<Ref>('INSERT INTO bill_occurrences (budget_item_id, due_date, expected_amount, resolution) VALUES ($1, $2, -100, $3) RETURNING id, uuid', [bill.id, due, resolution]);
+  /** A payment on a due date, linked as `matchedBy`. */
+  const pay = async (due: Ref, amount: number, matchedBy: string) => {
+    const { id } = await one<Ref>(`INSERT INTO transactions (account_id, amount, transaction_date, type, description) VALUES ($1, $2, $3, 'expense', 'Paid') RETURNING id, uuid`, [account, -amount, today]);
+    await t.pool.query('INSERT INTO bill_occurrence_transactions (bill_occurrence_id, transaction_id, matched_by) VALUES ($1, $2, $3)', [due.id, id, matchedBy]);
+  };
+  const dueDates = async (bill: Ref) =>
+    (await t.pool.query('SELECT due_date::text AS due FROM bill_occurrences WHERE budget_item_id = $1 ORDER BY due_date', [bill.id])).rows.map((row) => row.due as string);
+  const edit = async (bill: Ref, changes: object) => {
+    const res = await h.call(member, 'put', `/api/budgets/items/${bill.uuid}`, changes);
+    expect(res.status, res.text).toBe(200);
+    expect(answerProblem(budgetItemResponseSchema, res.body)).toBeNull();
+    return res.body as { unpaid_due_dates?: { uuid: string; due_date: string; expected: number }[] };
+  };
+  const month = async (day: string, bill: Ref) => {
+    const res = await h.call(member, 'get', `/api/bills?month=${day.slice(0, 7)}`);
+    expect(res.status, res.text).toBe(200);
+    return (res.body as BillMonthView).occurrences.filter((occurrence) => occurrence.bill.uuid === bill.uuid);
+  };
+
+  beforeAll(async () => {
+    h = await startRouteHarness('Bill schedule');
+    t = await createTestTenant('Bill schedule change');
+    member = await h.signIn(t.userId, t.tenantId);
+    account = (await one<Ref>(`INSERT INTO accounts (name, account_type, account_group, type) VALUES ('Checking', 'checking', 'cash', 'Asset') RETURNING id, uuid`)).id;
+    today = (await one<{ today: string }>('SELECT app_today()::text AS today')).today;
+    ahead = addMonths(firstOfMonth(today), 2);
+    later = addMonths(ahead, 1);
+  });
+  afterAll(async () => {
+    await t?.cleanup();
+    await h?.close();
+  });
+
+  it('leaves one due date, at the new day and amount, when the day moves within a month', async () => {
+    const bill = await addBill(ahead);
+    expect(await month(ahead, bill)).toMatchObject([{ due_date: ahead, expected: 100 }]);
+    const moved = addDays(ahead, 15);
+
+    const saved = await edit(bill, { recurring_next_payment_date: moved, recurring_payment_amount: 150 });
+    expect(saved.unpaid_due_dates).toBeUndefined();
+    // Gone with the edit, before anything looks at the bills.
+    expect(await dueDates(bill)).toEqual([]);
+    expect(await month(ahead, bill)).toMatchObject([{ due_date: moved, expected: 150 }]);
+  });
+
+  it('drops the due dates ahead that come before a first due date moved to a later month', async () => {
+    const bill = await addBill(ahead);
+    await month(ahead, bill);
+    await edit(bill, { recurring_next_payment_date: later });
+    expect(await dueDates(bill)).toEqual([]);
+    expect(await month(ahead, bill)).toEqual([]);
+    expect(await month(later, bill)).toMatchObject([{ due_date: later }]);
+  });
+
+  it('drops the due dates ahead a new frequency skips, and keeps the ones it has', async () => {
+    const bill = await addBill(ahead);
+    await addDue(bill, ahead);
+    await addDue(bill, later);
+    await edit(bill, { recurring_payment_frequency: 6 });
+    expect(await dueDates(bill)).toEqual([ahead]);
+  });
+
+  it('keeps an old due date someone paid, paid in part, decided, or unlinked a payment from', async () => {
+    const bill = await addBill(ahead);
+    const days = [0, 1, 2, 3, 4, 5].map((count) => addMonths(ahead, count));
+    const [paid, partly, , , excluded] = [
+      await addDue(bill, days[0]!), await addDue(bill, days[1]!), await addDue(bill, days[2]!, 'skipped'),
+      await addDue(bill, days[3]!, 'paid_manually'), await addDue(bill, days[4]!),
+    ];
+    await addDue(bill, days[5]!);
+    await pay(paid!, 100, 'auto');
+    await pay(partly!, 40, 'manual');
+    await pay(excluded!, 100, 'excluded');
+    await edit(bill, { recurring_next_payment_date: addDays(ahead, 9) });
+    expect(await dueDates(bill)).toEqual(days.slice(0, 5));
+  });
+
+  it('keeps an unpaid due date gone by, and answers it; one paid, skipped or paid in part is not asked about', async () => {
+    const past = [-5, -4, -3, -2].map((count) => addMonths(firstOfMonth(today), count));
+    const bill = await addBill(past[0]!);
+    const missed = await addDue(bill, past[0]!);
+    await addDue(bill, past[1]!, 'skipped');
+    await pay(await addDue(bill, past[2]!), 40, 'auto');
+    const unlinked = await addDue(bill, past[3]!);
+    await pay(unlinked, 100, 'excluded');
+
+    const saved = await edit(bill, { recurring_next_payment_date: later });
+    expect(saved.unpaid_due_dates).toEqual([
+      { uuid: missed.uuid, due_date: past[0], expected: 100 },
+      { uuid: unlinked.uuid, due_date: past[3], expected: 100 },
+    ]);
+    expect(await dueDates(bill)).toEqual(past);
+
+    // Skipped by the uuid it answers, and undone.
+    for (const [resolution, status] of [['skipped', 'skipped'], [null, 'overdue']] as const) {
+      const res = await h.call(member, 'put', `/api/bills/occurrences/${missed.uuid}/resolution`, { resolution });
+      expect(res.body, res.text).toMatchObject({ status });
+    }
+  });
+
+  it('answers no due date gone by that the new schedule still has', async () => {
+    const past = addMonths(firstOfMonth(today), -2);
+    const bill = await addBill(past);
+    await addDue(bill, past);
+    expect((await edit(bill, { recurring_payment_frequency: 12 })).unpaid_due_dates).toBeUndefined();
+  });
+
+  it('drops every open due date ahead when the date is cleared', async () => {
+    const bill = await addBill(ahead);
+    await addDue(bill, ahead);
+    await addDue(bill, later, 'skipped');
+    await edit(bill, { recurring_next_payment_date: null });
+    expect(await dueDates(bill)).toEqual([later]);
+  });
+
+  it('drops nothing when only the amount, name or budget changes, or the same schedule is sent back', async () => {
+    const bill = await addBill(ahead);
+    const off = addDays(ahead, 3);
+    await addDue(bill, ahead);
+    await addDue(bill, off);
+    const saved = await edit(bill, {
+      name: `Renamed ${seq}`, recurring_payment_amount: 120, default_budget_amount: 120,
+      recurring_next_payment_date: ahead, recurring_payment_frequency: 1,
+    });
+    expect(saved.unpaid_due_dates).toBeUndefined();
+    expect(await dueDates(bill)).toEqual([ahead, off]);
+  });
+
+  it('counts the last day of a shorter month as on schedule for a bill due on the 31st', async () => {
+    const january = `${Number(today.slice(0, 4)) + 1}-01-31`;
+    const february = lastOfMonth(addMonths(firstOfMonth(january), 1));
+    const bill = await addBill(january, 12);
+    await addDue(bill, february);
+    await edit(bill, { recurring_payment_frequency: 1 });
+    expect(await dueDates(bill)).toEqual([february]);
+  });
+
+  it("the next look at the bills drops what an earlier edit left ahead, of this ledger's bills only, and keeps what is past", async () => {
+    const other = await createTestTenant('Bill schedule change (other ledger)');
+    try {
+      const foreign = (await other.pool.query(`INSERT INTO budget_items (name, expense_type, type, isbill, recurring_payment_amount, recurring_payment_frequency, recurring_next_payment_date)
+        VALUES ('Theirs', 'Expense', 'Monthly', true, 50, 1, $1) RETURNING id`, [later])).rows[0].id as number;
+      await other.pool.query('INSERT INTO bill_occurrences (budget_item_id, due_date, expected_amount) VALUES ($1, $2, -50)', [foreign, addDays(ahead, 4)]);
+
+      const bill = await addBill(later);
+      const cleared = await addBill(null);
+      const past = addMonths(firstOfMonth(today), -1);
+      await addDue(bill, past);
+      await addDue(bill, addDays(ahead, 4));
+      await addDue(cleared, ahead);
+      await month(ahead, bill);
+      expect(await dueDates(bill)).toEqual([past]);
+      expect(await dueDates(cleared)).toEqual([]);
+      expect((await other.pool.query('SELECT 1 FROM bill_occurrences')).rowCount).toBe(1);
+    } finally {
+      await other.cleanup();
+    }
+  });
+
+  it('puts a payment on the new due date, not on the one the schedule lost', async () => {
+    const bill = await addBill(addDays(today, 5));
+    await addDue(bill, addDays(today, 2));
+    await t.pool.query(`INSERT INTO transactions (account_id, budget_item_id, amount, transaction_date, type, description) VALUES ($1, $2, -100, $3, 'expense', 'Paid')`, [account, bill.id, today]);
+    expect(await month(addDays(today, 5), bill)).toMatchObject([{ due_date: addDays(today, 5), status: 'paid' }]);
+    expect(await dueDates(bill)).not.toContain(addDays(today, 2));
+  });
+
+  // A sync writes due dates and then locks the items; an edit holds its item and drops due dates.
+  // Waiting for each other, one of them would be refused.
+  it("doesn't wait for a due date another request holds: the next sync drops it", async () => {
+    const bill = await addBill(ahead);
+    const held = await addDue(bill, ahead);
+    await withTenant(t.tenantId, async () => {
+      await getDb().selectFrom('bill_occurrences').select('id').where('id', '=', held.id).forUpdate().execute();
+      await edit(bill, { recurring_next_payment_date: later });
+      expect(await dueDates(bill)).toEqual([ahead]);
+    });
+    await withTenant(t.tenantId, () => new BillService().sync(today));
+    expect(await dueDates(bill)).toEqual([]);
+  });
+});

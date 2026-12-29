@@ -163,6 +163,15 @@ export const billDueDateResponseSchema = z.object({
   expected: responseAmount,
 });
 export type BillDueDate = z.infer<typeof billDueDateResponseSchema>;
+
+/** An unpaid due date gone by that its bill's changed schedule no longer has, as the bill's update answers it. */
+export const unpaidDueDateSchema = z.object({
+  /** The due date's: PUT /api/bills/occurrences/:uuid/resolution skips it. */
+  uuid: z.uuid(),
+  due_date: dayText,
+  expected: responseAmount,
+});
+export type UnpaidDueDate = z.infer<typeof unpaidDueDateSchema>;
 /** GET /api/bills/:uuid/due-dates */
 export const billDueDatesResponseSchema = z.array(billDueDateResponseSchema);
 

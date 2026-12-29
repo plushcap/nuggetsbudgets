@@ -1,5 +1,5 @@
 import { sql, type Insertable, type Selectable } from 'kysely';
-import { BUDGET_ITEM_WRITABLE_FIELDS, budgetExpenseType, budgetPriority } from '@nuggets/shared';
+import { BUDGET_ITEM_WRITABLE_FIELDS, type UnpaidDueDate, budgetExpenseType, budgetPriority } from '@nuggets/shared';
 import type { DB } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
 import { DomainError } from '../domainErrors.js';
@@ -9,7 +9,9 @@ import { BudgetChangeError, BudgetService, type StartingBalanceChange } from '..
 import { BudgetItemTypeChange } from './BudgetItemTypeChange.js';
 import { definitionLocked, definitionLockedSql, refuseLockedDefinitionChange } from './definitionLock.js';
 import { asId, firstMissingReference, missingReferenceError, type TenantReferenceField } from '../tenantReferences.js';
+import { appToday } from '../../utils/appDate.js';
 import { refuseIfBusy } from '../../utils/apiError.js';
+import { dropDueDatesOffSchedule, unpaidDueDatesOffSchedule } from '../bills/offSchedule.js';
 import { syncLoanBill } from '../loans/loanBills.js';
 import { addPeriodRows, lockedOpenPeriodIds } from '../budgetPeriods/periodRows.js';
 
@@ -107,8 +109,9 @@ export type BudgetItemCreateFields = Insertable<DB['budget_items']>;
 
 /**
  * What a create or an update answers: the item's row, whether its history now fixes its
- * definition, and, when a starting-balance change was filed outside the period the starting
- * balance is in (that one, or one after it, is closed), what was filed where.
+ * definition, when a starting-balance change was filed outside the period the starting
+ * balance is in (that one, or one after it, is closed), what was filed where, and, when an update
+ * changed a bill's schedule, the unpaid due dates gone by that the new one doesn't have.
  */
 export type SavedBudgetItem = Selectable<DB['budget_items']> & {
   definition_locked: boolean;
@@ -120,6 +123,7 @@ export type SavedBudgetItem = Selectable<DB['budget_items']> & {
     filed_in_period_name: string;
     filed_in_period_uuid: string;
   };
+  unpaid_due_dates?: UnpaidDueDate[];
 };
 
 /** The answer for a saved item: its row with `definition_locked`, and the correction a starting-balance change made. */
@@ -249,6 +253,8 @@ export async function createBudgetItem(fields: BudgetItemCreateFields, userId: n
  * - a new starting-balance date moves the starting balance to its period;
  * - a bill that pays a loan keeps its default monthly amount and its due amount the same, and
  *   stays a bill due every month (loans/loanBills.ts);
+ * - a bill's new first due date or frequency drops the open due dates ahead that it no longer has;
+ *   the unpaid ones gone by stay, and are answered (bills/offSchedule.ts);
  * - a new category is noted for the tag rules (tag_rule_queue), which look at the item and its
  *   transactions again before the request commits.
  *
@@ -269,6 +275,19 @@ export function updateBudgetItem(uuid: string, updates: BudgetItemFields, userId
     new BudgetChangeError(409, 'RECORD_BUSY', 'Another change to this budget item was being saved at the same time, so nothing was saved. Try again.'),
     { logger, message: 'A budget item edit could not lock what it changes in time; nothing saved', fields: { uuid } }
   );
+}
+
+/**
+ * After an edit that changed when a bill is due: its open due dates ahead follow the new schedule,
+ * and the unpaid ones gone by that it doesn't have are returned, for a person to decide.
+ */
+async function followSchedule(before: Selectable<DB['budget_items']>, after: Selectable<DB['budget_items']>): Promise<UnpaidDueDate[]> {
+  const same = before.recurring_next_payment_date === after.recurring_next_payment_date
+    && before.recurring_payment_frequency === after.recurring_payment_frequency;
+  if (same || !after.isbill) return [];
+  const today = await appToday();
+  await dropDueDatesOffSchedule(today, after.id);
+  return unpaidDueDatesOffSchedule(today, after.id);
 }
 
 /** {@link updateBudgetItem}'s work, under the item's lock. */
@@ -343,6 +362,7 @@ async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, u
   }
 
   await typeChange.after(userId);
+  const unpaidDueDates = await followSchedule(currentItem, updatedItem);
 
   // A new starting-balance date moves the starting balance to its period. Only a new
   // date moves the events; a cleared one leaves them where they are. Before a changed amount is
@@ -378,5 +398,6 @@ async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, u
     }
   }
 
-  return savedBudgetItem(updatedItem, startingChange);
+  const saved = await savedBudgetItem(updatedItem, startingChange);
+  return unpaidDueDates.length > 0 ? { ...saved, unpaid_due_dates: unpaidDueDates } : saved;
 }

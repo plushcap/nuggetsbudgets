@@ -88,7 +88,11 @@ const budgetItemFields = {
   recurring_next_payment_date: calendarDay
     .nullable()
     .optional()
-    .describe('Next payment due date, YYYY-MM-DD; null clears it.'),
+    .describe(
+      'The bill’s first due date, YYYY-MM-DD, where its schedule starts: it is due then and every recurring_payment_frequency ' +
+        'months after, on the same day of the month. Not moved after a payment, so one in the past is normal. Give the day the ' +
+        'money is taken: a payment is matched only within 10 days of a due date. null clears it. list_bill_due_dates shows what is due.',
+    ),
   default_budget_amount: z
     .coerce
     .number()
@@ -216,7 +220,10 @@ export const BUDGET_ITEM_TOOLS = defineTools((tool) => {
       'and `rollover` can’t change once it has transactions or budget history (`definition_locked` in ' +
       '`list_budget_items`): the change is refused with 409 BUDGET_ITEM_DEFINITION_LOCKED, since it would restate ' +
       'past months. Don’t retry or work around it: tell the user, who can make a new budget item for the new way ' +
-      '(`create_budget_item`) and archive the old one in the app.',
+      '(`create_budget_item`) and archive the old one in the app. ' +
+      'A changed `recurring_next_payment_date` or `recurring_payment_frequency` drops the bill’s unpaid due dates ahead that the ' +
+      'new schedule doesn’t have. Unpaid ones gone by stay, and the answer lists them in `unpaid_due_dates` (uuid, due_date, ' +
+      'expected): each may be a payment really missed, so ask the user, and skip it with resolve_bill_due_date only if it was never due.',
     inputSchema: {
       uuid: z.string().uuid().describe('Public uuid of the budget item to update (from `list_budget_items`).'),
       name: z.string().min(1).optional().describe('New display name.'),

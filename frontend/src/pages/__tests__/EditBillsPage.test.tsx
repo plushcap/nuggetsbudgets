@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
 import { renderWithProviders } from '../../test/renderWithProviders';
@@ -8,6 +8,7 @@ import { toast } from 'react-hot-toast';
 import EditBillsPage from '../EditBillsPage';
 
 const updateBudgetItem = vi.fn().mockResolvedValue({});
+const resolveOccurrence = vi.fn().mockResolvedValue({});
 const billItem = {
   id: 3,
   uuid: 'bill-1',
@@ -65,6 +66,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useBillDueDatesQuery: () => ({ data: dueDatesData, isLoading: false }),
     useBudgetEventHistoryQuery: () => ({ data: { data: emptyArr }, isLoading: true }),
     useCreateMerchantMutation: noop,
+    useResolveBillOccurrenceMutation: () => ({ mutateAsync: resolveOccurrence, isPending: false }),
     useUpdateBudgetItemMutation: () => ({ mutateAsync: updateBudgetItem, isPending: false }),
     useBudgetItemUsageQuery: (uuid: string | null) => ({ data: uuid ? { definition_locked: true, starting_balance_filing: null } : undefined, isLoading: false }),
     useDeleteBudgetItemMutation: noop,
@@ -105,6 +107,54 @@ describe('EditBillsPage (react-hook-form)', () => {
     expect(arg.data.recurring_payment).toBe(true);
     expect(arg.data.expense_type).toBe('Expense');
     expect(navigate).toHaveBeenCalledWith('/settings/bills');
+  });
+
+  // A new schedule leaves an unpaid due date gone by in place: it may be a payment really missed.
+  describe('an unpaid due date the new schedule leaves behind', () => {
+    const missed = { uuid: 'due-1', due_date: '2026-12-24', expected: 4798.4 };
+    const saveWith = async (unpaid_due_dates: object[]) => {
+      resolveOccurrence.mockReset().mockResolvedValue({});
+      vi.mocked(toast.error).mockClear();
+      updateBudgetItem.mockResolvedValueOnce({ name: 'Electric', unpaid_due_dates });
+      renderPage();
+      await screen.findByDisplayValue('Electric');
+      await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+      return screen.findByRole('alertdialog');
+    };
+
+    it('is asked about before the page is left, and Skip skips it', async () => {
+      const dialog = await saveWith([missed]);
+      expect(dialog).toHaveTextContent('Electric still has an unpaid bill due Dec 24, 2026 for $4,798.40');
+      expect(navigate).not.toHaveBeenCalled();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Skip' }));
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith('/settings/bills'));
+      expect(resolveOccurrence.mock.calls).toEqual([[{ occurrenceUuid: 'due-1', body: { resolution: 'skipped' } }]]);
+    });
+
+    it('stays when kept', async () => {
+      const dialog = await saveWith([missed]);
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Keep' }));
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith('/settings/bills'));
+      expect(resolveOccurrence).not.toHaveBeenCalled();
+    });
+
+    it('lists several, and skips each', async () => {
+      const dialog = await saveWith([missed, { uuid: 'due-2', due_date: '2026-11-24', expected: 50 }]);
+      expect(dialog).toHaveTextContent('Electric still has 2 unpaid bills');
+      expect(within(dialog).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['•Dec 24, 2026: $4,798.40', '•Nov 24, 2026: $50.00']);
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Skip' }));
+      await waitFor(() => expect(navigate).toHaveBeenCalled());
+      expect(resolveOccurrence.mock.calls.map(([args]) => args.occurrenceUuid)).toEqual(['due-1', 'due-2']);
+    });
+
+    it('says so when it could not be skipped; the bill is saved', async () => {
+      const dialog = await saveWith([missed]);
+      resolveOccurrence.mockRejectedValueOnce(new Error('offline'));
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Skip' }));
+      await waitFor(() => expect(navigate).toHaveBeenCalled());
+      expect(toast.error).toHaveBeenCalledTimes(1);
+      expect(toast.success).toHaveBeenCalledWith('Bill updated successfully', undefined);
+    });
   });
 
   // Every save sent `rollover: frequency > 1`, so a monthly bill that rolls over (made

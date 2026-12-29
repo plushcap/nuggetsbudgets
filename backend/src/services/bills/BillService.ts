@@ -16,6 +16,7 @@ import { currentTenant, getDb, withSavepoint } from '../../db/withTenant.js';
 import { DomainError, defaultErrorCode } from '../domainErrors.js';
 import { lockTransactionsForReference } from '../transactions/locks.js';
 import { addDays, addMonths, daysBetween, dueDateIn, monthsBetween, paidTolerance } from './schedule.js';
+import { dropDueDatesOffSchedule } from './offSchedule.js';
 import { createLogger } from '../../utils/logger.js';
 import { type LoanEnd, loanEndsOf } from '../loans/loanBills.js';
 import { containsPattern } from '../../utils/likePattern.js';
@@ -294,8 +295,8 @@ export class BillService {
    * Bring occurrences and automatic links up to date: make this month's and
    * next month's occurrences, drop automatic links that no longer fit (the
    * transaction moved to another budget item, was split, or its date moved
-   * out of the window), link new payments, and keep each bill's last paid
-   * date. Safe to run as often as wanted.
+   * out of the window), drop due dates ahead that a changed schedule left
+   * behind, link new payments, and keep each bill's last paid date. Safe to run as often as wanted.
    */
   async sync(today: string): Promise<void> {
     await sql`
@@ -310,6 +311,8 @@ export class BillService {
               OR abs(t.transaction_date - o.due_date) > ${paymentWindowDays})
     `.execute(getDb());
 
+    // Before payments are linked, so none is put on a due date its bill no longer has.
+    await dropDueDatesOffSchedule(today);
     let bills = await this.loadBills(today);
     // Payments come before a loan's payoff is read: its last one, made before its due date, leaves
     // nothing owed, and the due date it pays must still be there to take it.
