@@ -4,6 +4,7 @@ vi.hoisted(() => {
   process.env.LOG_LEVEL ??= 'silent';
 });
 
+import { sql } from 'kysely';
 import { answerProblem, budgetItemResponseSchema, type BillDueDate, type BillForecastMonth, type BillMonthView } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { BillService } from '../../services/bills/BillService.js';
@@ -192,6 +193,37 @@ describeDb("A bill's schedule changed", () => {
     expect(await due()).toEqual([[old, 'skipped'], [moved, 'overdue']]);
   });
 
+  it('forecasts, and offers for a payment, the one due date a month with two is about', async () => {
+    const service = new BillService();
+    const day = `${today.slice(0, 7)}-28`;
+    const [old, moved, next] = [addDays(day, -10), addDays(day, -5), addMonths(addDays(day, -5), 1)];
+    const seen = (bill: Ref) => withTenant(t.tenantId, async () => ({
+      forecast: (await service.forecast(1, day))[0]!.items.filter((item) => item.bill.uuid === bill.uuid).map((item) => [item.due_date, item.basis, item.amount]),
+      offered: (await service.dueDates(bill.uuid, day)).map((due) => due.due_date).filter((due) => due <= next),
+    }));
+
+    const open = await addBill(moved);
+    await addDue(open, old);
+    expect(await seen(open)).toEqual({ forecast: [[old, 'expected', 100]], offered: [old, next] });
+
+    const skipped = await addBill(moved);
+    await pay(await addDue(skipped, old, 'skipped'), 40, 'manual');
+    expect(await seen(skipped)).toEqual({ forecast: [[moved, 'expected', 100]], offered: [moved, next] });
+
+    const both = await addBill(moved);
+    await pay(await addDue(both, old), 40, 'manual');
+    await pay(await addDue(both, moved), 100, 'manual');
+    expect((await seen(both)).forecast).toEqual([[moved, 'paid', 100]]);
+  });
+
+  it('offers no due date further ahead than a year, though a later month was looked at', async () => {
+    const bill = await addBill(today);
+    const far = addMonths(firstOfMonth(today), 18);
+    expect(await month(far, bill)).toHaveLength(1);
+    const offered = (await h.call(member, 'get', `/api/bills/${bill.uuid}/due-dates`)).body as BillDueDate[];
+    expect(offered.every((due) => due.due_date < addMonths(firstOfMonth(today), 12))).toBe(true);
+  });
+
   it('matches a payment refiled from another bill before the schedule changes', async () => {
     const day = addDays(today, -3);
     const [from, to] = [await addBill(day), await addBill(day)];
@@ -201,6 +233,25 @@ describeDb("A bill's schedule changed", () => {
     expect((await edit(to, { recurring_next_payment_date: addDays(today, 20) })).unpaid_due_dates).toBeUndefined();
     expect((await edit(from, { recurring_next_payment_date: addDays(today, 20) })).unpaid_due_dates).toMatchObject([{ uuid: wrong.uuid }]);
     expect((await t.pool.query('SELECT 1 FROM bill_occurrence_transactions WHERE bill_occurrence_id = $1', [right.id])).rowCount).toBe(1);
+  });
+
+  it('saves the edit while the payment it would match is being deleted', async () => {
+    const day = addDays(today, -2);
+    const bill = await addBill(day);
+    const due = await addDue(bill, day);
+    const { id } = await one<Ref>(`INSERT INTO transactions (account_id, budget_item_id, amount, transaction_date, type, description) VALUES ($1, $2, -100, $3, 'expense', 'Paid') RETURNING id, uuid`, [account, bill.id, day]);
+    let editing: ReturnType<typeof edit> | undefined;
+    await withTenant(t.tenantId, async () => {
+      await getDb().deleteFrom('transactions').where('id', '=', id).execute();
+      editing = edit(bill, { recurring_next_payment_date: addDays(today, 20) });
+      const { rows: [mine] } = await sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`.execute(getDb());
+      // Until the edit, which still sees the transaction, waits for the delete.
+      await vi.waitFor(async () => {
+        const waiting = await t.pool.query('SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [mine!.pid]);
+        expect(waiting.rowCount).toBeGreaterThan(0);
+      }, { timeout: 4000, interval: 25 });
+    });
+    expect((await editing!).unpaid_due_dates).toMatchObject([{ uuid: due.uuid }]);
   });
 
   it('edits, looks at the bills and payments at once all succeed, and no payment is matched twice or lost', async () => {
