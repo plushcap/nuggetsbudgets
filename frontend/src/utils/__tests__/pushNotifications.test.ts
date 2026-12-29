@@ -80,7 +80,7 @@ describe('pushNotifications', () => {
 
   it('subscribes with the server key and registers the subscription', async () => {
     const { pushManager } = installBrowser();
-    expect(await enablePush()).toBe('enabled');
+    expect(await enablePush('u-alice')).toBe('enabled');
     expect(pushManager.subscribe).toHaveBeenCalledWith({ userVisibleOnly: true, applicationServerKey: SERVER_KEY_BYTES });
     expect(api.savePushSubscription).toHaveBeenCalledWith(expect.objectContaining({ endpoint: 'https://fcm.googleapis.com/fcm/send/abc' }));
   });
@@ -88,21 +88,21 @@ describe('pushNotifications', () => {
   it('replaces a subscription made for a different server key', async () => {
     const stale = fakeSubscription(new Uint8Array([4, 9, 9, 9, 9]));
     const { pushManager } = installBrowser({ existing: stale });
-    await enablePush();
+    await enablePush('u-alice');
     expect(stale.unsubscribe).toHaveBeenCalled();
     expect(pushManager.subscribe).toHaveBeenCalled();
   });
 
   it('reuses a subscription already made for the server key', async () => {
     const { pushManager } = installBrowser({ existing: fakeSubscription(SERVER_KEY_BYTES) });
-    await enablePush();
+    await enablePush('u-alice');
     expect(pushManager.subscribe).not.toHaveBeenCalled();
     expect(api.savePushSubscription).toHaveBeenCalled();
   });
 
   it('stops when the person declines', async () => {
     const { pushManager } = installBrowser({ requestResult: 'denied' });
-    expect(await enablePush()).toBe('denied');
+    expect(await enablePush('u-alice')).toBe('denied');
     expect(pushManager.subscribe).not.toHaveBeenCalled();
   });
 
@@ -125,7 +125,7 @@ describe('pushNotifications', () => {
     const { pushManager } = installBrowser();
     pushManager.subscribe.mockResolvedValue(made);
     api.savePushSubscription.mockRejectedValue(new Error('refused'));
-    await expect(enablePush()).rejects.toThrow('refused');
+    await expect(enablePush('u-alice')).rejects.toThrow('refused');
     expect(made.unsubscribe).toHaveBeenCalled();
   });
 
@@ -184,11 +184,69 @@ describe('pushNotifications', () => {
 
     it('leaves it off for a person who had turned it off', async () => {
       installBrowser({ permission: 'granted', existing: fakeSubscription(SERVER_KEY_BYTES) });
-      await disablePush();
+      await disablePush('u-alice');
       const { pushManager } = installBrowser({ permission: 'granted' });
       await disablePushOnSignOut('u-alice');
       await syncPushSubscription('u-alice');
       expect(pushManager.subscribe).not.toHaveBeenCalled();
     });
+  });
+
+  it('ends a subscription someone else left, and keeps it theirs', async () => {
+    installBrowser({ permission: 'granted', existing: fakeSubscription(SERVER_KEY_BYTES) });
+    await syncPushSubscription('u-alice');
+    api.savePushSubscription.mockClear();
+
+    const left = fakeSubscription(SERVER_KEY_BYTES);
+    installBrowser({ permission: 'granted', existing: left });
+    await syncPushSubscription('u-bob');
+    expect(left.unsubscribe).toHaveBeenCalled();
+    expect(api.savePushSubscription).not.toHaveBeenCalled();
+
+    const { pushManager } = installBrowser({ permission: 'granted' });
+    await syncPushSubscription('u-alice');
+    expect(pushManager.subscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps one person’s choice when another turns push on and off', async () => {
+    installBrowser();
+    await enablePush('u-alice');
+    await enablePush('u-bob');
+    installBrowser({ permission: 'granted', existing: fakeSubscription(SERVER_KEY_BYTES) });
+    await disablePush('u-bob');
+
+    const { pushManager } = installBrowser({ permission: 'granted' });
+    await syncPushSubscription('u-bob');
+    expect(pushManager.subscribe).not.toHaveBeenCalled();
+    await syncPushSubscription('u-alice');
+    expect(pushManager.subscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('tries again at the next sign-in after replacing an old subscription failed', async () => {
+    const { pushManager } = installBrowser({ permission: 'granted', existing: fakeSubscription(new Uint8Array([4, 9, 9, 9, 9])) });
+    pushManager.subscribe.mockRejectedValue(new Error('offline'));
+    await syncPushSubscription('u-alice');
+
+    const next = installBrowser({ permission: 'granted' });
+    await syncPushSubscription('u-alice');
+    expect(next.pushManager.subscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves nothing subscribed when signing out overtakes the sync', async () => {
+    installBrowser();
+    await enablePush('u-alice');
+    api.savePushSubscription.mockClear();
+
+    const { pushManager } = installBrowser({ permission: 'granted' });
+    const made = fakeSubscription(SERVER_KEY_BYTES);
+    let finish: (subscription: typeof made) => void = () => {};
+    pushManager.subscribe.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const syncing = syncPushSubscription('u-alice');
+    await vi.waitFor(() => expect(pushManager.subscribe).toHaveBeenCalled());
+    await disablePushOnSignOut('u-alice');
+    finish(made);
+    await syncing;
+    expect(made.unsubscribe).toHaveBeenCalled();
+    expect(api.savePushSubscription).not.toHaveBeenCalled();
   });
 });
