@@ -146,6 +146,14 @@ describe('pushNotifications', () => {
     expect(api.savePushSubscription).toHaveBeenCalled();
   });
 
+  it('comes back after the browser dropped the subscription', async () => {
+    installBrowser({ permission: 'granted', existing: fakeSubscription(SERVER_KEY_BYTES) });
+    await syncPushSubscription('u-alice');
+    const { pushManager } = installBrowser({ permission: 'granted' });
+    await syncPushSubscription('u-alice');
+    expect(pushManager.subscribe).toHaveBeenCalledTimes(1);
+  });
+
   describe('signing in again after signing out', () => {
     const signOut = async () => {
       installBrowser({ permission: 'granted', existing: fakeSubscription(SERVER_KEY_BYTES) });

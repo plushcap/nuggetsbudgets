@@ -3,10 +3,11 @@ import { logger } from './logger';
 import { readStored, writeStored } from './storage';
 
 /**
- * Whose push signing out of this browser turned off (a user's uuid), so signing in again
- * turns it back on for them, and for nobody else.
+ * Who last had push on in this browser (a user's uuid), until they turn it off themselves.
+ * Signing in turns it back on for them, and for nobody else, when signing out or the
+ * browser dropped the subscription.
  */
-const PAUSED_FOR = 'push-paused-for';
+const WANTED_BY = 'push-wanted-by';
 
 /**
  * What this browser can do about Nuggets push notifications:
@@ -96,12 +97,11 @@ async function subscribeThisBrowser(): Promise<void> {
     if (!existing) await subscription.unsubscribe();
     throw err;
   }
-  writeStored('local', PAUSED_FOR, null);
 }
 
 /** Unsubscribe this browser and forget it on the server. */
 export async function disablePush(): Promise<void> {
-  writeStored('local', PAUSED_FOR, null);
+  writeStored('local', WANTED_BY, null);
   const subscription = await currentSubscription();
   if (!subscription) return;
   await removePushSubscription(subscription.endpoint);
@@ -111,16 +111,17 @@ export async function disablePush(): Promise<void> {
 /**
  * Bring the server's record of this browser up to date when someone signs in. Push
  * services rotate endpoints, the server prunes ones that stop working and its key can
- * change, so the app reports what the browser actually holds. Push that signing out turned
- * off comes back on when the same person (`userUuid`) signs in, while the browser still
- * allows it.
+ * change, so the app reports what the browser actually holds. Push that `userUuid` had on
+ * here, and didn't turn off, comes back on while the browser still allows it.
  */
 export async function syncPushSubscription(userUuid: string): Promise<void> {
   try {
     const state = await getPushState();
-    const paused =
-      state === 'disabled' && Notification.permission === 'granted' && readStored('local', PAUSED_FOR) === userUuid;
-    if (state === 'enabled' || paused) await subscribeThisBrowser();
+    const dropped =
+      state === 'disabled' && Notification.permission === 'granted' && readStored('local', WANTED_BY) === userUuid;
+    if (state !== 'enabled' && !dropped) return;
+    await subscribeThisBrowser();
+    writeStored('local', WANTED_BY, userUuid);
   } catch (err) {
     logger.warn({ err }, 'Could not sync the push subscription');
   }
@@ -135,7 +136,7 @@ export async function disablePushOnSignOut(userUuid: string | undefined): Promis
     if (!('serviceWorker' in navigator && 'PushManager' in window)) return;
     if (!(await currentSubscription())) return;
     await disablePush();
-    if (userUuid) writeStored('local', PAUSED_FOR, userUuid);
+    if (userUuid) writeStored('local', WANTED_BY, userUuid);
   } catch (err) {
     logger.warn({ err }, 'Could not remove the push subscription on sign-out');
   }
