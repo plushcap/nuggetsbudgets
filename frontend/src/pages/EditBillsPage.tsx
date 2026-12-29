@@ -164,8 +164,8 @@ const EditBillsPage: React.FC = () => {
   const { data: eventHistory, isLoading: eventHistoryLoading } = useBudgetEventHistoryQuery(billItem?.uuid as string);
 
   const updateBudgetItemMutation = useUpdateBudgetItemMutation();
-  const saving = updateBudgetItemMutation.isPending;
   const skipDueDates = useSkipBillOccurrencesMutation();
+  const saving = updateBudgetItemMutation.isPending || skipDueDates.isPending;
   const { confirmAsync, dialogProps } = useConfirmation();
   const [retiring, setRetiring] = useState(false);
   const [converting, setConverting] = useState(false);

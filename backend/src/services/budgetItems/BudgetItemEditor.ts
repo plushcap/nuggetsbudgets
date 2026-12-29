@@ -296,7 +296,7 @@ async function followSchedule(before: Selectable<DB['budget_items']>, after: Sel
 /**
  * Before an edit that changes when a bill is due: the payments that came since the bills were last
  * looked at are matched to the due dates of the schedule they were made under, so none of those is
- * dropped or answered as unpaid. Ahead of the item's lock, the order a sync of the bills locks in.
+ * dropped or answered as unpaid. Ahead of the item's lock, as a sync matches before it locks the items.
  */
 async function matchPaymentsFirst(uuid: string, updates: BudgetItemFields): Promise<void> {
   const { recurring_next_payment_date: date, recurring_payment_frequency: frequency } = updates;
@@ -310,7 +310,7 @@ async function matchPaymentsFirst(uuid: string, updates: BudgetItemFields): Prom
   if (!bill) return;
   const same = (date === undefined || (date || null) === bill.recurring_next_payment_date)
     && (frequency === undefined || frequency === bill.recurring_payment_frequency);
-  if (!same) await new BillService().linkNewPayments(await appToday(), bill.id);
+  if (!same) await new BillService().matchPayments(bill.id, await appToday());
 }
 
 /** {@link updateBudgetItem}'s work, under the item's lock. */

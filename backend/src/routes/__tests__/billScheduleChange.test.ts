@@ -114,7 +114,7 @@ describeDb("A bill's schedule changed", () => {
       await addDue(bill, days[3]!, 'paid_manually'), await addDue(bill, days[4]!),
     ];
     await addDue(bill, days[5]!);
-    await pay(paid!, 100, 'auto');
+    await pay(paid!, 100, 'manual');
     await pay(partly!, 40, 'manual');
     await pay(excluded!, 100, 'excluded');
     await edit(bill, { recurring_next_payment_date: addDays(ahead, 9) });
@@ -126,7 +126,7 @@ describeDb("A bill's schedule changed", () => {
     const bill = await addBill(past[0]!);
     const missed = await addDue(bill, past[0]!);
     await addDue(bill, past[1]!, 'skipped');
-    await pay(await addDue(bill, past[2]!), 40, 'auto');
+    await pay(await addDue(bill, past[2]!), 40, 'manual');
     const unlinked = await addDue(bill, past[3]!);
     await pay(unlinked, 100, 'excluded');
 
@@ -167,7 +167,7 @@ describeDb("A bill's schedule changed", () => {
     await t.pool.query(`INSERT INTO bill_occurrence_transactions (bill_occurrence_id, transaction_id, matched_by) VALUES ($1, $2, 'manual')`, [old.id, id]);
     expect(await month(ahead, bill)).toMatchObject([{ due_date: ahead, status: 'partly_paid' }]);
     const offered = await h.call(member, 'get', `/api/bills/${bill.uuid}/due-dates`);
-    expect((offered.body as BillDueDate[])[0]!.due_date).toBe(addMonths(moved, 1));
+    expect((offered.body as BillDueDate[]).slice(0, 2).map((due) => due.due_date)).toEqual([ahead, addMonths(moved, 1)]);
   });
 
   it('matches a payment that is in already to the old due date before the schedule changes', async () => {
@@ -177,6 +177,45 @@ describeDb("A bill's schedule changed", () => {
     const saved = await edit(bill, { recurring_next_payment_date: addDays(today, 20) });
     expect(saved.unpaid_due_dates).toBeUndefined();
     expect(await one('SELECT bill_occurrence_id AS id FROM bill_occurrence_transactions WHERE bill_occurrence_id = $1', [old.id])).toEqual({ id: old.id });
+  });
+
+  it('makes no new due date gone by beside the old one still open, until the old one is skipped', async () => {
+    const service = new BillService();
+    const day = `${today.slice(0, 7)}-28`;
+    const [old, moved] = [addDays(day, -10), addDays(day, -5)];
+    const bill = await addBill(moved);
+    const open = await addDue(bill, old);
+    const due = () => withTenant(t.tenantId, async () => (await service.monthView(day.slice(0, 7), day)).occurrences
+      .filter((occurrence) => occurrence.bill.uuid === bill.uuid).map((occurrence) => [occurrence.due_date, occurrence.status]));
+    expect(await due()).toEqual([[old, 'overdue']]);
+    await t.pool.query(`UPDATE bill_occurrences SET resolution = 'skipped' WHERE id = $1`, [open.id]);
+    expect(await due()).toEqual([[old, 'skipped'], [moved, 'overdue']]);
+  });
+
+  it('matches a payment refiled from another bill before the schedule changes', async () => {
+    const day = addDays(today, -3);
+    const [from, to] = [await addBill(day), await addBill(day)];
+    const [wrong, right] = [await addDue(from, day), await addDue(to, day)];
+    await t.pool.query(`WITH paid AS (INSERT INTO transactions (account_id, budget_item_id, amount, transaction_date, type, description) VALUES ($1, $2, -100, $3, 'expense', 'Paid') RETURNING id)
+      INSERT INTO bill_occurrence_transactions (bill_occurrence_id, transaction_id, matched_by) SELECT $4, id, 'auto' FROM paid`, [account, to.id, day, wrong.id]);
+    expect((await edit(to, { recurring_next_payment_date: addDays(today, 20) })).unpaid_due_dates).toBeUndefined();
+    expect((await edit(from, { recurring_next_payment_date: addDays(today, 20) })).unpaid_due_dates).toMatchObject([{ uuid: wrong.uuid }]);
+    expect((await t.pool.query('SELECT 1 FROM bill_occurrence_transactions WHERE bill_occurrence_id = $1', [right.id])).rowCount).toBe(1);
+  });
+
+  it('edits, looks at the bills and payments at once all succeed, and no payment is matched twice or lost', async () => {
+    const bills = await Promise.all([0, 1, 2].map(() => addBill(today)));
+    const answers: number[] = [];
+    for (let round = 0; round < 12; round++) {
+      await Promise.all(bills.flatMap((bill, index) => [
+        t.pool.query(`INSERT INTO transactions (account_id, budget_item_id, amount, transaction_date, type, description) VALUES ($1, $2, -100, $3, 'expense', 'Paid')`, [account, bill.id, today]),
+        h.call(member, 'put', `/api/budgets/items/${bill.uuid}`, { recurring_next_payment_date: addDays(today, (round + index) % 9) }).then((res) => answers.push(res.status)),
+        h.call(member, 'get', '/api/bills').then((res) => answers.push(res.status)),
+      ]));
+    }
+    expect(answers.filter((status) => status !== 200)).toEqual([]);
+    const { rows } = await t.pool.query('SELECT COUNT(DISTINCT due_date) AS n FROM bill_occurrences WHERE budget_item_id = ANY($1) AND due_date > $2 AND NOT EXISTS (SELECT 1 FROM bill_occurrence_transactions l WHERE l.bill_occurrence_id = bill_occurrences.id) GROUP BY budget_item_id, date_trunc(\'month\', due_date)', [bills.map((bill) => bill.id), today]);
+    expect(rows.every((row) => Number(row.n) === 1)).toBe(true);
   });
 
   it("says a loan's next payment is next month's once this month's was paid on the old day", async () => {

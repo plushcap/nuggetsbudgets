@@ -10,20 +10,26 @@ import { dueDateIn } from './schedule.js';
  * really missed, so it stays until a person decides ({@link unpaidDueDatesOffSchedule}).
  */
 
-/**
- * Whether bill `billId` was paid, in full or in part, on another due date in the month of `due`. A
- * bill is due at most once a month, so on `due` it is then due no more: its day changed since.
- */
-export const paidOnAnotherDay = (billId: RawBuilder<number>, due: RawBuilder<string>): RawBuilder<boolean> => sql<boolean>`EXISTS (
+/** Whether bill `billId` has another due date in the month of `due` for which `condition` (on `p`) holds. */
+const hasAnotherDay = (billId: RawBuilder<number>, due: RawBuilder<string>, condition: RawBuilder<unknown>): RawBuilder<boolean> => sql<boolean>`EXISTS (
   SELECT 1 FROM bill_occurrences p
    WHERE p.budget_item_id = ${billId}
      AND p.due_date <> ${due}
      AND p.due_date >= date_trunc('month', ${due}::timestamp)::date
      AND p.due_date < (date_trunc('month', ${due}::timestamp) + interval '1 month')::date
-     AND (p.resolution = 'paid_manually'
-          OR (p.resolution IS NULL AND EXISTS (
-                SELECT 1 FROM bill_occurrence_transactions l
-                 WHERE l.bill_occurrence_id = p.id AND l.matched_by <> 'excluded'))))`;
+     AND ${condition})`;
+
+/**
+ * Whether bill `billId` was paid, in full or in part, on another due date in the month of `due`. A
+ * bill is due at most once a month, so on `due` it is then due no more: its day changed since.
+ */
+export const paidOnAnotherDay = (billId: RawBuilder<number>, due: RawBuilder<string>): RawBuilder<boolean> =>
+  hasAnotherDay(billId, due, sql`(p.resolution = 'paid_manually' OR (p.resolution IS NULL AND EXISTS (
+    SELECT 1 FROM bill_occurrence_transactions l WHERE l.bill_occurrence_id = p.id AND l.matched_by <> 'excluded')))`);
+
+/** Whether bill `billId` has another due date in the month of `due` that isn't skipped, paid or not. */
+export const dueOnAnotherDay = (billId: RawBuilder<number>, due: RawBuilder<string>): RawBuilder<boolean> =>
+  hasAnotherDay(billId, due, sql`p.resolution IS DISTINCT FROM 'skipped'`);
 
 /** The due dates neither skipped nor marked paid of the bill `billId`, or of every bill, each with its bill's schedule as it is now. */
 function undecided(billId?: number) {
