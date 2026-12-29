@@ -8,7 +8,7 @@ import { defineTools, definedFields } from './helpers.js';
  * Bills' due dates: what each bill (a budget item with `isbill`) is due to pay in a month, and what
  * paid it. The bill itself, its amount and its schedule, is a budget item: update_budget_item.
  */
-export const BILL_TOOLS = defineTools({ untrustedFields: ['note'] }, (tool) => {
+export const BILL_TOOLS = defineTools({ untrustedFields: ['note', 'account'] }, (tool) => {
   tool({
     name: 'list_bill_due_dates',
     title: 'List bill due dates',
