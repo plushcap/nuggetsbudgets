@@ -1,5 +1,5 @@
-import type { UnpaidDueDate } from '@nuggets/shared';
-import { billPaymentMatch } from '@nuggets/shared';
+import { sql } from 'kysely';
+import { billPaymentMatch, type UnpaidDueDate } from '@nuggets/shared';
 import { currentTenant, getDb } from '../../db/withTenant.js';
 import { centsToNumber, numericToCents } from '../../utils/money.js';
 import { dueDateIn } from './schedule.js';
@@ -24,6 +24,9 @@ function undecided(billId?: number) {
   return billId === undefined ? query : query.where('o.budget_item_id', '=', billId);
 }
 
+/** No payment was ever linked to the due date `o`, one unlinked by hand included. */
+const neverLinked = sql<boolean>`NOT EXISTS (SELECT 1 FROM bill_occurrence_transactions l WHERE l.bill_occurrence_id = o.id)`;
+
 /** Whether a due date isn't one of its bill's schedule; a bill with no date or frequency has none. */
 const isOff = (row: { due_date: string; anchor: string | null; frequency: number | null }): boolean =>
   row.anchor === null || dueDateIn(row.anchor, row.frequency ?? 0, row.due_date.slice(0, 7)) !== row.due_date;
@@ -40,7 +43,7 @@ const isOff = (row: { due_date: string; anchor: string | null; frequency: number
 export async function dropDueDatesOffSchedule(today: string, billId?: number): Promise<void> {
   const unlinked = await undecided(billId)
     .where('o.due_date', '>=', today)
-    .where((eb) => eb.not(eb.exists(eb.selectFrom('bill_occurrence_transactions as l').select('l.id').whereRef('l.bill_occurrence_id', '=', 'o.id'))))
+    .where(neverLinked)
     .execute();
   const off = unlinked.filter(isOff).map((row) => row.id);
   if (off.length === 0) return;
@@ -59,7 +62,7 @@ export async function dropDueDatesOffSchedule(today: string, billId?: number): P
   await getDb()
     .deleteFrom('bill_occurrences as o')
     .where('o.id', 'in', locked.map((row) => row.id))
-    .where((eb) => eb.not(eb.exists(eb.selectFrom('bill_occurrence_transactions as l').select('l.id').whereRef('l.bill_occurrence_id', '=', 'o.id'))))
+    .where(neverLinked)
     .execute();
 }
 

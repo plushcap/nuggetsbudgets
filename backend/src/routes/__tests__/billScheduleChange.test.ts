@@ -4,7 +4,7 @@ vi.hoisted(() => {
   process.env.LOG_LEVEL ??= 'silent';
 });
 
-import { answerProblem, budgetItemResponseSchema, type BillMonthView } from '@nuggets/shared';
+import { answerProblem, budgetItemResponseSchema, type BillForecastMonth, type BillMonthView } from '@nuggets/shared';
 import { getDb, withTenant } from '../../db/withTenant.js';
 import { BillService } from '../../services/bills/BillService.js';
 import { createTestTenant, type TestTenant } from '../../test/testTenant.js';
@@ -141,6 +141,34 @@ describeDb("A bill's schedule changed", () => {
       const res = await h.call(member, 'put', `/api/bills/occurrences/${missed.uuid}/resolution`, { resolution });
       expect(res.body, res.text).toMatchObject({ status });
     }
+  });
+
+  it('makes no second due date in a month the bill was paid in on its old day, and forecasts what was paid', async () => {
+    const first = firstOfMonth(today);
+    const bill = await addBill(first);
+    const paid = await addDue(bill, first);
+    await pay(paid, 100, 'manual');
+    await edit(bill, { recurring_next_payment_date: addDays(first, 9) });
+    expect(await month(today, bill)).toMatchObject([{ due_date: first, status: 'paid' }]);
+    const forecast = await h.call(member, 'get', '/api/bills/forecast?months=2');
+    const mine = (forecast.body as BillForecastMonth[]).flatMap((entry) => entry.items.filter((item) => item.bill.uuid === bill.uuid));
+    expect(mine).toMatchObject([{ due_date: first, basis: 'paid', amount: 100 }, { due_date: addDays(addMonths(first, 1), 9), basis: 'expected' }]);
+  });
+
+  it('makes the new due date in a month whose old one was skipped as wrong', async () => {
+    const bill = await addBill(ahead);
+    await addDue(bill, ahead, 'skipped');
+    await edit(bill, { recurring_next_payment_date: addDays(ahead, 9) });
+    expect(await month(ahead, bill)).toMatchObject([{ status: 'skipped' }, { due_date: addDays(ahead, 9), status: 'upcoming' }]);
+  });
+
+  it('offers an old due date gone by for a payment, this month included', async () => {
+    const service = new BillService();
+    const day = `${today.slice(0, 7)}-15`;
+    const bill = await addBill(addDays(day, 10));
+    await addDue(bill, addDays(day, -10));
+    const offered = await withTenant(t.tenantId, () => service.dueDates(bill.uuid, day));
+    expect(offered.slice(0, 2)).toMatchObject([{ due_date: addDays(day, -10), status: 'overdue' }, { due_date: addDays(day, 10) }]);
   });
 
   it('answers no due date gone by that the new schedule still has', async () => {

@@ -8,7 +8,7 @@ import { toast } from 'react-hot-toast';
 import EditBillsPage from '../EditBillsPage';
 
 const updateBudgetItem = vi.fn().mockResolvedValue({});
-const resolveOccurrence = vi.fn().mockResolvedValue({});
+const skipOccurrences = vi.fn().mockResolvedValue({});
 const billItem = {
   id: 3,
   uuid: 'bill-1',
@@ -66,7 +66,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useBillDueDatesQuery: () => ({ data: dueDatesData, isLoading: false }),
     useBudgetEventHistoryQuery: () => ({ data: { data: emptyArr }, isLoading: true }),
     useCreateMerchantMutation: noop,
-    useResolveBillOccurrenceMutation: () => ({ mutateAsync: resolveOccurrence, isPending: false }),
+    useSkipBillOccurrencesMutation: () => ({ mutateAsync: skipOccurrences, isPending: false }),
     useUpdateBudgetItemMutation: () => ({ mutateAsync: updateBudgetItem, isPending: false }),
     useBudgetItemUsageQuery: (uuid: string | null) => ({ data: uuid ? { definition_locked: true, starting_balance_filing: null } : undefined, isLoading: false }),
     useDeleteBudgetItemMutation: noop,
@@ -113,7 +113,7 @@ describe('EditBillsPage (react-hook-form)', () => {
   describe('an unpaid due date the new schedule leaves behind', () => {
     const missed = { uuid: 'due-1', due_date: '2026-12-24', expected: 4798.4 };
     const saveWith = async (unpaid_due_dates: object[]) => {
-      resolveOccurrence.mockReset().mockResolvedValue({});
+      skipOccurrences.mockReset().mockResolvedValue({});
       vi.mocked(toast.error).mockClear();
       updateBudgetItem.mockResolvedValueOnce({ name: 'Electric', unpaid_due_dates });
       renderPage();
@@ -128,14 +128,14 @@ describe('EditBillsPage (react-hook-form)', () => {
       expect(navigate).not.toHaveBeenCalled();
       await userEvent.click(within(dialog).getByRole('button', { name: 'Skip' }));
       await waitFor(() => expect(navigate).toHaveBeenCalledWith('/settings/bills'));
-      expect(resolveOccurrence.mock.calls).toEqual([[{ occurrenceUuid: 'due-1', body: { resolution: 'skipped' } }]]);
+      expect(skipOccurrences.mock.calls).toEqual([[['due-1']]]);
     });
 
     it('stays when kept', async () => {
       const dialog = await saveWith([missed]);
       await userEvent.click(within(dialog).getByRole('button', { name: 'Keep' }));
       await waitFor(() => expect(navigate).toHaveBeenCalledWith('/settings/bills'));
-      expect(resolveOccurrence).not.toHaveBeenCalled();
+      expect(skipOccurrences).not.toHaveBeenCalled();
     });
 
     it('lists several, and skips each', async () => {
@@ -144,12 +144,12 @@ describe('EditBillsPage (react-hook-form)', () => {
       expect(within(dialog).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['•Dec 24, 2026: $4,798.40', '•Nov 24, 2026: $50.00']);
       await userEvent.click(within(dialog).getByRole('button', { name: 'Skip' }));
       await waitFor(() => expect(navigate).toHaveBeenCalled());
-      expect(resolveOccurrence.mock.calls.map(([args]) => args.occurrenceUuid)).toEqual(['due-1', 'due-2']);
+      expect(skipOccurrences).toHaveBeenCalledWith(['due-1', 'due-2']);
     });
 
     it('says so when it could not be skipped; the bill is saved', async () => {
       const dialog = await saveWith([missed]);
-      resolveOccurrence.mockRejectedValueOnce(new Error('offline'));
+      skipOccurrences.mockRejectedValueOnce(new Error('offline'));
       await userEvent.click(within(dialog).getByRole('button', { name: 'Skip' }));
       await waitFor(() => expect(navigate).toHaveBeenCalled());
       expect(toast.error).toHaveBeenCalledTimes(1);

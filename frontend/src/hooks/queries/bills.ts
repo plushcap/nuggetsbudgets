@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ResolveBillOccurrenceInput } from '@nuggets/shared';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { billResolution, type ResolveBillOccurrenceInput } from '@nuggets/shared';
 import {
   getBillDueDates,
   getBillForecast,
@@ -46,13 +46,15 @@ export function useBillDueDatesQuery(billUuid: string | null) {
 }
 
 /** Every change to a payment moves a month's status, its totals and the forecast. */
+function invalidateBills(qc: QueryClient): void {
+  void qc.invalidateQueries({ queryKey: billKeys.all });
+  // A loan's next payment is its bill's.
+  void qc.invalidateQueries({ queryKey: loanKeys.all });
+}
+
 function useBillMutation<T>(mutationFn: (args: T) => Promise<unknown>) {
   const qc = useQueryClient();
-  return useMutation({ mutationFn, onSuccess: () => {
-    void qc.invalidateQueries({ queryKey: billKeys.all });
-    // A loan's next payment is its bill's.
-    void qc.invalidateQueries({ queryKey: loanKeys.all });
-  } });
+  return useMutation({ mutationFn, onSuccess: () => invalidateBills(qc) });
 }
 
 export function useLinkBillPaymentMutation() {
@@ -68,6 +70,17 @@ export function useUnlinkBillPaymentMutation() {
 export function useResolveBillOccurrenceMutation() {
   return useBillMutation(({ occurrenceUuid, body }: { occurrenceUuid: string; body: ResolveBillOccurrenceInput }) =>
     resolveBillOccurrence(occurrenceUuid, body));
+}
+
+/** Skip several due dates, one after another; what was skipped before a failure stays skipped, so the bills are read again either way. */
+export function useSkipBillOccurrencesMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (occurrenceUuids: readonly string[]) => {
+      for (const uuid of occurrenceUuids) await resolveBillOccurrence(uuid, { resolution: billResolution.enum.skipped });
+    },
+    onSettled: () => invalidateBills(qc),
+  });
 }
 
 export function usePlaceBillPaymentMutation() {

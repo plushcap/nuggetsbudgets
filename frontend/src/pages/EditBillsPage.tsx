@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { withUnreadableAmounts } from '../components/forms/optionalAmount';
-import { budgetItemCreateSchema, billResolution, billStatuses, budgetPriority, type UnpaidDueDate } from '@nuggets/shared';
+import { budgetItemCreateSchema, billStatuses, budgetPriority, type UnpaidDueDate } from '@nuggets/shared';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { currentPeriodFigures, type BudgetItem } from '../services/api';
@@ -13,7 +13,7 @@ import {
   useBudgetItemTransactionsPage,
   useBudgetEventHistoryQuery,
   useUpdateBudgetItemMutation,
-  useResolveBillOccurrenceMutation,
+  useSkipBillOccurrencesMutation,
   useBillMonthQuery,
   useBillDueDatesQuery,
 } from '../hooks/queries';
@@ -104,16 +104,21 @@ export function billScheduleWords(bill: Pick<BudgetItem, 'recurring_payment_freq
 
 /** What the page asks when a saved schedule leaves unpaid due dates behind, gone by and no longer on it. */
 const skipQuestion = (name: string, unpaid: readonly UnpaidDueDate[]): UseConfirmationOptions => {
-  const [only, ...others] = unpaid.map((due) => `due ${DateUtils.formatForDisplay(due.due_date)} for ${ledgerMoney(due.expected)}`);
-  const one = others.length === 0;
+  const buttons = { confirmText: 'Skip', cancelText: 'Keep', variant: 'warning' } as const;
+  const day = (due: UnpaidDueDate) => DateUtils.formatForDisplay(due.due_date);
+  const [first] = unpaid;
+  if (first && unpaid.length === 1) {
+    return {
+      ...buttons,
+      title: 'Skip the old due date?',
+      message: `${name} still has an unpaid bill due ${day(first)} for ${ledgerMoney(first.expected)}, from before you changed when it’s due. Skip it if it was never really due, or keep it to pay. You can undo a skip on the Bills page.`,
+    };
+  }
   return {
-    title: one ? 'Skip the old due date?' : 'Skip the old due dates?',
-    message: `${name} still has ${one ? `an unpaid bill ${only}` : `${unpaid.length} unpaid bills`}, from before you changed when it’s due. `
-      + `Skip ${one ? 'it if it was' : 'them if they were'} never really due, or keep ${one ? 'it' : 'them'} to pay. You can undo a skip on the Bills page.`,
-    ...(one ? {} : { details: unpaid.map((due) => `${DateUtils.formatForDisplay(due.due_date)}: ${ledgerMoney(due.expected)}`) }),
-    confirmText: 'Skip',
-    cancelText: 'Keep',
-    variant: 'warning',
+    ...buttons,
+    title: 'Skip the old due dates?',
+    message: `${name} still has ${unpaid.length} unpaid bills from before you changed when it’s due. Skip them if they were never really due, or keep them to pay. You can undo a skip on the Bills page.`,
+    details: unpaid.map((due) => `${day(due)}: ${ledgerMoney(due.expected)}`),
   };
 };
 
@@ -160,7 +165,7 @@ const EditBillsPage: React.FC = () => {
 
   const updateBudgetItemMutation = useUpdateBudgetItemMutation();
   const saving = updateBudgetItemMutation.isPending;
-  const resolveDueDate = useResolveBillOccurrenceMutation();
+  const skipDueDates = useSkipBillOccurrencesMutation();
   const { confirmAsync, dialogProps } = useConfirmation();
   const [retiring, setRetiring] = useState(false);
   const [converting, setConverting] = useState(false);
@@ -270,9 +275,7 @@ const EditBillsPage: React.FC = () => {
   const offerSkip = async (name: string, unpaid: readonly UnpaidDueDate[]) => {
     if (!(await confirmAsync(skipQuestion(name, unpaid)))) return;
     try {
-      for (const { uuid: occurrenceUuid } of unpaid) {
-        await resolveDueDate.mutateAsync({ occurrenceUuid, body: { resolution: billResolution.enum.skipped } });
-      }
+      await skipDueDates.mutateAsync(unpaid.map((due) => due.uuid));
       toast.success(unpaid.length === 1 ? 'Old due date skipped' : 'Old due dates skipped');
     } catch (err) {
       logger.error({ err, uuid }, 'Failed to skip an old due date');

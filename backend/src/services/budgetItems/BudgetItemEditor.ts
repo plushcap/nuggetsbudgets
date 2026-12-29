@@ -126,8 +126,12 @@ export type SavedBudgetItem = Selectable<DB['budget_items']> & {
   unpaid_due_dates?: UnpaidDueDate[];
 };
 
-/** The answer for a saved item: its row with `definition_locked`, and the correction a starting-balance change made. */
-async function savedBudgetItem(item: Selectable<DB['budget_items']>, change: StartingBalanceChange | null): Promise<SavedBudgetItem> {
+/** The answer for a saved item: its row with `definition_locked`, the correction a starting-balance change made, and the unpaid due dates a new schedule left. */
+async function savedBudgetItem(
+  item: Selectable<DB['budget_items']>,
+  change: StartingBalanceChange | null,
+  unpaidDueDates: UnpaidDueDate[] = [],
+): Promise<SavedBudgetItem> {
   const correction = change?.correction;
   return {
     ...item,
@@ -143,6 +147,7 @@ async function savedBudgetItem(item: Selectable<DB['budget_items']>, change: Sta
         },
       }
       : {}),
+    ...(unpaidDueDates.length > 0 ? { unpaid_due_dates: unpaidDueDates } : {}),
   };
 }
 
@@ -277,10 +282,7 @@ export function updateBudgetItem(uuid: string, updates: BudgetItemFields, userId
   );
 }
 
-/**
- * After an edit that changed when a bill is due: its open due dates ahead follow the new schedule,
- * and the unpaid ones gone by that it doesn't have are returned, for a person to decide.
- */
+/** After an edit that changed when a bill is due: its due dates ahead follow, and the unpaid ones gone by are returned (bills/offSchedule.ts). */
 async function followSchedule(before: Selectable<DB['budget_items']>, after: Selectable<DB['budget_items']>): Promise<UnpaidDueDate[]> {
   const same = before.recurring_next_payment_date === after.recurring_next_payment_date
     && before.recurring_payment_frequency === after.recurring_payment_frequency;
@@ -398,6 +400,5 @@ async function updateLockedBudgetItem(uuid: string, updates: BudgetItemFields, u
     }
   }
 
-  const saved = await savedBudgetItem(updatedItem, startingChange);
-  return unpaidDueDates.length > 0 ? { ...saved, unpaid_due_dates: unpaidDueDates } : saved;
+  return savedBudgetItem(updatedItem, startingChange, unpaidDueDates);
 }
