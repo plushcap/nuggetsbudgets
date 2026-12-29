@@ -48,6 +48,7 @@ const TAG = U(12);
 const TAG2 = U(13);
 const GOAL = U(14);
 const LOAN = U(71);
+const DUE_DATE = U(72);
 const THREAD = U(15);
 const CATEGORY = U(16);
 const PARENT_CATEGORY = U(22);
@@ -589,6 +590,25 @@ const CASES: Record<string, ToolCase[]> = {
     },
   ],
   get_goal_balance_history: [{ args: { uuid: GOAL }, calls: [get(`/api/goals/${GOAL}/balance-history`)] }],
+
+  // -------------------------------------------------------------------- bills
+  list_bill_due_dates: [
+    { args: {}, calls: [get('/api/bills')] },
+    { args: { month: '2026-12' }, calls: [get('/api/bills', { month: '2026-12' })], rejects: [{ month: '2026-13' }, { month: DATE }] },
+  ],
+  resolve_bill_due_date: [
+    {
+      args: { uuid: DUE_DATE, resolution: 'skipped', note: 'Wrong date' },
+      calls: [send('PUT', `/api/bills/occurrences/${DUE_DATE}/resolution`, { resolution: 'skipped', note: 'Wrong date' })],
+      rejects: [{ resolution: 'paid' }, { resolution: undefined }],
+    },
+    {
+      args: { uuid: DUE_DATE, resolution: 'paid_manually', paidDate: DATE, paidAmount: 88.5 },
+      calls: [send('PUT', `/api/bills/occurrences/${DUE_DATE}/resolution`, { resolution: 'paid_manually', paid_date: DATE, paid_amount: 88.5 })],
+      rejects: [{ paidDate: '07/01/2026' }],
+    },
+    { args: { uuid: DUE_DATE, resolution: null }, calls: [send('PUT', `/api/bills/occurrences/${DUE_DATE}/resolution`, { resolution: null })] },
+  ],
 
   // -------------------------------------------------------------------- loans
   list_loans: [{ args: {}, calls: [get('/api/loans')] }],

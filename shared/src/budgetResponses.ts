@@ -9,6 +9,7 @@ import {
   responseAmount,
   storedValue,
 } from './responses.js';
+import { unpaidDueDateSchema } from './bills.js';
 import { accountGroup, accountType } from './primitives.js';
 import {
   BUDGET_EVENT_TRANSACTION_TYPES,
@@ -95,6 +96,11 @@ export const budgetItemResponseSchema = z.object({
       filed_in_period_uuid: z.uuid(),
     })
     .optional(),
+  /**
+   * On an update that changed a bill's first due date or frequency: its unpaid due dates before
+   * today that the new schedule doesn't have. They stay until a person skips them.
+   */
+  unpaid_due_dates: z.array(unpaidDueDateSchema).optional(),
 });
 export type BudgetItemResponse = z.infer<typeof budgetItemResponseSchema>;
 

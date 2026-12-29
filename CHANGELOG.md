@@ -112,6 +112,9 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Added
 
+- **Agents can see and settle bills' due dates.** Two new MCP tools: `list_bill_due_dates` (level 1)
+  gives a month's due dates and what paid them, and `resolve_bill_due_date` (level 2) skips one,
+  marks it paid by hand, or undoes either.
 - **Store orders: what was bought behind a transaction** (Ledger → Orders). For any online store,
   Nuggets keeps each order with its products, prices, and the charges and refunds the store made
   for it, and links each charge to the bank's transaction: when a store's merchant charged that
@@ -675,6 +678,11 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Fixed
 
+- Changing a bill's first due date or how often it is due no longer leaves its old due dates
+  behind, where the Bills page showed the bill twice and the old date turned overdue. An unpaid
+  due date still ahead that isn't on the new schedule goes, those left by an earlier change
+  included. One already past stays, since it may be a payment you missed: when you save, the
+  bill's page asks whether to skip it. The API answers them as `unpaid_due_dates`.
 - A link to a section of another page (Help's tax types, say) opens at that section. It opened at
   the top of the page.
 - A document attached to several things at once (a transaction and a merchant, budget item or
