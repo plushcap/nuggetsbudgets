@@ -675,6 +675,13 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 
 ### Fixed
 
+- **Phone and browser notifications stay on after signing out and in again.** Signing out turned
+  them off for the device, and signing in left them off without saying so. They come back when
+  the same person signs in there again; someone else on the device still gets none.
+- **Notifications work in Chrome Beta, Dev and Canary.** Nuggets refused their push address, and
+  the profile then showed notifications as on for a device it had no record of. A device it
+  couldn't save now shows as off.
+
 - A link to a section of another page (Help's tax types, say) opens at that section. It opened at
   the top of the page.
 - A document attached to several things at once (a transaction and a merchant, budget item or

@@ -7,7 +7,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('../../services/api', () => api);
 
-import { disablePushOnSignOut, enablePush, getPushState } from '../pushNotifications';
+import { disablePush, disablePushOnSignOut, enablePush, getPushState, syncPushSubscription } from '../pushNotifications';
 
 // Server key as base64url, and the bytes the browser holds for it.
 const SERVER_KEY = 'BAECAwQ';
@@ -48,6 +48,8 @@ function installBrowser({
 describe('pushNotifications', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    api.savePushSubscription.mockResolvedValue({ uuid: 'sub' });
     api.getPushPublicKey.mockResolvedValue({ publicKey: SERVER_KEY });
   });
 
@@ -106,15 +108,79 @@ describe('pushNotifications', () => {
 
   it('signs out without waiting on a service worker that never registered', async () => {
     installBrowser({ registration: false });
-    await expect(disablePushOnSignOut()).resolves.toBeUndefined();
+    await expect(disablePushOnSignOut('u-alice')).resolves.toBeUndefined();
     expect(api.removePushSubscription).not.toHaveBeenCalled();
   });
 
   it('forgets this device on sign-out', async () => {
     const existing = fakeSubscription(SERVER_KEY_BYTES);
     installBrowser({ permission: 'granted', existing });
-    await disablePushOnSignOut();
+    await disablePushOnSignOut('u-alice');
     expect(api.removePushSubscription).toHaveBeenCalledWith(existing.endpoint);
     expect(existing.unsubscribe).toHaveBeenCalled();
+  });
+
+  it('reads as off after the server refused the new subscription', async () => {
+    const made = fakeSubscription(SERVER_KEY_BYTES);
+    const { pushManager } = installBrowser();
+    pushManager.subscribe.mockResolvedValue(made);
+    api.savePushSubscription.mockRejectedValue(new Error('refused'));
+    await expect(enablePush()).rejects.toThrow('refused');
+    expect(made.unsubscribe).toHaveBeenCalled();
+  });
+
+  it('keeps an existing subscription when re-saving it fails', async () => {
+    const existing = fakeSubscription(SERVER_KEY_BYTES);
+    installBrowser({ permission: 'granted', existing });
+    api.savePushSubscription.mockRejectedValue(new Error('offline'));
+    await syncPushSubscription('u-alice');
+    expect(existing.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('subscribes again at sign-in when the server key has changed', async () => {
+    const stale = fakeSubscription(new Uint8Array([4, 9, 9, 9, 9]));
+    const { pushManager } = installBrowser({ permission: 'granted', existing: stale });
+    await syncPushSubscription('u-alice');
+    expect(stale.unsubscribe).toHaveBeenCalled();
+    expect(pushManager.subscribe).toHaveBeenCalled();
+    expect(api.savePushSubscription).toHaveBeenCalled();
+  });
+
+  describe('signing in again after signing out', () => {
+    const signOut = async () => {
+      installBrowser({ permission: 'granted', existing: fakeSubscription(SERVER_KEY_BYTES) });
+      await disablePushOnSignOut('u-alice');
+    };
+
+    it('turns push back on for the same person', async () => {
+      await signOut();
+      const { pushManager } = installBrowser({ permission: 'granted' });
+      await syncPushSubscription('u-alice');
+      expect(pushManager.subscribe).toHaveBeenCalledTimes(1);
+      expect(api.savePushSubscription).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves it off for someone else', async () => {
+      await signOut();
+      const { pushManager } = installBrowser({ permission: 'granted' });
+      await syncPushSubscription('u-bob');
+      expect(pushManager.subscribe).not.toHaveBeenCalled();
+    });
+
+    it('leaves it off once the browser no longer allows it', async () => {
+      await signOut();
+      const { pushManager } = installBrowser({ permission: 'default' });
+      await syncPushSubscription('u-alice');
+      expect(pushManager.subscribe).not.toHaveBeenCalled();
+    });
+
+    it('leaves it off for a person who had turned it off', async () => {
+      installBrowser({ permission: 'granted', existing: fakeSubscription(SERVER_KEY_BYTES) });
+      await disablePush();
+      const { pushManager } = installBrowser({ permission: 'granted' });
+      await disablePushOnSignOut('u-alice');
+      await syncPushSubscription('u-alice');
+      expect(pushManager.subscribe).not.toHaveBeenCalled();
+    });
   });
 });

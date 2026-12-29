@@ -45,6 +45,8 @@ const endpoint = (n: string) => `https://fcm.googleapis.com/fcm/send/test-${Date
 describe('isAllowedPushEndpoint', () => {
   it.each([
     ['https://fcm.googleapis.com/fcm/send/abc', true],
+    ['https://jmt17.google.com/fcm/send/abc', true],
+    ['https://google.com/fcm/send/abc', false],
     ['https://updates.push.services.mozilla.com/wpush/v2/abc', true],
     ['https://web.push.apple.com/QAbc', true],
     ['https://wns2-by3p.notify.windows.com/w/?token=abc', true],

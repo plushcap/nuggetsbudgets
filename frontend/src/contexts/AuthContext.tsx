@@ -125,10 +125,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [refetchMe]);
 
   // Keep the server's record of this browser's push subscription current.
-  const userId = user?.id;
+  const userUuid = user?.uuid;
   useEffect(() => {
-    if (userId != null) void syncPushSubscription();
-  }, [userId]);
+    if (userUuid) void syncPushSubscription(userUuid);
+  }, [userUuid]);
 
   /**
    * Membership picture (budgets/orgs/roles). Only fetched once authenticated, so
@@ -252,7 +252,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // into an expired session that returns the next person to this page.
         signedOutRef.current = true;
         // Needs the session, so before it's revoked.
-        await disablePushOnSignOut();
+        await disablePushOnSignOut(userUuid);
         await logoutRequest();
       }
 
@@ -268,7 +268,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         toast.success('Logged out successfully');
       }
     },
-    [setUser, queryClient, tellOtherTabs],
+    [setUser, queryClient, tellOtherTabs, userUuid],
   );
 
   const forgetSession = useCallback(() => {

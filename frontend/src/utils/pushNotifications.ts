@@ -1,5 +1,12 @@
 import { getPushPublicKey, removePushSubscription, savePushSubscription } from '../services/api';
 import { logger } from './logger';
+import { readStored, writeStored } from './storage';
+
+/**
+ * Whose push signing out of this browser turned off (a user's uuid), so signing in again
+ * turns it back on for them, and for nobody else.
+ */
+const PAUSED_FOR = 'push-paused-for';
 
 /**
  * What this browser can do about Nuggets push notifications:
@@ -61,6 +68,12 @@ export async function enablePush(): Promise<PushState> {
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') return permission === 'denied' ? 'denied' : 'disabled';
 
+  await subscribeThisBrowser();
+  return 'enabled';
+}
+
+/** Subscribe this browser with the server's key, unless it is already, and save that on the server. */
+async function subscribeThisBrowser(): Promise<void> {
   const registration = await navigator.serviceWorker.getRegistration();
   if (!registration) throw new Error('The Nuggets service worker is not registered');
   const { publicKey } = await getPushPublicKey();
@@ -72,14 +85,23 @@ export async function enablePush(): Promise<PushState> {
     await subscription.unsubscribe();
     subscription = null;
   }
+  const existing = subscription;
   subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
 
-  await savePushSubscription(subscription.toJSON());
-  return 'enabled';
+  try {
+    await savePushSubscription(subscription.toJSON());
+  } catch (err) {
+    // The server doesn't have it, so nothing would come: left in place, the browser would
+    // report push as on.
+    if (!existing) await subscription.unsubscribe();
+    throw err;
+  }
+  writeStored('local', PAUSED_FOR, null);
 }
 
 /** Unsubscribe this browser and forget it on the server. */
 export async function disablePush(): Promise<void> {
+  writeStored('local', PAUSED_FOR, null);
   const subscription = await currentSubscription();
   if (!subscription) return;
   await removePushSubscription(subscription.endpoint);
@@ -87,24 +109,33 @@ export async function disablePush(): Promise<void> {
 }
 
 /**
- * Re-register this browser's existing subscription with the server. Push
- * services rotate endpoints and the server prunes ones that stop working, so
- * the app reports what the browser actually holds each time someone signs in.
+ * Bring the server's record of this browser up to date when someone signs in. Push
+ * services rotate endpoints, the server prunes ones that stop working and its key can
+ * change, so the app reports what the browser actually holds. Push that signing out turned
+ * off comes back on when the same person (`userUuid`) signs in, while the browser still
+ * allows it.
  */
-export async function syncPushSubscription(): Promise<void> {
+export async function syncPushSubscription(userUuid: string): Promise<void> {
   try {
-    if ((await getPushState()) !== 'enabled') return;
-    const subscription = await currentSubscription();
-    if (subscription) await savePushSubscription(subscription.toJSON());
+    const state = await getPushState();
+    const paused =
+      state === 'disabled' && Notification.permission === 'granted' && readStored('local', PAUSED_FOR) === userUuid;
+    if (state === 'enabled' || paused) await subscribeThisBrowser();
   } catch (err) {
     logger.warn({ err }, 'Could not sync the push subscription');
   }
 }
 
-/** Best-effort {@link disablePush} for sign-out, so the next person on this device doesn't get these alerts. */
-export async function disablePushOnSignOut(): Promise<void> {
+/**
+ * Best-effort {@link disablePush} for sign-out, so the next person on this device doesn't get
+ * these alerts. Remembers that `userUuid` had push on, for {@link syncPushSubscription}.
+ */
+export async function disablePushOnSignOut(userUuid: string | undefined): Promise<void> {
   try {
-    if ('serviceWorker' in navigator && 'PushManager' in window) await disablePush();
+    if (!('serviceWorker' in navigator && 'PushManager' in window)) return;
+    if (!(await currentSubscription())) return;
+    await disablePush();
+    if (userUuid) writeStored('local', PAUSED_FOR, userUuid);
   } catch (err) {
     logger.warn({ err }, 'Could not remove the push subscription on sign-out');
   }
