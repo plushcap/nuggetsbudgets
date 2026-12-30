@@ -1,10 +1,11 @@
 import { sql } from 'kysely';
-import { transactionReviewStatus, type CloseOutStatement } from '@nuggets/shared';
+import type { CloseOutStatement } from '@nuggets/shared';
 import { getDb } from '../../db/withTenant.js';
 import { appToday } from '../../utils/appDate.js';
 import { createLogger } from '../../utils/logger.js';
 import { refuseIfBusy } from '../../utils/apiError.js';
 import { BudgetPeriodError, budgetPeriodNotFound } from './BudgetPeriodError.js';
+import { isTask } from '../transactions/tasks.js';
 import { arrivedInClosedPeriod } from './closedPeriods.js';
 import {
   changesSinceClose, closeOutFigures, deleteStatement, saveStatements, savedStatement,
@@ -74,6 +75,8 @@ export interface CloseOutStatus {
   steps: CloseOutCheck[];
   /** Whether every check is finished. */
   steps_complete: boolean;
+  /** How many transactions still need review before it can close (the first check's count); 0 once it is closed. */
+  to_review: number;
   /** A closed period's statement as it stood at the close; null while open, or for one closed before statements were kept. */
   statement: CloseOutStatement | null;
   /** For a closed period with a saved statement: what has changed since, a line each, and the checks as they stand. */
@@ -190,6 +193,7 @@ async function statusOf(period: PeriodRow, figures?: CloseOutFigures): Promise<C
     closed,
     steps,
     steps_complete: stepsComplete,
+    to_review: closed ? 0 : figures.toReview,
     statement: saved,
     since_close: saved ? { lines: await changesSinceClose(period.name, saved, figures.statement), steps: figures.steps } : null,
     ended,
@@ -338,7 +342,7 @@ export async function reopenPeriod(uuid: string, userId: number): Promise<CloseO
 }
 
 /**
- * How many transactions need review that came into a closed month after it was closed
+ * How many tasks (isTask) came into a closed month after it was closed
  * ({@link arrivedInClosedPeriod}): what a bank sync brought in for one, or changed in one. The
  * Home page warns about them; the list filter `closed_period` (list.ts) picks the same rows.
  */
@@ -346,7 +350,7 @@ export async function closedPeriodReviewCount(): Promise<number> {
   const { rows } = await sql<{ count: string }>`
     SELECT COUNT(*) AS count
       FROM transactions t
-     WHERE t.review_status = ${sql.lit(transactionReviewStatus.enum['needs review'])}
+     WHERE ${isTask('t')}
        AND ${arrivedInClosedPeriod('t')}
   `.execute(getDb());
   return Number(rows[0]?.count ?? 0);

@@ -136,6 +136,21 @@ describe('the closed-month filter', () => {
   });
 });
 
+describe("a close-out's transactions to review", () => {
+  const uuid = '019a3b2c-1d2e-7f00-8a00-000000000001';
+
+  it("asks for the tasks a period's close counts, and reads the period from the address only as a uuid", () => {
+    expect(buildTransactionFilterParams({ tasks: true, closeOutPeriod: uuid })).toEqual({ tasks: 'true', close_out_period: uuid });
+    expect(buildTransactionFilterParams({ tasks: false })).toEqual({});
+    expect(parseUrlFilters(new URLSearchParams(`closeOutPeriod=${uuid}`))).toEqual({ closeOutPeriod: uuid });
+    expect(parseUrlFilters(new URLSearchParams('closeOutPeriod=2031-10'))).toEqual({});
+  });
+
+  it('never reads the tasks filter from the address: it is the Tasks page itself', () => {
+    expect(parseUrlFilters(new URLSearchParams('tasks=true'))).toEqual({});
+  });
+});
+
 describe('the tax type filter', () => {
   it('sends a type, or what is asked about, and reads only those from the address', () => {
     expect(buildTransactionFilterParams({ taxType: 'dividend' })).toEqual({ tax_type: 'dividend' });

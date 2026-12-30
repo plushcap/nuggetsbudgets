@@ -155,6 +155,8 @@ export const transactionSplitChildResponseSchema = z.object({
   budget_item_name: z.string().nullable().optional(),
   budget_item_uuid: z.uuid().nullable().optional(),
   status: storedValue(transactionStatus.options).optional(),
+  /** The split's own review status: a split can wait for a review while its parent doesn't. */
+  review_status: storedValue(transactionReviewStatus.options).optional(),
   transaction_date: dayText.optional(),
   type: storedValue(transactionType.options).optional(),
   /** The split's own tags: GET /api/transactions/:uuid and the split answer send them. */
@@ -176,6 +178,7 @@ export const transactionSplitChildDetailResponseSchema = transactionSplitChildRe
   budget_item_name: true,
   budget_item_uuid: true,
   status: true,
+  review_status: true,
   transaction_date: true,
   type: true,
   tags: true,
@@ -286,6 +289,11 @@ export const transactionResponseSchema = z.object({
   /** A tag's transactions (GET /api/tags/:uuid/transactions). */
   merchant_uuid: z.uuid().nullable().optional(),
   parent_transaction_uuid: z.uuid().nullable().optional(),
+  /** GET /api/transactions and its /paginated page: the transaction a split is a part of, to name it by; null for one that is no split. */
+  split_of: z
+    .object({ uuid: z.uuid(), amount: responseAmount, merchant_name: z.string().nullable(), description: z.string().nullable() })
+    .nullable()
+    .optional(),
   /**
    * One transaction (GET /api/transactions/:uuid): the other side of the pair it is one side of
    * (a transfer, a payment or a savings move), else null: that side's uuid, its account, and
@@ -444,15 +452,31 @@ export const transactionListQuerySchema = z.looseObject({
 });
 export type TransactionListQuery = z.infer<typeof transactionListQuerySchema>;
 
+/** The filters only the paged list takes, the Tasks page's. */
+const transactionPageFilters = {
+  exclude_unassigned: querySentOnce('exclude_unassigned'),
+  assigned_to_or_unassigned: queryIdFilter('assigned_to_or_unassigned'),
+  /**
+   * `true`: the tasks. A transaction that needs review, whole or a part of a split whose parent
+   * doesn't need review itself; while the parent does, it stands for its parts. Without it the
+   * list is of whole transactions, whatever `review_status` says.
+   */
+  tasks: querySentOnce('tasks'),
+  /**
+   * A budget period's uuid: the transactions that need review and keep it from closing, the ones
+   * its close-out check counts, with the ones of its days that are filed under no period.
+   */
+  close_out_period: querySentOnce('close_out_period'),
+};
+
 /**
  * GET /api/transactions/paginated's query string: the filters, the Tasks page's
- * exclude_unassigned=true and assigned_to_or_unassigned, and the page (20 rows by default,
- * at most 200: the MCP tools ask for up to 200).
+ * ({@link transactionPageFilters}), and the page (20 rows by default, at most 200: the MCP
+ * tools ask for up to 200).
  */
 export const transactionPageQuerySchema = z.looseObject({
   ...transactionFilters,
-  exclude_unassigned: querySentOnce('exclude_unassigned'),
-  assigned_to_or_unassigned: queryIdFilter('assigned_to_or_unassigned'),
+  ...transactionPageFilters,
   ...queryPage({ defaultLimit: 20, maxLimit: 200 }),
 });
 export type TransactionPageQuery = z.infer<typeof transactionPageQuerySchema>;
@@ -463,8 +487,7 @@ export type TransactionPageQuery = z.infer<typeof transactionPageQuerySchema>;
  */
 export const transactionNeighboursQuerySchema = z.looseObject({
   ...transactionFilters,
-  exclude_unassigned: querySentOnce('exclude_unassigned'),
-  assigned_to_or_unassigned: queryIdFilter('assigned_to_or_unassigned'),
+  ...transactionPageFilters,
 });
 export type TransactionNeighboursQuery = z.infer<typeof transactionNeighboursQuerySchema>;
 

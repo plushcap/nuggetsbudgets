@@ -9,6 +9,7 @@ import {
   responseAmount,
   storedValue,
 } from './responses.js';
+import { plural } from './text.js';
 import { unpaidDueDateSchema } from './bills.js';
 import { accountGroup, accountType } from './primitives.js';
 import {
@@ -771,6 +772,9 @@ export const closeOutStatementSchema = z.object({
 });
 export type CloseOutStatement = z.infer<typeof closeOutStatementSchema>;
 
+/** The words "Review statement" says its transactions to review in, which the page makes a link to them. */
+export const transactionsToReview = (count: number): string => plural(count, 'transaction to review', 'transactions to review');
+
 /**
  * `GET /api/budget-periods/:uuid/close-out`, and what closing or reopening the period answers:
  * the checks, whether the period is closed (by whom, since when), and why it can't be closed yet.
@@ -792,6 +796,12 @@ export const closeOutStatusResponseSchema = z.object({
   /** The checks: for a closed period with a saved statement, as they stood at the close; otherwise as they stand. */
   steps: z.array(closeOutStepResponseSchema),
   steps_complete: z.boolean(),
+  /**
+   * How many transactions still need review before it can close, as "Review statement" counts
+   * them ({@link transactionsToReview}); GET /api/transactions/paginated lists them
+   * (`close_out_period`). 0 once it is closed.
+   */
+  to_review: z.number().int(),
   /**
    * A closed period's statement as it stood at the close, which the page shows for it; null
    * while it is open, and for a period closed before statements were kept (its figures are today's).

@@ -2,10 +2,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi, type ApiRequest } from '../../test/apiServer';
-import { accountsResponse, account, generalSetting, transaction, transactionsPage, user as userFixture } from '../../test/fixtures';
+import { accountsResponse, account, budgetPeriod, generalSetting, transaction, transactionsPage, user as userFixture } from '../../test/fixtures';
 import TasksPage from '../TasksPage';
 
 /**
@@ -72,7 +72,7 @@ describe('TasksPage', () => {
   it("opens on the person's own tasks and the unassigned ones, all needing review", async () => {
     renderAt('/tasks');
     expect((await screen.findAllByText('Corner Store')).length).toBeGreaterThan(0);
-    expect(lastListQuery()).toEqual({ page: '1', limit: '50', review_status: 'needs review', assigned_to_or_unassigned: '7' });
+    expect(lastListQuery()).toEqual({ page: '1', limit: '50', tasks: 'true', assigned_to_or_unassigned: '7' });
     expect(view('Mine and unassigned')).toHaveAttribute('aria-pressed', 'true');
     // The start is the address without a view.
     expect(urlParams()).toEqual({});
@@ -83,7 +83,7 @@ describe('TasksPage', () => {
   it('does not filter by uncategorized, which its bar has no control for', async () => {
     renderAt('/tasks?uncategorized=true');
     expect((await screen.findAllByText('Corner Store')).length).toBeGreaterThan(0);
-    expect(lastListQuery()).toEqual({ page: '1', limit: '50', review_status: 'needs review', assigned_to_or_unassigned: '7' });
+    expect(lastListQuery()).toEqual({ page: '1', limit: '50', tasks: 'true', assigned_to_or_unassigned: '7' });
     await waitFor(() => expect(urlParams()).toEqual({}));
   });
 
@@ -91,21 +91,62 @@ describe('TasksPage', () => {
   it('lists only the tasks of a closed month when the address asks, says so, and goes back to all of them', async () => {
     renderAt('/tasks?assignee=all&closedPeriod=true');
     expect((await screen.findAllByText('Corner Store')).length).toBeGreaterThan(0);
-    expect(lastListQuery()).toEqual({ page: '1', limit: '50', review_status: 'needs review', closed_period: 'true' });
+    expect(lastListQuery()).toEqual({ page: '1', limit: '50', tasks: 'true', closed_period: 'true' });
     expect(screen.getByText('Tasks in a closed month')).toBeInTheDocument();
     expect(screen.getByText(/A closed period takes no transaction/)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Show all tasks' }));
-    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', review_status: 'needs review' }));
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', tasks: 'true' }));
     expect(screen.queryByText('Tasks in a closed month')).toBeNull();
     expect(urlParams()).toEqual({ assignee: 'all' });
+  });
+
+  // Close-out's "3 transactions to review" links here: what keeps the month open, everyone's.
+  it("lists what keeps a month from closing when its close-out links here, says so, and goes back to all of them", async () => {
+    const uuid = '019a3b2c-1d2e-7f00-8a00-000000000001';
+    renderAt(`/tasks?assignee=all&closeOutPeriod=${uuid}&period=2031-10`);
+    expect((await screen.findAllByText('Corner Store')).length).toBeGreaterThan(0);
+    expect(lastListQuery()).toEqual({ page: '1', limit: '50', tasks: 'true', close_out_period: uuid });
+    expect(screen.getByText('Tasks to review before this month can close')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Show all tasks' }));
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', tasks: 'true' }));
+    expect(screen.queryByText(/before this month can close/)).toBeNull();
+    expect(urlParams()).not.toHaveProperty('closeOutPeriod');
+  });
+
+  // The header's stepper sets the address's period: the close-out's month gives way to it.
+  it("follows the header or the period filter to another month, rather than keep the close-out's beside it", async () => {
+    const october = budgetPeriod(2031, 10, { name: 'October 2031' });
+    const november = budgetPeriod(2031, 11, { name: 'November 2031' });
+    const link = `/tasks?assignee=all&closeOutPeriod=${october.uuid}&period=2031-10`;
+    const title = 'Tasks to review before October 2031 can close';
+    const filed = { page: '1', limit: '50', tasks: 'true', budget_period_id: String(november.id) };
+    api = mockApi({ ...routes(), 'GET /budgets/periods': [october, november] });
+    const { unmount } = renderWithProviders(
+      <Theme><TasksPage /><Link to={link.replace('2031-10', '2031-11')}>step</Link></Theme>,
+      { route: link },
+    );
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(lastListQuery()).toEqual({ page: '1', limit: '50', tasks: 'true', close_out_period: october.uuid });
+    await userEvent.click(screen.getByRole('link', { name: 'step' }));
+    await waitFor(() => expect(lastListQuery()).toEqual(filed));
+    expect(screen.queryByText(title)).toBeNull();
+    unmount();
+
+    renderAt(link);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('combobox', { name: 'Period' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'November 2031' }));
+    await waitFor(() => expect(lastListQuery()).toEqual(filed));
+    expect(screen.queryByText(title)).toBeNull();
   });
 
   it('counts every open task in its eyebrow, whoever has it', async () => {
     renderAt('/tasks');
     expect(await screen.findByText('Overview · 9 open')).toBeInTheDocument();
     const counts = api.calls('GET /transactions/paginated').filter((call) => call.query.get('limit') === '1');
-    expect(Object.fromEntries(counts[0].query)).toEqual({ page: '1', limit: '1', review_status: 'needs review' });
+    expect(Object.fromEntries(counts[0].query)).toEqual({ page: '1', limit: '1', tasks: 'true' });
   });
 
   it.each([
@@ -119,7 +160,7 @@ describe('TasksPage', () => {
 
     await user.click(view(name));
 
-    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', review_status: 'needs review', ...params }));
+    await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', tasks: 'true', ...params }));
     await waitFor(() => expect(urlParams()).toEqual(url));
     expect(view(name)).toHaveAttribute('aria-pressed', 'true');
   });
@@ -132,7 +173,7 @@ describe('TasksPage', () => {
   ])("an older link's switches (%s) open the same tasks", async (query, params) => {
     renderAt(`/tasks?${query}`);
     await waitFor(() => expect(api.calls('GET /transactions/paginated').length).toBeGreaterThan(1));
-    expect(lastListQuery()).toEqual({ page: '1', limit: '50', review_status: 'needs review', ...params });
+    expect(lastListQuery()).toEqual({ page: '1', limit: '50', tasks: 'true', ...params });
   });
 
   it('keeps the view chosen for the session, and the address wins over it', async () => {
@@ -166,7 +207,7 @@ describe('TasksPage', () => {
     await user.click(screen.getByRole('combobox', { name: 'Assigned to' }));
     await user.click(await screen.findByRole('option', { name: 'Ben Example' }));
 
-    await waitFor(() => expect(lastListQuery()).toMatchObject({ review_status: 'needs review', assigned_to: '8' }));
+    await waitFor(() => expect(lastListQuery()).toMatchObject({ tasks: 'true', assigned_to: '8' }));
     await waitFor(() => expect(urlParams()).toEqual({ assignee: 'user:8' }));
     for (const button of within(screen.getByRole('group', { name: 'Tasks' })).getAllByRole('button')) {
       expect(button).toHaveAttribute('aria-pressed', 'false');
@@ -178,7 +219,7 @@ describe('TasksPage', () => {
     renderAt('/tasks');
     await screen.findAllByText('Corner Store');
     await user.type(screen.getByRole('searchbox', { name: 'Search transactions' }), 'bike');
-    await waitFor(() => expect(lastListQuery()).toMatchObject({ search: 'bike', assigned_to_or_unassigned: '7', review_status: 'needs review' }));
+    await waitFor(() => expect(lastListQuery()).toMatchObject({ search: 'bike', assigned_to_or_unassigned: '7', tasks: 'true' }));
     await waitFor(() => expect(urlParams()).toEqual({ search: 'bike' }));
   });
 

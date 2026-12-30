@@ -20,7 +20,8 @@ export interface QuickActionContext {
 
 /** Each action resolves to whether it succeeded; a failure has already been shown to the user. */
 export interface TransactionQuickActions {
-  toggleReviewed: (transaction: Transaction) => Promise<boolean>;
+  /** A row's, or one part's of a split: marking a split transaction reviewed marks its parts that need review too (the server does). */
+  toggleReviewed: (transaction: Pick<Transaction, 'uuid' | 'review_status'>) => Promise<boolean>;
   changeBudgetPeriod: (transaction: Transaction, budgetPeriodId: number | null) => Promise<boolean>;
   changeBudgetItem: (transaction: Transaction, budgetItemId: number | null) => Promise<boolean>;
   assignUser: (transaction: Transaction, userId: number | null) => Promise<boolean>;
@@ -28,23 +29,10 @@ export interface TransactionQuickActions {
   removeTag: (transaction: Transaction, tagUuid: string) => Promise<boolean>;
 }
 
-/**
- * The transaction table's quick actions (context menu and mobile sheet), the same on every
- * page. Each one saves, then says what happened: a toast on success, and the server's reason
- * on failure (e.g. a split transaction refusing a budget item). The mutations refresh every
- * screen derived from transactions, so callers needn't refetch.
- */
-export function useTransactionQuickActions(context: QuickActionContext, onUpdated?: () => void): TransactionQuickActions {
-  const updateTransaction = useUpdateTransactionMutation();
-  const applyTagMutation = useApplyTagToTransactionMutation();
-  const removeTagMutation = useRemoveTagFromTransactionMutation();
-
-  const run = async (
-    work: () => Promise<unknown>,
-    success: () => string,
-    failure: string,
-    logContext: Record<string, unknown>,
-  ): Promise<boolean> => {
+/** Runs one action and says what happened: a toast on success, the server's reason on failure. */
+const saveAndTell =
+  (onUpdated?: () => void) =>
+  async (work: () => Promise<unknown>, success: () => string, failure: string, logContext: Record<string, unknown>): Promise<boolean> => {
     try {
       await work();
     } catch (error) {
@@ -59,16 +47,38 @@ export function useTransactionQuickActions(context: QuickActionContext, onUpdate
     return true;
   };
 
+/** The review circle's action alone: marks a transaction (or a split's part) reviewed, or not reviewed again. */
+export function useToggleReviewed(onUpdated?: () => void): Pick<TransactionQuickActions, 'toggleReviewed'> {
+  const updateTransaction = useUpdateTransactionMutation();
   return {
     toggleReviewed: (transaction) => {
       const status = transaction.review_status === transactionReviewStatus.enum.reviewed ? 'needs review' : 'reviewed';
-      return run(
+      return saveAndTell(onUpdated)(
         () => updateTransaction.mutateAsync({ uuid: transaction.uuid, data: { review_status: status } }),
         () => `Transaction marked as ${status}`,
         'Failed to update review status',
         { transactionUuid: transaction.uuid },
       );
     },
+  };
+}
+
+/**
+ * The transaction table's quick actions (context menu and mobile sheet), the same on every
+ * page. Each one saves, then says what happened: a toast on success, and the server's reason
+ * on failure (e.g. a split transaction refusing a budget item). The mutations refresh every
+ * screen derived from transactions, so callers needn't refetch.
+ */
+export function useTransactionQuickActions(context: QuickActionContext, onUpdated?: () => void): TransactionQuickActions {
+  const updateTransaction = useUpdateTransactionMutation();
+  const { toggleReviewed } = useToggleReviewed(onUpdated);
+  const applyTagMutation = useApplyTagToTransactionMutation();
+  const removeTagMutation = useRemoveTagFromTransactionMutation();
+
+  const run = saveAndTell(onUpdated);
+
+  return {
+    toggleReviewed,
     changeBudgetPeriod: (transaction, budgetPeriodId) =>
       run(
         () => updateTransaction.mutateAsync({ uuid: transaction.uuid, data: { budget_period_id: budgetPeriodId } }),

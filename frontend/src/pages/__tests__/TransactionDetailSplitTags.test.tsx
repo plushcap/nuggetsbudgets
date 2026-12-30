@@ -16,6 +16,7 @@ import TransactionDetailPage from '../TransactionDetailPage';
  */
 
 const splitTransaction = vi.hoisted(() => vi.fn().mockResolvedValue({}));
+const updateTransaction = vi.hoisted(() => vi.fn().mockResolvedValue({}));
 const PARENT_UUID = '0190a000-0000-7000-8000-0000000000a1';
 
 const tag = (id: number, name: string) => ({ id, uuid: `0190a000-0000-7000-8000-00000000${String(id).padStart(4, '0')}`, name, color: '#2563eb', icon: null });
@@ -31,9 +32,10 @@ const child = (id: number, amount: number, tags: ReturnType<typeof tag>[] | unde
   budget_item_id: null,
   budget_period_id: null,
   budget_period_item_id: null,
-  budget_item_name: null,
+  budget_item_name: null as string | null,
   budget_item_uuid: null,
   status: 'cleared',
+  review_status: 'reviewed',
   transaction_date: '2026-06-12',
   type: 'expense',
   category_uuid: null as string | null,
@@ -92,7 +94,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
     useLinkDocumentMutation: noop,
     useDocumentFoldersQuery: () => ({ data: undefined }),
     useDocumentsQuery: () => ({ data: undefined, isLoading: false }),
-    useUpdateTransactionMutation: noop,
+    useUpdateTransactionMutation: () => ({ mutateAsync: updateTransaction, isPending: false }),
     useDeleteTransactionMutation: noop,
     useSplitTransactionMutation: () => ({ mutateAsync: splitTransaction, isPending: false }),
     useUnsplitTransactionMutation: noop,
@@ -106,7 +108,10 @@ vi.mock('react-router-dom', async (importOriginal) => {
 });
 // The chat's message box keeps its unsent words by who is signed in, and in which ledger.
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { uuid: 'josh' }, activeTenant: { uuid: 'home' } }) }));
-vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('react-hot-toast', () => {
+  const toast = { success: vi.fn(), error: vi.fn() };
+  return { default: toast, toast };
+});
 import toast from 'react-hot-toast';
 
 const renderPage = () => renderWithProviders(<Theme><TransactionDetailPage /></Theme>, { route: '/' });
@@ -198,6 +203,26 @@ describe("TransactionDetailPage: a split's tags", () => {
     await waitFor(() => expect(splitTransaction).toHaveBeenCalledTimes(1));
     const [, splits] = splitTransaction.mock.calls[0]![0] as [string, object[]];
     expect(splits).toEqual([{ uuid: splitChildren[0]!.uuid, amount: -25 }, { uuid: splitChildren[1]!.uuid, amount: -15 }]);
+  });
+
+  it('says which splits still need review or are flagged, and marks one reviewed on its own', async () => {
+    splitChildren = [
+      { ...child(11, -25, []), budget_item_name: 'Food', review_status: 'needs review' },
+      { ...child(12, -10, []), budget_item_name: 'Toys', review_status: 'flagged' },
+      { ...child(13, -5, []), budget_item_name: 'Books' },
+    ];
+    current = transaction();
+    const user = userEvent.setup();
+    renderPage();
+    const [needs, flagged, reviewed] = within(await screen.findByRole('list', { name: 'Splits' })).getAllByRole('listitem');
+    expect(needs).toHaveTextContent('Needs review');
+    expect(flagged).toHaveTextContent('Flagged');
+    expect(within(reviewed!).queryByRole('button')).toBeNull();
+    await user.click(within(needs!).getByRole('button', { name: 'Mark reviewed: Food' }));
+    await waitFor(() => expect(updateTransaction).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(updateTransaction.mock.calls[0])).toContain(splitChildren[0]!.uuid);
+    expect(JSON.stringify(updateTransaction.mock.calls[0])).toContain('"review_status":"reviewed"');
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Transaction marked as reviewed'));
   });
 
   it("doesn't re-split splits whose tags it doesn't have, which would lose them", async () => {

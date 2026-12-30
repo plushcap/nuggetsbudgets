@@ -16,12 +16,13 @@ describe('MCP tools (end-to-end with stubbed fetch)', () => {
     fetchStub = makeFetchStub({ transactions: [], pagination: {} });
   });
 
-  it('list_tasks queries the paginated endpoint with review_status=needs review', async () => {
+  it('list_tasks queries the paginated endpoint for the tasks', async () => {
     await callTool(fetchStub.fetchImpl, 'list_tasks', { limit: 10 });
     expect(fetchStub.calls).toHaveLength(1);
     const url = new URL(fetchStub.calls[0].url);
     expect(url.pathname).toBe('/api/transactions/paginated');
-    expect(url.searchParams.get('review_status')).toBe('needs review');
+    expect(url.searchParams.get('tasks')).toBe('true');
+    expect(url.searchParams.get('review_status')).toBeNull();
     expect(url.searchParams.get('limit')).toBe('10');
     expect(fetchStub.calls[0].method).toBe('GET');
     expect(fetchStub.calls[0].headers.authorization).toBe('Bearer test-token');

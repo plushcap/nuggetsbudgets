@@ -1,9 +1,10 @@
 import { sql } from 'kysely';
 import { currentTenant, getDb } from '../../db/withTenant.js';
+import { isTask } from '../transactions/tasks.js';
 import { notReinvestment } from '../dividends/found.js';
 import type { Facts } from './conditions.js';
 import { daysBetween } from './schedule.js';
-import { budgetExpenseType, budgetItemFactKind, budgetItemStatus, transactionReviewStatus, transactionType } from '@nuggets/shared';
+import { budgetExpenseType, budgetItemFactKind, budgetItemStatus, transactionType } from '@nuggets/shared';
 
 /**
  * Loading what notification rules judge: each subject's facts (as listed in
@@ -184,7 +185,8 @@ export async function loadTransactionSubjects(
 
 /**
  * The review backlog of each of `userIds`: transactions assigned to them that
- * need review (top-level only, as the Tasks page counts them). A person with
+ * need review, as the Tasks page counts them (isTask: a part of a split counts
+ * for its own assignee, unless its parent waits too). A person with
  * none gets a count of 0.
  */
 export async function loadReviewFacts(userIds: number[], today: string): Promise<Map<number, Facts>> {
@@ -194,7 +196,7 @@ export async function loadReviewFacts(userIds: number[], today: string): Promise
   if (userIds.length === 0) return byUser;
 
   const rows = await getDb()
-    .selectFrom('transactions')
+    .selectFrom('transactions as t')
     .select((eb) => [
       'assigned_to',
       eb.fn.countAll().as('count'),
@@ -202,8 +204,7 @@ export async function loadReviewFacts(userIds: number[], today: string): Promise
       sql<string | null>`to_char(MIN(transaction_date), 'YYYY-MM-DD')`.as('oldest'),
     ])
     .where('tenant_id', '=', currentTenant)
-    .where('review_status', '=', transactionReviewStatus.enum['needs review'])
-    .where('parent_transaction_id', 'is', null)
+    .where(isTask('t'))
     .where('assigned_to', 'in', userIds)
     .groupBy('assigned_to')
     .execute();
@@ -246,11 +247,10 @@ export async function loadWeekSummary(lastDay: string, today: string): Promise<W
     .executeTakeFirstOrThrow();
 
   const toReview = await getDb()
-    .selectFrom('transactions')
+    .selectFrom('transactions as t')
     .select((eb) => eb.fn.countAll().as('count'))
     .where('tenant_id', '=', currentTenant)
-    .where('review_status', '=', transactionReviewStatus.enum['needs review'])
-    .where('parent_transaction_id', 'is', null)
+    .where(isTask('t'))
     .executeTakeFirstOrThrow();
 
   const items = await loadBudgetItemSubjects(today);

@@ -176,13 +176,13 @@ const CASES: Record<string, ToolCase[]> = {
     {
       label: 'assigned to someone, or unassigned',
       args: { assignedTo: 3, includeUnassigned: true, page: 2, limit: 10 },
-      calls: [get('/api/transactions/paginated', { review_status: 'needs review', page: '2', limit: '10', assigned_to_or_unassigned: '3' })],
+      calls: [get('/api/transactions/paginated', { tasks: 'true', page: '2', limit: '10', assigned_to_or_unassigned: '3' })],
       rejects: [{ page: 0 }, { limit: 201 }, { assignedTo: 1.5 }, { assignedTo: 0 }, { assignedTo: -3 }],
     },
     {
       label: 'assigned to someone',
       args: { assignedTo: 3 },
-      calls: [get('/api/transactions/paginated', { review_status: 'needs review', page: '1', limit: '25', assigned_to: '3' })],
+      calls: [get('/api/transactions/paginated', { tasks: 'true', page: '1', limit: '25', assigned_to: '3' })],
     },
   ],
   accept_task: [

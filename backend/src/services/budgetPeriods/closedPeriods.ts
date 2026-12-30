@@ -1,4 +1,4 @@
-import { sql } from 'kysely';
+import { sql, type RawBuilder } from 'kysely';
 import { BUDGET_PERIOD_CLOSED_CODE, transactionType } from '@nuggets/shared';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
@@ -246,6 +246,18 @@ export async function transactionsInClosedPeriods(transactionIds: readonly numbe
 }
 
 /**
+ * On a transaction row `alias`: it is of the days `start` to `end` and filed under no period (not a
+ * split, whose parent stands for it, nor an opening balance). `start` and `end` are SQL dates.
+ */
+export function unfiledInDays(alias: string, start: RawBuilder<unknown>, end: RawBuilder<unknown>) {
+  const column = (name: string) => sql.ref(`${alias}.${name}`);
+  return sql<boolean>`(${column('budget_period_id')} IS NULL
+    AND ${column('parent_transaction_id')} IS NULL
+    AND ${column('type')} IS DISTINCT FROM ${sql.lit(transactionType.enum['starting balance'])}
+    AND ${column('transaction_date')} BETWEEN ${start} AND ${end})`;
+}
+
+/**
  * On a transaction row `alias`: it came into a closed month after that month was closed. The
  * row is of a closed period (filed under it, or of its days and filed under none: not a split,
  * not an opening balance) and either was created after the period was closed (a bank sync
@@ -262,10 +274,7 @@ export function arrivedInClosedPeriod(alias: string) {
     SELECT 1 FROM budget_period closed
      WHERE closed.closed_at IS NOT NULL
        AND (closed.id = ${column('budget_period_id')}
-            OR (${column('budget_period_id')} IS NULL
-                AND ${column('parent_transaction_id')} IS NULL
-                AND ${column('type')} IS DISTINCT FROM ${sql.lit(transactionType.enum['starting balance'])}
-                AND ${column('transaction_date')} BETWEEN closed.start_date AND closed.end_date))
+            OR ${unfiledInDays(alias, sql`closed.start_date`, sql`closed.end_date`)})
        AND (${column('created_at')} > closed.closed_at OR ${column('closed_period_changed_at')} > closed.closed_at)
   )`;
 }

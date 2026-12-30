@@ -20,7 +20,7 @@ const splitParent = (split: Record<string, unknown>) => ({
   split_children: [{
     id: 11, uuid: '0190a000-0000-7000-8000-0000000000b1', amount: '-40.00', description: null,
     budget_item_id: null, budget_period_id: null, budget_period_item_id: null, budget_item_name: null,
-    budget_item_uuid: null, status: 'cleared', transaction_date: '2026-10-15', type: 'expense',
+    budget_item_uuid: null, status: 'cleared', review_status: 'needs review', transaction_date: '2026-10-15', type: 'expense',
     category_uuid: null, category_name: null, category_source: null, category_rule_name: null, ...split,
   }],
 });
@@ -34,6 +34,7 @@ describe('getTransaction', () => {
     const read = await getTransaction(PARENT_UUID);
     expect(read.split_children[0]?.tags).toEqual([TAG]);
     expect(read.split_children[0]?.amount).toBe(-40);
+    expect(read.split_children[0]?.review_status).toBe('needs review');
   });
 
   it('refuses an answer whose split comes without its tags', async () => {

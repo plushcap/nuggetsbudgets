@@ -104,10 +104,10 @@ export function useDashboardData(period: BudgetPeriod | undefined, periodsLoaded
   const myTasksQuery = usePaginatedTransactionsQuery(
     1,
     1,
-    user ? { review_status: 'needs review', assigned_to: user.id.toString() } : undefined,
+    user ? { tasks: 'true', assigned_to: user.id.toString() } : undefined,
     { enabled: !!user, ...QUIET },
   );
-  const allTasksQuery = usePaginatedTransactionsQuery(1, 1, { review_status: 'needs review' }, QUIET);
+  const allTasksQuery = usePaginatedTransactionsQuery(1, 1, { tasks: 'true' }, QUIET);
   const closedReviewQuery = useClosedPeriodReviewCountQuery(QUIET);
   const zeroBalanceQuery = useZeroBalanceAccountsQuery(period?.uuid, QUIET);
   // A closed month's zero-balance accounts are the ones saved at its close, as its Close-out shows them.

@@ -84,7 +84,7 @@ Get the user's explicit approval for the specific change. With nobody present, a
 
 ## Large results
 
-`list_budget_items` and `list_budget_period_items` return a lot of data. If you can process the result with code, keep only the name, id, uuid and `instructions`. For budget figures, `get_budget_period_summary` is much smaller. `list_transactions` and `list_tasks` leave out the parts of a split transaction: read them in `split_children` from `get_transaction` on each row with `is_split_parent`. Page through `list_transactions` and `list_merchants`, and check `pagination.total` before you say you have seen everything.
+`list_budget_items` and `list_budget_period_items` return a lot of data. If you can process the result with code, keep only the name, id, uuid and `instructions`. For budget figures, `get_budget_period_summary` is much smaller. `list_transactions` leaves out the parts of a split transaction, and `list_tasks` lists one only when it needs review and its parent doesn't: read them in `split_children` from `get_transaction` on each row with `is_split_parent`. Page through `list_transactions` and `list_merchants`, and check `pagination.total` before you say you have seen everything.
 
 ## Mark your work
 

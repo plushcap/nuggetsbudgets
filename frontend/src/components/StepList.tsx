@@ -1,5 +1,6 @@
 import React from 'react';
-import { Card, Flex, Grid, Text, VisuallyHidden } from '@radix-ui/themes';
+import { Link as RouterLink } from 'react-router-dom';
+import { Card, Flex, Grid, Link, Text, VisuallyHidden } from '@radix-ui/themes';
 import { Check } from 'lucide-react';
 import { CARD_FLUSH, cx, scaled } from './templateStyles';
 
@@ -10,6 +11,8 @@ export interface Step {
   status: 'done' | 'current' | 'todo' | 'skipped';
   /** A short line under the name: a count, a progress ("Month 18 of 32"), what is missing. */
   note?: React.ReactNode;
+  /** What of the note leads somewhere, after the rest of it and a comma: "3 transactions to review", to them. */
+  noteLink?: { text: string; to: string };
 }
 
 const CIRCLE: Record<Step['status'], string> = {
@@ -32,8 +35,8 @@ interface StepListProps {
 /**
  * The steps of a job in order, in one card: a numbered circle, the step's name and a note. A
  * finished step shows a tick on gold, the step in hand is filled and its note is amber, and the
- * rest are outlined; one passed over (not checked) is a dashed outline, its name and note muted. Side by side on a wide screen, stacked on a phone. It shows progress; it
- * doesn't navigate.
+ * rest are outlined; one passed over (not checked) is a dashed outline, its name and note muted. Side by side on a wide screen, stacked on a phone. It shows progress; only a
+ * note's link (`noteLink`) navigates.
  */
 const StepList: React.FC<StepListProps> = ({ label, steps }) => (
   <Card className={CARD_FLUSH}>
@@ -66,9 +69,17 @@ const StepList: React.FC<StepListProps> = ({ label, steps }) => (
                   {step.title}
                   <VisuallyHidden>{` (${STATUS_WORD[step.status]})`}</VisuallyHidden>
                 </Text>
-                {step.note && (
+                {(step.note || step.noteLink) && (
                   <Text size="2" color={step.status === 'current' ? 'amber' : 'gray'}>
                     {step.note}
+                    {step.noteLink && (
+                      <>
+                        {step.note && ', '}
+                        <Link asChild underline="always">
+                          <RouterLink to={step.noteLink.to}>{step.noteLink.text}</RouterLink>
+                        </Link>
+                      </>
+                    )}
                   </Text>
                 )}
               </Flex>

@@ -5,6 +5,7 @@
  * {@link TransactionRefusal} that carries the answer for it.
  *
  * - list.ts: the filtered lists, one transaction, its attachments
+ * - tasks.ts: what waits for a review: a task, and what keeps a budget period from closing
  * - create.ts: create one, bulk create
  * - update.ts: edit one, bulk edit, delete
  * - splits.ts: split, re-split, unsplit

@@ -1,6 +1,6 @@
 import { sql, type Selectable, type Updateable } from 'kysely';
 import { followOffsets, releaseOffsets } from '../activity/offsets.js';
-import { websiteUrlProblem, transactionType } from '@nuggets/shared';
+import { websiteUrlProblem, transactionReviewStatus, transactionType } from '@nuggets/shared';
 import type { Transactions } from '../../db/schema.generated.js';
 import { getDb } from '../../db/withTenant.js';
 import { getCurrentTenantId } from '../../context/requestContext.js';
@@ -109,6 +109,7 @@ function isHttpUrl(link: string): boolean {
   }
 }
 
+const REVIEWED = transactionReviewStatus.enum.reviewed;
 const SAVINGS_MOVE = transactionType.enum['savings move'];
 
 /**
@@ -156,8 +157,26 @@ async function refuseSavingsMoveFiling(ids: number[], budgetItemId: number): Pro
 }
 
 /**
+ * Mark reviewed the parts of the split transactions among `ids` that need review, for a write that
+ * marks those reviewed: the charge was looked at whole, and a part left behind would keep its
+ * month from closing. A part flagged stays flagged (someone set that on purpose), and it goes one
+ * way only: a parent put back to "needs review" leaves its parts as they are, and a part never
+ * changes its parent. The write has locked the parts with their parents, in id order (locks.ts),
+ * and checked their periods (closedPeriods.ts: a transaction's splits' are among its own).
+ */
+async function reviewParts(ids: number[]): Promise<void> {
+  await getDb()
+    .updateTable('transactions')
+    .set({ review_status: REVIEWED, updated_at: sql<Date>`CURRENT_TIMESTAMP` })
+    .where('parent_transaction_id', 'in', ids)
+    .where('review_status', '=', transactionReviewStatus.enum['needs review'])
+    .execute();
+}
+
+/**
  * PUT /api/transactions/bulk: set the review status, status, envelope or assignee of
- * many transactions at once. Uuids that name nothing are skipped; none found is a 404.
+ * many transactions at once. Marking a split transaction reviewed marks its parts that need
+ * review too ({@link reviewParts}); `updated` counts the transactions named. Uuids that name nothing are skipped; none found is a 404.
  * A budget item isn't set on a side of a savings move whose other side has one (409
  * SAVINGS_MOVE_ONE_SIDE, nothing saved), nor a Transfer line on one (400 SAVINGS_MOVE_ITEM_KIND),
  * nor any on a savings move left without its other side (400 SAVINGS_MOVE_PAIR_ONLY).
@@ -213,9 +232,13 @@ export async function bulkUpdateTransactionsById(
   // Giving them a budget item, the other sides of their pairs too, in the same order: whether
   // a savings move's other side has one is read under its lock.
   const filing = updateData.budget_item_id != null;
-  await lockTransactions((eb) =>
-    filing ? eb.or([eb('id', 'in', transactionIds), eb('transfer_transaction_id', 'in', transactionIds)]) : eb('id', 'in', transactionIds)
-  );
+  // Marking them reviewed, their splits, which are marked with them.
+  const reviewing = updateData.review_status === REVIEWED;
+  await lockTransactions((eb) => eb.or([
+    eb('id', 'in', transactionIds),
+    ...(filing ? [eb('transfer_transaction_id', 'in', transactionIds)] : []),
+    ...(reviewing ? [eb('parent_transaction_id', 'in', transactionIds)] : []),
+  ]));
   // A closed period's transactions keep their review status, status and budget (409
   // BUDGET_PERIOD_CLOSED, nothing saved), and none is filed under a closed period. Who a
   // transaction is assigned to isn't part of the closed month.
@@ -234,6 +257,7 @@ export async function bulkUpdateTransactionsById(
     .where('id', 'in', transactionIds)
     .returning(['id', 'uuid', 'review_status', 'status'])
     .execute());
+  if (reviewing) await reviewParts(transactionIds);
   return { updated: result.length, transactions: result };
 }
 
@@ -241,7 +265,9 @@ export async function bulkUpdateTransactionsById(
  * PUT /api/transactions/:uuid: edit one transaction, under the money rules and
  * the ledger's references. Answers the transaction as it now is. A side of a pair changes
  * type with its other side (a transfer, a payment or a savings move); a savings move is filed
- * under a budget item on one side at most (409 SAVINGS_MOVE_ONE_SIDE).
+ * under a budget item on one side at most (409 SAVINGS_MOVE_ONE_SIDE). A split transaction
+ * marked reviewed marks its parts that need review ({@link reviewParts}); one that was reviewed
+ * already and is sent back so (a whole-form save) leaves them as they are.
  */
 export async function updateTransaction(uuid: string, updates: Record<string, unknown>): Promise<UpdatedTransaction> {
   const transactionId = await transactionIdByUuid(uuid);
@@ -250,7 +276,8 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
   // Locked, so a split of this transaction made meanwhile waits for this edit
   // and checks its splits against the amount this one leaves. The other side of a
   // transfer is locked with it, in id order: two edits of a transfer's two sides
-  // then wait for each other instead of deadlocking. A lock held too long (Delete
+  // then wait for each other instead of deadlocking. So are its splits, when it is marked
+  // reviewed: they are marked with it. A lock held too long (Delete
   // Transactions holding the range) is a 409 TRANSACTION_BUSY.
   const locked = await lockingTransactions(() =>
     getDb()
@@ -262,6 +289,7 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
       .where((eb) => eb.or([
         eb('id', '=', transactionId),
         eb('id', '=', eb.selectFrom('transactions as t').select('t.transfer_transaction_id').where('t.id', '=', transactionId)),
+        ...(updates.review_status === REVIEWED ? [eb('parent_transaction_id', '=', transactionId)] : []),
       ]))
       .orderBy('id')
       .forUpdate()
@@ -446,6 +474,7 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
       .returning(['id', 'uuid', 'account_id'])
       .executeTakeFirst());
   if (!updated) throw notFound('Transaction not found');
+  if (updateData.review_status === REVIEWED && target.review_status !== REVIEWED && target.is_split_parent) await reviewParts([transactionId]);
 
   // The other side of the transfer, with the opposite amount.
   if (otherSide) {

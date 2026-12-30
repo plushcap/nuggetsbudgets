@@ -19,6 +19,7 @@ import {
   PayeeLink,
   ReviewToggle,
   RowDate,
+  SplitOfLink,
   StatusBadge,
   TagIcons,
   TypeBadge,
@@ -103,6 +104,7 @@ const TransactionTableRow: React.FC<TransactionTableRowProps> = ({
           <Table.RowHeaderCell {...FLUID}>
             <Flex direction="column" minWidth="0">
               <PayeeLink transaction={transaction} to={href} />
+              <SplitOfLink transaction={transaction} hrefFor={hrefFor} />
               {accountName && (
                 <Text as="span" color="gray" truncate className={SMALL_TEXT}>
                   {accountName}

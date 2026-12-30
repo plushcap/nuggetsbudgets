@@ -12,7 +12,7 @@ import type { StatusTone } from '../displayTones';
  */
 
 /** Who or what the row is: the merchant's name, else the bank's description. */
-export const payeeOf = (transaction: Transaction): string | null => transaction.merchant_name || transaction.description;
+export const payeeOf = (transaction: Pick<Transaction, 'merchant_name' | 'description'>): string | null => transaction.merchant_name || transaction.description;
 
 /** Which transaction a row's controls act on, for their names ("Corner store, 10/20/2026"). */
 export const rowLabel = (transaction: Transaction): string =>
@@ -95,8 +95,15 @@ export const reviewActionWords = (transaction: Transaction): string => {
 
 const REVIEW_STATUS_WORDS: Record<string, string> = { reviewed: 'Reviewed', flagged: 'Flagged' };
 
+/** How a review status reads at a glance: done, asked about, or still to do. */
+export const REVIEW_TONE: Record<string, StatusTone> = {
+  [transactionReviewStatus.enum.reviewed]: 'green',
+  [transactionReviewStatus.enum.flagged]: 'red',
+  [transactionReviewStatus.enum['needs review']]: 'amber',
+};
+
 /** The review status in words, for a screen reader and a tooltip. */
-export const reviewStatusWords = (transaction: Transaction): string =>
+export const reviewStatusWords = (transaction: Pick<Transaction, 'review_status'>): string =>
   REVIEW_STATUS_WORDS[transaction.review_status] ?? 'Needs review';
 
 /** Whether the amount is money coming in as income: the one amount shown green, with a plus. */
@@ -128,7 +135,7 @@ export interface TransactionRowViewProps {
   /** Marks it reviewed, or not reviewed again (the review circle). */
   onToggleReviewed: (transaction: Transaction) => void;
   /** Where the row's name leads: the transaction's own page, coming back here. */
-  hrefFor: (transaction: Transaction) => string;
+  hrefFor: (transaction: { uuid: string }) => string;
   /** The open conversations that link to the transaction, when the page knows them. */
   chatFor: (transaction: Transaction) => TransactionChatMark | null;
   /**

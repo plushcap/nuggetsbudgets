@@ -95,6 +95,17 @@ const urlValue = (value: unknown, fallback: unknown): string | null => {
 };
 
 /**
+ * The filters without a close-out's month (`closeOutPeriod`), which is a choice of month itself:
+ * beside the list's own period it would leave nothing, or hide the rows filed under none.
+ */
+const withoutCloseOut = (filters: TransactionFilters): TransactionFilters => {
+  if (!filters.closeOutPeriod) return filters;
+  const rest = { ...filters };
+  delete rest.closeOutPeriod;
+  return rest;
+};
+
+/**
  * The state of a page that lists the ledger's transactions (Transactions, Tasks): its filters
  * and page, kept in the address so a reload or a shared link opens the same list; its page size,
  * which is this browser's choice for every transaction table (useTransactionPageSize) and so
@@ -147,7 +158,10 @@ export function useTransactionListPage({
   if (headerPeriodId !== seenHeaderPeriodId) {
     setSeenHeaderPeriodId(headerPeriodId);
     // The header was stepped to another period: the list follows it.
-    if (seenHeaderPeriodId !== undefined && headerPeriodId !== undefined && requestedPeriodId === null) setFilterByPeriod(true);
+    if (seenHeaderPeriodId !== undefined && headerPeriodId !== undefined && requestedPeriodId === null) {
+      setFilterByPeriod(true);
+      setOwnFilters(withoutCloseOut);
+    }
   }
   const budgetPeriodId = filterByPeriod ? (requestedPeriodId ?? headerPeriodId ?? null) : null;
   const requestedPeriod = requestedPeriodId === null ? undefined : budgetPeriods.find((period) => period.id === requestedPeriodId);
@@ -157,7 +171,7 @@ export function useTransactionListPage({
 
   const setFilters = (next: TransactionFilters) => {
     const { budgetPeriodId: nextPeriodId = null, ...rest } = next;
-    setOwnFilters(rest);
+    setOwnFilters(nextPeriodId === null ? rest : withoutCloseOut(rest));
     if (nextPeriodId === budgetPeriodId) return;
     setFilterByPeriod(nextPeriodId !== null);
     setRequestedPeriodId(nextPeriodId !== null && nextPeriodId !== headerPeriodId ? nextPeriodId : null);

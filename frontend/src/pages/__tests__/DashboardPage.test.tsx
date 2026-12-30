@@ -106,7 +106,7 @@ const recent = [
 
 /** The paginated list: the review counts by their filters, else the recent transactions. */
 const paginated = (req: ApiRequest) => {
-  if (req.query.get('review_status') === 'needs review') {
+  if (req.query.get('tasks') === 'true') {
     return transactionsPage([], { limit: 1, total: req.query.get('assigned_to') === '7' ? 3 : 11 });
   }
   return transactionsPage(recent, { limit: 6 });

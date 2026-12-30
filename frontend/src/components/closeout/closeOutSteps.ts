@@ -1,7 +1,7 @@
 import type { CloseOutStatusResponse } from '@nuggets/shared';
-import { plural } from '@nuggets/shared';
+import { plural, transactionsToReview } from '@nuggets/shared';
 import type { Step } from '../StepList';
-import { formatInstantDate } from '../../utils/dateUtils';
+import { calendarMonthKey, formatInstantDate } from '../../utils/dateUtils';
 
 /** What Close-Out knows of the period's close-out status: still loading, not loaded, or the server's answer. */
 export type CloseOutStatusState =
@@ -10,6 +10,20 @@ export type CloseOutStatusState =
   | { state: 'ready'; status: CloseOutStatusResponse };
 
 const TITLES = ['Review statement', 'Balance accounts', 'Reconcile envelopes', 'Close period'];
+
+/**
+ * The first check's note, with the open period's transactions to review as a link to them on Tasks:
+ * everyone's, since another person's keep the month open too. The link lists what the check
+ * counts, which no other filter of the list does.
+ */
+function noteOf(key: string, note: string, status: CloseOutStatusResponse): Pick<Step, 'note' | 'noteLink'> {
+  const words = transactionsToReview(status.to_review);
+  if (key !== 'statement' || !(status.to_review > 0)) return { note };
+  // The rest of the note ("1 item overspent"), all of it where the server's doesn't count them.
+  const rest = (note.endsWith(words) ? note.slice(0, -words.length) : note).replace(/,\s*$/, '');
+  const query = new URLSearchParams({ assignee: 'all', closeOutPeriod: status.period.uuid, period: calendarMonthKey(status.period.start_date) ?? '' });
+  return { ...(rest ? { note: rest } : {}), noteLink: { text: words, to: `/tasks?${query}` } };
+}
 
 /**
  * The four steps of closing out a period. The first three are the server's checks, as it
@@ -36,11 +50,13 @@ export function closeOutSteps(known: CloseOutStatusState, { today = false }: { t
   const left = checks.filter((step) => !step.complete).length;
   const close = status.closed
     ? {
+        key: 'close',
         title: 'Close period',
         complete: true,
         note: `${status.period.closed_unchecked ? 'Closed without checks' : 'Closed'}${status.period.closed_at ? ` ${formatInstantDate(status.period.closed_at)}` : ''}`,
       }
     : {
+        key: 'close',
         title: 'Close period',
         complete: false,
         // Periods are closed in order: an earlier open one comes first, whatever else is left.
@@ -61,6 +77,6 @@ export function closeOutSteps(known: CloseOutStatusState, { today = false }: { t
     if (complete) return { title, status: 'done', note };
     const stepStatus = inHand ? 'todo' : 'current';
     inHand = true;
-    return { title, status: stepStatus, note };
+    return { title, status: stepStatus, ...noteOf(step.key, note, status) };
   });
 }

@@ -22,6 +22,7 @@ const ready: CloseOutStatusResponse = {
     { key: 'envelopes', title: 'Reconcile envelopes', complete: true, note: 'Balanced' },
   ],
   steps_complete: true,
+  to_review: 0,
   statement: null,
   since_close: null,
   ended: true,
@@ -64,6 +65,24 @@ describe('closeOutSteps', () => {
       'Reconcile envelopes: todo, $12.50 variance',
       'Close period: todo, 2 steps to finish first',
     ]);
+  });
+
+  it("links what is left to review to those tasks, everyone's, and keeps the rest of the note beside it", () => {
+    const review = (note: string, to_review: number, change: Partial<CloseOutStatusResponse> = {}) =>
+      closeOutSteps({
+        state: 'ready',
+        status: { ...ready, steps: [{ key: 'statement', title: 'Review statement', complete: false, note }], steps_complete: false, can_close: false, to_review, ...change },
+      })[0];
+    const to = `/tasks?assignee=all&closeOutPeriod=${ready.period.uuid}&period=2031-10`;
+    expect(review('3 transactions to review', 3)).toEqual({
+      title: 'Review statement', status: 'current', noteLink: { text: '3 transactions to review', to },
+    });
+    expect(review('1 item overspent, 1 transaction to review', 1)).toEqual({
+      title: 'Review statement', status: 'current', note: '1 item overspent', noteLink: { text: '1 transaction to review', to },
+    });
+    // A period with no budget items says so instead of the count; the way to them stays.
+    expect(review('No budget items this period', 2)).toMatchObject({ note: 'No budget items this period', noteLink: { text: '2 transactions to review' } });
+    expect(review('1 item overspent', 0)).toEqual({ title: 'Review statement', status: 'current', note: '1 item overspent' });
   });
 
   it("waits for the period's last day when the checks are done before it ends", () => {

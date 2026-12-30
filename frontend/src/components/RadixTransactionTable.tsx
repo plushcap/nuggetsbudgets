@@ -154,7 +154,7 @@ const RadixTransactionTable: React.FC<RadixTransactionTableProps> = ({
     onEdit: (transaction: Transaction) => (onTransactionClick ? onTransactionClick(transaction) : openEdit(transaction)),
     onOpenActions: sheet.openFor,
     onToggleReviewed: (transaction: Transaction) => void actions.toggleReviewed(transaction),
-    hrefFor: (transaction: Transaction) => `/transactions/${transaction.uuid}?returnTo=${returnTo}`,
+    hrefFor: (transaction: { uuid: string }) => `/transactions/${transaction.uuid}?returnTo=${returnTo}`,
     chatFor: (transaction: Transaction) => openChats.get(transaction.uuid) ?? null,
   };
 
