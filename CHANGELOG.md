@@ -681,7 +681,7 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 - **Splits left to review no longer block a close-out out of sight.** A month could refuse to
   close over a split's part that needed review while Tasks and Home showed nothing left. Marking a
   split transaction reviewed now marks its parts that need review with it (a flagged part stays
-  flagged). A part still waiting once its transaction is reviewed is a task of its own, on Tasks,
+  flagged). A part still waiting once its transaction isn't is a task of its own, on Tasks,
   Home, the reminders and an agent's `list_tasks`, shown as "Part of Amazon, $74.48". The
   transaction's page says which parts need review and marks each one reviewed, and Close-out's
   "3 transactions to review" opens exactly those. Parts left behind before this show up on Tasks;

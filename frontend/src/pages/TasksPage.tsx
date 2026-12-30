@@ -107,8 +107,12 @@ const TasksPage: React.FC = () => {
     !!list.filters.search || !!list.filters.accountId || !!list.filters.budgetPeriodId || !!list.filters.budgetItemId ||
     (list.filters.transactionType ?? 'all') !== 'all' || !!list.filters.dateFrom || !!list.filters.dateTo ||
     list.filters.amountMin !== undefined || list.filters.amountMax !== undefined || !!list.filters.closedPeriod || !!list.filters.closeOutPeriod;
-  // The period whose close-out linked here, by name once the periods have loaded.
-  const closeOutName = list.budgetPeriods.find((period) => period.uuid === list.filters.closeOutPeriod)?.name ?? 'This month';
+  // The period whose close-out linked here, by name once the periods have loaded. The words stay
+  // true once everything in it is reviewed (the list is then empty), or it is closed.
+  const closeOutPeriod = list.budgetPeriods.find((period) => period.uuid === list.filters.closeOutPeriod);
+  const closeOutTitle = closeOutPeriod?.closed_at
+    ? `Tasks in ${closeOutPeriod.name}, which is closed`
+    : `Tasks to review before ${closeOutPeriod?.name ?? 'this month'} can close`;
   const showAllTasks = (
     <Button
       variant="soft"
@@ -147,7 +151,7 @@ const TasksPage: React.FC = () => {
         {list.filters.closeOutPeriod && (
           <Notice
             tone="info"
-            title={`${closeOutName} can’t close until these are reviewed`}
+            title={closeOutTitle}
             actions={showAllTasks}
           >
             Everything filed under the month that needs review, with what is dated in it and filed under no budget period.

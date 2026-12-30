@@ -107,11 +107,11 @@ describe('TasksPage', () => {
     renderAt(`/tasks?assignee=all&closeOutPeriod=${uuid}&period=2031-10`);
     expect((await screen.findAllByText('Corner Store')).length).toBeGreaterThan(0);
     expect(lastListQuery()).toEqual({ page: '1', limit: '50', tasks: 'true', close_out_period: uuid });
-    expect(screen.getByText('This month can’t close until these are reviewed')).toBeInTheDocument();
+    expect(screen.getByText('Tasks to review before this month can close')).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Show all tasks' }));
     await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', tasks: 'true' }));
-    expect(screen.queryByText(/can’t close until/)).toBeNull();
+    expect(screen.queryByText(/before this month can close/)).toBeNull();
     expect(urlParams()).not.toHaveProperty('closeOutPeriod');
   });
 
