@@ -78,8 +78,10 @@ describe('closeOutSteps', () => {
       title: 'Review statement', status: 'current', noteLink: { text: '3 transactions to review', to },
     });
     expect(review('1 item overspent, 1 transaction to review', 1)).toEqual({
-      title: 'Review statement', status: 'current', note: '1 item overspent,', noteLink: { text: '1 transaction to review', to },
+      title: 'Review statement', status: 'current', note: '1 item overspent', noteLink: { text: '1 transaction to review', to },
     });
+    // A period with no budget items says so instead of the count; the way to them stays.
+    expect(review('No budget items this period', 2)).toMatchObject({ note: 'No budget items this period', noteLink: { text: '2 transactions to review' } });
     expect(review('1 item overspent', 0)).toEqual({ title: 'Review statement', status: 'current', note: '1 item overspent' });
   });
 

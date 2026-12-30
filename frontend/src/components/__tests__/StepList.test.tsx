@@ -62,7 +62,7 @@ describe('StepList', () => {
           <StepList
             label="Close-out steps"
             steps={[
-              { title: 'Review statement', status: 'current', note: '1 item overspent,', noteLink },
+              { title: 'Review statement', status: 'current', note: '1 item overspent', noteLink },
               { title: 'Look again', status: 'todo', noteLink },
             ]}
           />

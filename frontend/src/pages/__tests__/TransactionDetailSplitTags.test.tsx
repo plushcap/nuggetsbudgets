@@ -108,7 +108,10 @@ vi.mock('react-router-dom', async (importOriginal) => {
 });
 // The chat's message box keeps its unsent words by who is signed in, and in which ledger.
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { uuid: 'josh' }, activeTenant: { uuid: 'home' } }) }));
-vi.mock('react-hot-toast', () => ({ default: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('react-hot-toast', () => {
+  const toast = { success: vi.fn(), error: vi.fn() };
+  return { default: toast, toast };
+});
 import toast from 'react-hot-toast';
 
 const renderPage = () => renderWithProviders(<Theme><TransactionDetailPage /></Theme>, { route: '/' });
@@ -219,6 +222,7 @@ describe("TransactionDetailPage: a split's tags", () => {
     await waitFor(() => expect(updateTransaction).toHaveBeenCalledTimes(1));
     expect(JSON.stringify(updateTransaction.mock.calls[0])).toContain(splitChildren[0]!.uuid);
     expect(JSON.stringify(updateTransaction.mock.calls[0])).toContain('"review_status":"reviewed"');
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Transaction marked as reviewed'));
   });
 
   it("doesn't re-split splits whose tags it doesn't have, which would lose them", async () => {

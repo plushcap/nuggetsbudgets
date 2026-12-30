@@ -11,7 +11,7 @@ export interface Step {
   status: 'done' | 'current' | 'todo' | 'skipped';
   /** A short line under the name: a count, a progress ("Month 18 of 32"), what is missing. */
   note?: React.ReactNode;
-  /** What of the note leads somewhere, after the rest of it: "3 transactions to review", to them. */
+  /** What of the note leads somewhere, after the rest of it and a comma: "3 transactions to review", to them. */
   noteLink?: { text: string; to: string };
 }
 
@@ -74,7 +74,7 @@ const StepList: React.FC<StepListProps> = ({ label, steps }) => (
                     {step.note}
                     {step.noteLink && (
                       <>
-                        {step.note && ' '}
+                        {step.note && ', '}
                         <Link asChild underline="always">
                           <RouterLink to={step.noteLink.to}>{step.noteLink.text}</RouterLink>
                         </Link>

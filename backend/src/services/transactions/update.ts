@@ -474,7 +474,7 @@ export async function updateTransaction(uuid: string, updates: Record<string, un
       .returning(['id', 'uuid', 'account_id'])
       .executeTakeFirst());
   if (!updated) throw notFound('Transaction not found');
-  if (updateData.review_status === REVIEWED && target.review_status !== REVIEWED) await reviewParts([transactionId]);
+  if (updateData.review_status === REVIEWED && target.review_status !== REVIEWED && target.is_split_parent) await reviewParts([transactionId]);
 
   // The other side of the transfer, with the opposite amount.
   if (otherSide) {

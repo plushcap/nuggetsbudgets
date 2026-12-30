@@ -22,7 +22,6 @@ import {
   rowLabel,
   shortDate,
   shortTypeLabel,
-  splitOfName,
   statusDotTone,
   statusLabel,
   tagIconComponent,
@@ -405,7 +404,7 @@ export const SplitOfLink: React.FC<{ transaction: Transaction; hrefFor: (transac
       Part of{' '}
       <Link asChild color="gray" underline="always">
         <RouterLink to={hrefFor(parent)}>
-          {splitOfName(transaction)}, <Money amount={Math.abs(parent.amount)} />
+          {payeeOf(parent) || 'a split transaction'}, <Money amount={Math.abs(parent.amount)} />
         </RouterLink>
       </Link>
     </Text>

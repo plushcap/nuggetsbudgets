@@ -8,7 +8,6 @@ import {
   TRANSACTION_STATUS_LABELS,
   TRANSACTION_TYPE_LABELS,
   savingsMoveTakesItemType,
-  transactionReviewStatus,
   transactionType,
   vocabularyLabel,
   type TransactionWithSplits,
@@ -31,7 +30,8 @@ import FormActions from '../FormActions';
 import KeyValueList, { KeyValueRow } from '../KeyValueList';
 import RadixDatePicker, { isTypedDateValid } from '../RadixDatePicker';
 import SectionCard from '../SectionCard';
-import StatusDot, { statusTone, type StatusTone } from '../StatusDot';
+import StatusDot, { statusTone } from '../StatusDot';
+import { REVIEW_TONE } from './transactionRows';
 import type { Tag } from '../TagSelector';
 import { cx } from '../templateStyles';
 import { useAccountNumbers } from '../../hooks/useAccountNumbers';
@@ -71,13 +71,6 @@ const LongValue: React.FC<{ className?: string; children: React.ReactNode }> = (
     {children}
   </Box>
 );
-
-/** How a review status reads at a glance: done, asked about, or still to do. */
-const REVIEW_TONE: Record<string, StatusTone> = {
-  [transactionReviewStatus.enum.reviewed]: 'green',
-  [transactionReviewStatus.enum.flagged]: 'red',
-  [transactionReviewStatus.enum['needs review']]: 'amber',
-};
 
 /**
  * Whether this side of a savings move takes no budget item because the other side has one: a

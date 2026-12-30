@@ -14,10 +14,9 @@ import { usePaginatedTransactionsQuery } from '../hooks/queries';
 import { useOpenTransactionEdit } from '../hooks/useOpenTransactionEdit';
 import { useTransactionListPage } from '../hooks/useTransactionListPage';
 import { useTransactionListKeys } from '../hooks/useTransactionListKeys';
-import { useTransactionQuickActions } from '../hooks/useTransactionQuickActions';
+import { useToggleReviewed } from '../hooks/useTransactionQuickActions';
 import { parseAssigneeFilter } from '../utils/transactionFilterParams';
 import { readStored, writeStored } from '../utils/storage';
-import { EMPTY_LIST } from '../utils/emptyList';
 
 /**
  * A task is a transaction that needs review, or the part of a split that still does once the whole
@@ -84,12 +83,7 @@ const TasksPage: React.FC = () => {
 
   // The keyboard's row. R is the review circle's action: the same save, the same messages.
   const listRef = useRef<HTMLDivElement>(null);
-  const { toggleReviewed } = useTransactionQuickActions({
-    budgetPeriods: list.budgetPeriods,
-    budgetItems: list.budgetItems,
-    users: list.users,
-    tags: EMPTY_LIST,
-  });
+  const { toggleReviewed } = useToggleReviewed();
   const currentUuid = useTransactionListKeys(list, listRef, toggleReviewed);
 
   // The view chosen is kept for the session.
@@ -115,12 +109,20 @@ const TasksPage: React.FC = () => {
     list.filters.amountMin !== undefined || list.filters.amountMax !== undefined || !!list.filters.closedPeriod || !!list.filters.closeOutPeriod;
   // The period whose close-out linked here, by name once the periods have loaded.
   const closeOutName = list.budgetPeriods.find((period) => period.uuid === list.filters.closeOutPeriod)?.name ?? 'This month';
-  const showAllTasks = () => {
-    const next = { ...list.filters };
-    delete next.closedPeriod;
-    delete next.closeOutPeriod;
-    list.setFilters(next);
-  };
+  const showAllTasks = (
+    <Button
+      variant="soft"
+      color="gray"
+      onClick={() => {
+        const next = { ...list.filters };
+        delete next.closedPeriod;
+        delete next.closeOutPeriod;
+        list.setFilters(next);
+      }}
+    >
+      Show all tasks
+    </Button>
+  );
   const elsewhere = open !== undefined && open > 0;
 
   return (
@@ -136,11 +138,7 @@ const TasksPage: React.FC = () => {
           <Notice
             tone="info"
             title="Tasks in a closed month"
-            actions={
-              <Button variant="soft" color="gray" onClick={showAllTasks}>
-                Show all tasks
-              </Button>
-            }
+            actions={showAllTasks}
           >
             These transactions are dated in a budget period that is closed, or filed under one. A closed period takes no transaction: file each
             under an open period and review it, or have an admin of this ledger reopen the month from Close-out.
@@ -150,11 +148,7 @@ const TasksPage: React.FC = () => {
           <Notice
             tone="info"
             title={`${closeOutName} can’t close until these are reviewed`}
-            actions={
-              <Button variant="soft" color="gray" onClick={showAllTasks}>
-                Show all tasks
-              </Button>
-            }
+            actions={showAllTasks}
           >
             Everything filed under the month that needs review, with what is dated in it and filed under no budget period.
           </Notice>

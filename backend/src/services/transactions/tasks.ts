@@ -1,5 +1,6 @@
 import { sql, type RawBuilder } from 'kysely';
-import { transactionReviewStatus, transactionType } from '@nuggets/shared';
+import { transactionReviewStatus } from '@nuggets/shared';
+import { unfiledInDays } from '../budgetPeriods/closedPeriods.js';
 
 /**
  * What waits for a review: the one definition of a task, and of what keeps a budget period from
@@ -13,18 +14,22 @@ import { transactionReviewStatus, transactionType } from '@nuggets/shared';
 
 const NEEDS_REVIEW = sql.lit(transactionReviewStatus.enum['needs review']);
 
+/** On a transaction row `alias`: it is a split's part whose parent needs review too (filed under `periodId`, when given). */
+function parentWaits(alias: string, periodId?: number): RawBuilder<boolean> {
+  return sql<boolean>`EXISTS (
+    SELECT 1 FROM transactions parent
+     WHERE parent.id = ${sql.ref(`${alias}.parent_transaction_id`)}
+       AND parent.review_status = ${NEEDS_REVIEW}
+       ${periodId === undefined ? sql`` : sql`AND parent.budget_period_id = ${periodId}`})`;
+}
+
 /**
  * On a transaction row `alias`: it is a task. It needs review, and it isn't a part of a split
  * whose parent needs review too. The Tasks page, Home's counts, the MCP `list_tasks` tool, the
  * review reminders and the weekly digest all count by it.
  */
 export function isTask(alias: string): RawBuilder<boolean> {
-  const column = (name: string) => sql.ref(`${alias}.${name}`);
-  return sql<boolean>`(${column('review_status')} = ${NEEDS_REVIEW}
-    AND (${column('parent_transaction_id')} IS NULL
-         OR NOT EXISTS (SELECT 1 FROM transactions parent
-                         WHERE parent.id = ${column('parent_transaction_id')}
-                           AND parent.review_status = ${NEEDS_REVIEW})))`;
+  return sql<boolean>`(${sql.ref(`${alias}.review_status`)} = ${NEEDS_REVIEW} AND NOT ${parentWaits(alias)})`;
 }
 
 /**
@@ -38,15 +43,7 @@ export function isTask(alias: string): RawBuilder<boolean> {
  * its link lists them on Tasks (`close_out_period`, list.ts).
  */
 export function keepsPeriodOpen(alias: string, period: { id: number; start_date: string; end_date: string }): RawBuilder<boolean> {
-  const column = (name: string) => sql.ref(`${alias}.${name}`);
-  return sql<boolean>`(${column('review_status')} = ${NEEDS_REVIEW}
-    AND ((${column('budget_period_id')} = ${period.id}
-          AND NOT EXISTS (SELECT 1 FROM transactions parent
-                           WHERE parent.id = ${column('parent_transaction_id')}
-                             AND parent.review_status = ${NEEDS_REVIEW}
-                             AND parent.budget_period_id = ${period.id}))
-         OR (${column('budget_period_id')} IS NULL
-             AND ${column('parent_transaction_id')} IS NULL
-             AND ${column('type')} IS DISTINCT FROM ${sql.lit(transactionType.enum['starting balance'])}
-             AND ${column('transaction_date')} BETWEEN ${period.start_date}::date AND ${period.end_date}::date)))`;
+  return sql<boolean>`(${sql.ref(`${alias}.review_status`)} = ${NEEDS_REVIEW}
+    AND ((${sql.ref(`${alias}.budget_period_id`)} = ${period.id} AND NOT ${parentWaits(alias, period.id)})
+         OR ${unfiledInDays(alias, sql`${period.start_date}::date`, sql`${period.end_date}::date`)}))`;
 }
