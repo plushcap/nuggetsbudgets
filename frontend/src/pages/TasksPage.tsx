@@ -1,7 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Box, Button, Flex, Kbd, Text } from '@radix-ui/themes';
 import { PartyPopper } from 'lucide-react';
-import { transactionReviewStatus } from '@nuggets/shared';
 import PageContainer, { PageStack } from '../components/PageContainer';
 import PageHeader from '../components/PageHeader';
 import { eyebrowText } from '../components/Eyebrow';
@@ -20,9 +19,12 @@ import { parseAssigneeFilter } from '../utils/transactionFilterParams';
 import { readStored, writeStored } from '../utils/storage';
 import { EMPTY_LIST } from '../utils/emptyList';
 
-/** A task is a transaction that needs review: the one filter this page always has. */
-const TASK_FILTERS: TransactionFilters = { reviewStatus: transactionReviewStatus.enum['needs review'] };
-const TASK_PARAMS = { review_status: transactionReviewStatus.enum['needs review'] };
+/**
+ * A task is a transaction that needs review, or the part of a split that still does once the whole
+ * charge doesn't (the server's definition): the one filter this page always has.
+ */
+const TASK_FILTERS: TransactionFilters = { tasks: true };
+const TASK_PARAMS = { tasks: 'true' };
 
 /** Whose tasks the page opens on: the person's own, and the ones nobody has taken. */
 const START: TransactionFilters = { assignee: 'mine-or-unassigned' };
@@ -110,7 +112,15 @@ const TasksPage: React.FC = () => {
   const narrowed =
     !!list.filters.search || !!list.filters.accountId || !!list.filters.budgetPeriodId || !!list.filters.budgetItemId ||
     (list.filters.transactionType ?? 'all') !== 'all' || !!list.filters.dateFrom || !!list.filters.dateTo ||
-    list.filters.amountMin !== undefined || list.filters.amountMax !== undefined || !!list.filters.closedPeriod;
+    list.filters.amountMin !== undefined || list.filters.amountMax !== undefined || !!list.filters.closedPeriod || !!list.filters.closeOutPeriod;
+  // The period whose close-out linked here, by name once the periods have loaded.
+  const closeOutName = list.budgetPeriods.find((period) => period.uuid === list.filters.closeOutPeriod)?.name ?? 'This month';
+  const showAllTasks = () => {
+    const next = { ...list.filters };
+    delete next.closedPeriod;
+    delete next.closeOutPeriod;
+    list.setFilters(next);
+  };
   const elsewhere = open !== undefined && open > 0;
 
   return (
@@ -127,21 +137,26 @@ const TasksPage: React.FC = () => {
             tone="info"
             title="Tasks in a closed month"
             actions={
-              <Button
-                variant="soft"
-                color="gray"
-                onClick={() => {
-                  const next = { ...list.filters };
-                  delete next.closedPeriod;
-                  list.setFilters(next);
-                }}
-              >
+              <Button variant="soft" color="gray" onClick={showAllTasks}>
                 Show all tasks
               </Button>
             }
           >
             These transactions are dated in a budget period that is closed, or filed under one. A closed period takes no transaction: file each
             under an open period and review it, or have an admin of this ledger reopen the month from Close-out.
+          </Notice>
+        )}
+        {list.filters.closeOutPeriod && (
+          <Notice
+            tone="info"
+            title={`${closeOutName} can’t close until these are reviewed`}
+            actions={
+              <Button variant="soft" color="gray" onClick={showAllTasks}>
+                Show all tasks
+              </Button>
+            }
+          >
+            Everything filed under the month that needs review, with what is dated in it and filed under no budget period.
           </Notice>
         )}
         {/* Takes the focus when the keyboard's last task is reviewed and no row is left to hold it. */}

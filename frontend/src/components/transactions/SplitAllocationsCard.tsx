@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Badge, Button, Flex, Text } from '@radix-ui/themes';
-import type { TransactionSplitChild, TransactionWithSplits } from '@nuggets/shared';
+import { transactionReviewStatus, type TransactionSplitChild, type TransactionWithSplits } from '@nuggets/shared';
+import { useTransactionQuickActions } from '../../hooks/useTransactionQuickActions';
+import { EMPTY_LIST } from '../../utils/emptyList';
 import { chosenColourProps } from '../../utils/textColor';
 import LinkCard from '../LinkCard';
 import { Money } from '../LedgerMoneyFormat';
@@ -22,49 +24,75 @@ const splitCategorySource = (child: TransactionSplitChild): string | null =>
     category_rule_name: child.category_rule_name ?? null,
   });
 
+/** A split's review status, where it isn't simply reviewed. */
+const REVIEW_BADGES: Record<string, { color: 'amber' | 'red'; label: string }> = {
+  [transactionReviewStatus.enum['needs review']]: { color: 'amber', label: 'Needs review' },
+  [transactionReviewStatus.enum.flagged]: { color: 'red', label: 'Flagged' },
+};
+
 /**
- * A split as the transaction lists it: its budget item, its category, tags, note and share. Typed as the
+ * A split as the transaction lists it: its budget item, its category, tags, note and share, and
+ * whether it still needs review (or is flagged), with the button that marks it reviewed. Typed as the
  * split answer has it: a production build keeps an answer that didn't match its schema.
  */
-const SplitChildRow: React.FC<{ child: TransactionSplitChild; parent: TransactionWithSplits }> = ({ child, parent }) => (
-  <Flex asChild align="start" justify="between" gap="3" py="10px" className="border-b border-[var(--hairline-soft)]">
-    <li>
-      <Flex direction="column" gap="1" minWidth="0">
-        <Text size="2" weight="medium" {...(child.budget_item_name ? {} : { color: 'gray' as const })}>
-          {child.budget_item_name ?? 'No budget item'}
-        </Text>
-        {child.category_name && (
-          <Text size="1" color="gray">
-            {child.category_name}
-            {splitCategorySource(child) && ` · ${splitCategorySource(child)}`}
+const SplitChildRow: React.FC<{
+  child: TransactionSplitChild;
+  parent: TransactionWithSplits;
+  onReview: (child: TransactionSplitChild) => void;
+  disabled: boolean;
+}> = ({ child, parent, onReview, disabled }) => {
+  const review = child.review_status ? REVIEW_BADGES[child.review_status] : undefined;
+  const name = child.budget_item_name ?? 'No budget item';
+  return (
+    <Flex asChild align="start" justify="between" gap="3" py="10px" className="border-b border-[var(--hairline-soft)]">
+      <li>
+        <Flex direction="column" gap="1" minWidth="0">
+          <Text size="2" weight="medium" {...(child.budget_item_name ? {} : { color: 'gray' as const })}>
+            {name}
           </Text>
-        )}
-        {child.tags && child.tags.length > 0 && (
-          <Flex align="center" gap="1" wrap="wrap">
-            {child.tags.map((tag) => (
-              <Badge key={tag.id} size="1" {...chosenColourProps(tag.color)}>
-                {tag.name}
+          {child.category_name && (
+            <Text size="1" color="gray">
+              {child.category_name}
+              {splitCategorySource(child) && ` · ${splitCategorySource(child)}`}
+            </Text>
+          )}
+          {child.tags && child.tags.length > 0 && (
+            <Flex align="center" gap="1" wrap="wrap">
+              {child.tags.map((tag) => (
+                <Badge key={tag.id} size="1" {...chosenColourProps(tag.color)}>
+                  {tag.name}
+                </Badge>
+              ))}
+            </Flex>
+          )}
+          {child.description && child.description !== parent.description && (
+            <Text as="p" color="gray" className="note-text">
+              {child.description}
+            </Text>
+          )}
+          {review && (
+            <Flex align="center" gap="2" wrap="wrap">
+              <Badge size="1" color={review.color}>
+                {review.label}
               </Badge>
-            ))}
-          </Flex>
-        )}
-        {child.description && child.description !== parent.description && (
-          <Text as="p" color="gray" className="note-text">
-            {child.description}
+              <Button variant="soft" color="gray" size="1" disabled={disabled} onClick={() => onReview(child)} aria-label={`Mark reviewed: ${name}`}>
+                Mark reviewed
+              </Button>
+            </Flex>
+          )}
+        </Flex>
+        <Flex direction="column" align="end" flexShrink="0">
+          <Text size="2" weight="medium">
+            <Money amount={child.amount} tone="negative" />
           </Text>
-        )}
-      </Flex>
-      <Flex direction="column" align="end" flexShrink="0">
-        <Text size="2" weight="medium">
-          <Money amount={child.amount} tone="negative" />
-        </Text>
-        <Text color="gray" className="note-text">
-          {((Math.abs(child.amount) / Math.abs(parent.amount)) * 100).toFixed(1)}%
-        </Text>
-      </Flex>
-    </li>
-  </Flex>
-);
+          <Text color="gray" className="note-text">
+            {((Math.abs(child.amount) / Math.abs(parent.amount)) * 100).toFixed(1)}%
+          </Text>
+        </Flex>
+      </li>
+    </Flex>
+  );
+};
 
 interface SplitAllocationsCardProps {
   transaction: TransactionWithSplits;
@@ -83,6 +111,15 @@ export const SplitAllocationsCard: React.FC<SplitAllocationsCardProps> = ({ tran
   const children: TransactionSplitChild[] = transaction.split_children ?? [];
   // One split before the transfer rule keeps its splits, and can be unsplit.
   const transferSide = isTransferSide(transaction);
+  // The same save, and the same messages, as a row's review circle.
+  const { toggleReviewed } = useTransactionQuickActions({ budgetPeriods: EMPTY_LIST, budgetItems: EMPTY_LIST, users: EMPTY_LIST, tags: EMPTY_LIST });
+  const [reviewing, setReviewing] = useState(false);
+  const review = async (child: TransactionSplitChild) => {
+    if (!child.review_status) return;
+    setReviewing(true);
+    await toggleReviewed({ uuid: child.uuid, review_status: child.review_status });
+    setReviewing(false);
+  };
 
   if (!transaction.is_split_parent || children.length === 0) {
     return (
@@ -119,7 +156,7 @@ export const SplitAllocationsCard: React.FC<SplitAllocationsCardProps> = ({ tran
       <Flex asChild direction="column">
         <ol aria-label="Splits">
           {children.map((child) => (
-            <SplitChildRow key={child.id} child={child} parent={transaction} />
+            <SplitChildRow key={child.id} child={child} parent={transaction} onReview={(split) => void review(split)} disabled={saving || reviewing} />
           ))}
         </ol>
       </Flex>

@@ -8,8 +8,7 @@ import {
   envelopeReconciliation,
   joinNames,
   plural,
-  transactionReviewStatus,
-  transactionType,
+  transactionsToReview,
   type CloseOutStatement,
   type MoneyFormat,
   type RemainingItem,
@@ -17,6 +16,7 @@ import {
 import { getDb } from '../../db/withTenant.js';
 import { createLogger } from '../../utils/logger.js';
 import { zeroBalanceAudit } from '../accounts/AccountQueries.js';
+import { keepsPeriodOpen } from '../transactions/tasks.js';
 import { moneyText, readTenantMoneyFormat } from '../tenantMoneyFormat.js';
 import { budgetPeriodItems, envelopeBalanceThroughPeriod, envelopeTransfers } from './BudgetPeriodReads.js';
 import { BudgetPeriodError } from './BudgetPeriodError.js';
@@ -60,26 +60,19 @@ export interface FiguredPeriod {
 export interface CloseOutFigures {
   steps: CloseOutCheck[];
   statement: CloseOutStatement;
+  /** How many transactions still need review in it ({@link keepsPeriodOpen}), which the first check counts. */
+  toReview: number;
 }
 
 /** The fields read of a period item (budgetPeriodItems: NUMERIC as text). */
 type FiguredItem = RemainingItem & { calculated_budget: string | null; calculated_actual: string | null; calculated_remaining: string | null };
 
-/**
- * How many of the period's transactions still need review: the ones filed under it, and the
- * ones of its days filed under no period (splits and opening balances aside), which closing
- * would leave behind as the Home page's warning.
- */
+/** How many of the period's transactions still need review ({@link keepsPeriodOpen}). */
 async function needsReviewCount(period: FiguredPeriod): Promise<number> {
   const { rows } = await sql<{ count: string }>`
     SELECT COUNT(*) AS count
       FROM transactions t
-     WHERE t.review_status = ${sql.lit(transactionReviewStatus.enum['needs review'])}
-       AND (t.budget_period_id = ${period.id}
-            OR (t.budget_period_id IS NULL
-                AND t.parent_transaction_id IS NULL
-                AND t.type IS DISTINCT FROM ${sql.lit(transactionType.enum['starting balance'])}
-                AND t.transaction_date BETWEEN ${period.start_date}::date AND ${period.end_date}::date))
+     WHERE ${keepsPeriodOpen('t', period)}
   `.execute(getDb());
   return Number(rows[0]?.count ?? 0);
 }
@@ -117,7 +110,7 @@ export async function closeOutFigures(period: FiguredPeriod): Promise<CloseOutFi
   } else if (overspent > 0 || toReview > 0) {
     const notes = [
       overspent > 0 ? plural(overspent, 'item overspent', 'items overspent') : null,
-      toReview > 0 ? plural(toReview, 'transaction to review', 'transactions to review') : null,
+      toReview > 0 ? transactionsToReview(toReview) : null,
     ].filter((note): note is string => note !== null);
     Object.assign(statementCheck, { complete: false, note: notes.join(', ') });
   }
@@ -212,7 +205,7 @@ export async function closeOutFigures(period: FiguredPeriod): Promise<CloseOutFi
       envelope_spending_cents: envelopeItems.reduce((sum, item) => sum + Math.abs(amountCents(item.calculated_actual)), 0),
     },
   };
-  return { steps, statement };
+  return { steps, statement, toReview };
 }
 
 /**

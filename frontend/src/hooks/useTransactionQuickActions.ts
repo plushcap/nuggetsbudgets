@@ -20,7 +20,8 @@ export interface QuickActionContext {
 
 /** Each action resolves to whether it succeeded; a failure has already been shown to the user. */
 export interface TransactionQuickActions {
-  toggleReviewed: (transaction: Transaction) => Promise<boolean>;
+  /** A row's, or one part's of a split: marking a split transaction reviewed marks its parts that need review too (the server does). */
+  toggleReviewed: (transaction: Pick<Transaction, 'uuid' | 'review_status'>) => Promise<boolean>;
   changeBudgetPeriod: (transaction: Transaction, budgetPeriodId: number | null) => Promise<boolean>;
   changeBudgetItem: (transaction: Transaction, budgetItemId: number | null) => Promise<boolean>;
   assignUser: (transaction: Transaction, userId: number | null) => Promise<boolean>;

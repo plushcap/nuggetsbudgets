@@ -17,7 +17,7 @@ Card charges can post several days after the month ends. For each account that s
 
 ## Run the checks
 
-1. **Queue**: `list_tasks` has nothing left from this period. It leaves out the parts of split transactions, and those block the close too: for each row of the period with `is_split_parent`, check `review_status` on its `split_children` in `get_transaction`.
+1. **Queue**: `list_tasks` has nothing left from this period. A part of a split transaction that still needs review blocks the close too, and is listed as a row of its own (`split_of` names the charge) unless the charge itself is listed. If a listed charge is split, some of its parts may be filed under this period even when the charge isn't: check `budget_period_id` and `review_status` on its `split_children` in `get_transaction`.
 2. **Unfiled transactions**: `list_transactions` over the period's dates. Look for rows with no budget item, no period or no merchant. Transfers, payments, balance adjustments and split parents normally have no budget item.
 3. **Wrong period**: rows dated in the month but filed in another, and the reverse. Some are on purpose, such as pay received on the last day for the next month. Read the item's `instructions` before you call it an error.
 4. **Open questions**: `list_conversations` with `view: "open"` for questions about this month's transactions that nobody has answered.

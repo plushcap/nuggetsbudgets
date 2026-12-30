@@ -110,6 +110,8 @@ const REGISTER_PARAMS = Object.keys({
   accountId: true,
   assignee: true,
   closedPeriod: true,
+  closeOutPeriod: true,
+  tasks: true,
   amountMin: true,
   amountMax: true,
   page: true,

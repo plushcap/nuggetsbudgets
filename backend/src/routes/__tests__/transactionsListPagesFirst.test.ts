@@ -124,7 +124,7 @@ const noTaxType = (row: object) => {
   const options = isSplit || moves || Number(amount) === 0 ? [] : Number(amount) < 0 ? ['charitable_gift', 'property_tax'] : ['interest'];
   return { tax_type: null, tax_type_source: null, tax_type_unsure: false, dividend_pair_uuid: null, dividend_ticker: null, dividend_security_uuid: null, tax_type_options: options, activity: null };
 };
-const unlocked = <T extends object>(row: T) => ({ ...row, closed_period_name: null, category_uuid: null, category_name: null, category_source: null, category_rule_name: null, ...noTaxType(row) });
+const unlocked = <T extends object>(row: T) => ({ ...row, closed_period_name: null, split_of: null, category_uuid: null, category_name: null, category_source: null, category_rule_name: null, ...noTaxType(row) });
 
 describe('Transactions list pages first', () => {
   let app: Express;
@@ -321,10 +321,17 @@ describe('Transactions list pages first', () => {
       { merchant_uuid: uuids.cafe },
       { budget_item_uuid: uuids.household, start_date: '2026-09-05', end_date: '2026-10-25' },
     ];
+    // A split names the transaction it is a part of.
+    const parents = await pool.query<{ id: number; split_of: object }>(
+      `SELECT t.id, jsonb_build_object('uuid', t.uuid, 'amount', t.amount, 'merchant_name', m.name, 'description', t.description) AS split_of
+         FROM transactions t LEFT JOIN merchants m ON m.id = t.merchant_id WHERE t.is_split_parent`,
+    );
+    const splitOf = new Map(parents.rows.map((row) => [row.id, row.split_of]));
+    const named = <T extends { parent_transaction_id?: unknown }>(row: T) => ({ ...unlocked(row), split_of: splitOf.get(row.parent_transaction_id as number) ?? null });
     for (const query of [...filterSets(), ...extra]) {
       const res = await request(app).get('/api/transactions').query(query).expect(200);
       const expected = await legacy(query, 'list', 10000, 0);
-      expect(res.body, JSON.stringify(query)).toEqual(asJson(expected.rows.map(unlocked)));
+      expect(res.body, JSON.stringify(query)).toEqual(asJson(expected.rows.map(named)));
       expect(res.headers['x-result-truncated']).toBeUndefined();
     }
     const capped = await request(app).get('/api/transactions').query({ limit: 5 }).expect(200);

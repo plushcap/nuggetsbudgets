@@ -18,7 +18,8 @@ const logger = createLogger({ service: 'TransactionLocks' });
  *   - an edit of one transaction locks it and a transfer's other side, in id order, FOR
  *     UPDATE (updateTransaction: a split of it made meanwhile waits, and checks its splits
  *     against the amount the edit leaves); an edit of a transfer moves both sides, and
- *     deleting one deletes both, with their splits (deleteTransaction);
+ *     deleting one deletes both, with their splits (deleteTransaction); marking a split
+ *     transaction reviewed, alone or in a bulk edit, locks its splits with it (reviewParts);
  *   - a split or an unsplit locks the parent, then the splits it has, which it changes or
  *     deletes (a split's id is always above its parent's, which it's inserted after);
  *   - a bulk edit, a merchant merge or a rule applied, a budget item merged into another,

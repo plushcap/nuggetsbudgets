@@ -16,6 +16,7 @@ import {
   PayeeLink,
   ReviewToggle,
   RowDate,
+  SplitOfLink,
   StatusBadge,
   TagBadges,
   TypeBadge,
@@ -77,6 +78,8 @@ const TransactionCard: React.FC<TransactionRowViewProps> = ({
           <AmountText transaction={transaction} />
         </Text>
       </Flex>
+
+      <SplitOfLink transaction={transaction} hrefFor={hrefFor} />
 
       {/* Date and account; type */}
       <Flex justify="between" align="center" gap="2">

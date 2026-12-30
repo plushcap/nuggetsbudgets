@@ -314,6 +314,13 @@ These are the patterns most likely to be violated. Treat them as hard rules.
 - **Reports of a period count what is filed under it.** The Money flow report of a budget period
   counts each item's `calculate_actual_for_period_item` (and transfers filed under it), never a
   sum by `transaction_date`; a range of days counts by date. The answer says which (`basis`).
+- **One definition of a task, and one of what keeps a month open** (`services/transactions/tasks.ts`):
+  a task (`isTask`) needs review and isn't a split's part whose parent needs review too; a close-out
+  (`keepsPeriodOpen`) leaves such a part out only while its parent waits in the same period. Tasks
+  (`tasks=true`), Home, `list_tasks`, the reminders and the digest count by the first, the close-out
+  check and its link to Tasks (`close_out_period`) by the second; the list's `review_status` filter
+  alone never lists a part. Marking a split's parent reviewed marks its parts that need review
+  (`reviewParts`, `update.ts`), never a flagged one, and never the other way round.
 - A bank sync never fails over one: it files a closed month's transaction under no period, for
   review (`findOpenBudgetPeriodForDate`), and a write of many rows leaves the closed ones out
   (`transactionsInClosedPeriods`, `closedAmong`). A row already filed under a closed period

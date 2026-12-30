@@ -97,6 +97,14 @@ export const buildTransactionFilterParams = (filters: TransactionFilters, curren
     params.closed_period = 'true';
   }
 
+  if (filters.closeOutPeriod) {
+    params.close_out_period = filters.closeOutPeriod;
+  }
+
+  if (filters.tasks) {
+    params.tasks = 'true';
+  }
+
   // No budget item at all: never sent with one chosen, which nothing could match.
   if (filters.uncategorized && !filters.budgetItemId) {
     params.uncategorized = 'true';
@@ -149,6 +157,9 @@ export const parseUrlFilters = (searchParams: URLSearchParams): Partial<Transact
   if (assignee) filters.assignee = assignee;
 
   if (searchParams.get('closedPeriod') === 'true') filters.closedPeriod = true;
+
+  const closeOutPeriod = searchParams.get('closeOutPeriod');
+  if (closeOutPeriod && isUuid(closeOutPeriod)) filters.closeOutPeriod = closeOutPeriod;
 
   // "No budget item" and a budget item can't both be asked for: the item wins, as it does in the request.
   if (searchParams.get('uncategorized') === 'true' && !filters.budgetItemId) filters.uncategorized = true;

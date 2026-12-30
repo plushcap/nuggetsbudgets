@@ -91,7 +91,8 @@ export const TRANSACTION_TOOLS = defineTools((tool) => {
     name: 'get_transaction',
     title: 'Get transaction',
     description:
-      "Fetch a single transaction by UUID, including account, merchant, budget item and tags. account_class is its account's Asset or Liability (a liability account takes no income: record money paid toward it as a payment). Its category: " +
+      "Fetch a single transaction by UUID, including account, merchant, budget item and tags. A split transaction lists its parts in split_children, each with its own review_status. " +
+      "account_class is its account's Asset or Liability (a liability account takes no income: record money paid toward it as a payment). Its category: " +
       CATEGORY_FIELDS +
       '. Its tax type: ' +
       TAX_TYPE_FIELDS +

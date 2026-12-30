@@ -11,6 +11,7 @@ import { oneRow } from '../../utils/present.js';
 import { withFoundFacts, withTransactionFacts } from './facts.js';
 import { transactionIdsOfActivity } from '../activity/found.js';
 import { transactionIdsOfTaxType } from '../dividends/taxTypes.js';
+import { isTask, keepsPeriodOpen } from './tasks.js';
 import { orderMatches } from '../storeOrders/chargeSql.js';
 import { categoriesOfTransactions } from './categories.js';
 
@@ -28,7 +29,12 @@ export type ListQuery = TransactionFilterQuery;
 /** GET /'s query: the shared filters, and its own. */
 type ListOnlyQuery = ListQuery & { include_children?: string | undefined; start_date?: string | undefined; end_date?: string | undefined };
 /** GET /paginated's query: the shared filters, and the Tasks page's. */
-type PageOnlyQuery = ListQuery & { exclude_unassigned?: string | undefined; assigned_to_or_unassigned?: string | undefined };
+type PageOnlyQuery = ListQuery & {
+  exclude_unassigned?: string | undefined;
+  assigned_to_or_unassigned?: string | undefined;
+  tasks?: string | undefined;
+  close_out_period?: string | undefined;
+};
 
 // Tag object shape produced by the jsonb_agg aggregations below.
 type TagJson = {
@@ -68,6 +74,8 @@ export interface TransactionListRow {
   budget_period_item_name: string | null;
   merchant_name: string | null;
   assigned_user: string | null;
+  /** The transaction it is a part of, or null for one that is no split's part. */
+  split_of: { uuid: string; amount: number; merchant_name: string | null; description: string | null } | null;
   tags: TagJson[];
 }
 
@@ -111,6 +119,7 @@ type SplitChildRow = {
   description: string | null;
   type: string;
   status: string | null;
+  review_status: string | null;
   transaction_date: string;
   budget_item_id: number | null;
   budget_period_id: number | null;
@@ -246,6 +255,12 @@ export function listPage(filters: RawBuilder<unknown>[], limit: number, offset: 
       bi_from_bpi.name as budget_period_item_name,
       m.name as merchant_name,
       u_assigned.first_name || ' ' || u_assigned.last_name as assigned_user,
+      CASE WHEN parent_t.id IS NOT NULL THEN jsonb_build_object(
+        'uuid', parent_t.uuid,
+        'amount', parent_t.amount,
+        'merchant_name', parent_m.name,
+        'description', parent_t.description
+      ) END as split_of,
       COALESCE(
         (SELECT jsonb_agg(
                   DISTINCT jsonb_build_object(
@@ -270,6 +285,8 @@ export function listPage(filters: RawBuilder<unknown>[], limit: number, offset: 
     LEFT JOIN budget_items bi_from_bpi ON bpi.budget_item_id = bi_from_bpi.id
     LEFT JOIN merchants m ON p.merchant_id = m.id
     LEFT JOIN users u_assigned ON p.assigned_to = u_assigned.id
+    LEFT JOIN transactions parent_t ON p.parent_transaction_id = parent_t.id
+    LEFT JOIN merchants parent_m ON parent_t.merchant_id = parent_m.id
     ORDER BY p.transaction_date DESC, p.created_at DESC, p.id DESC
   `;
 }
@@ -301,13 +318,32 @@ export async function listTransactions(
   return { rows: await withTransactionFacts(result.rows), truncated: result.rows.length === limit };
 }
 
+/** Whether the paged list is of what waits for a review, where a split's part can be a row of its own. */
+const listsTasks = (query: PageOnlyQuery): boolean => query.tasks === 'true' || !!query.close_out_period;
+
 /**
- * The rows of the paged list (GET /paginated, and the neighbours of one of its rows): never a
- * split's children, the shared filters, and the Tasks page's.
+ * Which rows the paged list is of: whole transactions, never a split's children; the tasks
+ * (`tasks=true`: {@link isTask}); or what keeps a budget period from closing
+ * (`close_out_period`, its uuid: {@link keepsPeriodOpen}, the rows its close-out check counts,
+ * so it wins over `tasks`). A uuid that names no period matches nothing.
+ */
+async function pageRows(query: PageOnlyQuery): Promise<RawBuilder<unknown>> {
+  if (query.close_out_period) {
+    const period = isUuid(query.close_out_period)
+      ? await getDb().selectFrom('budget_period').select(['id', 'start_date', 'end_date']).where('uuid', '=', query.close_out_period).executeTakeFirst()
+      : undefined;
+    return period ? sql` AND ${keepsPeriodOpen('t', period)}` : sql` AND FALSE`;
+  }
+  return query.tasks === 'true' ? sql` AND ${isTask('t')}` : sql` AND t.parent_transaction_id IS NULL`;
+}
+
+/**
+ * The rows of the paged list (GET /paginated, and the neighbours of one of its rows): the ones
+ * it is of ({@link pageRows}), the shared filters, and the Tasks page's.
  */
 async function pageFilters(query: PageOnlyQuery): Promise<RawBuilder<unknown>[]> {
   return [
-    sql` AND t.parent_transaction_id IS NULL`,
+    await pageRows(query),
     ...(await listFilters(query)),
     // Exclude unassigned filter (show only assigned tasks)
     query.exclude_unassigned === 'true' ? sql` AND t.assigned_to IS NOT NULL` : sql``,
@@ -319,8 +355,8 @@ async function pageFilters(query: PageOnlyQuery): Promise<RawBuilder<unknown>[]>
 }
 
 /**
- * GET /api/transactions/paginated: one page of the ledger's transactions (never a
- * split's children), and how many there are. The total comes from transactions
+ * GET /api/transactions/paginated: one page of the ledger's transactions (a split's
+ * children only among its tasks), and how many there are. The total comes from transactions
  * alone: the filters need no join.
  */
 export async function listTransactionsPage(
@@ -351,7 +387,8 @@ export async function listTransactionsPage(
  * The place is the transaction's own in the list's order (transaction_date, created_at, id,
  * all descending: listPage's), whether or not it passes the filters: one that has just left
  * the list (marked reviewed, in a list of what needs review) still has the neighbours it had.
- * A split is placed where its parent is, the row the list shows. Each neighbour is the first
+ * A split is placed where its parent is, the row the list shows, but in a list of tasks, where
+ * it is a row of its own, at its own place. Each neighbour is the first
  * row of the list on that side of the place: a keyset step, so it is the same row whatever
  * page it is on. The three columns are compared as one row value, against the transaction's
  * own row read in the same statement: created_at never passes through a JavaScript Date,
@@ -369,10 +406,13 @@ export async function transactionNeighbours(
   const transactionId = isUuid(uuid) ? await transactionIdByUuid(uuid) : null;
   if (!transactionId) throw notFound('Transaction not found');
   const filters = sql.join(await pageFilters(query), sql``);
+  const row = listsTasks(query)
+    ? sql`${transactionId}`
+    : sql`(SELECT COALESCE(c.parent_transaction_id, c.id) FROM transactions c WHERE c.id = ${transactionId})`;
   const place = sql`(
     SELECT p.transaction_date, p.created_at, p.id
       FROM transactions p
-     WHERE p.id = (SELECT COALESCE(c.parent_transaction_id, c.id) FROM transactions c WHERE c.id = ${transactionId}))`;
+     WHERE p.id = ${row})`;
   const result = await sql<{ previous: string | null; next: string | null; position: string }>`
     SELECT
       (SELECT t.uuid FROM transactions t
@@ -452,6 +492,7 @@ export async function getTransactionDetail(uuid: string): Promise<TransactionDet
             'description', c.description,
             'type', c.type,
             'status', c.status,
+            'review_status', c.review_status,
             'transaction_date', c.transaction_date::TEXT,
             'budget_item_id', c.budget_item_id,
             'budget_period_id', c.budget_period_id,

@@ -14,6 +14,10 @@ import type { StatusTone } from '../displayTones';
 /** Who or what the row is: the merchant's name, else the bank's description. */
 export const payeeOf = (transaction: Transaction): string | null => transaction.merchant_name || transaction.description;
 
+/** The charge a row is a part of, as its second line names it ("Amazon"); null for a row that is no split's part. */
+export const splitOfName = (transaction: Transaction): string | null =>
+  transaction.split_of ? transaction.split_of.merchant_name || transaction.split_of.description || 'a split transaction' : null;
+
 /** Which transaction a row's controls act on, for their names ("Corner store, 10/20/2026"). */
 export const rowLabel = (transaction: Transaction): string =>
   `${payeeOf(transaction)}, ${DateUtils.formatDateUS(transaction.transaction_date)}`;
@@ -128,7 +132,7 @@ export interface TransactionRowViewProps {
   /** Marks it reviewed, or not reviewed again (the review circle). */
   onToggleReviewed: (transaction: Transaction) => void;
   /** Where the row's name leads: the transaction's own page, coming back here. */
-  hrefFor: (transaction: Transaction) => string;
+  hrefFor: (transaction: { uuid: string }) => string;
   /** The open conversations that link to the transaction, when the page knows them. */
   chatFor: (transaction: Transaction) => TransactionChatMark | null;
   /**

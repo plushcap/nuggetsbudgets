@@ -22,7 +22,7 @@ When no order can be saved and you add details yourself with `update_transaction
 - Spread tax and shipping in proportion to the items.
 - Give each split a `budgetItemUuid` and the `budgetPeriodUuid`.
 - To change an existing split, send all of its splits, each with its `uuid`. One you leave out is deleted. `tagUuids` on a split is its full list of tags, so include the ones it already has.
-- Splits take the parent's review status, so they start as "needs review". If you are confident, mark the parent and its splits reviewed with `bulk_classify`, sending only `reviewStatus`.
+- Splits take the parent's review status, so they start as "needs review". If you are confident, mark the parent reviewed with `bulk_classify`, sending only `reviewStatus`: its splits that need review are marked with it, and a flagged one stays flagged. A row of `list_tasks` with `split_of` is one split left to review: file it and mark it reviewed by its own `uuid`.
 - `SPLIT_PAYS_BILL` means the charge is recorded as a bill's payment, and splitting would undo that. Ask the user before you send `unlinkBills`.
 - A split parent has no budget item of its own. It should still have a budget period. If it doesn't, tell the user, because account and period totals can then disagree.
 - One side of a transfer can't be split.

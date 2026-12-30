@@ -51,6 +51,13 @@ export interface TransactionFilters {
   assignee?: TransactionAssigneeFilter;
   /** Only the transactions that came into a closed month after it was closed (Home's warning links to Tasks with it); the bar has no control for it. */
   closedPeriod?: boolean;
+  /**
+   * Only what needs review and keeps a budget period from closing, by the period's uuid (the
+   * Close-out page's "3 transactions to review" links to Tasks with it); the bar has no control for it.
+   */
+  closeOutPeriod?: string;
+  /** The tasks (Tasks' own fixed filter): what needs review, a split's part included once its parent doesn't. Never in the address. */
+  tasks?: boolean;
 }
 
 type AmountBound = 'amountMin' | 'amountMax';

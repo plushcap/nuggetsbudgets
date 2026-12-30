@@ -306,6 +306,30 @@ describe('RadixTransactionTable row actions', () => {
     );
   });
 
+  it("names the charge a split's part belongs to, as a link to it, and nothing on another row", () => {
+    const splitOf = { uuid: 't-9', amount: -74.48, merchant_name: 'Amazon', description: 'AMZN MKTP' };
+    renderWithProviders(
+      <Theme>
+        <RadixTransactionTable
+          transactions={[
+            { ...transaction, split_of: splitOf } as unknown as Transaction,
+            { ...transaction, id: 2, uuid: 't-2', split_of: { ...splitOf, merchant_name: null } } as unknown as Transaction,
+            { ...transaction, id: 3, uuid: 't-3', split_of: null } as unknown as Transaction,
+          ]}
+          users={users}
+          budgetPeriods={budgetPeriods}
+          budgetItems={[]}
+        />
+      </Theme>,
+      { route: '/tasks' },
+    );
+    const [, part, unnamed, whole] = screen.getAllByRole('row');
+    expect(part).toHaveTextContent('Part of Amazon, $74.48');
+    expect(within(part!).getByRole('link', { name: 'Amazon, $74.48' })).toHaveAttribute('href', '/transactions/t-9?returnTo=%2Ftasks');
+    expect(unnamed).toHaveTextContent('Part of AMZN MKTP, $74.48');
+    expect(whole).not.toHaveTextContent('Part of');
+  });
+
   it('shows the account under the payee, the type as its label and income with a plus', () => {
     renderWithProviders(
       <Theme>

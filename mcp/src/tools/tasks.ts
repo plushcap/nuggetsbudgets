@@ -5,7 +5,8 @@ import { defineTools, definedFields } from './helpers.js';
 
 /**
  * "Tasks" in Nuggets are not a separate entity — they are transactions with
- * review_status = 'needs review'. These tools are domain-named facades over
+ * review_status = 'needs review', a part of a split among them once its parent doesn't need
+ * review (the API's `tasks=true`). These tools are domain-named facades over
  * /api/transactions so an agent has a clear classification inbox surface.
  */
 export const TASK_TOOLS = defineTools((tool) => {
@@ -13,7 +14,7 @@ export const TASK_TOOLS = defineTools((tool) => {
     name: 'list_tasks',
     title: 'List classification tasks',
     description:
-      'Return transactions awaiting classification (review_status = "needs review"). Mirrors the website Tasks page. Use assignedTo to scope to a specific user; set includeUnassigned to also include tasks with no assignee. Each row carries its category as get_transaction describes it (category_uuid, category_name, category_source, category_rule_name).',
+      'Return transactions awaiting classification (review_status = "needs review"). Mirrors the website Tasks page. A split transaction that needs review is one task, whatever its parts say; marking it reviewed marks its parts that need review (a flagged part stays flagged). When it doesn’t need review and a part of it does, the part is a task of its own: its split_of names the transaction it is a part of (null on any other row), and it is filed and marked reviewed by its own uuid. Use assignedTo to scope to a specific user; set includeUnassigned to also include tasks with no assignee. Each row carries its category as get_transaction describes it (category_uuid, category_name, category_source, category_rule_name).',
     inputSchema: {
       assignedTo: z.coerce.number().int().positive().optional().describe('Filter to a specific assignee user id.'),
       includeUnassigned: z.boolean().optional().describe('When combined with assignedTo, also include unassigned tasks.'),
@@ -35,7 +36,7 @@ export const TASK_TOOLS = defineTools((tool) => {
       return client.get(
         '/api/transactions/paginated',
         queryString(transactionPageQuerySchema, {
-          review_status: transactionReviewStatus.enum['needs review'],
+          tasks: 'true',
           page: args.page ?? 1,
           limit: args.limit ?? 25,
           ...assignee,

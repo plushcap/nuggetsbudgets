@@ -1,5 +1,5 @@
 import type { CloseOutStatusResponse } from '@nuggets/shared';
-import { plural } from '@nuggets/shared';
+import { plural, transactionsToReview } from '@nuggets/shared';
 import type { Step } from '../StepList';
 import { formatInstantDate } from '../../utils/dateUtils';
 
@@ -10,6 +10,19 @@ export type CloseOutStatusState =
   | { state: 'ready'; status: CloseOutStatusResponse };
 
 const TITLES = ['Review statement', 'Balance accounts', 'Reconcile envelopes', 'Close period'];
+
+/**
+ * A step's note, with the open period's transactions to review as a link to them on Tasks:
+ * everyone's, since another person's keep the month open too. The link lists what the check
+ * counts, which no other filter of the list does.
+ */
+function noteOf(note: string, status: CloseOutStatusResponse): Pick<Step, 'note' | 'noteLink'> {
+  const words = transactionsToReview(status.to_review);
+  if (!(status.to_review > 0) || !note.endsWith(words)) return { note };
+  const rest = note.slice(0, -words.length).trimEnd();
+  const query = new URLSearchParams({ assignee: 'all', closeOutPeriod: status.period.uuid, period: status.period.start_date.slice(0, 7) });
+  return { ...(rest ? { note: rest } : {}), noteLink: { text: words, to: `/tasks?${query}` } };
+}
 
 /**
  * The four steps of closing out a period. The first three are the server's checks, as it
@@ -61,6 +74,6 @@ export function closeOutSteps(known: CloseOutStatusState, { today = false }: { t
     if (complete) return { title, status: 'done', note };
     const stepStatus = inHand ? 'todo' : 'current';
     inHand = true;
-    return { title, status: stepStatus, note };
+    return { title, status: stepStatus, ...noteOf(note, status) };
   });
 }

@@ -22,6 +22,7 @@ import {
   rowLabel,
   shortDate,
   shortTypeLabel,
+  splitOfName,
   statusDotTone,
   statusLabel,
   tagIconComponent,
@@ -389,5 +390,24 @@ export const PayeeLink: React.FC<{ transaction: Transaction; to: string }> = ({ 
         {payee}
       </RouterLink>
     </Link>
+  );
+};
+
+/**
+ * On a split's part listed as a row of its own (Tasks), the charge it is a part of, a link to it:
+ * "Part of Amazon, $74.48". Nothing on any other row.
+ */
+export const SplitOfLink: React.FC<{ transaction: Transaction; hrefFor: (transaction: { uuid: string }) => string }> = ({ transaction, hrefFor }) => {
+  const parent = transaction.split_of;
+  if (!parent) return null;
+  return (
+    <Text as="span" color="gray" truncate className={SMALL_TEXT}>
+      Part of{' '}
+      <Link asChild color="gray" underline="always">
+        <RouterLink to={hrefFor(parent)}>
+          {splitOfName(transaction)}, <Money amount={Math.abs(parent.amount)} />
+        </RouterLink>
+      </Link>
+    </Text>
   );
 };
