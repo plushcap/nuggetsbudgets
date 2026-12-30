@@ -2,10 +2,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { renderWithProviders } from '../../test/renderWithProviders';
 import { mockApi, type ApiRequest } from '../../test/apiServer';
-import { accountsResponse, account, generalSetting, transaction, transactionsPage, user as userFixture } from '../../test/fixtures';
+import { accountsResponse, account, budgetPeriod, generalSetting, transaction, transactionsPage, user as userFixture } from '../../test/fixtures';
 import TasksPage from '../TasksPage';
 
 /**
@@ -113,6 +113,33 @@ describe('TasksPage', () => {
     await waitFor(() => expect(lastListQuery()).toEqual({ page: '1', limit: '50', tasks: 'true' }));
     expect(screen.queryByText(/before this month can close/)).toBeNull();
     expect(urlParams()).not.toHaveProperty('closeOutPeriod');
+  });
+
+  // The header's stepper sets the address's period: the close-out's month gives way to it.
+  it("follows the header or the period filter to another month, rather than keep the close-out's beside it", async () => {
+    const october = budgetPeriod(2031, 10, { name: 'October 2031' });
+    const november = budgetPeriod(2031, 11, { name: 'November 2031' });
+    const link = `/tasks?assignee=all&closeOutPeriod=${october.uuid}&period=2031-10`;
+    const title = 'Tasks to review before October 2031 can close';
+    const filed = { page: '1', limit: '50', tasks: 'true', budget_period_id: String(november.id) };
+    api = mockApi({ ...routes(), 'GET /budgets/periods': [october, november] });
+    const { unmount } = renderWithProviders(
+      <Theme><TasksPage /><Link to={link.replace('2031-10', '2031-11')}>step</Link></Theme>,
+      { route: link },
+    );
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(lastListQuery()).toEqual({ page: '1', limit: '50', tasks: 'true', close_out_period: october.uuid });
+    await userEvent.click(screen.getByRole('link', { name: 'step' }));
+    await waitFor(() => expect(lastListQuery()).toEqual(filed));
+    expect(screen.queryByText(title)).toBeNull();
+    unmount();
+
+    renderAt(link);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('combobox', { name: 'Period' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'November 2031' }));
+    await waitFor(() => expect(lastListQuery()).toEqual(filed));
+    expect(screen.queryByText(title)).toBeNull();
   });
 
   it('counts every open task in its eyebrow, whoever has it', async () => {
