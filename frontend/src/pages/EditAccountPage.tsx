@@ -208,16 +208,16 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
   const valuesToSend = (keep: TabFields): AccountFormData => ({ ...getValues(), ...pick(saved, DETAILS_FIELDS), ...pick(getValues(), keep) });
 
   // The page opens on the account as it was last read, then reads it again: what an agent wrote in
-  // between shows here, unless this field has been edited.
+  // between shows here. A field being edited keeps the edit, and Cancel goes back to the newer text.
   const lastRead = useRef(account);
   useEffect(() => {
     if (lastRead.current === account) return;
     const before = accountFormValues(lastRead.current);
     const now = accountFormValues(account);
     lastRead.current = account;
-    const newer = AGENT_WRITTEN_FIELDS.filter((key) => now[key] !== before[key] && getValues(key) === saved[key]);
+    const newer = AGENT_WRITTEN_FIELDS.filter((key) => now[key] !== before[key]);
     if (newer.length === 0) return;
-    for (const key of newer) setValue(key, now[key]);
+    for (const key of newer) if (getValues(key) === saved[key]) setValue(key, now[key]);
     setSaved((was) => ({ ...was, ...pick(now, newer) }));
   }, [account, saved, getValues, setValue]);
   const withoutUnchanged = (values: AccountFormData): AccountFormData => ({
@@ -251,11 +251,14 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
   /** Details' Save: its fields from the form, the rest as saved. True when it saved. */
   const saveDetails = async (): Promise<boolean> => {
     const values = valuesToSend(DETAILS_FIELDS);
+    const sent = withoutUnchanged(values);
+    // A field left out may be read again, newer, while this saves: only what was sent is saved as sent.
+    const sentFields = DETAILS_FIELDS.filter((key) => sent[key] !== undefined || values[key] === undefined);
     const photo = image.file !== sentImage ? image.file : null;
     setSavingDetails(true);
     try {
-      await updateAccountWithImageMutation.mutateAsync({ uuid, formData: accountFormData(withoutUnchanged(values), photo) });
-      setSaved((was) => ({ ...was, ...pick(values, DETAILS_FIELDS) }));
+      await updateAccountWithImageMutation.mutateAsync({ uuid, formData: accountFormData(sent, photo) });
+      setSaved((was) => ({ ...was, ...pick(values, sentFields) }));
       if (photo) setSentImage(photo);
       toast.success('Account updated');
       return true;

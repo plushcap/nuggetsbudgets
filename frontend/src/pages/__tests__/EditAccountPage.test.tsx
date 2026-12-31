@@ -182,6 +182,40 @@ describe('EditAccountPage (react-hook-form)', () => {
     expect(updateAccount.mock.calls[0][0].formData.get('statements_url')).toBe('https://mine.example');
   });
 
+  it('goes back to the newer text on Cancel, when an agent saved it during an edit', async () => {
+    const { rerender } = renderPage();
+    await nameField();
+    const steps = screen.getByRole('textbox', { name: 'How to download statements' });
+    await userEvent.type(steps, 'Mine');
+    reread = { ...account, statement_instructions: 'From the agent' };
+    rerender(<Theme><EditAccountPage /></Theme>);
+    expect(steps).toHaveValue('Mine');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(steps).toHaveValue('From the agent');
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  });
+
+  it('keeps following an agent whose text arrived while another field was being saved', async () => {
+    let answer: (value: object) => void = () => undefined;
+    updateAccount.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const { rerender } = renderPage();
+    const readAgain = () => rerender(<Theme><EditAccountPage /></Theme>);
+    await userEvent.type(await nameField(), ' 2');
+    const steps = screen.getByRole('textbox', { name: 'How to download statements' });
+    const save = screen.getByRole('button', { name: 'Save details' });
+    await userEvent.click(save);
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
+    reread = { ...account, statement_instructions: 'First' };
+    readAgain();
+    await waitFor(() => expect(steps).toHaveValue('First'));
+    answer({});
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    reread = { ...account, statement_instructions: 'Second' };
+    readAgain();
+    await waitFor(() => expect(steps).toHaveValue('Second'));
+  });
+
   // Not connected: an org admin finds the organization's bank accounts (a live SimpleFin call, so only
   // when asked) and picks one.
   it('offers an org admin the bank accounts to connect, found only when asked, with the hint that statements work instead', async () => {
