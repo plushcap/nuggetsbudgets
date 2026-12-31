@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
@@ -207,6 +207,19 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
   /** The form's values with the Details tab's unsaved edits put back as saved, and `keep`'s as they are. */
   const valuesToSend = (keep: TabFields): AccountFormData => ({ ...getValues(), ...pick(saved, DETAILS_FIELDS), ...pick(getValues(), keep) });
 
+  // The page opens on the account as it was last read, then reads it again: what an agent wrote in
+  // between shows here, unless this field has been edited.
+  const lastRead = useRef(account);
+  useEffect(() => {
+    if (lastRead.current === account) return;
+    const before = accountFormValues(lastRead.current);
+    const now = accountFormValues(account);
+    lastRead.current = account;
+    const newer = AGENT_WRITTEN_FIELDS.filter((key) => now[key] !== before[key] && getValues(key) === saved[key]);
+    if (newer.length === 0) return;
+    for (const key of newer) setValue(key, now[key]);
+    setSaved((was) => ({ ...was, ...pick(now, newer) }));
+  }, [account, saved, getValues, setValue]);
   const withoutUnchanged = (values: AccountFormData): AccountFormData => ({
     ...values,
     ...Object.fromEntries(AGENT_WRITTEN_FIELDS.filter((key) => values[key] === saved[key]).map((key) => [key, undefined])),

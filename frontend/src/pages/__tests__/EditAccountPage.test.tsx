@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
@@ -58,7 +58,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../hooks/queries')>();
   return {
     ...actual,
-    useAccountQuery: () => ({ data: account, isLoading: false }),
+    useAccountQuery: () => ({ data: reread ?? account, isLoading: false }),
     useInstitutionsQuery: () => ({ data: emptyArr, isLoading: false }),
     useUsersQuery: () => ({ data: emptyArr, isLoading: false }),
     useUpdateAccountWithImageMutation: () => ({ mutateAsync: updateAccount, isPending: false }),
@@ -79,6 +79,12 @@ Object.assign(Element.prototype, {
   setPointerCapture: () => {},
   releasePointerCapture: () => {},
   scrollIntoView: () => {},
+});
+
+/** The account as a later read answers it, once a test sets it. */
+let reread: object | undefined;
+afterEach(() => {
+  reread = undefined;
 });
 
 const renderPage = (route = '/accounts/edit/account-1') => renderWithProviders(<Theme><EditAccountPage /></Theme>, { route });
@@ -157,6 +163,23 @@ describe('EditAccountPage (react-hook-form)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
     await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(3));
     expect(updateAccount.mock.calls[2][0].formData.get('statement_instructions')).toBe('');
+  });
+
+  it('shows what an agent saved since the page opened, unless that field is being edited', async () => {
+    const { rerender } = renderPage();
+    const page = <Theme><EditAccountPage /></Theme>;
+    await nameField();
+    const steps = () => screen.getByRole('textbox', { name: 'How to download statements' });
+    const link = screen.getByRole('textbox', { name: 'Statements page' });
+    await userEvent.type(link, 'https://mine.example');
+    reread = { ...account, statement_instructions: 'From the agent', statements_url: 'https://agent.example' };
+    rerender(page);
+    await waitFor(() => expect(steps()).toHaveValue('From the agent'));
+    expect(link).toHaveValue('https://mine.example');
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
+    expect(updateAccount.mock.calls[0][0].formData.has('statement_instructions')).toBe(false);
+    expect(updateAccount.mock.calls[0][0].formData.get('statements_url')).toBe('https://mine.example');
   });
 
   // Not connected: an org admin finds the organization's bank accounts (a live SimpleFin call, so only
