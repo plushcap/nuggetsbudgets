@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ACCOUNT_GROUPS, ACCOUNT_TYPES, ASSET_TYPES, accountBalanceHistoryQuery, queryString, uuid } from '@nuggets/shared';
+import { ACCOUNT_GROUPS, ACCOUNT_TYPES, ASSET_TYPES, STATEMENT_INSTRUCTIONS_MAX, accountBalanceHistoryQuery, queryString, uuid } from '@nuggets/shared';
 import { apiPath } from '../client.js';
 import { defineTools, definedFields } from './helpers.js';
 
@@ -7,7 +7,7 @@ export const ACCOUNT_TOOLS = defineTools((tool) => {
   tool({
     name: 'list_accounts',
     title: 'List accounts',
-    description: 'Return all accounts with their current Nuggets balances.',
+    description: 'Return all accounts with their current Nuggets balances. How to download an account’s statements (statement_instructions) is only in get_account.',
     inputSchema: {},
     readOnly: true,
     routes: ['GET /api/accounts'],
@@ -17,7 +17,7 @@ export const ACCOUNT_TOOLS = defineTools((tool) => {
   tool({
     name: 'get_account',
     title: 'Get account',
-    description: 'Fetch a single account by UUID.',
+    description: 'Fetch a single account by UUID, with where (statements_url) and how (statement_instructions) to download its statements, when they are recorded.',
     inputSchema: { uuid },
     readOnly: true,
     routes: ['GET /api/accounts/:uuid'],
@@ -74,6 +74,29 @@ export const ACCOUNT_TOOLS = defineTools((tool) => {
     routes: ['PUT /api/accounts/:uuid/instructions'],
     handler: async (args, { client }) =>
       client.put(apiPath`/api/accounts/${args.uuid}/instructions`, { instructions: args.instructions }),
+  });
+
+  tool({
+    name: 'set_account_statement_download',
+    title: 'Set account statement download',
+    description:
+      'Record where and how to download an account’s statements, so the next run needn’t work it out again: `statementsUrl`, the bank’s page they are downloaded from (people open it from the account), and `statementInstructions`, the steps there, as long as they need to be: the menus and buttons, how to pick the account and the dates, the file format, how far back it goes, what goes wrong. ' +
+      'Send either or both; one left out stays, null clears it. New instructions replace the old, so read get_account first and send the whole text. ' +
+      'Write only what you saw work or the user told you. Never put a password, a security answer, a one-time code or a full account number in them: every member reads them.',
+    inputSchema: {
+      uuid,
+      statementsUrl: z.string().nullable().optional().describe('An http(s) address with no user name or password in it, or null to clear.'),
+      statementInstructions: z.string().max(STATEMENT_INSTRUCTIONS_MAX).nullable().optional()
+        .describe(`The steps, plain text with line breaks, up to ${STATEMENT_INSTRUCTIONS_MAX} characters, or null to clear.`),
+    },
+    destructive: true,
+    level: 3,
+    routes: ['PUT /api/accounts/:uuid/statements'],
+    handler: async (args, { client }) =>
+      client.put(
+        apiPath`/api/accounts/${args.uuid}/statements`,
+        definedFields(args, { statementsUrl: 'statements_url', statementInstructions: 'statement_instructions' })
+      ),
   });
 
   tool({

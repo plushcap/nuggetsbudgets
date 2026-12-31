@@ -4,7 +4,7 @@ import type { UpdateObject } from 'kysely';
 import type { DB } from '../../db/schema.generated.js';
 import { getDb, withSavepoint } from '../../db/withTenant.js';
 import { assertTransactionsOpen } from '../budgetPeriods/closedPeriods.js';
-import { accountCreateSchema, accountUpdateSchemaFor, type AccountRetirementFactsInput, taxTreatment, accountGroup as accountGroups, accountType as accountTypes, assetType, transactionReviewStatus, transactionStatus, transactionType } from '@nuggets/shared';
+import { accountCreateSchema, accountUpdateSchemaFor, type AccountRetirementFactsInput, type AccountStatementsInput, taxTreatment, accountGroup as accountGroups, accountType as accountTypes, assetType, transactionReviewStatus, transactionStatus, transactionType } from '@nuggets/shared';
 import type { z } from 'zod';
 import { violates } from '../../utils/errors.js';
 import { refuseIfBusy } from '../../utils/apiError.js';
@@ -168,6 +168,7 @@ export async function createAccount(input: AccountCreateInput, image: AccountIma
     account_number,
     routing_number,
     statements_url,
+    statement_instructions,
     notes,
     instructions,
     icon,
@@ -204,6 +205,7 @@ export async function createAccount(input: AccountCreateInput, image: AccountIma
       account_number,
       routing_number,
       statements_url,
+      statement_instructions,
       notes,
       instructions: instructions || null,
       icon,
@@ -301,6 +303,7 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     account_number,
     routing_number,
     statements_url,
+    statement_instructions,
     notes,
     instructions,
     icon,
@@ -369,6 +372,7 @@ export async function updateAccount(uuid: string, body: unknown, image: AccountI
     account_number,
     routing_number,
     statements_url,
+    statement_instructions,
     notes,
     icon,
     close_account: !is_active,
@@ -511,6 +515,20 @@ export async function setAccountInstructions(uuid: string, instructions: string 
     .set({ instructions })
     .where('id', '=', accountId)
     .returning(['id', 'uuid', 'name', 'instructions', 'updated_at'])
+    .executeTakeFirst();
+}
+
+/**
+ * Set only where (`statements_url`) and how (`statement_instructions`) to download the account's
+ * statements, each only when given: null clears it.
+ */
+export async function setAccountStatements(uuid: string, input: AccountStatementsInput) {
+  const accountId = await accountIdByUuid(uuid);
+  return getDb()
+    .updateTable('accounts')
+    .set({ statements_url: input.statements_url, statement_instructions: input.statement_instructions })
+    .where('id', '=', accountId)
+    .returning(['id', 'uuid', 'name', 'statements_url', 'statement_instructions', 'updated_at'])
     .executeTakeFirst();
 }
 

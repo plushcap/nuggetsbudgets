@@ -14,6 +14,7 @@
 1    GET    /api/accounts/:uuid/balance-history
 3    PUT    /api/accounts/:uuid/instructions
 3    PUT    /api/accounts/:uuid/retirement
+3    PUT    /api/accounts/:uuid/statements
 1    GET    /api/activity-types
 3    POST   /api/activity-types
 4    DELETE /api/activity-types/:uuid

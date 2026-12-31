@@ -129,6 +129,7 @@ const DETAILS_FIELDS = [
   'account_number',
   'routing_number',
   'statements_url',
+  'statement_instructions',
   'notes',
   'instructions',
   'icon',
@@ -229,10 +230,13 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
   /** Details' Save: its fields from the form, the rest as saved. True when it saved. */
   const saveDetails = async (): Promise<boolean> => {
     const values = valuesToSend(DETAILS_FIELDS);
+    // An agent can write these two while the page is open: one not changed here isn't sent, so it stays.
+    const sent = { ...values };
+    for (const key of ['statements_url', 'statement_instructions'] as const) if (values[key] === saved[key]) sent[key] = undefined;
     const photo = image.file !== sentImage ? image.file : null;
     setSavingDetails(true);
     try {
-      await updateAccountWithImageMutation.mutateAsync({ uuid, formData: accountFormData(values, photo) });
+      await updateAccountWithImageMutation.mutateAsync({ uuid, formData: accountFormData(sent, photo) });
       setSaved((was) => ({ ...was, ...pick(values, DETAILS_FIELDS) }));
       if (photo) setSentImage(photo);
       toast.success('Account updated');
@@ -323,8 +327,8 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
     }
     setChanging(flag);
     try {
-      // The link is left out, so one saved elsewhere since this page loaded stays.
-      const stored = { ...valuesToSend([]), statements_url: undefined, hide_account: !!hidden, close_account: !!closed, [flag]: value };
+      // How statements are downloaded is left out, so what an agent saved since this page loaded stays.
+      const stored = { ...valuesToSend([]), statements_url: undefined, statement_instructions: undefined, hide_account: !!hidden, close_account: !!closed, [flag]: value };
       await updateAccountWithImageMutation.mutateAsync({ uuid, formData: accountFormData(stored, null) });
       setValue(flag, value);
       toast.success(

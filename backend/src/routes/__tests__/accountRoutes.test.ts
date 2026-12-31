@@ -314,6 +314,59 @@ describe('Account routes: Adjust Balance, hide, close, delete and import setting
     });
   });
 
+  describe('how to download statements', () => {
+    const put = (account: Account, body: Record<string, unknown>) => request(app).put(`/api/accounts/${account.uuid}/statements`).send(body);
+    const stored = async (account: Account) => {
+      const { statements_url, statement_instructions } = (await request(app).get(`/api/accounts/${account.uuid}`)).body;
+      return { statements_url, statement_instructions };
+    };
+
+    it('takes the link and the steps, each changed only when sent, and null or blank clears one', async () => {
+      const account = await createAccount();
+      const res = await put(account, { statements_url: 'bank.example/s', statement_instructions: ' 1. Sign in\r\n2. Documents\n' });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      const both = { statements_url: 'https://bank.example/s', statement_instructions: '1. Sign in\n2. Documents' };
+      expect(res.body).toMatchObject({ uuid: account.uuid, ...both });
+      expect(await stored(account)).toEqual(both);
+
+      await put(account, { statement_instructions: 'New way' }).expect(200);
+      expect(await stored(account)).toEqual({ ...both, statement_instructions: 'New way' });
+      await put(account, { statements_url: null }).expect(200);
+      expect(await stored(account)).toEqual({ statements_url: null, statement_instructions: 'New way' });
+      await put(account, { statement_instructions: '  ' }).expect(200);
+      expect(await stored(account)).toEqual({ statements_url: null, statement_instructions: null });
+    });
+
+    it('is kept by a save of the account that leaves it out, taken by one that sends it, and left out of the list', async () => {
+      const made = await request(app).post('/api/accounts').send({ name: 'With steps', account_type: 'checking', statement_instructions: 'Steps' });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      const save = (extra: Record<string, unknown>) =>
+        request(app).put(`/api/accounts/${made.body.uuid}`).send({ name: 'With steps', account_type: 'checking', account_group: 'cash', type: 'Asset', ...extra }).expect(200);
+      await save({});
+      expect((await stored(made.body)).statement_instructions).toBe('Steps');
+      await save({ statement_instructions: 'Other steps' });
+      expect((await stored(made.body)).statement_instructions).toBe('Other steps');
+      const listed = (await request(app).get('/api/accounts')).body.accounts.find((row: Account) => row.uuid === made.body.uuid);
+      expect(listed).not.toHaveProperty('statement_instructions');
+    });
+
+    it('takes 20,000 characters, and refuses more, an unsafe link, an unknown field, nothing at all and no such account', async () => {
+      const account = await createAccount();
+      await put(account, { statement_instructions: 'x'.repeat(20_000) }).expect(200);
+      for (const body of [
+        { statement_instructions: 'x'.repeat(20_001) },
+        { statement_instructions: 7 },
+        { statements_url: 'javascript:alert(1)' },
+        { statement_url: 'https://bank.example' },
+        {},
+      ]) {
+        expect((await put(account, body)).status, JSON.stringify(body).slice(0, 80)).toBe(400);
+      }
+      expect(await stored(account)).toEqual({ statements_url: null, statement_instructions: 'x'.repeat(20_000) });
+      expect((await put({ ...account, uuid: '019b0000-0000-7000-8000-000000000000' }, { statements_url: null })).status).toBe(404);
+    });
+  });
+
   describe('hiding, closing and deleting', () => {
     const listed = async (query: Record<string, string> = {}) => {
       const res = await request(app).get('/api/accounts').query(query).expect(200);

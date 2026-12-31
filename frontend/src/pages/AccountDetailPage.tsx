@@ -55,6 +55,7 @@ import ChartFigure from '../components/ChartFigure';
 import SectionCard from '../components/SectionCard';
 import KeyValueList from '../components/KeyValueList';
 import LinkCard from '../components/LinkCard';
+import StatementInstructionsCard from '../components/accounts/StatementInstructionsCard';
 import Notice from '../components/Notice';
 import NuggetSpinner from '../components/NuggetSpinner';
 import StatusDot from '../components/StatusDot';
@@ -139,7 +140,7 @@ const dayAndTime = (instant: string | null | undefined) => {
 /**
  * PUT /api/accounts/:uuid's body for the account as it is, with `change` applied. The route
  * replaces the fields that have a default, so each is sent as stored; what isn't sent (the
- * institution, the numbers, the notes, the instructions, the picture) stays as it is.
+ * institution, the numbers, the notes, the instructions, how statements are downloaded, the picture) stays as it is.
  */
 export function accountUpdateBody(account: Account, change: Partial<Pick<Account, 'hide_account' | 'close_account'>>): FormData {
   const next = { ...account, ...change };
@@ -809,6 +810,7 @@ const AccountDetail: React.FC<{ uuid: string | undefined }> = ({ uuid }) => {
           side={
             <>
               <KeyValueList title="Account" items={accountFacts} />
+              {account.statement_instructions && <StatementInstructionsCard text={account.statement_instructions} />}
               <LinkCard to={`/accounts/edit/${account.uuid}`} title="Edit account" description="Name, type, connection, AI instructions" />
             </>
           }

@@ -43,6 +43,8 @@ export interface AccountFormData {
   routing_number?: string | null;
   /** The bank's page to download statements from. */
   statements_url?: string | null | undefined;
+  /** The steps to download them there. */
+  statement_instructions?: string | null | undefined;
   initial_balance: number;
   notes?: string | null;
   instructions?: string | null;
@@ -77,6 +79,7 @@ export const createDefaultAccountForm = (): AccountFormData => ({
   account_number: '',
   routing_number: '',
   statements_url: '',
+  statement_instructions: '',
   initial_balance: 0,
   notes: '',
   instructions: '',
@@ -106,6 +109,7 @@ export const ACCOUNT_FIELD_LABELS: Partial<Record<keyof AccountFormData, string>
   account_type: 'Type',
   icon: 'Icon',
   statements_url: 'Statements page',
+  statement_instructions: 'How to download statements',
   initial_balance: 'Opening balance',
 };
 
@@ -365,6 +369,23 @@ const AccountFormFields: React.FC<AccountFormFieldsProps> = ({
               placeholder="https://"
               {...register('statements_url')}
               {...fieldErrorProps('statements_url', errors.statements_url, fieldHintId('statements_url'))}
+            />
+          </FormField>
+
+          <FormField
+            label="How to download statements"
+            htmlFor="statement_instructions"
+            span="full"
+            error={errors.statement_instructions?.message as string | undefined}
+            hint="The steps on the bank’s site. Your Nuggets agent reads them, and can write them here itself. Leave out passwords."
+          >
+            <TextArea
+              id="statement_instructions"
+              size="3"
+              rows={5}
+              resize="vertical"
+              {...register('statement_instructions')}
+              {...fieldErrorProps('statement_instructions', errors.statement_instructions, fieldHintId('statement_instructions'))}
             />
           </FormField>
         </FormSection>

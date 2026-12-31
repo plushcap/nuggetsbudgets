@@ -50,6 +50,20 @@ const jsonObjectOrText = (v: unknown) => {
   }
 };
 
+/** The most characters an account's statement instructions may have: several pages of steps. */
+export const STATEMENT_INSTRUCTIONS_MAX = 20_000;
+
+/**
+ * How to download an account's statements: text (blank is null, for none). A form sends its line
+ * breaks as CRLF; they are counted and stored as the page and the agents write them.
+ */
+const statementInstructions = z
+  .string({ error: 'statement_instructions must be text, or null to clear them' })
+  .transform((text) => text.replace(/\r\n?/g, '\n').trim())
+  .pipe(z.string().max(STATEMENT_INSTRUCTIONS_MAX, `This can be up to ${STATEMENT_INSTRUCTIONS_MAX.toLocaleString('en-US')} characters.`))
+  .transform((text) => text || null)
+  .nullable();
+
 /** Fields shared by the create and update bodies. */
 const accountFieldsSchema = z.object({
   name: z.string().min(1, 'Name is required'),
@@ -61,6 +75,8 @@ const accountFieldsSchema = z.object({
   routing_number: z.string().nullable().optional(),
   /** The bank's page to download the account's statements from: a website, checked and stored as a merchant's is. */
   statements_url: merchantWebsite.optional(),
+  /** The steps to download them there, for an agent or a person. */
+  statement_instructions: statementInstructions.optional(),
   notes: z.string().nullable().optional(),
   instructions: z.string().nullable().optional(),
   icon: z.string().default('CreditCard'),
@@ -195,6 +211,19 @@ export const accountInstructionsSchema = z.object({
 export type AccountInstructionsInput = z.infer<typeof accountInstructionsSchema>;
 
 /**
+ * PUT /api/accounts/:uuid/statements body: where and how to download the account's statements,
+ * each changed only when sent (null clears it), with the whole-account PUT's rules. An unknown key
+ * is refused, so a misspelled field isn't silently dropped.
+ */
+export const accountStatementsSchema = accountUpdateSchema
+  .pick({ statements_url: true, statement_instructions: true })
+  .strict()
+  .refine((body) => body.statements_url !== undefined || body.statement_instructions !== undefined, {
+    error: 'Send statements_url, statement_instructions or both.',
+  });
+export type AccountStatementsInput = z.infer<typeof accountStatementsSchema>;
+
+/**
  * An account as `GET /api/accounts` lists it and `GET /api/accounts/:uuid` answers it:
  * every field, so a parse checks each and a field the schema doesn't name fails
  * the route tests (`answerProblem`). NUMERIC columns are read as numbers. The fields only
@@ -216,6 +245,8 @@ export const accountResponseSchema = z.object({
   routing_number: z.string().nullable(),
   /** The bank's page to download the account's statements from, or null for none. */
   statements_url: z.string().nullable(),
+  /** How to download them there. Only the single account has it: it can run to pages. */
+  statement_instructions: z.string().nullable().optional(),
   notes: z.string().nullable(),
   instructions: z.string().nullable(),
   account_image: z.string().nullable(),

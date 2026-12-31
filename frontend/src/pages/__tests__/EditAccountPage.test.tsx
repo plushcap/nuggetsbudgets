@@ -139,6 +139,26 @@ describe('EditAccountPage (react-hook-form)', () => {
     expect(updateAccount.mock.calls[1][0].formData.get('statements_url')).toBe('');
   });
 
+  it('sends the statement steps when they changed, and leaves out what an agent may have saved since', async () => {
+    renderPage();
+    const name = await nameField();
+    await userEvent.type(name, ' 2');
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
+    expect(updateAccount.mock.calls[0][0].formData.has('statement_instructions')).toBe(false);
+    expect(updateAccount.mock.calls[0][0].formData.has('statements_url')).toBe(false);
+
+    const field = screen.getByRole('textbox', { name: 'How to download statements' });
+    await userEvent.type(field, 'Documents, then PDF');
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(2));
+    expect(updateAccount.mock.calls[1][0].formData.get('statement_instructions')).toBe('Documents, then PDF');
+    await userEvent.clear(field);
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(3));
+    expect(updateAccount.mock.calls[2][0].formData.get('statement_instructions')).toBe('');
+  });
+
   // Not connected: an org admin finds the organization's bank accounts (a live SimpleFin call, so only
   // when asked) and picks one.
   it('offers an org admin the bank accounts to connect, found only when asked, with the hint that statements work instead', async () => {
@@ -308,6 +328,7 @@ describe('EditAccountPage (react-hook-form)', () => {
     expect(formData.get('hide_account')).toBe('true');
     // Not the page's copy of the link: one saved elsewhere meanwhile stays.
     expect(formData.has('statements_url')).toBe(false);
+    expect(formData.has('statement_instructions')).toBe(false);
     expect(formData.get('is_active')).toBe('true');
     expect(await screen.findByRole('button', { name: 'Show account' })).toBeInTheDocument();
   });
