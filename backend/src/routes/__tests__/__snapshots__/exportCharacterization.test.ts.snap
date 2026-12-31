@@ -172,7 +172,7 @@ exports[`CSV exports: whole downloads > downloads the budget items, the goals, t
 exports[`CSV exports: whole downloads > downloads the budget items, the goals, the accounts and the merchants > budget items 1`] = `
 {
   "body": "uuid,name,expense_type,priority,type,subtype,description,category_name,merchant_name,rollover,rollover_target_amount,rollover_target_date,rollover_starting_balance,rollover_starting_balance_date,default_budget_amount,isbill,recurring_payment,recurring_payment_amount,recurring_payment_frequency,recurring_last_payment_date,recurring_next_payment_date,recurring_amount_varies,icon,color,status,tags,created_at,updated_at
-<uuid:9>,Groceries,Expense,Optional,Fixed,Fixed,'+cmd,Food,Corner Cafe,true,0.00,2026-12-31,0.00,,123.45,true,true,99.99,1,,2025-04-01,false,cart,#336699,active,Weekend,<instant>,<instant>
+<uuid:9>,Groceries,Expense,Optional,Fixed,Fixed,'+cmd,Food,Corner Cafe,true,0.00,2024-12-31,0.00,,123.45,true,true,99.99,1,,2025-04-01,false,cart,#336699,active,Weekend,<instant>,<instant>
 <uuid:10>,Salary,Income,Optional,Fixed,Fixed,,,,false,0.00,,0.00,,0.00,false,false,0.00,12,,,false,CreditCard,#3B82F6,archived,,<instant>,<instant>",
   "contentType": "text/csv",
   "disposition": "attachment; filename="budget_items_<today>.csv"; filename*=UTF-8''budget_items_<today>.csv",
