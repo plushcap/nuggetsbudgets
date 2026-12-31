@@ -25,6 +25,7 @@ member          PATCH  /api/accounts/:uuid/import-settings
 member          PUT    /api/accounts/:uuid/instructions
 member          PUT    /api/accounts/:uuid/retirement
 member          GET    /api/accounts/:uuid/retirement-plan
+member          PUT    /api/accounts/:uuid/statements
 member          GET    /api/accounts/:uuid/transactions
 member          GET    /api/accounts/zero-balance/:periodUuid
 member          GET    /api/activity-types

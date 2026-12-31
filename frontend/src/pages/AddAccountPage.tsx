@@ -85,6 +85,9 @@ const AddAccountPage: React.FC = () => {
       if (formData.statements_url) {
         formDataToSend.append('statements_url', formData.statements_url);
       }
+      if (formData.statement_instructions) {
+        formDataToSend.append('statement_instructions', formData.statement_instructions);
+      }
 
       if (image.file) {
         formDataToSend.append('account_image', image.file);

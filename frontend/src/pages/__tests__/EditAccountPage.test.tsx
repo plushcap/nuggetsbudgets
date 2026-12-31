@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Theme } from '@radix-ui/themes';
@@ -58,7 +58,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../hooks/queries')>();
   return {
     ...actual,
-    useAccountQuery: () => ({ data: account, isLoading: false }),
+    useAccountQuery: () => ({ data: reread ?? account, isLoading: false }),
     useInstitutionsQuery: () => ({ data: emptyArr, isLoading: false }),
     useUsersQuery: () => ({ data: emptyArr, isLoading: false }),
     useUpdateAccountWithImageMutation: () => ({ mutateAsync: updateAccount, isPending: false }),
@@ -79,6 +79,12 @@ Object.assign(Element.prototype, {
   setPointerCapture: () => {},
   releasePointerCapture: () => {},
   scrollIntoView: () => {},
+});
+
+/** The account as a later read answers it, once a test sets it. */
+let reread: object | undefined;
+afterEach(() => {
+  reread = undefined;
 });
 
 const renderPage = (route = '/accounts/edit/account-1') => renderWithProviders(<Theme><EditAccountPage /></Theme>, { route });
@@ -137,6 +143,77 @@ describe('EditAccountPage (react-hook-form)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
     await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(2));
     expect(updateAccount.mock.calls[1][0].formData.get('statements_url')).toBe('');
+  });
+
+  it('sends the statement steps when they changed, and leaves out what an agent may have saved since', async () => {
+    renderPage();
+    const name = await nameField();
+    await userEvent.type(name, ' 2');
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
+    expect(updateAccount.mock.calls[0][0].formData.has('statement_instructions')).toBe(false);
+    expect(updateAccount.mock.calls[0][0].formData.has('statements_url')).toBe(false);
+
+    const field = screen.getByRole('textbox', { name: 'How to download statements' });
+    await userEvent.type(field, 'Documents, then PDF');
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(2));
+    expect(updateAccount.mock.calls[1][0].formData.get('statement_instructions')).toBe('Documents, then PDF');
+    await userEvent.clear(field);
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(3));
+    expect(updateAccount.mock.calls[2][0].formData.get('statement_instructions')).toBe('');
+  });
+
+  it('shows what an agent saved since the page opened, unless that field is being edited', async () => {
+    const { rerender } = renderPage();
+    const page = <Theme><EditAccountPage /></Theme>;
+    await nameField();
+    const steps = () => screen.getByRole('textbox', { name: 'How to download statements' });
+    const link = screen.getByRole('textbox', { name: 'Statements page' });
+    await userEvent.type(link, 'https://mine.example');
+    reread = { ...account, statement_instructions: 'From the agent', statements_url: 'https://agent.example' };
+    rerender(page);
+    await waitFor(() => expect(steps()).toHaveValue('From the agent'));
+    expect(link).toHaveValue('https://mine.example');
+    await userEvent.click(screen.getByRole('button', { name: 'Save details' }));
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
+    expect(updateAccount.mock.calls[0][0].formData.has('statement_instructions')).toBe(false);
+    expect(updateAccount.mock.calls[0][0].formData.get('statements_url')).toBe('https://mine.example');
+  });
+
+  it('goes back to the newer text on Cancel, when an agent saved it during an edit', async () => {
+    const { rerender } = renderPage();
+    await nameField();
+    const steps = screen.getByRole('textbox', { name: 'How to download statements' });
+    await userEvent.type(steps, 'Mine');
+    reread = { ...account, statement_instructions: 'From the agent' };
+    rerender(<Theme><EditAccountPage /></Theme>);
+    expect(steps).toHaveValue('Mine');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(steps).toHaveValue('From the agent');
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  });
+
+  it('keeps following an agent whose text arrived while another field was being saved', async () => {
+    let answer: (value: object) => void = () => undefined;
+    updateAccount.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const { rerender } = renderPage();
+    const readAgain = () => rerender(<Theme><EditAccountPage /></Theme>);
+    await userEvent.type(await nameField(), ' 2');
+    const steps = screen.getByRole('textbox', { name: 'How to download statements' });
+    const save = screen.getByRole('button', { name: 'Save details' });
+    await userEvent.click(save);
+    await waitFor(() => expect(updateAccount).toHaveBeenCalledTimes(1));
+    reread = { ...account, statement_instructions: 'First' };
+    readAgain();
+    await waitFor(() => expect(steps).toHaveValue('First'));
+    answer({});
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    reread = { ...account, statement_instructions: 'Second' };
+    readAgain();
+    await waitFor(() => expect(steps).toHaveValue('Second'));
   });
 
   // Not connected: an org admin finds the organization's bank accounts (a live SimpleFin call, so only
@@ -308,6 +385,7 @@ describe('EditAccountPage (react-hook-form)', () => {
     expect(formData.get('hide_account')).toBe('true');
     // Not the page's copy of the link: one saved elsewhere meanwhile stays.
     expect(formData.has('statements_url')).toBe(false);
+    expect(formData.has('statement_instructions')).toBe(false);
     expect(formData.get('is_active')).toBe('true');
     expect(await screen.findByRole('button', { name: 'Show account' })).toBeInTheDocument();
   });

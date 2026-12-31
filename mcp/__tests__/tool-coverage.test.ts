@@ -557,6 +557,14 @@ const CASES: Record<string, ToolCase[]> = {
     },
     { label: 'clears them', args: { uuid: ACCOUNT, instructions: null }, calls: [send('PUT', `/api/accounts/${ACCOUNT}/instructions`, { instructions: null })] },
   ],
+  set_account_statement_download: [
+    {
+      args: { uuid: ACCOUNT, statementsUrl: 'https://bank.example/statements', statementInstructions: '1. Sign in\n2. Documents' },
+      calls: [send('PUT', `/api/accounts/${ACCOUNT}/statements`, { statements_url: 'https://bank.example/statements', statement_instructions: '1. Sign in\n2. Documents' })],
+      rejects: [{ statementInstructions: 'x'.repeat(20_001) }],
+    },
+    { label: 'leaves out what is not given, and clears', args: { uuid: ACCOUNT, statementInstructions: null }, calls: [send('PUT', `/api/accounts/${ACCOUNT}/statements`, { statement_instructions: null })] },
+  ],
   create_account: [
     {
       args: {

@@ -180,6 +180,10 @@ export interface Accounts {
   routing_number: string | null;
   simplefin_connection_id: number | null;
   /**
+   * How to download the account's statements from the bank's page (statements_url), step by step.
+   */
+  statement_instructions: string | null;
+  /**
    * The bank's page to download the account's statements from.
    */
   statements_url: string | null;

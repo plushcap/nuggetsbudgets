@@ -325,6 +325,10 @@ Notable changes to Nuggets, newest first. Each release is a git tag `vX.Y.Z`.
 - **Statements links on accounts.** Save the page of the bank's site where an account's statements
   are downloaded (Edit account, **Statements page**), and a **Statements** button opens it in a
   new tab from the Accounts list and the account's page. The accounts export has it too.
+- **How to download an account's statements.** Beside the Statements page, an account now keeps the
+  steps on the bank's site, as long as they need to be, shown on the account's page. An agent reads
+  both with `get_account` and records what it worked out with the new
+  `set_account_statement_download` tool (access level 3).
 - **Arrange the document folders.** Drag a folder by its row on the Documents page: drop it on
   another folder's top or bottom edge to put it above or below, on its middle to put it inside,
   or on **Not in a folder** to bring it to the top level. Each folder's menu also has **Move up**,

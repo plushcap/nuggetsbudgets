@@ -178,6 +178,19 @@ describe('AccountDetailPage', () => {
     expect(screen.queryByRole('link', { name: /statements/ })).not.toBeInTheDocument();
   });
 
+  it('shows how to download statements, a long text folded until asked', async () => {
+    const steps = Array.from({ length: 9 }, (_, i) => `Step ${i + 1}`).join('\n');
+    const account = connected({ statement_instructions: steps });
+    api(account);
+    renderPage(account);
+    const card = within(await screen.findByRole('region', { name: 'How to download statements' }));
+    const text = card.getByText(/Step 9/);
+    expect(text).toHaveClass('line-clamp-6');
+    await userEvent.click(card.getByRole('button', { name: 'Show all' }));
+    expect(text).not.toHaveClass('line-clamp-6');
+    expect(card.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
   it('says the balances match when they do, with no warning', async () => {
     api(connected({ import_balance: '900.00' }));
     renderPage(connected({ import_balance: '900.00' }));

@@ -7,6 +7,8 @@ import {
   accountAdjustBalanceSchema,
   accountInstructionsSchema,
   type AccountInstructionsInput,
+  accountStatementsSchema,
+  type AccountStatementsInput,
   accountRetirementFactsSchema,
   type AccountRetirementFactsInput,
   accountBalanceHistoryQuery,
@@ -30,6 +32,7 @@ import {
   deleteAccount,
   setAccountInstructions,
   setAccountRetirementFacts,
+  setAccountStatements,
   updateAccount,
   type AccountImageUpload,
 } from '../services/accounts/AccountService.js';
@@ -110,6 +113,15 @@ export function createAccountsRoutes(): Router {
   router.put('/:uuid/instructions', validateBody(accountInstructionsSchema), tenantHandler(async (req, res) => {
     const { instructions } = req.body as AccountInstructionsInput;
     res.json(await setAccountInstructions(String(req.params.uuid), instructions));
+  }));
+
+  /**
+   * PUT /api/accounts/:uuid/statements
+   * Narrow endpoint for where and how to download the account's statements: statements_url and
+   * statement_instructions, each changed only when sent. For the MCP tools, as the one above.
+   */
+  router.put('/:uuid/statements', validateBody(accountStatementsSchema), tenantHandler(async (req, res) => {
+    res.json(await setAccountStatements(String(req.params.uuid), req.body as AccountStatementsInput));
   }));
 
   /**

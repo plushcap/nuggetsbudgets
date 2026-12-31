@@ -98,7 +98,7 @@ describeDb('CSV exports: whole downloads', () => {
       `INSERT INTO budget_items (name, description, category_id, merchant_id, isbill, default_budget_amount, rollover, rollover_target_date,
                                  recurring_payment, recurring_payment_amount, recurring_payment_frequency,
                                  recurring_next_payment_date, icon, color)
-       VALUES ('Groceries', '+cmd', $1, $2, true, 123.45, true, '2026-12-31', true, 99.99, 1, '2025-04-01', 'cart', '#336699')`,
+       VALUES ('Groceries', '+cmd', $1, $2, true, 123.45, true, '2024-12-31', true, 99.99, 1, '2025-04-01', 'cart', '#336699')`,
       [category.id, seed.merchant.id]
     );
     await one(`INSERT INTO budget_items (name, expense_type, status) VALUES ('Salary', 'Income', 'archived')`);
