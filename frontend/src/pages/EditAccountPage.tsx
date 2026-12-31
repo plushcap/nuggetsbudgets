@@ -141,6 +141,9 @@ const DETAILS_FIELDS = [
   'default_pay_from_account_id',
 ] as const satisfies readonly (keyof AccountFormData)[];
 
+/** What an agent can write while the page is open: sent only when changed here, so its newer text stays. */
+const AGENT_WRITTEN_FIELDS = ['statements_url', 'statement_instructions'] as const satisfies readonly (keyof AccountFormData)[];
+
 type TabFields = readonly (keyof AccountFormData)[];
 const pick = (values: AccountFormData, keys: TabFields): Partial<AccountFormData> => Object.fromEntries(keys.map((key) => [key, values[key]]));
 /** Whether the fields differ from what was saved ('' and no value are the same). */
@@ -204,6 +207,11 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
   /** The form's values with the Details tab's unsaved edits put back as saved, and `keep`'s as they are. */
   const valuesToSend = (keep: TabFields): AccountFormData => ({ ...getValues(), ...pick(saved, DETAILS_FIELDS), ...pick(getValues(), keep) });
 
+  const withoutUnchanged = (values: AccountFormData): AccountFormData => ({
+    ...values,
+    ...Object.fromEntries(AGENT_WRITTEN_FIELDS.filter((key) => values[key] === saved[key]).map((key) => [key, undefined])),
+  });
+
   // A tab's data is asked for once it has been opened, and kept from then on.
   const [tab, setTab] = useParamTab(tabsFor(investments).map((value) => ({ value, label: TAB_LABELS[value] })));
   const [opened, setOpened] = useState<ReadonlySet<AccountEditTab>>(() => new Set([tab]));
@@ -230,13 +238,10 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
   /** Details' Save: its fields from the form, the rest as saved. True when it saved. */
   const saveDetails = async (): Promise<boolean> => {
     const values = valuesToSend(DETAILS_FIELDS);
-    // An agent can write these two while the page is open: one not changed here isn't sent, so it stays.
-    const sent = { ...values };
-    for (const key of ['statements_url', 'statement_instructions'] as const) if (values[key] === saved[key]) sent[key] = undefined;
     const photo = image.file !== sentImage ? image.file : null;
     setSavingDetails(true);
     try {
-      await updateAccountWithImageMutation.mutateAsync({ uuid, formData: accountFormData(sent, photo) });
+      await updateAccountWithImageMutation.mutateAsync({ uuid, formData: accountFormData(withoutUnchanged(values), photo) });
       setSaved((was) => ({ ...was, ...pick(values, DETAILS_FIELDS) }));
       if (photo) setSentImage(photo);
       toast.success('Account updated');
@@ -327,8 +332,7 @@ const EditAccountForm: React.FC<EditAccountFormProps> = ({ account, institutions
     }
     setChanging(flag);
     try {
-      // How statements are downloaded is left out, so what an agent saved since this page loaded stays.
-      const stored = { ...valuesToSend([]), statements_url: undefined, statement_instructions: undefined, hide_account: !!hidden, close_account: !!closed, [flag]: value };
+      const stored = { ...withoutUnchanged(valuesToSend([])), hide_account: !!hidden, close_account: !!closed, [flag]: value };
       await updateAccountWithImageMutation.mutateAsync({ uuid, formData: accountFormData(stored, null) });
       setValue(flag, value);
       toast.success(

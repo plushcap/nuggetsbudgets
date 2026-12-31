@@ -326,7 +326,7 @@ describe('Account routes: Adjust Balance, hide, close, delete and import setting
       const res = await put(account, { statements_url: 'bank.example/s', statement_instructions: ' 1. Sign in\r\n2. Documents\n' });
       expect(res.status, JSON.stringify(res.body)).toBe(200);
       const both = { statements_url: 'https://bank.example/s', statement_instructions: '1. Sign in\n2. Documents' };
-      expect(res.body).toMatchObject({ uuid: account.uuid, ...both });
+      expect(res.body).toMatchObject({ uuid: account.uuid, statements_url: both.statements_url });
       expect(await stored(account)).toEqual(both);
 
       await put(account, { statement_instructions: 'New way' }).expect(200);

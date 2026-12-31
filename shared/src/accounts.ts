@@ -14,6 +14,7 @@ import {
   calendarDay,
   rowIdInput,
   moneyInput,
+  optionalText,
   accountType,
   accountGroup,
   assetType,
@@ -59,9 +60,8 @@ export const STATEMENT_INSTRUCTIONS_MAX = 20_000;
  */
 const statementInstructions = z
   .string({ error: 'statement_instructions must be text, or null to clear them' })
-  .transform((text) => text.replace(/\r\n?/g, '\n').trim())
-  .pipe(z.string().max(STATEMENT_INSTRUCTIONS_MAX, `This can be up to ${STATEMENT_INSTRUCTIONS_MAX.toLocaleString('en-US')} characters.`))
-  .transform((text) => text || null)
+  .transform((text) => text.replace(/\r\n?/g, '\n'))
+  .pipe(optionalText(STATEMENT_INSTRUCTIONS_MAX, `This can be up to ${STATEMENT_INSTRUCTIONS_MAX.toLocaleString('en-US')} characters.`))
   .nullable();
 
 /** Fields shared by the create and update bodies. */

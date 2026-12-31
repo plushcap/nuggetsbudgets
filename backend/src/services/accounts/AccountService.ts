@@ -520,7 +520,8 @@ export async function setAccountInstructions(uuid: string, instructions: string 
 
 /**
  * Set only where (`statements_url`) and how (`statement_instructions`) to download the account's
- * statements, each only when given: null clears it.
+ * statements, each only when given: null clears it. The answer leaves the steps out: they can run to
+ * pages, and the agent that sent them has them.
  */
 export async function setAccountStatements(uuid: string, input: AccountStatementsInput) {
   const accountId = await accountIdByUuid(uuid);
@@ -528,7 +529,7 @@ export async function setAccountStatements(uuid: string, input: AccountStatement
     .updateTable('accounts')
     .set({ statements_url: input.statements_url, statement_instructions: input.statement_instructions })
     .where('id', '=', accountId)
-    .returning(['id', 'uuid', 'name', 'statements_url', 'statement_instructions', 'updated_at'])
+    .returning(['id', 'uuid', 'name', 'statements_url', 'updated_at'])
     .executeTakeFirst();
 }
 
