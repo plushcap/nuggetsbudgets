@@ -14,7 +14,7 @@
 # SIGILLing (exit code 132) on multi-arch builds.
 
 ARG BUILDPLATFORM
-FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94 AS builder
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 
 # The static file server the production stage runs: `serve`, at the version
 # frontend/static-server/package-lock.json pins (npm ci checks each package's
@@ -48,7 +48,7 @@ RUN npm run build -w shared && npm run build -w frontend
 # ============================================================================
 # Production stage — runs on $TARGETPLATFORM. COPY only, no npm.
 # ============================================================================
-FROM node:26-alpine@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94 AS production
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS production
 
 ENV NODE_ENV=production
 
