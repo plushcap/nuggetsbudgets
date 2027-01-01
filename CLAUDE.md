@@ -1176,7 +1176,7 @@ Then:
 |---|---|
 | **Small**: under about 100 changed lines of code (added plus removed), not counting tests, documents and generated files, and no database migration. Documents alone are always small. | One code review |
 | **Everything else**: features, fixes and refactors | Simplify, code review, independent tester |
-| **Sensitive code, of any size**: access, sign-in, secrets or uploads | The row above that fits its size, plus a security review, with the code review at `high` |
+| **Sensitive code, of any size**: access (tenant isolation, route guards and token levels included), sign-in, secrets or uploads | The row above that fits its size, plus a security review, with the code review at `high` |
 
 **Run them in this order**, fixing what each one confirms (or saying why not) before the next:
 1. **Simplify, once:** `/simplify origin/main...HEAD`. It rewrites code, so it goes first. It does
@@ -1201,7 +1201,7 @@ Then:
 
 **Always:**
 - Merge `main` into the branch before the first round or after the last, never between, so that
-  repeats don't read other people's work.
+  repeats don't read other people's work. After it, build, test and check the outcome again.
 - Report what was checked and how, what each review found, and what was skipped.
 
 Why: across five features, the added review steps were about half the cost. Simplify is not meant
@@ -1212,8 +1212,9 @@ finding serious problems.
 
 ## 🔀 PRs & CI
 
-- Branch off `main`; **never commit to `main`.** One logical change per PR; rebase onto the
-  updated `main` after each merge so the next PR stays a clean diff.
+- Branch off `main`; **never commit to `main`.** One logical change per PR; start the next
+  one from the updated `main` after each merge, so it stays a clean diff. Once a PR's reviews have
+  started, merge `main` in as the review rules say rather than rebase.
 - **The tree cites no issue or pull request numbers, and no audit or requirement codes**
   (`SEC-AUTH-`, `DB-`, `FR-CA-` and their kin, with a number): not in code, comments, test
   titles, docs or messages. The project is published without its history, and the audit and the
