@@ -1162,36 +1162,59 @@ Then:
   that runs outside `getDb()`. Never write fixtures into the seeded tenant 1 or hard-code a
   `tenant_id`: files run in parallel, and shared ledgers make tenant-wide assertions flaky.
 
-### Verify the outcome, then review it: three commands and an adversarial agent — for all work
+### Verify the outcome, then review it: the change's size decides which reviews run
 - **Verify outcomes, not just code.** Run what you changed and observe the result:
   reproduce a bug before fixing it and show it fixed; for CI, deploy or script changes,
   prove the job or script actually does what you claim (read its logs/output).
-- **Before calling any change done** — code, tests, config, CI, scripts or docs — commit it (a
-  work-in-progress commit will do: `/security-review` reads only commits), then run the three
-  review commands on the branch's changes, in this order, fixing what each confirms (and
-  committing the fix before the next command) or saying why not:
-  1. **`/simplify origin/main...HEAD`**: reuse, simplification, efficiency and altitude. It
-     applies its own fixes, so it runs first; commit them and run the checks of "Before you
-     finish a change" again, so the other two read the code that will merge.
-  2. **`/code-review medium origin/main...HEAD`** (or `high`): correctness bugs and broken rules
-     of this file, which `low` skips. Name the range: without one the command reads from the
-     branch's upstream, which after `git push -u` is the branch itself.
-  3. **`/security-review`**: vulnerabilities the change adds (authorization, tenant isolation,
-     injection, data exposure). It leaves out denial of service, ReDoS, rate limits,
-     theoretical races, tests and Markdown; those stay with `/code-review` and the agent.
-- **Then have an independent agent review it adversarially.** Give it the diff and the claims
-  to falsify, not your reasoning; it should try to break the change by running it, not just
-  read it.
-- Fix what it confirms, or say why not. Send substantial fixes back for another round: the
-  commands again, and the agent.
-- When you report, say what was verified, how, and what wasn't, and what each review found.
+- **Build, test and check the real outcome before the reviews, and again after every fix**
+  ("Before you finish a change"). Commit before each review (a work-in-progress commit will do:
+  `/security-review` reads only commits).
+
+**Which reviews run:**
+
+| Change | Reviews |
+|---|---|
+| **Small**: under about 100 changed lines of code (added plus removed), not counting tests, documents and generated files, and no database migration. Documents alone are always small. | One code review |
+| **Everything else**: features, fixes and refactors | Simplify, code review, independent tester |
+| **Sensitive code, of any size**: access (tenant isolation, route guards and token levels included), sign-in, secrets or uploads | The row above that fits its size, plus a security review, with the code review at `high` |
+
+**Run them in this order**, fixing what each one confirms (or saying why not) before the next:
+1. **Simplify, once:** `/simplify origin/main...HEAD`. It rewrites code, so it goes first. It does
+   not look for bugs.
+2. **Code review:** `/code-review medium origin/main...HEAD` (`high` for sensitive code): bugs and
+   broken rules of this file, which `low` skips. Name the range: without one the command reads
+   from the branch's upstream, which after `git push -u` is the branch itself.
+3. **Security review, once, if the code is sensitive:** `/security-review`. It goes after the code
+   review so that it reads nearly final code. It leaves out denial of service, ReDoS, rate limits,
+   theoretical races, tests and Markdown; those stay with the code review and the tester.
+4. **Independent tester:** a separate agent gets the diff and the claims to disprove, not your
+   reasoning, and tries to break the change by running it, not just reading it. It goes last so
+   that it also checks the earlier fixes.
+
+**Repeats:**
+- Repeat only the code review and the tester, and only on the fixes
+  (`/code-review medium <last reviewed commit>...HEAD`, or `high` as above), when a fix changes
+  what the code does.
+- Stop and ask a person if the third round still needs fixes.
+- A small change gets no repeat, with two exceptions: fixes to sensitive code get a second code
+  review, and fixes that push it past the small limit make it a full-size change.
+
+**Always:**
+- Merge `main` into the branch before the first round or after the last, never between, so that
+  repeats don't read other people's work. After it, build, test and check the outcome again.
+- Report what was checked and how, what each review found, and what was skipped.
+
+Why: across five features, the added review steps were about half the cost. Simplify is not meant
+to find bugs, and repeat security reviews found nothing; repeat code reviews and testing kept
+finding serious problems.
 
 ---
 
 ## 🔀 PRs & CI
 
-- Branch off `main`; **never commit to `main`.** One logical change per PR; rebase onto the
-  updated `main` after each merge so the next PR stays a clean diff.
+- Branch off `main`; **never commit to `main`.** One logical change per PR; start the next
+  one from the updated `main` after each merge, so it stays a clean diff. Once a PR's reviews have
+  started, merge `main` in as the review rules say rather than rebase.
 - **The tree cites no issue or pull request numbers, and no audit or requirement codes**
   (`SEC-AUTH-`, `DB-`, `FR-CA-` and their kin, with a number): not in code, comments, test
   titles, docs or messages. The project is published without its history, and the audit and the
