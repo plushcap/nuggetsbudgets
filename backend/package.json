@@ -35,7 +35,7 @@
     "@aws-sdk/lib-storage": "^3.1197.0",
     "@microsoft/microsoft-graph-client": "^3.1.0",
     "@nuggets/shared": "file:../shared",
-    "@peculiar/x509": "^2.2.0",
+    "@peculiar/x509": "^3.1.1",
     "@simplewebauthn/server": "^14.1.0",
     "age-encryption": "^0.3.1",
     "archiver": "^8.0.0",
